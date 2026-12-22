@@ -1,7 +1,11 @@
 
 # ysp/gfx.h mutants, grouped by id prefix. v04-: the program cache,
-# video, instances and the draw order; v06- to v10-: curve runs, blur,
-# kind-specialized programs, noise, setup passes, SIMPLEX and user
+# video, instances, the draw order, straight alpha, dots and the CRC;
+# v06-: curve runs, blur, a video constant, the rays program, the scene's
+# row order and ELLIPSE's perimeter; v07-: kind-specialized programs and
+# GAUSSIAN noise; v08-: setup passes and the automatic rays; v09-: the
+# noise hash; v10-: SIMPLEX, the cache folder, the describe line, the
+# shader contract, user shader textures, and a pack's gray and RG8
 # textures; pr-: the prime; os-: the open started in the screen's hook;
 # cv-: the error messages; cp-: capture; ft-: the calls for a trial; en-:
 # the enum table; pv-: the desc table; tp-: text font paths; tb-: batched
@@ -365,8 +369,8 @@ why = "A refused element array must draw nothing, not the template alone. Caught
 find = ' || (s->inst && s->n_inst == 0)) {'
 replace = ') {'
 
-# Curve runs and blur (docs/gfx.md, "Pixel accuracy: curve runs" and
-# "Pixel accuracy: blur"). The text part computes
+# Curve runs, blur and one video constant (docs/gfx.md, "Pixel accuracy:
+# curve runs" and "Pixel accuracy: blur"). The text part computes
 # its exact references once per run (about 4 min on the Iris Xe); the blur
 # part takes seconds; "none" runs the CPU half alone.
 
@@ -821,8 +825,10 @@ why = "triple32 as published: a weaker mix changes every pattern and the avalanc
 find = '    x ^= x >> 15; x *= 0x31848babu;'
 replace = '    x ^= x >> 15;'
 
-# NOISE SIMPLEX, user shader textures and video (docs/gfx.md, "Gradient
-# noise (SIMPLEX)").
+# NOISE SIMPLEX (docs/gfx.md, "Gradient noise (SIMPLEX)"), the default
+# cache folder, the describe line, the shader contract version, a user
+# shader's texture, and a pack's gray and RG8 textures ("Encoded textures
+# from a pack").
 
 [[mutant]]
 id = "v10-00"

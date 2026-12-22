@@ -13,155 +13,14 @@ The numbers come from three machines:
   names `2.1.25848` (the copy in Electron v38.8.6).
 - **The Linux desktop**: Debian 12, an i5-14500 with its Intel UHD 770,
   and an AMD Radeon RX 6600; Mesa 22.3.6.
-- **The Mac mini**: Apple M2, ANGLE from Electron 43.8.3. It ran pixel
-  checks through the bindings only; no gfx timing comes from it.
+- **The Mac mini**: Apple M2, ANGLE from Electron 43.8.3. It checked the
+  row order (a scissored clear of GL's row 0 read back as the IOSurface's
+  first row, `tests/adapt/screen_metal_test.c`), and the bindings' window
+  tests drew frames on it. No gfx timing comes from it.
 
 The software renderers are ANGLE on D3D11 WARP and on Vulkan SwiftShader,
 and Mesa llvmpipe. No photometer, spectroradiometer, photodiode or Bits#
 was used, so no number here is a measurement of light.
-
-## Decisions
-
-Options that a measurement chose, kept or reversed. "Laptop" and "Linux
-desktop" are the machines above. The linked section has the method and
-the full table.
-
-### The frame and the batch
-
-| Option | Measured | Decision |
-|---|---|---|
-| Batch length of the instanced draw: 16, 64 or 256 stimuli | Laptop, ANGLE D3D11: open 0.8, 2.2 and 18.8 s; 1000 gabors 387, 508 and 132 us of CPU ([Compile time and the batch length](#compile-time-and-the-batch-length)) | 16 |
-| One draw call per stimulus | Laptop, 1000 gabors: 2.1 to 5.0 ms of CPU against 0.20 to 0.50 ms batched; GPU the same | Batched; one draw each is a test seam only (`max_batch`), which checks that both give the same bits |
-| `glUniform4fv` per draw | Laptop, 1000 draws of 16 vec4 in raw GL: 1.36 to 1.74 ms of CPU against 0.82 to 2.15 ms for one buffer upload a frame and a bound range per draw; batched ranges beat both | One upload a frame, batched ranges; per-draw uniforms were never in the header |
-| RGBA32F scene at 8-bit output | Laptop: 1000 gabors 16.1 to 17.4 ms of GPU against 9.9 to 11.2 ms for RGBA16F; full-screen noise 1.7 to 2.3 against 0.9 to 1.0 ms; empty frames the same (0.46 to 1.26 ms both) | RGBA16F. RGBA32F is a test seam: the pixel test needs float32 to measure shader error below half precision |
-| Full-frame upload through a pixel unpack buffer | Laptop: 9.4 to 19.2 ms of CPU against 1.1 to 2.6 ms for `glTexSubImage2D` | `glTexSubImage2D`; no PBO path |
-| A direct path into the back buffer, no scene | Laptop: a bare clear of framebuffer 0 0.12 to 0.38 ms of GPU against 0.42 to 1.2 ms for an empty frame on the scene path, which is under its 1.5 ms bar | The scene path only |
-| Local coordinates interpolated from the vertices | Grating error against a double reference: SwiftShader 2.1e-2, WARP 1.1e-3; from `gl_FragCoord` 1.4e-4 and 1.2e-5 ([Local coordinates come from gl_FragCoord](#local-coordinates-come-from-gl_fragcoord)) | `gl_FragCoord` and the exact center |
-| Draws in call order only | Laptop, 1000 stimuli of four kinds interleaved: 5.52 ms of GPU and 2239 us of CPU against 0.47 ms and 124 us grouped ([What interleaving cost](#what-interleaving-cost)) | `end()` reorders draws that do not overlap |
-| Orphaned element buffers against a ring | Laptop, three sessions: equal within the noise, the ring 2 to 8 % faster on the GPU ([Instances: cost](#instances-cost)) | The ring; the orphaning seam deleted |
-| A direct path for `ygfx_draw()` without the message wrapper | Laptop, MSVC 19.44 /O2, AC, 256 draws a frame for 400 frames on the null backend, median of 6 runs: 75.8 ns a draw with the wrapper (70.7 to 84.8) against 75.6 ns without (73.0 to 85.5); `gfx_bench --only gabors` and `gfx_rdk_bench` showed no difference above their 10 to 30 % noise ([Errors: a message for every failure](#errors-a-message-for-every-failure)) | One wrapper for every call |
-
-### Opening and the program cache
-
-| Option | Measured | Decision |
-|---|---|---|
-| Read each program's link status before the next link starts | Laptop, a probe of four programs: 7.3 s against 3.0 s with every link started first ([Compile time and GPU time on ANGLE's D3D11 path](#compile-time-and-gpu-time-on-angles-d3d11-path)) | Deferred `pipeline_make` and `pipeline_finish` |
-| Program binaries checked by the driver alone | Laptop, WARP, SwiftShader: a binary with one byte flipped linked (10 or 11 of 11); half a binary ended the process ([What ANGLE does with a binary](#what-angle-does-with-a-binary)) | Each entry carries its own hash |
-| `EGL_ANDROID_blob_cache` for the binaries | Not measured: ysp/screen.h owns the EGL display, the blob cache is set once per display, and its corruption handling is ANGLE's ([What ANGLE does with a binary](#what-angle-does-with-a-binary)) | `glGetProgramBinary`, with the key, the check and the fallback in this header |
-| A shared fallback folder for the program cache | Not measured: anyone who can write the folder can plant an entry with a correct hash ([Why there is no fallback](#why-there-is-no-fallback)) | Left out |
-| No prime before the first trial | Laptop: each kind's first frame cost 2.5 to 12.9 ms more CPU in `ygfx_end()`, from a warm cache too; the prime of 20 programs 63 to 73 ms ([What the first use costs](#what-the-first-use-costs)) | `ygfx_prime()`; `ygfx_text_make()` primes a new text program |
-| The trial examples without `ygfx_prime()` | Laptop, 51 runs each: 2.9 to 29 ms of extra CPU in `ygfx_end()` on frame 0 and on each later first use; late on those frames in 7 of 102 frames without the prime, 2 of 102 with it ([Priming in the trial examples](#priming-in-the-trial-examples)) | The trial examples prime after they make their stimuli |
-| A text's first frame without the prime | Laptop, a window: 10.1 to 11.0 ms of CPU against 0.8 to 1.3 ms ([What the text's first frame costs](#what-the-texts-first-frame-costs)) | Prime |
-| The programs compiled after the screen settles | Laptop, cold cache, a window on AC: 4787 to 4832 ms to a ready gfx against 2567 ms with the compiles started in the context hook ([The open started in the screen's hook](#the-open-started-in-the-screens-hook)) | `ygfx_open_start()` |
-
-### Shapes and the vector program
-
-| Option | Measured | Decision |
-|---|---|---|
-| The SDF called from three places in the aperture | Laptop: open 3.2 to 5.0 s against 1.31 to 1.43 s with one call site; ANGLE's D3D11 path inlines each call ([Open time and the SDF's call sites](#open-time-and-the-sdfs-call-sites)) | One call site |
-| QBEZIER by its closed form (a cubic solve) | Laptop: the largest single cost of the vector program's compile and GPU time ([Compile time and GPU time on ANGLE's D3D11 path](#compile-time-and-gpu-time-on-angles-d3d11-path)) | Chords from the CPU, within 0.005 px |
-| Branches as 0-or-1 loops (`YSP_IF`); nested loops | Laptop: `YSP_IF` compiled slower; a nested loop made compile and GPU time about 8 times worse (same section) | Removed; one flat loop |
-| ELLIPSE's quarter perimeter by a 1024-point quadrature | 1000 packs, gcc -O2: 35.6 to 38.1 ms against 0.053 to 0.071 ms by the arithmetic-geometric mean; the stored float equal in 40 of 40 cases ([ELLIPSE's perimeter](#ellipses-perimeter)) | The arithmetic-geometric mean |
-| A path's quad symmetric about the stimulus center | The Linux desktop's Intel UHD 770 (Mesa iris), headless: 224-point chunks off to one side 10.6 ms of GPU against 5.1 ms on the path's own box ([Paths on their own box](#paths-on-their-own-box)) | The path's box |
-| A new field for an explicit trim | Not measured: a flag keeps `ygfx_stim`'s layout, and `trim_set` fits in the desc's padding ([Trim](#trim)) | The flag `YGFX_STIM_TRIM` |
-
-### Kind-specialized vector programs
-
-The variant rows: the laptop, GPU time over an empty frame in ms, each
-against the generic program in the same table
-([conditions](#kind-specialized-vector-programs-variants)).
-
-| Option | Measured | Decision |
-|---|---|---|
-| Specialized vector programs by feature (PLAIN, ALONG, FOLD over every kind) | Laptop: the kinds, not the features, make the cost (the rows below) ([Kind-specialized vector programs](#kind-specialized-vector-programs)) | Not kept |
-| PLAIN over every kind | RRECT 1.099 against 1.174 | Not kept |
-| ALONG over every kind | dashed circle 1.184 against 0.987 (slower) | Not kept |
-| FOLD with effects, every kind and operation | compound with effects 1.627 against 1.911 | Not kept |
-| FOLD over every kind, SMOOTH_UNION only | compound with effects 1.784 against 2.576 | Not kept |
-| RRECT only, every feature kept | RRECT 1.117 against 1.410; PLAIN RRECT 0.871 in the same table | Not kept |
-| CIRCLE only, every feature kept | dashed circle 0.856 against 1.409; ALONG CIRCLE 0.742 | Not kept |
-| FOLD CIRCLE, SMOOTH_UNION only | compound with effects 1.308 against 2.576; 6 % over FOLD CIRCLE with every operation (1.397) | Not kept: one program per set of operations |
-| The edge profile as a constant (COSINE) | RRECT 0.679 against 0.715; dashed 0.548 against 0.620; compound 0.997 against 1.012 | Not kept: 1 to 12 % for three times the programs |
-| The dash loop of 3 as a constant | dashed circle 0.557 against 0.620 (ALONG CIRCLE), one session only | Open: free (no new program) ([Open items](#open-items)) |
-| No exact rect blur | compound with effects 0.967 against 1.012 | Not kept: 4 % |
-| PLAIN with every paint, every kind | OKLAB RRECT 1.835 against 1.871 | Not kept |
-| PLAIN STAR | STAR fill 0.874 against 1.314 | Not built: no bar; a candidate ([Open items](#open-items)) |
-| PLAIN ELLIPSE | ELLIPSE fill 1.017 against 1.854 | Not built: no bar; a candidate ([Open items](#open-items)) |
-| Specialized vector programs by kind | Laptop, four sessions on AC and on battery: RRECT, dashed CIRCLE and CIRCLE compounds closed half or more of their bars' gaps in every session. A specialized OKLAB paint program made the OKLAB RRECT 8 to 17 % faster, but the solid fill got faster too, so OKLAB paint still cost 2.2 to 2.8 times the solid fill ([Kind-specialized vector programs: cost](#kind-specialized-vector-programs-cost)) | The three built; OKLAB paint stays generic |
-| A specialized program for every size of stimulus | Laptop: a program switch costs 7 to 24 us of CPU; GPU time breaks even at 128 x 128 px and wins at 256 x 256 ([Program switches and the area rule](#program-switches-and-the-area-rule)) | Only quads of 65536 px or more |
-
-### Images and video
-
-| Option | Measured | Decision |
-|---|---|---|
-| The sampler's linear filter for sprites | The hand bilinear from four clamped `texelFetch` is within 8.4e-7 of double on four renderers and needs no padding ([Sprites and tint](#sprites-and-tint)) | The hand bilinear |
-| Straight-alpha texels filtered as stored | A straight-alpha sprite drawn linear at 16x was 0.196 off the premultiplied bilinear in double, with dark fringes; filtered as premultiplied and divided back: 1.0e-7 (Iris Xe), 6.3e-8 (WARP), 1.3e-7 (SwiftShader) ([Sprites and tint](#sprites-and-tint)) | Filtered as premultiplied |
-| ADD of a target drawn once | Laptop, 1000 gabors: 0.43 ms of GPU against 9.1 to 9.2 ms drawn each frame ([Strokes, sprites and targets](#strokes-sprites-and-targets)) | Kept |
-| Sampler-filtered video chroma | Laptop, 1080p: NV12 1.58 to 1.60 times RGBA8 with the sampler, 1.59 to 1.62 by hand; with the constants as flat inputs 1.22 and 1.10 to 1.14 ([Video: cost](#video-cost)) | The hand bilinear, constants as flat inputs |
-| The row turn chosen per fragment in every image program | The Linux desktop's Intel UHD 770 (Mesa iris), headless: 4 % of a linear 1080p image, 10 % of an encoded one ([Images with rows bottom first](#images-with-rows-bottom-first)) | Programs of its own, made at the first `BOTTOM_UP` texture |
-| A shared texture in `GL_SRGB8_ALPHA8` | Mesa llvmpipe: the GPU's decode within 1.19e-3 of the formula; `GL_RGBA8` with `TRC_SRGB` exact ([Pixel accuracy: images](#pixel-accuracy-images)) | Offered; the manual prefers `GL_RGBA8` and an encoding |
-| Gray textures linearized to 8 bits by the pack tool | The 256 sRGB codes become 183 linear codes ([Encoded textures from a pack](#encoded-textures-from-a-pack)) | The stored codes and their encoding go to `ygfx_texture()` |
-
-### Curve runs and text
-
-The variant rows: the laptop, a 12 px Latin page unless the row says
-otherwise, GPU ms.
-
-| Option | Measured | Decision |
-|---|---|---|
-| Curve-run coverage variants: the ramp alone (V0), a corner fade, a corner rule (V2), screen-aligned rays, band counts, the quad margin | Laptop: the rows below | The half-plane rays (V1) and the exact area (V3) where it applies |
-| V0, Lengyel's linear ramp over the window | Mean edge error 0.031 to 0.074 at 8 px (worst at 45 degrees), 0.013 to 0.081 at 48 px; 1.0 ms less than V1 on a 12 px page (5.9 against 6.9 ms, one-loop rays) | V1: the error at 45 degrees falls 3 to 24 times |
-| V1, the half-plane per crossing | Mean edge error 0.024 to 0.029 at 8 px, 0.0034 to 0.0037 at 48 px, at every rotation ([Curve runs: what the shader does](#curve-runs-what-the-shader-does)) | Kept |
-| A fade from the half-plane to the ramp within 1 px of a curve's end, to remove the corner's jump | The jump stayed (0.49): it comes from a ray passing a corner, not from the tangent; mean error up 30 % at 45 degrees; the largest error off the edges 0.25 to 0.078 | Deleted |
-| V2, a corner rule | Not built: V3 makes corners exact where it applies, and the turned corners' error is the rays' | Open ([Open items](#open-items)) |
-| V3, exact area | Within 1.8e-5 on resolved glyphs; 1.4 times the rays on a 12 px page, faster than them at 200 px | Kept where it applies |
-| Screen-aligned rays | Not built: by the design's analysis a 45 degree edge gets a ramp 0.71 px wide against the true 1.41, where V1 is exact for either ray direction; they would need every curve of the glyph | Not built |
-| The rays' mix with a 1/65536 floor (the suspected D3D11 cause) | No difference across renderers from the continuous mix when em comes from `gl_FragCoord` ([The probe's 0.49 difference between renderers](#the-probes-049-difference-between-renderers)) | The continuous mix |
-| Band count 8 or 16 against the builder's default (the curve count's square root, up to 16) | With V3: default 8.4 ms, 8 bands 10.4, 16 bands 24 (the pixel's rows meet more bands); rays: 16 bands 2 % faster | The default |
-| Backward lists | Rays 18 to 27 % faster on pages (12 px Latin 6.6 to 5.4 ms, 16 px CJK 9.8 to 7.1); V3 7 % | Kept: the builder writes them |
-| Quad margin 1 px against 0.75 | Equal within the noise | 0.75 |
-| The two rays in one loop | Laptop, 12 px page: 10.2 ms against 6.9 ms as one function called twice ([Curve runs: what the shader does](#curve-runs-what-the-shader-does)) | Deleted |
-| `.rays` as a flag in the exact-area program | Laptop, 12 px page: 6.01 to 6.05 ms against 5.30 to 5.34 ms in a program without the exact area; the flag saved 1.5 ms of the 2.2 that a program saves ([The rays alone, on a program of their own](#the-rays-alone-on-a-program-of-their-own)) | A second text program |
-| Turned runs on the exact-area program | Laptop, AC, interleaved: a 12 px Latin page turned 15 degrees 5.83 to 6.03 ms against 5.09 to 5.10 ms on the rays program; a 16 px CJK page 6.39 to 6.61 against 5.92 to 5.94 ms ([Curve runs: cost](#curve-runs-cost)) | The rays program, picked by itself |
-| Em points from a mirrored `gl_FragCoord` in a target pass | Laptop: a page cached in an RGBA32F target differed from the drawn page by up to 8.6e-6 (Iris Xe) and 7.9e-6 (WARP, SwiftShader); with y-down px in the text program, 0 ([Static text in a target](#static-text-in-a-target)) | The text program works in y-down px |
-| A curve run as an instanced draw of its own | Laptop, fullscreen, 500 one-word runs: 4.0 % of frames missed from C, 4 to 7 % in Python, MATLAB and Octave; headless 5.50 ms of GPU and 2634 us of CPU against 2.03 ms and 324 us batched ([Text runs batched](#text-runs-batched)) | Runs of one block batch, up to 16 |
-| Paint records as a branch in the text programs | The Linux desktop's Intel UHD 770 (Mesa iris), headless, 12 full-size 1080p RGBA8 image draws a frame: a value chosen per fragment in every image program (the row turn) cost 13 % (17.30 against 15.28 ms, nearest) and 14 % (18.35 against 16.05 ms, linear) ([How paint records fit](#how-paint-records-fit)) | A third text program; the others keep their text |
-| Text as a separate optional binding module | The layout stack adds 1.50 MB to `ysp/_vis.pyd` and to the MATLAB MEX file, 1.98 MB to Octave's (MSVC 19.44, MinGW gcc of Octave 10.1); ANGLE's two DLLs are 8.6 MB ([Text](#text)) | Linked into the core: a separate module saves at most 2 MB and needs another shared table |
-| A bundled default font | Not measured: another pin and another license for a default that every Windows machine has ([Text](#text)) | The system's sans font |
-
-### Noise
-
-| Option | Measured | Decision |
-|---|---|---|
-| Nested hash keys for NOISE; pcg_hash | The nested form gave 29 % of full-screen frames two rows that were copies (counted over 10000 seeds); PractRand 0.96 (WSL on the laptop) failed it at 256 MB, and pcg_hash at 128 MB on a counter. The index form with triple32 passes 16 GB at the same GPU cost (the laptop's Iris Xe, AC) ([The decision](#the-decision)) | The index form and triple32 |
-| Integer simplex against f32 simplex | Laptop, full screen: 1.33 to 1.37 times f32 per octave, under the 1.5 bar ([Integer or float: the harness first](#integer-or-float-the-harness-first)) | Integers, for an exact CPU twin |
-| Q12 lattice coordinates and falloff for the integer simplex | Against the same noise in double, one octave, 262144 lattice points: Q12 and a Q12 falloff 2.2e-2 of full scale, Q12 with a Q16 falloff 2.4e-3, Q14 with a Q16 falloff 1.4e-3 ([The integer form](#the-integer-form)) | Q14 coordinates, a Q16 falloff |
-| GAUSSIAN noise from a formula on the GPU | Not measured: no formula gave a CPU twin with the same bits. The table costs 8 % over UNIFORM at 1 px checks (laptop) ([Gaussian noise](#gaussian-noise)) | A table of 65536 quantiles |
-
-### Render targets, capture and color
-
-| Option | Measured | Decision |
-|---|---|---|
-| Setup-time passes as a flag on `ygfx_begin()` | Not measured: a pair of calls needs no `yscr_frame` and cannot be confused with a frame's `end()` ([Setup passes](#setup-passes)) | `ygfx_begin_setup()` and `ygfx_end_setup()` |
-| Stored PNG for capture | Laptop, 1920 x 1200: 14.7 to 18.5 ms a file against 8.0 to 11.4 ms for PPM ([The file format](#the-file-format)) | PPM only |
-| OKLAB on relative XYZ (no black) | A calibration with 0.5 cd/m2 of black under 80 cd/m2 of white: the relative form moved the test's gradient by 5.20e-3; on absolute XYZ the gradient is within 6.98e-7 (Iris Xe), 7.28e-7 (WARP, SwiftShader) of an independent double reference ([Color: what ysp/color.h does](#color-what-yspcolorh-does)) | Absolute XYZ, the black included |
-
-### Sub-frames and the output stage
-
-| Option | Measured | Decision |
-|---|---|---|
-| The 16-bit and sub-frame output branches in the 8-bit output program | Linux desktop, RX 6600: the empty frame from GPU p50 0.13 to 0.19 ms to about 0.20 ms ([How sub-frames fit](#how-sub-frames-fit)) | A second output program |
-| An RGBA16F scene for MONO_PP and COLOR_PP | 64 consecutive M16 codes from 0.9 gave 3 outputs, against 64 from RGBA32F ([How sub-frames fit](#how-sub-frames-fit)) | A 32-bit scene; refused without `GL_EXT_float_blend` |
-| A sub-frame as a viewport | Not measured: a viewport does not move `gl_FragCoord`, so each program would take the offset ([How sub-frames fit](#how-sub-frames-fit)) | A scissor and the offset on the CPU |
-| An RGBA32F scene for MONO_PP | Linux desktop, RX 6600, held clocks: 1000 gabors 3.42 ms of GPU against 1.30 ms with R32F (RGBA16F 1.29); a blended 128-bit pixel costs 2.3 to 2.9 times a 64-bit one at every size measured ([The cost of the 32-bit scene](#the-cost-of-the-32-bit-scene)) | R32F; COLOR_PP keeps RGBA32F |
-| RGBA16F targets and blurs of format 0 under MONO_PP and COLOR_PP | 64 consecutive M16 codes through one came out as 3; RGBA32F costs C48 0.34 to 0.40 ms against 0.20 to 0.23 ms for static content (RX 6600, held clocks) ([The 32-bit scene](#the-32-bit-scene)) | RGBA32F; a caller asks for RGBA16F |
-| EXT_texture_norm16 for COLOR_PP | Not tried: it clamps each draw to 0 to 1 before the blend, which drops an ADD stimulus's negative half ([The 32-bit scene](#the-32-bit-scene)) | Left out |
-
-### Parameter tables
-
-| Option | Measured | Decision |
-|---|---|---|
-| `values` in a new enum-only struct, or enum rows in `ygfx_params()` | Not measured. A new struct would have no `offset` and no `kinds`, which a loader needs to know that `aperture` is a key of a grating and not of a gabor. Enum rows in `ygfx_params()` break `YGFX_P_COUNT`, the `YGFX_P_*` indices and `ygfx_apply()`, which assume every row is a float: a binding to an enum row would write a float into a `uint16_t` ([The enum table](#the-enum-table)) | `values` as the last field of `ygfx_param`, and a second table `ygfx_enum_params()` |
 
 ## What the GPU and ANGLE report
 
@@ -312,8 +171,9 @@ forces the decision: raise the contract or not, then update the pins.
 
 ### Compile time and the batch length
 
-With a batch of 256 stimuli, `ygfx_open()` took 7.4 to 8.7 s through
-ANGLE on D3D11 (12 to 20 s on WARP). Per program, measured:
+With a batch of 256 stimuli, an open that compiled eight programs took
+7.4 to 8.7 s through ANGLE on D3D11 (12 to 20 s on WARP). Per program,
+measured:
 
 | Stim block in the shader | Compile and link per program |
 |---|---|
@@ -326,7 +186,9 @@ ANGLE on D3D11 (12 to 20 s on WARP). Per program, measured:
 The polygon loop made no difference (835 to 1126 ms without it). The time
 grows with the length of the dynamically indexed uniform array. Batch
 length against open time and CPU time per frame (bench, 1000 gabors,
-CPU in `begin()` to `end()`):
+CPU in `begin()` to `end()`). The bench's open is a separate run whose
+program count was not recorded, so its 18.8 s at 256 does not compare
+with the eight programs' 7.4 to 8.7 s:
 
 | Batch | `ygfx_open()` | 1000 gabors, CPU mean |
 |---|---|---|
@@ -515,8 +377,7 @@ findings 8 and 9, section 5).
 | Refused as a mask, a glyph atlas or a user body's `ysp_tex0` | Those read texels as stored; a turned mask would be drawn upside down without a message |
 
 The variants add 544 bytes to the handle (the program ids and the GL
-backend's larger program table): 24,824 bytes on x86-64 without
-sub-frames.
+backend's larger program table).
 
 ### Shared textures
 
@@ -2600,9 +2461,12 @@ with GL on, everything passed under ASan and UBSan apart from that leak.
   the RX 6600.
 - On the laptop, the GPU time of the output stage inside a real frame
   loop (the bench measures it offline).
-- Target passes, vector stimuli, instances, video, the reorder, curve
-  runs and blurs in a real frame loop: no `gfx_load` window run and no
-  allocation count. None allocates after open by design (fixed frame-block
+- On the laptop, target passes, vector stimuli, instances, video, the
+  reorder and blurs in a real frame loop: no `gfx_load` window run and no
+  allocation count. Curve runs ran in real frame loops there
+  (`tests/probe/vis/text_gpu.c` and the bindings' text loops, [Text runs
+  batched](#text-runs-batched)); `gfx_load` and the movie runs of the
+  video row ran on the Linux desktop's RX 6600. None allocates after open by design (fixed frame-block
   slots, segments in the handle, 16 blocks of staging slack for extension
   blocks).
 - Stroke, group and target costs on WARP, SwiftShader and llvmpipe: their
@@ -2626,6 +2490,156 @@ with GL on, everything passed under ASan and UBSan apart from that leak.
   the 120 Hz input frame's timing is arithmetic, not a run), Windows
   (ANGLE), and QUAD12X with NOISE's output program.
 - Capture on the Linux desktop and on GPUs other than the Iris Xe.
+
+## Decisions
+
+Options that a measurement chose, kept or reversed. "Laptop" and "Linux
+desktop" are the machines above. The linked section has the method and
+the full table.
+
+### Decisions: the frame and the batch
+
+| Option | Measured | Decision |
+|---|---|---|
+| Batch length of the instanced draw: 16, 64 or 256 stimuli | Laptop, ANGLE D3D11: open 0.8, 2.2 and 18.8 s; 1000 gabors 387, 508 and 132 us of CPU ([Compile time and the batch length](#compile-time-and-the-batch-length)) | 16 |
+| One draw call per stimulus | Laptop, 1000 gabors: 2.1 to 5.0 ms of CPU against 0.20 to 0.50 ms batched; GPU the same | Batched; one draw each is a test seam only (`max_batch`), which checks that both give the same bits |
+| `glUniform4fv` per draw | Laptop, 1000 draws of 16 vec4 in raw GL: 1.36 to 1.74 ms of CPU against 0.82 to 2.15 ms for one buffer upload a frame and a bound range per draw; batched ranges beat both | One upload a frame, batched ranges; per-draw uniforms were never in the header |
+| RGBA32F scene at 8-bit output | Laptop: 1000 gabors 16.1 to 17.4 ms of GPU against 9.9 to 11.2 ms for RGBA16F; full-screen noise 1.7 to 2.3 against 0.9 to 1.0 ms; empty frames the same (0.46 to 1.26 ms both) | RGBA16F. RGBA32F is a test seam: the pixel test needs float32 to measure shader error below half precision |
+| Full-frame upload through a pixel unpack buffer | Laptop: 9.4 to 19.2 ms of CPU against 1.1 to 2.6 ms for `glTexSubImage2D` | `glTexSubImage2D`; no PBO path |
+| A direct path into the back buffer, no scene | Laptop: a bare clear of framebuffer 0 0.12 to 0.38 ms of GPU against 0.42 to 1.2 ms for an empty frame on the scene path, which is under its 1.5 ms bar | The scene path only |
+| Local coordinates interpolated from the vertices | Grating error against a double reference: SwiftShader 2.1e-2, WARP 1.1e-3; from `gl_FragCoord` 1.4e-4 and 1.2e-5 ([Local coordinates come from gl_FragCoord](#local-coordinates-come-from-gl_fragcoord)) | `gl_FragCoord` and the exact center |
+| Draws in call order only | Laptop, 1000 stimuli of four kinds interleaved: 5.52 ms of GPU and 2239 us of CPU against 0.47 ms and 124 us grouped ([What interleaving cost](#what-interleaving-cost)) | `end()` reorders draws that do not overlap |
+| Orphaned element buffers against a ring | Laptop, three sessions: equal within the noise, the ring 2 to 8 % faster on the GPU ([Instances: cost](#instances-cost)) | The ring; the orphaning seam deleted |
+| A direct path for `ygfx_draw()` without the message wrapper | Laptop, MSVC 19.44 /O2, AC, 256 draws a frame for 400 frames on the null backend, median of 6 runs: 75.8 ns a draw with the wrapper (70.7 to 84.8) against 75.6 ns without (73.0 to 85.5); `gfx_bench --only gabors` and `gfx_rdk_bench` showed no difference above their 10 to 30 % noise ([Errors: a message for every failure](#errors-a-message-for-every-failure)) | One wrapper for every call |
+
+### Decisions: opening and the program cache
+
+| Option | Measured | Decision |
+|---|---|---|
+| Read each program's link status before the next link starts | Laptop, a probe of four programs: 7.3 s against 3.0 s with every link started first ([Compile time and GPU time on ANGLE's D3D11 path](#compile-time-and-gpu-time-on-angles-d3d11-path)) | Deferred `pipeline_make` and `pipeline_finish` |
+| Program binaries checked by the driver alone | Laptop, WARP, SwiftShader: a binary with one byte flipped linked (10 or 11 of 11); half a binary ended the process ([What ANGLE does with a binary](#what-angle-does-with-a-binary)) | Each entry carries its own hash |
+| `EGL_ANDROID_blob_cache` for the binaries | Not measured: ysp/screen.h owns the EGL display, the blob cache is set once per display, and its corruption handling is ANGLE's ([What ANGLE does with a binary](#what-angle-does-with-a-binary)) | `glGetProgramBinary`, with the key, the check and the fallback in this header |
+| A shared fallback folder for the program cache | Not measured: anyone who can write the folder can plant an entry with a correct hash ([Why there is no fallback](#why-there-is-no-fallback)) | Left out |
+| No prime before the first trial | Laptop: each kind's first frame cost 2.5 to 12.9 ms more CPU in `ygfx_end()`, from a warm cache too; the prime of 20 programs 63 to 73 ms ([What the first use costs](#what-the-first-use-costs)) | `ygfx_prime()`; `ygfx_text_make()` primes a new text program |
+| The trial examples without `ygfx_prime()` | Laptop, 51 runs each: 2.9 to 29 ms of extra CPU in `ygfx_end()` on frame 0 and on each later first use; late on those frames in 7 of 102 frames without the prime, 2 of 102 with it ([Priming in the trial examples](#priming-in-the-trial-examples)) | The trial examples prime after they make their stimuli |
+| A text's first frame without the prime | Laptop, a window: 10.1 to 11.0 ms of CPU against 0.8 to 1.3 ms ([What the text's first frame costs](#what-the-texts-first-frame-costs)) | Prime |
+| The programs compiled after the screen settles | Laptop, cold cache, a window on AC: 4787 to 4832 ms to a ready gfx against 2567 ms with the compiles started in the context hook ([The open started in the screen's hook](#the-open-started-in-the-screens-hook)) | `ygfx_open_start()` |
+
+### Decisions: shapes and the vector program
+
+| Option | Measured | Decision |
+|---|---|---|
+| The SDF called from three places in the aperture | Laptop: open 3.2 to 5.0 s against 1.31 to 1.43 s with one call site; ANGLE's D3D11 path inlines each call ([Open time and the SDF's call sites](#open-time-and-the-sdfs-call-sites)) | One call site |
+| QBEZIER by its closed form (a cubic solve) | Laptop: the largest single cost of the vector program's compile and GPU time ([Compile time and GPU time on ANGLE's D3D11 path](#compile-time-and-gpu-time-on-angles-d3d11-path)) | Chords from the CPU, within 0.005 px |
+| Branches as 0-or-1 loops (`YSP_IF`); nested loops | Laptop: `YSP_IF` compiled slower; a nested loop made compile and GPU time about 8 times worse (same section) | Removed; one flat loop |
+| ELLIPSE's quarter perimeter by a 1024-point quadrature | Laptop, 1000 packs, gcc -O2, the guard, three rounds: 35.6 to 38.1 ms against 0.053 to 0.071 ms by the arithmetic-geometric mean; the stored float equal in 40 of 40 cases ([ELLIPSE's perimeter](#ellipses-perimeter)) | The arithmetic-geometric mean |
+| A path's quad symmetric about the stimulus center | The Linux desktop's Intel UHD 770 (Mesa iris), headless: 224-point chunks off to one side 10.6 ms of GPU against 5.1 ms on the path's own box ([Paths on their own box](#paths-on-their-own-box)) | The path's box |
+| A new field for an explicit trim | Not measured: a flag keeps `ygfx_stim`'s layout, and `trim_set` fits in the desc's padding ([Trim](#trim)) | The flag `YGFX_STIM_TRIM` |
+
+### Decisions: kind-specialized vector programs
+
+The variant rows: the laptop, GPU time over an empty frame in ms, each
+against the generic program in the same table
+([conditions](#kind-specialized-vector-programs-variants)).
+
+| Option | Measured | Decision |
+|---|---|---|
+| Specialized vector programs by feature (PLAIN, ALONG, FOLD over every kind) | Laptop: the kinds, not the features, make the cost (the rows below) ([Kind-specialized vector programs](#kind-specialized-vector-programs)) | Not kept |
+| PLAIN over every kind | RRECT 1.099 against 1.174 | Not kept |
+| ALONG over every kind | dashed circle 1.184 against 0.987 (slower) | Not kept |
+| FOLD with effects, every kind and operation | compound with effects 1.627 against 1.911 | Not kept |
+| FOLD over every kind, SMOOTH_UNION only | compound with effects 1.784 against 2.576 | Not kept |
+| RRECT only, every feature kept | RRECT 1.117 against 1.410; PLAIN RRECT 0.871 in the same table | Not kept |
+| CIRCLE only, every feature kept | dashed circle 0.856 against 1.409; ALONG CIRCLE 0.742 | Not kept |
+| FOLD CIRCLE, SMOOTH_UNION only | compound with effects 1.308 against 2.576; 6 % over FOLD CIRCLE with every operation (1.397) | Not kept: one program per set of operations |
+| The edge profile as a constant (COSINE) | RRECT 0.679 against 0.715; dashed 0.548 against 0.620; compound 0.997 against 1.012 | Not kept: 1 to 12 % for three times the programs |
+| The dash loop of 3 as a constant | dashed circle 0.557 against 0.620 (ALONG CIRCLE), one session only | Open: free (no new program) ([Open items](#open-items)) |
+| No exact rect blur | compound with effects 0.967 against 1.012 | Not kept: 4 % |
+| PLAIN with every paint, every kind | OKLAB RRECT 1.835 against 1.871 | Not kept |
+| PLAIN STAR | STAR fill 0.874 against 1.314 | Not built: no bar; a candidate ([Open items](#open-items)) |
+| PLAIN ELLIPSE | ELLIPSE fill 1.017 against 1.854 | Not built: no bar; a candidate ([Open items](#open-items)) |
+| Specialized vector programs by kind | Laptop, four sessions on AC and on battery: RRECT, dashed CIRCLE and CIRCLE compounds closed half or more of their bars' gaps in every session. A specialized OKLAB paint program made the OKLAB RRECT 8 to 17 % faster, but the solid fill got faster too, so OKLAB paint still cost 2.2 to 2.8 times the solid fill ([Kind-specialized vector programs: sessions A to C](#kind-specialized-vector-programs-sessions-a-to-c); session D: [Kind-specialized vector programs: cost](#kind-specialized-vector-programs-cost)) | The three built; OKLAB paint stays generic |
+| A specialized program for every size of stimulus | Laptop: a program switch costs 7 to 24 us of CPU; GPU time breaks even at 128 x 128 px and wins at 256 x 256 ([Program switches and the area rule](#program-switches-and-the-area-rule)) | Only quads of 65536 px or more |
+
+### Decisions: images and video
+
+| Option | Measured | Decision |
+|---|---|---|
+| The sampler's linear filter for sprites | The hand bilinear from four clamped `texelFetch` is within 8.4e-7 of double on four renderers and needs no padding ([Sprites and tint](#sprites-and-tint)) | The hand bilinear |
+| Straight-alpha texels filtered as stored | A straight-alpha sprite drawn linear at 16x was 0.196 off the premultiplied bilinear in double, with dark fringes; filtered as premultiplied and divided back: 1.0e-7 (Iris Xe), 6.3e-8 (WARP), 1.3e-7 (SwiftShader) ([Sprites and tint](#sprites-and-tint)) | Filtered as premultiplied |
+| ADD of a target drawn once | Laptop, 1000 gabors: 0.43 ms of GPU against 9.1 to 9.2 ms drawn each frame ([Strokes, sprites and targets](#strokes-sprites-and-targets)) | Kept |
+| Sampler-filtered video chroma | Laptop, 1080p: NV12 1.58 to 1.60 times RGBA8 with the sampler, 1.59 to 1.62 by hand; with the constants as flat inputs 1.22 and 1.10 to 1.14 ([Video: cost](#video-cost)) | The hand bilinear, constants as flat inputs |
+| The row turn chosen per fragment in every image program | The Linux desktop's Intel UHD 770 (Mesa iris), headless: with the height as a flat input, 4 % of a linear 1080p image, 10 % of an encoded one; with a second uniform read per fragment, 13 and 14 % (the next group's paint-records row) ([Images with rows bottom first](#images-with-rows-bottom-first)) | Programs of its own, made at the first `BOTTOM_UP` texture |
+| A shared texture in `GL_SRGB8_ALPHA8` | Mesa llvmpipe: the GPU's decode within 1.19e-3 of the formula; `GL_RGBA8` with `TRC_SRGB` exact ([Pixel accuracy: images](#pixel-accuracy-images)) | Offered; the manual prefers `GL_RGBA8` and an encoding |
+| Gray textures linearized to 8 bits by the pack tool | The 256 sRGB codes become 183 linear codes ([Encoded textures from a pack](#encoded-textures-from-a-pack)) | The stored codes and their encoding go to `ygfx_texture()` |
+
+### Decisions: curve runs and text
+
+The variant rows: the laptop, a 12 px Latin page unless the row says
+otherwise, GPU ms.
+
+| Option | Measured | Decision |
+|---|---|---|
+| Curve-run coverage variants: the ramp alone (V0), a corner fade, a corner rule (V2), screen-aligned rays, band counts, the quad margin | Laptop: the rows below | The half-plane rays (V1) and the exact area (V3) where it applies |
+| V0, Lengyel's linear ramp over the window | Mean edge error 0.031 to 0.074 at 8 px (worst at 45 degrees), 0.013 to 0.081 at 48 px; 1.0 ms less than V1 on a 12 px page (5.9 against 6.9 ms, one-loop rays) | V1: the error at 45 degrees falls 3 to 24 times |
+| V1, the half-plane per crossing | Mean edge error 0.024 to 0.029 at 8 px, 0.0034 to 0.0037 at 48 px, at every rotation ([Curve runs: what the shader does](#curve-runs-what-the-shader-does)) | Kept |
+| A fade from the half-plane to the ramp within 1 px of a curve's end, to remove the corner's jump | The jump stayed (0.49): it comes from a ray passing a corner, not from the tangent; mean error up 30 % at 45 degrees; the largest error off the edges 0.25 to 0.078 | Deleted |
+| V2, a corner rule | Not built: V3 makes corners exact where it applies, and the turned corners' error is the rays' | Open ([Open items](#open-items)) |
+| V3, exact area | Within 1.8e-5 on resolved glyphs; 1.4 times the rays on a 12 px page, faster than them at 200 px | Kept where it applies |
+| A two-root row with a negative discriminant as no crossing | Laptop, A/B under the lock, rays alone: a 12 px page 5.28 to 5.92 ms without the rule, 5.54 to 5.80 ms with it; the 16 px CJK page 6.94 to 7.71 against 7.20 to 7.60 ms: within the spread ([Two-root rows](#two-root-rows)) | Kept: in the shader, the CPU winding and the test's CPU form |
+| Screen-aligned rays | Not built: by the design's analysis a 45 degree edge gets a ramp 0.71 px wide against the true 1.41, where V1 is exact for either ray direction; they would need every curve of the glyph | Not built |
+| The rays' mix with a 1/65536 floor (the suspected D3D11 cause) | No difference across renderers from the continuous mix when em comes from `gl_FragCoord` ([The probe's 0.49 difference between renderers](#the-probes-049-difference-between-renderers)) | The continuous mix |
+| Band count 8 or 16 against the builder's default (the curve count's square root, up to 16) | With V3: default 8.4 ms, 8 bands 10.4, 16 bands 24 (the pixel's rows meet more bands); rays: 16 bands 2 % faster | The default |
+| Backward lists | Rays 18 to 27 % faster on pages (12 px Latin 6.6 to 5.4 ms, 16 px CJK 9.8 to 7.1); V3 7 % | Kept: the builder writes them |
+| Quad margin 1 px against 0.75 | Equal within the noise | 0.75 |
+| The two rays in one loop | Laptop, 12 px page: 10.2 ms against 6.9 ms as one function called twice ([Curve runs: what the shader does](#curve-runs-what-the-shader-does)) | Deleted |
+| `.rays` as a flag in the exact-area program | Laptop, 12 px page: 6.01 to 6.05 ms against 5.30 to 5.34 ms in a program without the exact area; the flag saved 1.5 ms of the 2.2 that a program saves ([The rays alone, on a program of their own](#the-rays-alone-on-a-program-of-their-own)) | A second text program |
+| Turned runs on the exact-area program | Laptop, AC, interleaved: a 12 px Latin page turned 15 degrees 5.83 to 6.03 ms against 5.09 to 5.10 ms on the rays program; a 16 px CJK page 6.39 to 6.61 against 5.92 to 5.94 ms ([Curve runs: cost](#curve-runs-cost)) | The rays program, picked by itself |
+| Em points from a mirrored `gl_FragCoord` in a target pass | Laptop: a page cached in an RGBA32F target differed from the drawn page by up to 8.6e-6 (Iris Xe) and 7.9e-6 (WARP, SwiftShader); with y-down px in the text program, 0 ([Static text in a target](#static-text-in-a-target)) | The text program works in y-down px |
+| A curve run as an instanced draw of its own | Laptop, fullscreen, 500 one-word runs: 4.0 % of frames missed from C, 4 to 7 % in Python, MATLAB and Octave; headless 5.50 ms of GPU and 2634 us of CPU against 2.03 ms and 324 us batched ([Text runs batched](#text-runs-batched)) | Runs of one block batch, up to 16 |
+| Paint records as a branch in the text programs | Not measured in a text program. The proxy is an image-program cost: on the Linux desktop's Intel UHD 770 (Mesa iris), headless, 12 full-size 1080p RGBA8 image draws a frame, the row turn chosen per fragment by a second uniform read in every image program cost 13 % (17.30 against 15.28 ms, nearest) and 14 % (18.35 against 16.05 ms, linear). The same turn with the height as a flat input still cost 4 % and 10 % (the row-turn row of [Decisions: images and video](#decisions-images-and-video)) ([How paint records fit](#how-paint-records-fit)) | A third text program; the others keep their text |
+| Text as a separate optional binding module | The layout stack adds 1.50 MB to `ysp/_vis.pyd` and to the MATLAB MEX file, 1.98 MB to Octave's (MSVC 19.44, MinGW gcc of Octave 10.1); ANGLE's two DLLs are 8.6 MB ([Text](#text)) | Linked into the core: a separate module saves at most 2 MB and needs another shared table |
+| A bundled default font | Not measured: another pin and another license for a default that every Windows machine has ([Text](#text)) | The system's sans font |
+
+### Decisions: noise
+
+| Option | Measured | Decision |
+|---|---|---|
+| Nested hash keys for NOISE; pcg_hash | The nested form gave 29 % of full-screen frames two rows that were copies (counted over 10000 seeds); PractRand 0.96 (WSL on the laptop) failed it at 256 MB, and pcg_hash at 128 MB on a counter. The index form with triple32 passes 16 GB at the same GPU cost (the laptop's Iris Xe, AC) ([The decision](#the-decision)) | The index form and triple32 |
+| Integer simplex against f32 simplex | Laptop, full screen: 1.33 to 1.37 times f32 per octave, under the 1.5 bar ([Integer or float: the harness first](#integer-or-float-the-harness-first)) | Integers, for an exact CPU twin |
+| Q12 lattice coordinates and falloff for the integer simplex | Against the same noise in double, one octave, 262144 lattice points: Q12 and a Q12 falloff 2.2e-2 of full scale, Q12 with a Q16 falloff 2.4e-3, Q14 with a Q16 falloff 1.4e-3 ([The integer form](#the-integer-form)) | Q14 coordinates, a Q16 falloff |
+| GAUSSIAN noise from a formula on the GPU | Not measured: with a table, the GPU computes no transcendental, so the CPU twin is exact. The table costs 8 % over UNIFORM at 1 px checks (laptop) ([Gaussian noise](#gaussian-noise)) | A table of 65536 quantiles |
+
+### Decisions: render targets, capture and color
+
+| Option | Measured | Decision |
+|---|---|---|
+| Setup-time passes as a flag on `ygfx_begin()` | Not measured: a pair of calls needs no `yscr_frame` and cannot be confused with a frame's `end()` ([Setup passes](#setup-passes)) | `ygfx_begin_setup()` and `ygfx_end_setup()` |
+| Stored PNG for capture | Laptop, 1920 x 1200: 14.7 to 18.5 ms a file against 8.0 to 11.4 ms for PPM ([The file format](#the-file-format)) | PPM only |
+| OKLAB on relative XYZ (no black) | A calibration with 0.5 cd/m2 of black under 80 cd/m2 of white: the relative form moved the test's gradient by 5.20e-3; on absolute XYZ the gradient is within 6.98e-7 (Iris Xe), 7.28e-7 (WARP, SwiftShader) of an independent double reference ([Color: what ysp/color.h does](#color-what-yspcolorh-does)) | Absolute XYZ, the black included |
+
+### Decisions: sub-frames and the output stage
+
+| Option | Measured | Decision |
+|---|---|---|
+| The 16-bit and sub-frame output branches in the 8-bit output program | Linux desktop, RX 6600: the empty frame from GPU p50 0.13 to 0.19 ms to about 0.20 ms ([How sub-frames fit](#how-sub-frames-fit)) | A second output program |
+| An RGBA16F scene for MONO_PP and COLOR_PP | Linux desktop, Mesa llvmpipe, `test_gfx`: 64 consecutive M16 codes from 0.9 gave 3 outputs, against 64 from RGBA32F ([How sub-frames fit](#how-sub-frames-fit)) | A 32-bit scene; refused without `GL_EXT_float_blend` |
+| A sub-frame as a viewport | Not measured: a viewport does not move `gl_FragCoord`, so each program would take the offset ([How sub-frames fit](#how-sub-frames-fit)) | A scissor and the offset on the CPU |
+| An RGBA32F scene for MONO_PP | Linux desktop, RX 6600, held clocks: 1000 gabors 3.42 ms of GPU against 1.30 ms with R32F (RGBA16F 1.29); a blended 128-bit pixel costs 2.3 to 2.9 times a 64-bit one at every size measured ([The cost of the 32-bit scene](#the-cost-of-the-32-bit-scene)) | R32F; COLOR_PP keeps RGBA32F |
+| RGBA16F targets and blurs of format 0 under MONO_PP and COLOR_PP | 64 consecutive M16 codes through one came out as 3; RGBA32F costs C48 0.34 to 0.40 ms against 0.20 to 0.23 ms for static content (RX 6600, held clocks) ([The 32-bit scene](#the-32-bit-scene)) | RGBA32F; a caller asks for RGBA16F |
+| EXT_texture_norm16 for COLOR_PP | Not tried: it clamps each draw to 0 to 1 before the blend, which drops an ADD stimulus's negative half ([The 32-bit scene](#the-32-bit-scene)) | Left out |
+
+### Decisions: parameter tables
+
+| Option | Measured | Decision |
+|---|---|---|
+| `values` in a new enum-only struct, or enum rows in `ygfx_params()` | Not measured. A new struct would have no `offset` and no `kinds`, which a loader needs to know that `aperture` is a key of a grating and not of a gabor. Enum rows in `ygfx_params()` break `YGFX_P_COUNT`, the `YGFX_P_*` indices and `ygfx_apply()`, which assume every row is a float: a binding to an enum row would write a float into a `uint16_t` ([The enum table](#the-enum-table)) | `values` as the last field of `ygfx_param`, and a second table `ygfx_enum_params()` |
+
+### Decisions: tests
+
+| Option | Measured | Decision |
+|---|---|---|
+| A default `test_gfx` with every renderer, every text condition, the hit test at every pixel and single-threaded references | Laptop, Iris Xe, a timing copy of the test on a busy machine: about 17 minutes in all, three renderers of 81 to 103 s each and 206 s of exact text references. Per part: kinds 32 s (`ygfx_hit()` at every pixel, which packs the block each call; ELLIPSE's 1024-point quadrature), truth 37 s (the brute-force distance over 8192 pieces and the inside test at every pixel; the smooth union's 59000 zero-set points), cache 29 s (8 opens without a cache, 3.7 s each), paint and alpha+passes 10 and 7 s (opens without the test's program cache), text 206 s (24 exact references, single-threaded) ([Test time](#test-time)) | The hit test only where it is checked, threaded references, box skipping, the test's program cache, 5 of the 24 text conditions and one renderer by default; `YGFX_TEST_FULL=1` runs every renderer and condition, and no check's arithmetic changes |
 
 ## Measurements
 
@@ -3210,8 +3224,8 @@ examples? The 13 `trial_*.c` and `gfx_trial` were measured without the
 call and with it.
 
 Conditions: the laptop (i7-1360P, Iris Xe, ANGLE D3D11-32.0.101.7088,
-the internal panel at 60 Hz), MSVC Release, AC, each session under the measurement lock (load 5 to 11 % at
-the start). Three programs, built from instrumented copies (the
+the internal panel at 60 Hz), MSVC Release, AC, 2026-10-10, each session
+under the measurement lock (load 5 to 11 % at the start). Three programs, built from instrumented copies (the
 repository's sources unchanged; the patch script is
 `C:\tmp\psy-work\docsfix\prime\patch.py`, not in the repository):
 an environment variable adds the `ygfx_prime()` call after the stimuli
@@ -3381,7 +3395,7 @@ hundred pixels.
 
 ### Kind-specialized vector programs: cost
 
-`gfx_bench --only v0.3` and `--open-only` on the laptop, without the
+Session D: `gfx_bench --only v0.3` and `--open-only` on the laptop, without the
 specialized programs and with them, fresh processes, A/B/A/B, three
 rounds (open: five), 2026-10-06 23:02, AC, the shared guard (load 8 % at
 the start, no compiler or test running). "Gap closed" is (generic minus
@@ -3407,6 +3421,78 @@ The three programs close at least half their gaps on a quiet machine. The
 compound bar is met with margin (0.94 to 0.98 ms). The open costs 100 to
 370 ms more for the three programs; a warm open from the cache is
 unchanged.
+
+### Kind-specialized vector programs: sessions A to C
+
+A harness outside the repository builds each variant from the vector
+program's text with its defines, beside the generic program in one
+process. GPU time is `gfx_bench`'s method: blocks of 12 frames between two
+`glFinish()` calls, 25 rounds, the rows of a table in turn. The cost of a
+row is the median of its difference from an empty frame in the same
+round. The workloads are those of the four bars, at 1920 x 1200. The
+laptop's Iris Xe through ANGLE's D3D11 path, the measurement lock held for
+every run.
+
+| Session | Time (2026-10-06) | Power | Load |
+|---|---|---|---|
+| A | 16:44 | AC | a file search over the home folder ran (CPU load 7 % at the start) |
+| B | 17:13 | battery | none seen (4 %) |
+| C | 17:15 to 17:18 | battery | none seen (4 %); `gfx_bench` built without the specialized programs and with them, fresh processes, A/B/A/B |
+
+Sessions A and B put every row of the four bars in one interleaved
+table. Session C runs the selection rule in the header: `gfx_bench --only
+v0.3`, not the harness.
+
+"Gap closed" is (generic minus specialized) divided by (generic minus
+bar), on the bar's own measure: a ratio for RRECT, dashes and OKLAB, ms
+for the compound. A value of 1 meets the bar.
+
+| Bar | Session | Reference, ms | Generic, ms | Specialized, ms | Generic | Specialized | Gap closed |
+|---|---|---|---|---|---|---|---|
+| RRECT fill, 1.3x the shape program's rounded rect | A | 0.455 | 0.920 | 0.607 (PLAIN, RRECT) | 2.02x | 1.33x | 0.95 |
+| | B | 0.595 | 1.246 | 0.804 | 2.09x | 1.35x | 0.94 |
+| | C, round 1 | 0.666 / 0.469 | 1.621 | 0.654 | 2.43x | 1.39x | 0.92 |
+| | C, round 2 | 0.480 / 0.619 | 1.147 | 0.901 | 2.39x | 1.46x | 0.86 |
+| dashed circle, 1.2x the shape program's stroke | A | 0.262 | 0.869 | 0.552 (ALONG, CIRCLE) | 3.32x | 2.11x | 0.57 |
+| | B | 0.371 | 1.272 | 0.815 | 3.43x | 2.20x | 0.55 |
+| | C, round 1 | 0.475 / 0.330 | 1.661 | 0.641 | 3.50x | 1.94x | 0.68 |
+| | C, round 2 | 0.352 / 0.433 | 1.190 | 0.863 | 3.38x | 1.99x | 0.64 |
+| compound of 8 with every effect, 1.0 ms | A | | 1.595 | 1.031 (FOLD, CIRCLE) | | | 0.95 |
+| | B | | 2.187 | 1.286 | | | 0.76 |
+| | C, round 1 | | 1.844 | 1.104 | | | 0.88 |
+| | C, round 2 | | 1.754 | 1.074 | | | 0.90 |
+| OKLAB paint, 1.1x the solid fill | A | 0.920 (solid, generic) | 1.495 | 1.368 (PLAIN + LINEAR OKLAB, RRECT) | 1.63x | 2.25x of the specialized solid; 1.49x of the generic solid | below 0 (-1.20); 0.26 |
+| | B | 1.246 | 2.111 | 1.803 | 1.69x | 2.24x; 1.45x | below 0 (-0.92); 0.42 |
+| | C (OKLAB stays generic) | 1.621 / 0.654 | 2.673 / 1.856 | | 1.65x | 2.84x | below 0 |
+
+In session C the reference and the generic column come from different
+processes: "0.666 / 0.469" is the build without the specialized
+programs, then the build with them. The ratios use each process's own
+reference.
+
+The PLAIN RRECT, the ALONG CIRCLE and the FOLD CIRCLE programs close at
+least half of their gaps in every session.
+
+The OKLAB paint does not. A specialized paint program makes the OKLAB
+RRECT 8 to 17 % faster, but most of the paint's cost is outside the code
+that the defines remove, and the solid fill gets faster too. With the
+RRECT program in place, OKLAB paint costs 2.2 to 2.8 times the solid
+fill, not 1.65 times. No pixel is slower than in the build without the
+specialized programs: the bar moves because its reference moves.
+
+The compound bar is an absolute time. In session A (AC) the specialized
+compound took 1.031 ms; on battery 1.07 to 1.29 ms. The generic program
+took 1.59 to 2.19 ms in the same sessions.
+
+The same programs also change two rows that have no bar of their own
+(session C):
+
+| Workload | Without, ms | With, ms |
+|---|---|---|
+| compound of 8 circles, full screen | 3.943, 3.786 | 2.186, 2.097 |
+| compound of 32 circles, full screen | 14.007, 13.389 | 7.691, 7.327 |
+| compound cost per primitive per Mpx: (32 circles minus 1 circle) / 31 / 2.30 Mpx (bar 0.15) | 0.184, 0.176 | 0.099, 0.094 |
+| 100 compounds of 4, 60 x 20 (below the area rule: generic) | 0.591, 0.589 | 0.631, 0.517 |
 
 ### Kind-specialized vector programs: variants
 
@@ -3759,6 +3845,9 @@ Fullscreen, C and the hosts (Python: ysp-vis built from the same tree):
   machine 500 one-word texts at 28 px take about 9 ms of GPU a frame on
   screen. More text, larger text or another GPU can still miss; a page of
   static text belongs in a target drawn once (CURVE RUNS).
+- Headless with frames back to back, the GPU took less: 2.03 ms over an
+  empty frame for 500 batched runs, 5.5 ms with a draw per run. Why the
+  GPU took about 9 ms on screen was not traced; its clock was not read.
 
 ### Paint records: cost
 
@@ -3777,7 +3866,7 @@ from a `GL_EXT_disjoint_timer_query` around them, read 4 frames later
 | Scene | GPU p50, ms |
 |---|---|
 | empty (the output stage) | 0.314, 0.313, 0.314 |
-| 12 full-size 1080p RGBA8 images | 2.825, 2.752, 2.688 |
+| 12 full-size 1080p RGBA8 images | 2.825, 2.752, 2.688 (without paint records: 2.697, 2.753, 2.787) |
 | a page of 2,016 glyphs at 16 px (DejaVu Sans) | 0.736, 0.737, 0.736 |
 | 100 glyphs at 48 px | 0.462, 0.462, 0.463 |
 | one glyph at 600 px | 0.432, 0.430, 0.437 |
@@ -3837,7 +3926,7 @@ below (0.38 ms at sigma 2). Weights from the CPU in a uniform array were
 not timed: each tap costs a fetch beside its exp. The knob for a large
 sigma is the pyramid ([Open items](#open-items)).
 
-### Noise
+### Noise: cost
 
 Full screen 1920 x 1200, contrast 0.2, the laptop, AC, the guard, three
 rounds, GPU ms over an empty frame, 2026-10-06:
@@ -4432,16 +4521,16 @@ UI's 95 glyphs and 171 ms for Microsoft YaHei's 1728 (the laptop, MSVC
 
 ### Test run time
 
-The laptop and its WSL2, 2026-10-06:
+The laptop and its WSL2, 2026-10-06 to 2026-10-08, the WSL and emcc
+runs with other work running:
 
 | Run | Wall time |
 |---|---|
-| default (Iris Xe, 5 text conditions) | 42, 45 s; 54 s with the specialized programs (14 at each cold open) |
-| `YGFX_TEST_FULL=1` (Iris Xe, WARP, SwiftShader, 24 conditions) | 174, 178 s; 255, 264 s with the specialized programs |
-| WSL Ubuntu 22.04, gcc 11.4, 8 threads: build -O2 / ASan + UBSan | 7.7 / 20.5 s |
-| the CPU half, -O2 / ASan + UBSan | 0.83 / 0.84 s |
-| llvmpipe GL, default / full / ASan + UBSan default | 24.0 / 58.5 / 38.4 s |
-| emcc 6.0.10 in node 24.19: the compile check built and run; the test built; its CPU half | 2.7 s; 5.4 s; 0.77 s |
+| default (Iris Xe, 5 text conditions) | 61 s |
+| `YGFX_TEST_FULL=1` (Iris Xe, WARP, SwiftShader, 24 conditions) | 278 s |
+| WSL Ubuntu 22.04, gcc 11.4, the CPU half and llvmpipe: -O2 default / full / ASan + UBSan | 41 / 86 / 46 s |
+| emcc 6.0.10: the CPU half | 1.1 s |
 
-Every run passes, and the full run's values, line for line, equal those
-of a run of every renderer and every text condition without threads.
+Every run passes. The full run's values, line for line, equal those of a
+run of every renderer and every text condition without threads (the
+laptop, 2026-10-06).
