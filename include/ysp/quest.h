@@ -474,7 +474,7 @@
  *   for four configurations of the Psi-marginal grid, and next to a MEMORY
  *   FLOOR, which is the same dot product over the same bytes with nothing
  *   else in it. What it prints on your machine is what to log. On one x86-64
- *   laptop (an i7-1360P under WSL2, gcc 11.4 -O2, v0.5.2, a 4.5 MB table, so
+ *   laptop (an i7-1360P under WSL2, gcc 11.4 -O2, a 4.5 MB table, so
  *   well out of cache), median of 40 calls, one core, load average under 1:
  *
  *     memory floor                          0.37 ns/cell
@@ -599,8 +599,8 @@
  *   response sequence against a reference posterior computed from the
  *   definitions. The comparison with mQUESTPlus's
  *   qpQuestPlusPaperSimpleExamplesDemo runs through the MEX binding, in
- *   tests/compare/compare_quest_mquestplus.m. STATUS has its result, and
- *   docs/adapt.md, "Verification", has the other comparisons.
+ *   tests/compare/compare_quest_mquestplus.m. docs/adapt.md,
+ *   "Verification", has its result and the other comparisons.
  *
  *   ---------------------------------------------------------------------
  *   SNAPSHOTS
@@ -805,6 +805,21 @@
  *   holds for long. Nothing allocates.
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   - No fit off the grid and no confidence interval: the estimates are
+ *     posterior summaries on the parameter grid. A quantile is a grid
+ *     point, not an interpolation.
+ *   - desc.no_table and a qCSF-size table do not fit a 16 ms frame (FRAME
+ *     BUDGET). Use desc.subset_size, a coarser grid or ASYNC.
+ *   - The cost numbers come from one x86-64 laptop. Run
+ *     examples/quest/bench.c on the rig.
+ *   - Not compared with Psychtoolbox's Quest, the one reference
+ *     implementation not run.
+ *   - Run on x86-64 only. The header has no intrinsics, so vectorization
+ *     on other platforms is the compiler's, but it is not tested on ARM.
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Nothing to link but libm, unless YQST_ASYNC is defined: then ysp/quest.h
@@ -852,244 +867,6 @@
  *
  *       cc -O2 -Iinclude -o quest_sim examples/quest/sim.c -lm
  *       cl /O2 /Iinclude examples\quest\sim.c
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.7.0 - yqst_params(), the table of the desc's fields for a loader's
- *          key check and a designer's panel (gap G6 of
- *          docs/experiment_format.md); see PARAMETERS. Adds API. The
- *          snapshot magic is "YQST", as SNAPSHOTS said; the code wrote the
- *          psy-era "PSYQ", which is now refused as not a snapshot (no
- *          saved data existed). No number changed.
- *   v0.6.0 - the repository conventions (README.md, Conventions). Breaks
- *          the API: yqst_async_start() / yqst_async_stop() are
- *          yqst_async_open() / yqst_async_close(), yqst_load() is
- *          yqst_open_saved(), yqst_async_wait() takes an int64_t timeout_ns
- *          (0 or less polls), and yqst_prior_normal() returns 0 or
- *          YQST_ERR_ARG instead of a bool. yqst_next(), yqst_next_subset(),
- *          yqst_update() and yqst_update_values() write yqst_error() when
- *          they fail; the const queries still return a code only. The USAGE
- *          and ASYNC examples zero the desc and set fields, so they build as
- *          C99 and C++17. No number changed: the arithmetic is v0.5.2's.
- *   v0.5.2 - documentation only: STATUS records the comparisons against
- *          mQUESTPlus, Palamedes' PAL_AMPM and Watson's own notebook runs,
- *          which are now done. No code changed.
- *   v0.5.1 - builds clean on gcc 16 (MinGW, -O3) and current clang, which
- *          CI found and this machine's compilers do not. No behavior change,
- *          and the default build's arithmetic is bit for bit v0.5.0. gcc 16
- *          constant-propagated a test's deliberately bad arguments (axis 9,
- *          a three-element parameter array for a three-parameter model) into
- *          paths that open()'s invariants make impossible, and with
- *          -Werror=aggressive-loop-optimizations and -Werror=array-bounds it
- *          refused them. Neither was an over-read at run time. The header now
- *          makes the invariants visible instead of assuming them: every axis a
- *          caller passes is checked against the array it will index as well as
- *          against the handle, every loop over the stimulus or parameter axes
- *          is bounded by the array it indexes, and every array a caller hands
- *          in or gets back is copied once, exactly n_stim / n_param / K
- *          elements, to or from a local of the compile-time maximum, so no
- *          caller's array is ever indexed past what the handle says it holds on
- *          any path an optimizer can build. The test initializes every array
- *          a header call fills and fills its deliberately bad desc with 0xA5
- *          instead of leaving it uninitialized.
- *   v0.5.0 - snapshots: yqst_save_size(), yqst_save() and yqst_load(), in the
- *          shape of ysp/trials.h's ytr_save / ytr_load. A session saved
- *          at any trial resumes without replay and continues bit for bit as
- *          the uninterrupted one would have, which the test checks at four
- *          cut points in five configurations. And yqst_async_desc.queue_depth:
- *          how far the trial loop may run ahead of the inference is now a
- *          session's choice, under YQST_ASYNC_QUEUE as the capacity, where it
- *          used to be the macro itself. That was the one compile-time knob a
- *          binding could not reach; see BUILDING for the ones that stay.
- *   v0.4.1 - two small things a binding asked for: version macros
- *          (YQST_VERSION_MAJOR / MINOR / PATCH / STRING) and yqst_version(),
- *          so a program can log which header it was built from, and
- *          yqst_stim_axis_n() / yqst_param_axis_n(), so a caller can read an
- *          axis's size back from the handle instead of keeping its own copy
- *          of the desc. No behavior changed.
- *   v0.4 - an opt-in async layer, compiled only under YQST_ASYNC: yqst_async,
- *          a background thread that owns a yqst_quest between start and stop,
- *          takes responses through a fixed-size queue and publishes a snapshot
- *          (the next stimulus, an estimate, the entropy, the stop state) that
- *          the frame loop polls or waits on. It is ysp/rt.h's yrt_pump with
- *          yqst_update() and yqst_next() in its on_msg, so an async run and a
- *          synchronous replay of the same responses agree bit for bit, which
- *          the test asserts. Without YQST_ASYNC the header is unchanged, still
- *          includes nothing but the C standard library, and produces the same
- *          numbers bit for bit; examples/quest/async.c is a 16 ms frame loop
- *          driving it. See ASYNC and docs/adapt.md, "Inference on a
- *          thread".
- *   v0.3.1 - no code in the header changed, and the default build is bit for
- *          bit v0.3. Two lower-precision variants were built and measured to
- *          answer whether they are worth having: a float posterior and
- *          accumulators, and a 16-bit likelihood table. Neither earned its
- *          place, both were removed, and PRECISION records the numbers so the
- *          question does not have to be reopened. examples/quest/bench.c lost
- *          a measurement bug in the process: its memory-floor pass did the
- *          same arithmetic every trial, so at -O3 the compiler hoisted it out
- *          of the timing loop and the floor came out 30 times too fast. The
- *          pass now perturbs the posterior first.
- *   v0.3 - a batch entry point for the custom psychometric function,
- *          yqst_pf_batch_fn and desc.pf_batch, beside the per-cell
- *          desc.pf_fn. It fills a whole stimulus's worth of cells in one
- *          call, which is what a binding needs: a vectorized Python callable
- *          is entered once per stimulus instead of S*P times (140 times
- *          instead of 156,800 for examples/quest/qcsf.c, which now uses it
- *          and keeps the per-cell version beside it to check against).
- *          YQST_PF_CUSTOM takes exactly one of the two; open() rejects both
- *          or neither. The two paths produce tables that are equal bit for
- *          bit, which the test asserts. The cell entropy row is now computed
- *          from the likelihoods AS STORED, so the decomposition is exact
- *          against the floats the selection reads.
- *   v0.2 - yqst_next() made fast, and measured. Same API; two changes
- *          inside, both of them visible only in memory and in the clock:
- *            - the expected entropy is computed from its decomposition,
- *              E[H] = H(theta) - H(y | s) + sum_theta post h(s, theta), with
- *              the cell outcome entropy h tabulated at open as one more table
- *              row. That takes the logarithm out of the per-cell loop: a
- *              joint selection is now S*P*(K+1) multiply-adds and S*K
- *              logarithms, where v0.1 needed S*P*K logarithms. The row costs
- *              S*P floats, 50% more table at K = 2, and is only built when
- *              it will be used: a desc with a nuisance axis takes its
- *              logarithms on the marginal and does not pay for it.
- *            - the table is stored transposed, L[S][K][P] with the parameter
- *              index fastest, and the parameter axes are permuted internally
- *              so the nuisance ones are the slowest. Every sweep is then a
- *              contiguous dot product or a contiguous multiply-accumulate
- *              over the parameter grid, which gcc and MSVC vectorize. The
- *              public index order is unchanged; see LAYOUT.
- *          Measured on one laptop, a Psi-marginal selection went from 6.3 ms
- *          to 0.95 ms and an update from 30 us to 19 us; the numbers and the
- *          memory floor they are measured against are under MEMORY, COST AND
- *          THREADS, and examples/quest/bench.c prints them for your machine.
- *          No SIMD intrinsics: at the measured rate the sweep is bound by
- *          memory, not by arithmetic, and -mavx2 changes nothing.
- *   v0.1 - the implementation. The API and the declarations are v0.0's, and
- *          the handle gained three private fields (the selection scores and
- *          the nuisance marginal's strides). Everywhere the specification
- *          was optimistic, silent or self-contradictory, this manual now
- *          says what the code does:
- *            - a selection costs one logarithm per table CELL, S*P*K of
- *              them, not S*K, and that is what a selection costs. Flagging
- *              nuisance axes makes it cheaper, not dearer. See MEMORY, COST
- *              AND THREADS, which also has measured times.
- *            - yqst_memory_size() covers the arena, not the trial history:
- *              the history is inline in the handle. It also carries seven
- *              bytes of slack so an unaligned caller buffer works.
- *            - desc.tie_tolerance is in the units of the score. Those are
- *              bits only under YQST_SELECT_ENTROPY; under the placement
- *              rules they are the units of stimulus axis 0.
- *            - a stop criterion, once fired, stays fired, and the criteria
- *              are tested at open() as well as after every update.
- *            - a quantile is a grid point, not an interpolation, and the
- *              placement rules read the marginal of desc.select_param.
- *            - an update whose outcome is impossible under every parameter
- *              point returns YQST_ERR_ARG and changes nothing.
- *            - yqst_update_values() records stim_index = -1 even on a grid
- *              point, and agrees with yqst_update() to float precision.
- *            - yqst_next() caches its proposal; yqst_next_subset() does not,
- *              and overwrites that cache.
- *            - YQST_PF_WEIBULL needs a positive stimulus axis 0 and a
- *              positive alpha axis; open() rejects anything else.
- *            - open() checks a custom pf in every cell it tabulates, and in
- *              nine cells under desc.no_table.
- *            - RETURN VALUES AND ERRORS now lists every desc open() refuses.
- *   v0.0 - specification. Declarations and the manual, no implementation.
- *
- *   STATUS: v0.7.0 (its check is at the end of this section). Implemented
- *   and tested against an independent
- *   double-precision reference written from the definitions in
- *   tests/adapt/quest_test.c: 14770 checks over the posterior update, the
- *   expected-entropy selection (joint and marginalized over nuisance axes),
- *   every built-in psychometric function, every placement rule, every
- *   tiebreak rule, every stop criterion, every estimator, a three-outcome
- *   custom model, the no_table and off-grid paths, a nuisance axis in the
- *   middle of the parameter list (which makes the internal and the public
- *   axis orders differ), both custom-callback entry points, the arena
- *   accounting, and every desc the manual says open() rejects. desc.pf_batch
- *   and desc.pf_fn, given the same model, fill the table equal BIT FOR BIT
- *   and make identical selections, with and without the permutation and at
- *   K = 2 and K = 3; the batch path's off-grid and single-cell results agree
- *   with the per-cell path's to float precision, as the manual says they
- *   will. The posterior and the selection scores agree with the
- *   reference to 1e-12 under desc.no_table (both in double) and to 1e-6
- *   through the float table, and the selected stimulus is identical. The
- *   decomposed selection score agrees with the definition to 1.3e-15 in
- *   double; through the float table the worst difference is 5.3e-8, which is
- *   the rounding of the tabulated cell entropy to float, nothing else, and is
- *   below the table's own error. A 20-replication simulated Psi run of 100 trials
- *   recovers a threshold of -1.72 log10 units with a mean absolute error of
- *   0.032 and a bias of -0.003. A snapshot taken at trials 0, 1, 7 and 23 of a
- *   24-trial run, both between an update and the next selection and between a
- *   selection and its update, resumes to the uninterrupted run BIT FOR BIT
- *   (proposals, posterior, history, estimates, entropy, and the caller's
- *   generator state) in five configurations: joint, a nuisance axis last and
- *   in the middle, pf_batch, and a random subset with random ties; and a load
- *   refuses, with the field named and the handle left closed, a desc that
- *   differs in any compared number, the other callback kind, a wrong magic or
- *   format, a truncated or trailing snapshot, and corrupt counters, posterior
- *   or history.
- *
- *   The async layer has its own block in that test, built and run both ways:
- *   14770 checks without YQST_ASYNC and 15121 with it, the extra ones covering
- *   an async run against a bit-for-bit synchronous replay, the initial
- *   proposal at seq 0, a poll that is never ahead of what was submitted nor
- *   behind a previous poll, a queue driven until it returns YQST_ERR_BUSY with
- *   the replay still matching afterwards, a stop that drains, an off-grid
- *   submit, every call on a zeroed or stopped handle, and queue_depth 1
- *   pushing back on a second submit.
- *
- *   v0.6.0 on 2026-10-10 (Windows 11, MSVC 19.44 /W4 /WX, C and C++17, with
- *   and without YQST_ASYNC, and MinGW-w64 gcc -Werror): 14782 checks without
- *   YQST_ASYNC and 15133 with it. The 12 new ones cover the messages the
- *   handle-changing calls leave and yqst_close() on a zeroed handle, after a
- *   failed open and twice; the counts above are v0.5.2's.
- *
- *   v0.7.0 on 2026-10-21 (MSVC 19.44 /W4 /WX as C and C++17 with and without
- *   YQST_ASYNC, MinGW-w64 gcc 16.1 -Werror, WSL2 gcc 11.4 under
- *   -fsanitize=address,undefined, emcc): 14833 checks without YQST_ASYNC
- *   and 15184 with it (emcc). The new ones check every row of yqst_params()
- *   against the desc field it names (by offsetof), each enum's values
- *   against the C enum, and each zero field against def, as open() resolves
- *   it and as a 20-trial run, under QUEST+ and under QUEST's quantile
- *   placement; and the snapshot's magic. 7 of 7 mutants killed
- *   (tests/mutate/quest.toml). tests/fuzz/adapt_fuzz.c now feeds the
- *   snapshot reader; docs/adapt.md has its run.
- *
- *   Clean under gcc 11.4 -fsanitize=address,undefined, and with YQST_ASYNC
- *   also under -fsanitize=thread. Compiles and runs warning-free as C99, C11
- *   and C++17 under gcc 11.4 with -Wall -Wextra -Wpedantic -Wshadow -Werror,
- *   at -O2 and at -O3, with and without YQST_ASYNC. Also built and run on
- *   Windows 11 with MSVC 19.44 (VS 2022) under /W4 /WX, in its default C
- *   dialect and as C++, both ways: the test prints the same passes and the
- *   same simulation numbers as gcc, and the four examples build and exit 0.
- *
- *   The cost numbers under MEMORY, COST AND THREADS come from
- *   examples/quest/bench.c on one x86-64 laptop (an i7-1360P under WSL2),
- *   measured on v0.5.2; the two lower-precision variants under PRECISION were
- *   measured on the same laptop at v0.3.1 and then removed. They are the only
- *   measurement of cost there is.
- *
- *   Compared cell by cell against the reference implementations, through the
- *   MEX binding in MATLAB R2023a (tests/compare/compare_quest_mquestplus.m).
- *   Against mQUESTPlus, which drives each run so that both are updated with
- *   the stimulus it chose, on the paper's figure 2 threshold (32 trials),
- *   figure 3 threshold, slope and lapse (200), figure 4's normal through
- *   desc.pf_batch on qpPFNormal (128), and a marginalized case with the
- *   nuisance axis in the middle (64): no selection differs. 32 selections are
- *   ties within 6.9e-10 bits, which this header resolves to the lowest index
- *   under desc.tie_tolerance where mQUESTPlus takes the strict argmin, and in
- *   all of them the two picked the same stimulus. The posteriors agree within
- *   4.3e-7, which is the float table (LAYOUT). Against Palamedes' PAL_AMPM,
- *   Psi and Psi-marginal: identical selections over 60 trials each, posteriors
- *   within 5.7e-8. And Watson's own QUEST+ notebook runs replay identically, 17
- *   of 17 (tests/compare/methods_compare.py --replay).
- *
- *   NOT yet verified: Psychtoolbox's Quest, the one reference implementation
- *   not compared; any platform but x86-64 (the header has no intrinsics, so
- *   vectorization elsewhere is the compiler's business, but it is untested on
- *   ARM).
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -1715,8 +1492,8 @@ static bool yqst__finite(double v) {
 
 static double yqst__wlog2(double w) {
     /* p log p at p = 0 is 0, and a likelihood of exactly zero is common on a
-     * grid, so this branch has to be here. After the decomposition below it
-     * is no longer on the per-cell path. */
+     * grid, so this branch has to be here. The decomposition below keeps it
+     * off the per-cell path. */
     return (w > 0.0) ? w * log(w) * YQST__LOG2E : 0.0;
 }
 

@@ -111,6 +111,15 @@ or never taken. The sections after it give the reasoning.
 |---|---|---|
 | ysp/stair.h: reset the opposite-direction counter on every response. Palamedes' `PAL_AMUD` keeps it across a response that causes no step | Replay against `PAL_AMUD` (MATLAB R2023a, fixed 80-trial sequences): identical tracks whenever `n_up` or `n_down` is 1 ([Results](#results)) | Reset on every response. The manual states the difference |
 | ysp/stair.h: the trial that causes a reversal steps by the new size (PsychoPy's order). Palamedes applies a step that the caller changes one trial later | Replay against PsychoPy's `StairHandler`, seven configurations: no proposal differs ([Results](#results)) | The new size, as in PsychoPy |
+| ysp/quest.h: one logarithm per table cell (the expected entropy as written) | 8 ns per cell, against about 1 ns for the decomposition with a tabulated cell-entropy row; a Psi-marginal selection 6.3 ms against 0.95 ms (i7-1360P, WSL2, gcc -O2; [section](#no-per-cell-logarithm-and-no-intrinsics)) | The decomposition. The row costs S x P floats, 50% more table at K = 2 |
+| ysp/quest.h: the table as `L[s][k][theta]`, nuisance axes slowest | Part of the same change: every sweep is a contiguous dot product ([section](#no-per-cell-logarithm-and-no-intrinsics)) | Kept. The public index order does not change |
+| ysp/quest.h: SIMD intrinsics | A sweep of the same bytes with no arithmetic runs at the same speed; `-mavx2 -mfma` changes nothing (same laptop) | No intrinsics |
+| ysp/quest.h: a float posterior and float accumulators | 1.06 to 1.17x faster at `-O2`, 1.34 to 1.48x at `-O3`, 0.87 to 0.89x under `no_table` (same laptop, one core, Psi-marginal grid); no selection changed in 90 simulated trials | Removed: double. The header's PRECISION section has the numbers |
+| ysp/quest.h: an IEEE half (binary16) table | Arena 4.89 MB to 2.73 MB, and 2 to 8x slower (a selection 1.3 ms to 11 to 14 ms); with F16C about 2.2x slower | Removed: the float table stays |
+| ysp/quest.h: a float table, double everything else | Posteriors within 4.3e-7 of mQUESTPlus and 6.8e-8 of questplus on the paper's examples ([section](#float-table-double-everything-else)) | Kept |
+| ysp/quest.h: a batch model callback, `pf_batch`, beside the per-cell `pf_fn` | `examples/quest/qcsf.c`: 140 calls instead of 156,800; the two tables are equal bit for bit ([section](#custom-models-a-batch-callback-in-quest-none-in-the-gp-header)) | Both. A binding uses `pf_batch` |
+| ysp/quest.h: ties go to the lowest index within `desc.tie_tolerance`. mQUESTPlus takes the strict argmin | Against mQUESTPlus, 32 of 424 selections tie within 6.9e-10 bits, and the two pick the same stimulus in all 32 ([section](#ties-are-a-desc-field)) | Lowest index is the default |
+| ysp/quest.h: a snapshot holds the posterior, not the table | Psi-marginal grid after 100 trials: 149 KB. A resume rebuilds the table, 24 to 38 ms, as an open does | The posterior. Under `no_table` a load takes about 1 ms |
 
 ### Three headers, not one
 
