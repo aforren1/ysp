@@ -635,6 +635,11 @@ static void test_loader(void) {
     CHECK(F->overlap == 0);
 }
 
+/* With g_map_retry set, a p99 of the map's error past its bound does not
+ * fail test_run but sets g_map_again: test_run_map() runs it once more.
+ * The other checks count in both runs. */
+static int g_map_retry, g_map_again;
+
 /* The main run: samples, the clock map, events, marks, commands, records,
  * and the newest slot under two readers. */
 static void test_run(int rate, double ppm, int seconds, int newest_readers) {
@@ -916,11 +921,25 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
          * 733 us with a spread of 380 us. On the Linux desktop (20 CPUs)
          * beside 40 busy threads, in 6 runs, the p99 of the error past
          * unc_us was -1 us at worst; single samples passed their unc_us by
-         * up to 427 us, so the check is on the p99, not on each sample */
+         * up to 427 us, so the check is on the p99, not on each sample.
+         * Beside 50 busy loops on 20 CPUs, 12 test_eye at once, the p99
+         * passed its bound once (2026-12-21); in 277 runs of each call
+         * under that load and more, the largest p99 was 944 us (spread
+         * 1213 us) at 1 kHz and 836 us (spread 663 us) at 500 Hz. So the
+         * first of 2 runs that passes (test_run_map): a map late on every
+         * run (eye-146, p99 30.2 ms) fails both */
         CHECKF(p50 > 0, "%lld", (long long)p50);
         CHECKF(u01 > 0, "%lld (p1 %lld)", (long long)u01, (long long)p01);
-        CHECKF(p99 < (st.bracket.spread_ns > YRT_MS(1) ? st.bracket.spread_ns : YRT_MS(1)), "%lld (spread %lld)",
-               (long long)p99, (long long)st.bracket.spread_ns);
+        {
+            int64_t bound = st.bracket.spread_ns > YRT_MS(1) ? st.bracket.spread_ns : YRT_MS(1);
+            if (p99 >= bound && g_map_retry) {
+                printf("  the p99 %lld us is past its bound %lld us: the run once more\n", (long long)(p99 / 1000),
+                       (long long)(bound / 1000));
+                g_map_again = 1;
+            } else {
+                CHECKF(p99 < bound, "%lld (spread %lld)", (long long)p99, (long long)st.bracket.spread_ns);
+            }
+        }
         CHECKF(u99 < YRT_US(100), "%lld", (long long)u99);
     }
 
@@ -2616,12 +2635,18 @@ static void test_read(void) {
     /* a read that timed out, its reply late. naive 0: the library's own
      * model (a reply counts for its request only); 1: a library that
      * keeps a late reply until it is read, which only the read_reply()
-     * before the next request takes away */
+     * before the next request takes away. The fake holds each late reply
+     * until the read has timed out: a caller held off past the reply's
+     * 60 ms took it in the look after its clock read, as it should (1 run
+     * of 12 beside 50 busy loops, 2026-12-21). On an idle machine the hold
+     * ends at 10 ms and changes nothing */
     for (naive = 0; naive < 2; naive++) {
         F->var_naive = naive;
         F->var_delay_ms = 60;
         CHECK(yeye_command(e, "sample_rate = 1000", NULL, 0, YRT_S(1)) == YEYE_OK);
+        FAKE_ST(&F->var_hold, 1);
         CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_MS(10)) == YEYE_ERR_TIMEOUT);
+        FAKE_ST(&F->var_hold, 0);
         /* the slot frees at the request's deadline */
         for (k = 0; k < 100 && yeye_eyelink_read(e, "x", NULL, 0, 0) == YEYE_ERR_BUSY; k++) { (void)yeye_poll(e); sleep_ms(1); }
         for (k = 0; k < 200 && yeye_command(e, "sample_rate = 500", NULL, 0, YRT_S(1)) == YEYE_ERR_BUSY; k++) {
@@ -2636,7 +2661,9 @@ static void test_read(void) {
          * serial number keeps it out (naive 0 only) */
         if (!naive) {
             F->var_delay_ms = 60;
+            FAKE_ST(&F->var_hold, 1);
             CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_MS(10)) == YEYE_ERR_TIMEOUT);
+            FAKE_ST(&F->var_hold, 0);
             for (k = 0; k < 200 && yeye_command(e, "sample_rate = 250", NULL, 0, YRT_S(1)) == YEYE_ERR_BUSY; k++) {
                 (void)yeye_poll(e);
                 sleep_ms(1);
@@ -2892,15 +2919,78 @@ static void test_restore(void) {
     CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "reads no variables"));
 }
 
+/* The retries' schedule on a clock the test moves (manual mode, desc.now
+ * and the fake's clock the same), so no OS delay is in it. Each try's
+ * open lasts 150 ms of that clock: the fake's open holds until the test
+ * has moved the clock and released it. Until 2026-12-21 the schedule was
+ * timed on the real clock with real threads, each gap within 90 ms of its
+ * time and the least late under 40 ms. Beside 50 busy loops on 20 CPUs
+ * (12 test_eye at once, 2026-12-21) the least late gap of a run was 49
+ * to 63 ms in 7 runs of 60, and 3 runs in a row in one process gave the
+ * same: as late as a delay of the code (eye-147, 60 ms). Here each gap is
+ * its back-off to the ms. */
+static volatile uint64_t g_rv;
+static int64_t rv_now(void) { return (int64_t)yeye__ld64r(&g_rv); }
+static int64_t rv_desc_now(void* ctx) { (void)ctx; return rv_now(); }
+
+static void connect_schedule(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    int64_t v0;
+    int k, n, step, released = 0;
+    reset_all();
+    v0 = YRT_S(1000);
+    yeye__st64r(&g_rv, (uint64_t)v0);
+    F->now = rv_now;
+    FAKE_ST(&F->link_down, 1);
+    FAKE_ST(&F->open_hold, 1);
+    base_desc(&d);
+    d.manual = true;
+    d.now = rv_desc_now;
+    d.retry_ns = YRT_MS(100);
+    CHECK(yeye_open(e, &d));
+    for (step = 0; step < 4000 && rv_now() < v0 + YRT_MS(1600); step++) {
+        (void)yeye_poll(e);
+        if (e->conn_busy) {   /* this thread is the reader: its own field */
+            int w;
+            for (w = 0; w < 10000 && FAKE_LD(&F->open_calls) <= released; w++) sleep_ms(1);
+            CHECK(FAKE_LD(&F->open_calls) == released + 1);
+            yeye__st64r(&g_rv, yeye__ld64r(&g_rv) + (uint64_t)YRT_MS(150));
+            FAKE_ST(&F->open_release, ++released);
+            for (w = 0; w < 10000 && !yeye__ld(&e->conn_done); w++) sleep_ms(1);
+            CHECK(yeye__ld(&e->conn_done));
+            continue;   /* the answer, taken at the open's end */
+        }
+        yeye__st64r(&g_rv, yeye__ld64r(&g_rv) + (uint64_t)YRT_MS(1));
+    }
+    yeye_close(e);
+    n = FAKE_LD(&F->open_calls) < 32 ? FAKE_LD(&F->open_calls) : 32;
+    /* tries at 0, 250, 600 and 1150 ms: 150 ms each, then 100, 200, 400 */
+    CHECKF(n == 4, "%d tries", n);
+    for (k = 0; k + 1 < n; k++) {
+        int64_t gap = F->open_t0[k + 1] - F->open_t1[k];
+        int64_t want = YRT_MS(100) << (k < 3 ? k : 3);
+        CHECKF(F->open_t1[k] - F->open_t0[k] == YRT_MS(150), "try %d: %lld ns", k + 1,
+               (long long)(F->open_t1[k] - F->open_t0[k]));
+        CHECKF(gap >= want && gap < want + YRT_MS(1), "try %d: %lld us after the last ended, want %lld ms", k + 2,
+               (long long)(gap / 1000), (long long)(want / 1000000));
+    }
+    FAKE_ST(&F->open_hold, 0);
+    F->now = host_now;
+}
+
 /* The connect: every failed open is closed (the library's thread ends), a
  * refused one too; the next try waits retry_ns from the end of the last,
- * doubling; yeye_poll() does not wait for an open; close waits for one in
- * progress and closes what it opened. */
+ * doubling (connect_schedule); yeye_poll() does not wait for an open;
+ * close waits for one in progress and closes what it opened. */
 static void test_connect(void) {
     yeye_desc d;
     yeye_tracker* e = &g_e;
     yeye_stats st;
     int k, n;
+    /* real threads and the real clock: the failed opens closed and
+     * counted. At least one retry: 4 to 6 tries in 1.6 s on time, 3 beside
+     * 50 busy loops */
     reset_all();
     FAKE_ST(&F->link_down, 1);
     F->open_block_ms = 150;
@@ -2912,7 +3002,7 @@ static void test_connect(void) {
     yeye_stats_get(e, &st);
     yeye_close(e);
     n = FAKE_LD(&F->open_calls) < 32 ? FAKE_LD(&F->open_calls) : 32;
-    CHECKF(n >= 4 && n <= 6, "%d tries", n);
+    CHECKF(n >= 2 && n <= 6, "%d tries", n);
     CHECKF(F->closes == FAKE_LD(&F->open_calls), "%d opens, %d closes", FAKE_LD(&F->open_calls), F->closes);
     CHECK(!FAKE_LD(&F->lib_alive));
     /* every finished try counted, by the tries begun when the stats were
@@ -2920,26 +3010,7 @@ static void test_connect(void) {
      * time, and a macOS runner's ran long (the 4th try had not ended) */
     CHECKF(st.open_fails + 1u >= (uint32_t)k && st.open_fails <= (uint32_t)k && st.opens == 0,
            "%u fails, %u opens, %d tries begun", (unsigned)st.open_fails, (unsigned)st.opens, k);
-    {
-        int64_t least = INT64_MAX;
-        for (k = 0; k + 1 < n; k++) {
-            int64_t gap = F->open_t0[k + 1] - F->open_t1[k];
-            int64_t want = YRT_MS(100) << (k < 3 ? k : 3);
-            /* each late by up to 90 ms: 46 to 49 ms beside 50 busy loops on
-             * 20 CPUs (2026-12-21), under the 100 ms a wrong back-off step
-             * adds */
-            CHECKF(gap >= want - YRT_MS(1) && gap < want + YRT_MS(90),
-                   "try %d: %lld ms after the last ended, want %lld", k + 1, (long long)(gap / 1000000),
-                   (long long)(want / 1000000));
-            if (gap - want < least) least = gap - want;
-        }
-        /* a delay every try adds: the least late of the gaps, as one try
-         * the OS ran on time shows (0.4 to 0.7 ms idle, at most 18.8 ms
-         * beside 30 busy loops on 20 CPUs). A constant delay under 40 ms
-         * passes */
-        printf("  retries: the least late gap %.3f ms after its time\n", (double)least / 1e6);
-        CHECKF(least < YRT_MS(40), "the least late gap %.3f ms", (double)least / 1e6);
-    }
+    connect_schedule();
 
     /* the link version: refused, closed */
     reset_all();
@@ -3702,7 +3773,7 @@ static void test_close_connect(void) {
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     CHECK(yeye_command(e, "sample_rate = 500", NULL, 0, YRT_S(1)) == YEYE_OK);
-    F->mode = 4;
+    FAKE_ST(&F->mode, 4);
     FAKE_ST(&F->recording, 1);
     sleep_ms(120);   /* the reader's mode polls see it; its record state stays OFF */
     CHECK(yeye_record_state(e) == YEYE_RECORD_OFF);
@@ -3739,6 +3810,77 @@ static void test_close_connect(void) {
     CHECK(cmd_index("v_empty", n0) < 0 && cmd_index("v_cr", n0) < 0 && cmd_index("v_blank", n0) < 0);
     k = cmd_index("v_nl", n0);
     CHECKF(k >= 0 && strcmp(F->cmds[k], "v_nl = 7") == 0, "%s", k >= 0 ? F->cmds[k] : "(none)");
+}
+
+/* test_run, and once more when the map's p99 passed its bound */
+static void test_run_map(int rate, double ppm, int seconds, int newest_readers) {
+    g_map_retry = 1;
+    g_map_again = 0;
+    test_run(rate, ppm, seconds, newest_readers);
+    g_map_retry = 0;
+    if (g_map_again) test_run(rate, ppm, seconds, newest_readers);
+}
+
+/* v0.12.3: the connect's command wait on the helper (yeye__wait_poll)
+ * reads its clocks before it looks for the answer (v0.10.0); with the old
+ * order, a look that found none, then a clock read past the end, a helper
+ * stalled between the two gave up on an answer that came in the stall
+ * (eye-148). Manual mode, so the helper is the only thread but this one
+ * that reads desc.now; its second read after the command went out is the
+ * stall: the clock jumps 1 s, past the 500 ms wait, and with g_cmw_answer
+ * the answer comes. Without it the same stall gives TIMEOUT (at once on an
+ * idle machine, not after the real clock's 500 ms: the time printed). */
+static volatile uint32_t g_cmw_armed, g_cmw_jumps;
+static int g_cmw_reads, g_cmw_answer;
+static int64_t cmdwait_now(void* ctx) {
+    (void)ctx;
+    if (!on_main() && yeye__ld(&g_cmw_armed) && FAKE_LD(&F->n_cmds) > 0 && ++g_cmw_reads == 2) {
+        if (g_cmw_answer) F->cmd_at = 0;   /* the helper's thread: the fake's caller */
+        yeye__st(&g_cmw_jumps, yeye__ld(&g_cmw_jumps) + 1u);
+        yeye__st(&g_cmw_armed, 0u);
+    }
+    return yrt_now_ns() + (int64_t)yeye__ld(&g_cmw_jumps) * YRT_S(1);
+}
+
+static void test_cmd_wait_order(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    yeye_stats st;
+    int answer;
+    for (answer = 1; answer >= 0; answer--) {
+        int64_t t0, dt;
+        reset_all();
+        ring_open();
+        F->cmd_delay_ms = 10000;   /* no answer but the stall's */
+        base_desc(&d);
+        d.manual = true;
+        d.ring = &g_ring;
+        d.now = cmdwait_now;
+        d.screen_w = d.screen_h = 0;   /* no screen_pixel_coords: one command, the test's */
+        d.commands = "calibration_type = HV5";
+        g_cmw_reads = 0;
+        g_cmw_answer = answer;
+        yeye__st(&g_cmw_jumps, 0u);
+        yeye__st(&g_cmw_armed, 1u);
+        t0 = yrt_real_ns();
+        CHECK(yeye_open(e, &d));
+        CHECK(yeye_wait_running(e, YRT_S(5)) == YEYE_RUNNING);
+        dt = yrt_real_ns() - t0;
+        CHECKF(!yeye__ld(&g_cmw_armed) && yeye__ld(&g_cmw_jumps) == 1u, "answer %d: no stall", answer);
+        yeye_stats_get(e, &st);
+        yeye_close(e);
+        ring_drain();
+        printf("  the connect's command, its answer %s the helper's stall: %d failed, %.1f ms\n",
+               answer ? "in" : "not in", (int)st.commands_failed, (double)dt / 1e6);
+        if (answer) {
+            CHECKF(st.commands_failed == 0, "%u", (unsigned)st.commands_failed);
+            CHECK(count_cmd_rec(YEYE_CMD_CONNECT, YEYE_OK) == 1 && count_cmd_rec(YEYE_CMD_CONNECT, YEYE_ERR_TIMEOUT) == 0);
+        } else {
+            CHECKF(st.commands_failed == 1, "%u", (unsigned)st.commands_failed);
+            CHECK(count_cmd_rec(YEYE_CMD_CONNECT, YEYE_ERR_TIMEOUT) == 1);
+        }
+    }
+    yeye__st(&g_cmw_armed, 0u);
 }
 
 /* desc.commands (v0.7.0): sent at each connect after eye.h's own, logged,
@@ -3852,8 +3994,8 @@ int main(int argc, char** argv) {
     test_basics();
     test_text_numbers();
     test_loader();
-    test_run(1000, 50.0, 6, 2);
-    test_run(500, -20.0, 2, 0);
+    test_run_map(1000, 50.0, 6, 2);
+    test_run_map(500, -20.0, 2, 0);
     test_variants();
     test_clamp_and_wrap();
     test_lifecycle();
@@ -3869,6 +4011,7 @@ int main(int argc, char** argv) {
     test_read();
     test_restore();
     test_commands();
+    test_cmd_wait_order();
     test_close_connect();
     test_connect();
     test_sched();

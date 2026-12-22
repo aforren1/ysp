@@ -2159,16 +2159,18 @@ id = "cam-42"
 name = "no wait for the last target's frames"
 test = "cam_unit"
 why = "The last window's frames are still in the pipeline when it ends."
-find = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns || now >= p->wait_until)) yeye__cam_finish(e);"
-replace = "    if (p->phase == 2) yeye__cam_finish(e);"
+find = """    if (p->phase == 2) {
+        if (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns) {"""
+replace = """    if (p->phase == 2) {
+        if (1) {"""
 
 [[mutant]]
 id = "cam-43"
 name = "the last target's wait without its bound"
 test = "cam_unit"
 why = "Without frames (a stopped camera) the procedure must still end, after a second."
-find = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns || now >= p->wait_until)) yeye__cam_finish(e);"
-replace = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns)) yeye__cam_finish(e);"
+find = "        } else if (now >= p->wait_until) {"
+replace = "        } else if (0) {"
 
 [[mutant]]
 id = "cam-44"
@@ -3939,3 +3941,40 @@ test = "pupil"
 why = "v0.12.2: macOS's poll() runs on kqueue and gives revents to the last entry of a socket only; Neon over TCP, its connection in three slots, read none of its packets (SILENT, then LOST). The test's poll emulates that rule on every platform."
 find = '''        for (j = 0; j < k && pf[j].fd != fds[i]; j++) {}'''
 replace = '''        j = k;'''
+
+# v0.12.3: the waits' order, the tests they never had.
+
+[[mutant]]
+id = "eye-148"
+name = "the connect's command wait looks, then reads its clocks"
+test = "eye"
+why = "v0.12.3: v0.10.0 put the clocks first, with no test. A helper stalled between a look that found no answer and a clock read past the end gave up on an answer that came in the stall (test_cmd_wait_order)."
+find = '''        int late = yeye__now(e) >= end || yrt_real_ns() >= real_end;
+        int rc = read ? be->var_poll(e, reply, cap) : be->command_poll(e, reply, cap);'''
+replace = '''        int rc = read ? be->var_poll(e, reply, cap) : be->command_poll(e, reply, cap);
+        int late = rc == YEYE__PENDING && (yeye__now(e) >= end || yrt_real_ns() >= real_end);'''
+
+[[mutant]]
+id = "cam-169"
+name = "the webcam's wait for the last target's frames ends at the clock alone"
+test = "cam_unit"
+why = "v0.12.3: the reader's read of the results comes before the poll's clock read. A reader stalled between the two ended the wait without the frames the worker put in the ring in the stall: the last target had no rows (unit_cal_wait_order)."
+find = '''        } else if (now >= p->wait_until) {
+            /* past the end, one more look: results in the ring came before
+             * the clock read, and the next step's read takes them first. A
+             * reader stalled between its read and this clock read ended
+             * the wait without the last target's frames (v0.12.3) */
+            if (!p->late && yeye__ld(&b->r_head) != b->r_tail) p->late = 1;
+            else yeye__cam_finish(e);
+        }'''
+replace = '''        } else if (now >= p->wait_until) {
+            yeye__cam_finish(e);
+        }'''
+
+[[mutant]]
+id = "cam-170"
+name = "the webcam's wait looks again at every poll past its end"
+test = "cam_unit"
+why = "v0.12.3: one more look, not one per poll: a worker that puts a result in the ring between each read and poll would hold the procedure in phase 2 (unit_cal_wait_order, round 3)."
+find = '''            if (!p->late && yeye__ld(&b->r_head) != b->r_tail) p->late = 1;'''
+replace = '''            if (yeye__ld(&b->r_head) != b->r_tail) p->late = 1;'''
