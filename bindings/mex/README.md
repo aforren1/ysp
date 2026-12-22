@@ -95,8 +95,8 @@ build('parallel')      % builds one
   YSP_MEX_OPTS=/tmp/clang_maca64_clt.xml matlab -batch "run('bindings/mex/build.m')"
   ```
 
-  This works with MATLAB R2026b, Apple clang 21 (Command Line Tools) and
-  macOS 27.0.1 (checked on `ysp_serial`).
+  Checked with MATLAB R2026b, Apple clang 21 (Command Line Tools) and
+  macOS 27.0.1, building `ysp_serial`.
 
 The build adds `-I` for include/ under the repository root, where the headers live. That
 one path covers the transport header and the `ysp/rt.h` it includes. A
@@ -2045,8 +2045,9 @@ gcc --layout gcc` (no `--angle`: GLX_OML uses the system's libGL; SDL3
 3.4.18; the X11 development packages, docs/bindings.md, "Linux X11").
 `build.m` adds MP4 through FFmpeg (`YVID_FFMPEG`) when `pkg-config` finds
 FFmpeg's development files (`YSP_VIS_FFMPEG=0` leaves it out, `=1`
-requires it), and copies the license notices only. This works with MATLAB
-R2024a and Octave 7.3 on Debian 12.
+requires it), and copies the license notices only. Checked with MATLAB
+R2024a and Octave 7.3 on Debian 12: the four simulated-display tests and
+`test_mex_vis_window.m` pass in both.
 
 **The main thread on macOS.** MATLAB runs MEX functions on a thread of
 its own, never on the main thread (R2026b: the desktop, `-nodesktop`,

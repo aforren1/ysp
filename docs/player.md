@@ -1013,11 +1013,10 @@ run gives and the check does not is a refusal that the designer does not
 show. The list comes from a static call graph of the player's sources
 (GCC's `-fcallgraph-info`, with the host's checks and the texture
 callback added as edges), each `pl_fail()` call site, and the branches
-that a check, `--sim` or a real run takes (`checking`, `args.sim`). On
-the sources of commit 78b7487c (2026-11-18), 206 of 328 refusal sites
-were on the check's path. The current sources have more `pl_fail()` call
-sites (360 by `grep`, 2026-12-22), not classified. The sites off the
-path, and the sites on the path that only a real run reaches:
+that a check, `--sim` or a real run takes (`checking`, `args.sim`); the
+counts are in [Refusal sites on the check's path](#refusal-sites-on-the-checks-path).
+The sites off the path, and the sites on the path that only a real run
+reaches:
 
 | Group | Sites | Why the check does not run them |
 |---|---|---|
@@ -1225,9 +1224,9 @@ docs/experiment_format.md, D20.
 Why: a hit that the player takes before the reports up to its time are in
 can be wrong. A frame's pass, a settle at the onset or an entry-now arm
 finds a hit, and a late report with a time at or before the hit then
-moves it or removes it (`late_hits_voided`). Hits taken at once stop
-sessions on the guard at every lateness, with or without late placement;
-the wait stopped none
+moves it or removes it (`late_hits_voided`). With late placement, hits
+taken at once stopped more sessions on the guard than with no late
+placement at every lateness; the wait stopped none
 ([Decisions: late input and arms in the past](#decisions-late-input-and-arms-in-the-past)).
 
 ### Terms
@@ -1584,7 +1583,9 @@ next event. Under the wait the player takes exits at `G`: it feeds a
 poll with `ysig_feed_n()` in parts, drains the hits up to `G` and takes
 them by time. With every bound 0, `G` is the poll's time, and the two
 orders must give the same results (the check of the proposed 3.11 rule 4
-note: the oracle and the model harness fed per event against batched).
+note: sig.h's reference oracle in tests (`tests/adapt/sig_arm_ref.c`,
+its `SIG_ORACLE_FEEDN` mode) and the model harness, each fed per event
+against batched).
 With a bound above 0 they differ by design: rule 4's "a report that
 arrives in a later poll with a time before a taken exit does not undo
 it" does not arise, since no exit is taken before its time is
@@ -1754,9 +1755,9 @@ open.
 | A role's `min_tier` | Not measured: a design rule | A real start is refused, naming each role, when a bound role's tier is worse than its `min_tier`; UNKNOWN counts as worse. The check runs before any device or the display opens. The tier is the rig profile's rule (`yrig_source_role()`), so a keyboard and every output role are UNKNOWN today (How-to: give a keyboard a tier). `--allow-below-tier ROLE[,ROLE]` starts anyway for those roles only and `session.json` says so. `--sim` writes a line on stderr only |
 | The response kind in a real run | Not measured: a design rule | The binding's: a device role's choices are its `buttons` (box events, control = the button's code); a keyboard role's are key names. `--sim` keeps the first family's kind |
 | An any-key response in a real run | Not measured: a correctness rule | Hears its role's kind only (`yrsp_desc.kinds`): a click that brings the window to the front is no response |
-| A response's `trigger` on a device role | The Linux desktop, a real run, 2026-11-10: write start minus the press, p50 66.5 us, max 93.9 us, on a pty pair | A `ydev_rule` on the role's reader thread, its output the trigger role's device. Its codes are fixed when the device opens: the code must be a number or a lookup by `$response` of numbers, and every template that responds on the role with a trigger must give the same choices and codes, in any order, and the same fires a trial (`response_ends_trial`, `max_responses`); else the start stops, naming both, before any device or the screen opens. A template on the role with no `trigger` runs with the rule disarmed, so its presses send nothing; the rule is disarmed at each trial's end. A rule's record goes to the trial whose arm its press follows. |
+| A response's `trigger` on a device role | The Linux desktop, a real run, 2026-11-10 (commit 6d0e4e6f, [A real window](#a-real-window)): the oddball's response on a LINE board emulated on a pty pair, 16 trials, Release, GLX_OML full screen: write start minus the press, p50 37.1 us, max 90.1 us. An earlier draft run the same day: p50 66.5 us, max 93.9 us; a run with the pty pair's copy in Python: p50 79.8 us, max 110.4 us | A `ydev_rule` on the role's reader thread, its output the trigger role's device. Its codes are fixed when the device opens: the code must be a number or a lookup by `$response` of numbers, and every template that responds on the role with a trigger must give the same choices and codes, in any order, and the same fires a trial (`response_ends_trial`, `max_responses`); else the start stops, naming both, before any device or the screen opens. A template on the role with no `trigger` runs with the rule disarmed, so its presses send nothing; the rule is disarmed at each trial's end. A rule's record goes to the trial whose arm its press follows. |
 | A response's `trigger` on a keyboard role | The Linux desktop, a real run, 2026-11-10: the write on the frame thread took 2.7 to 8.9 us on the pty TriggerBox (28 writes). No XID was measured | `ydev_out_mark()` from the frame loop when it sees the response, up to a frame after the press (2.6). The write runs on the frame thread; ysp/device.h says an XID output can wait up to 2 ms for a timer query, which a 16.7 ms frame holds. No XID was measured |
-| When a response ends | See [Decisions: the wait for the flip record](#decisions-the-wait-for-the-flip-record) | Only once the landing frame's flip record is in, shown or not (`yrsp_set_wait_final()`, ysp/response.h), for every response; a safety net of 1 s from the onset if no record comes. The row's response columns are the final result's. If the live result `after` was built from named another response (a box's report read late with an earlier stamp, or the safety net), `rsp_flags` has 0x8000 (`PL_RSP_AFTER_LIVE`, the player's bit) |
+| When a response ends | `ended_early.c`, a 60 Hz probe of ysp/response.h in the player's frame order, machine not recorded, 2026-11-10: with a landing a frame late and a press 5 ms after the plan, a window that ends against the plan's onset ends with no response (ENDED_EARLY); a window that waits for the flip record keeps it open and the press is EARLY ([Decisions: the wait for the flip record](#decisions-the-wait-for-the-flip-record)) | Only once the landing frame's flip record is in, shown or not (`yrsp_set_wait_final()`, ysp/response.h), for every response; a safety net of 1 s from the onset if no record comes. The row's response columns are the final result's. If the live result `after` was built from named another response (a box's report read late with an earlier stamp, or the safety net), `rsp_flags` has 0x8000 (`PL_RSP_AFTER_LIVE`, the player's bit) |
 | The collectors | Not measured: a correctness rule | One array, one collector per template with a response; `yrsp_feed_screen()` gives every one every input, between trials too, so none misses a release |
 | Where a real run's data is written | The Linux desktop, a real run, 2026-11-10: on ext4 a row's `write()` from the frame thread blocked one frame for 17.8 ms while the kernel wrote the file back; none on tmpfs ([A real window](#a-real-window)) | A writer thread (`yrt_worker`, SCHED_OTHER) takes each frame's records, events, stream steps and rows from a queue of 8192 writes, every 2 ms. The frame thread only stores the queue's end: it takes no lock of the writer's, so a SCHED_FIFO frame thread cannot wait on a SCHED_OTHER writer. `--sim` writes in place. A row reaches the OS within 2 ms of being final |
 | A real run's first frame | Not measured here: ysp/gfx.h, PRIME | The lead-in's blank frames come first, off the data set: a frame after a long setup is often late (ysp/gfx.h, PRIME) |
@@ -1817,7 +1818,7 @@ open.
 | A graph with no trial (any bound above 0) | The Linux desktop, 2026-11-18: without the reset, its logs filled and the guard stopped bimanual, in `--sim` too (both hands 2 and 3 ms late, 500 reports a second). `real_test.py signals_examples` (15 s, two uinput mice at 500 reports a second each): 1 failure in 3 to 4 runs without this reset and the flush's wait, 12 of 12 runs passed with them | Reset (`ysig_reset_trial()`) at the horizon over every role after each poll, unless its trial's flush waits or its frame trace rows wait for their records. It takes every sample (its adapters) but no frame, so it takes no checkpoint: its logs filled, a late report fell back, and the guard stopped bimanual (in `--sim` too, with 2 and 3 ms late hands at 500 reports a second). A trial reset clears an experiment node's ring, which a waiting frame row reads |
 | `late_frames` in a real run | The Linux desktop, a real run, 2026-11-18: bimanual 901 of 971 frames, visuomotor 847 of 956 | Counts nearly every frame with motion (bimanual 901 of 971, visuomotor 847 of 956). A frame shows the input to its poll; the reports between the poll and the onset arrive at the next poll and change what it would have shown. In a real run it measures motion, not lateness |
 | A key response's end | The Linux desktop, `--sim`: without it, a guard stop for a report within its bound (`t_v2_limited_feed`) | The feed up to the end claims input complete only to before the earliest stamp still queued (`v2_fed_to()`); the response waits for the whole feed. A feed that stops at its first sample past the end and claims the end leaves a sample queued behind it, stamped before the end, to come out under a horizon the player already used: a guard stop for a report within its bound (`t_v2_limited_feed`) |
-| A raw mouse's default bound | The Linux desktop (60 Hz), two uinput mice at 1 kHz each for 60 s, 2026-11-18: `late_seen_s` 0 idle, 1.6 ms with a busy loop on each of the 20 cores, 15 to 36 ms with 40 busy loops ([A raw mouse's lateness](#a-raw-mouses-lateness)) | 4 ms: the loaded case with a margin. The raw mouse reader runs SCHED_OTHER; a rig that oversubscribes its cores gets guard stops, not wrong data |
+| A raw mouse's default bound | The Linux desktop (60 Hz), two uinput mice at 1 kHz each for 60 s, 2026-11-16: `late_seen_s` 0 idle, 1.6 ms with a busy loop on each of the 20 cores, 15 to 36 ms with 40 busy loops ([A raw mouse's lateness](#a-raw-mouses-lateness)) | 4 ms: the loaded case with a margin. The raw mouse reader runs SCHED_OTHER; a rig that oversubscribes its cores gets guard stops, not wrong data |
 | Sort each poll's reports by stamp | The Linux desktop, `real_test.py signals_examples` (15 s, two uinput mice at 500 reports a second each), 2026-11-18: 12 runs in a row passed, the last 4 without the sort | Not used: it measured no better |
 
 ### Decisions: gaze roles on a rig
@@ -1855,12 +1856,12 @@ harness runs with the limits in frames and with them as times are in
 
 | Option | Measured | Decision |
 |---|---|---|
-| The sound's scheduling lead (`run.c`, `pl_sounds()`, 2 frames), counted in frames | Arithmetic: 33 ms at 60 Hz, 4 ms at 500 Hz counted in frames. What runs short: A sound starts late, with no error: ysp/audio.h's record says LATE. The shortest safe lead measured at the defaults is 40 ms (docs/audio.md, "Shortest safe lead"; ALSA exclusive, 480-frame periods: 39.86 ms) | Two frames or `PL_SOUND_LEAD_NS` (40 ms) past the next frame, whichever is further: 56.7 ms at 60 Hz, 42 ms at 500 Hz |
-| A row's wait for its codes' device records (`PL_OUT_WAIT_FRAMES`, 30), counted in frames | Arithmetic: 500 ms at 60 Hz, 60 ms at 500 Hz counted in frames. What runs short: The row is written, the codes still owed counted failed; a frame trace's row is written with no `t_s` | `PL_OUT_WAIT_NS`, 0.5 s: 30 frames at 60 Hz, 250 at 500 Hz. The frame traces' waiting rows are sized from it |
-| The session's last flips (8 frames; 32 while a code is owed), counted in frames | Arithmetic: 133 ms, 533 ms at 60 Hz, 16 ms, 64 ms at 500 Hz counted in frames. What runs short: Owed codes counted failed; later device records lost | `PL_END_DRAIN_NS` 133 ms and `PL_OUT_WAIT_NS` plus `PL_RECORD_LAG_NS` (33 ms): 8 and 32 frames at 60 Hz, 67 and 267 at 500 Hz |
-| A real run's lead-in (`PL_LEAD_IN`, 30 frames), counted in frames | Arithmetic: 500 ms at 60 Hz, 60 ms at 500 Hz counted in frames. What runs short: Less settle time before the first trial; `display.min_tier` judged on fewer records | `PL_LEAD_IN_NS`, 0.5 s |
-| sig.h's catch-up window (4 frames), counted in frames | Arithmetic: 67 ms at 60 Hz, 8 ms at 500 Hz counted in frames. What runs short: An arm before the oldest checkpoint falls back (`arm_past_far`) and the guard stops. The model's harness at 500 Hz with a window of 4 frames, the Linux desktop, 2026-11-14: `past_far` and `past_full` 0 in every session. On that build, which placed no late report at its time, the same 20 ms late run with a window of 8 frames (16 ms) and of 34 frames (68 ms; a scratch build with sig.h's limit of 8 raised) stopped on the same 58 cases with the same counts: those stops were pinned arms and late reports after a waiting group, which a longer window does not change | A time: `catchup_ns`, the larger of 50 ms and (the largest bound plus three periods) times 8/7 ("Where each bound comes from"). With the wait for complete input, an exit arms the next state up to the largest bound plus two periods back |
-| The window's logs (1,024 calls, 16,384 ring writes), counted in frames | Arithmetic: see the next column at 60 Hz, the same count at 500 Hz counted in frames. What runs short: Two raw mice at 8 kHz put 1,067 calls in four 60 Hz frames: the log runs full, the window is cleared, and a past arm right after falls back (`arm_past_full`). At 60 Hz too. `t_v2_window_8k` (60 Hz, two raw mice at 8 kHz, the hold's end at 0.199 s just after a 1,024-call log ran full), the Linux desktop, 2026-11-14: with logs of 1,024 calls the guard stops (`logs full`); with the logs sized from 8 kHz (on that build, over five frames: 1,414 calls at 60 Hz) the 20 trials run with 19 arms run again and no fallback | Sized from the template at load (`v2_window_size()`): every role, and at least two, at 8 kHz (`V2_WINDOW_HZ`) over the span the log holds (`catchup_ns` plus two checkpoint spacings, at most eight, plus a frame), plus 16 calls a frame; each report's ring writes in its role's downstream set. At least 1,024 calls and 16,384 ring writes, and at least what sig.h's hit and event queues need |
+| The sound's scheduling lead (`run.c`, `pl_sounds()`, 2 frames), counted in frames | Counted in frames, the limit is 33 ms at 60 Hz and 4 ms at 500 Hz (arithmetic). When it runs short, a sound starts late, with no error: ysp/audio.h's record says LATE. The shortest safe lead measured at the defaults is 40 ms (docs/audio.md, "Shortest safe lead"; ALSA exclusive, 480-frame periods: 39.86 ms) | Two frames or `PL_SOUND_LEAD_NS` (40 ms) past the next frame, whichever is further: 56.7 ms at 60 Hz, 42 ms at 500 Hz |
+| A row's wait for its codes' device records (`PL_OUT_WAIT_FRAMES`, 30), counted in frames | Counted in frames, the limit is 500 ms at 60 Hz and 60 ms at 500 Hz (arithmetic). When it runs short, the row is written, the codes still owed counted failed; a frame trace's row is written with no `t_s` | `PL_OUT_WAIT_NS`, 0.5 s: 30 frames at 60 Hz, 250 at 500 Hz. The frame traces' waiting rows are sized from it |
+| The session's last flips (8 frames; 32 while a code is owed), counted in frames | Counted in frames, the limits are 133 ms and 533 ms at 60 Hz, 16 ms and 64 ms at 500 Hz (arithmetic). When it runs short, owed codes counted failed; later device records lost | `PL_END_DRAIN_NS` 133 ms and `PL_OUT_WAIT_NS` plus `PL_RECORD_LAG_NS` (33 ms): 8 and 32 frames at 60 Hz, 67 and 267 at 500 Hz |
+| A real run's lead-in (`PL_LEAD_IN`, 30 frames), counted in frames | Counted in frames, the limit is 500 ms at 60 Hz and 60 ms at 500 Hz (arithmetic). When it runs short, less settle time before the first trial; `display.min_tier` judged on fewer records | `PL_LEAD_IN_NS`, 0.5 s |
+| sig.h's catch-up window (4 frames), counted in frames | Counted in frames, the limit is 67 ms at 60 Hz and 8 ms at 500 Hz (arithmetic). When it runs short, an arm before the oldest checkpoint falls back (`arm_past_far`) and the guard stops. The model's harness at 500 Hz with a window of 4 frames, the Linux desktop, 2026-11-14: `past_far` and `past_full` 0 in every session. On that build, which placed no late report at its time, the same 20 ms late run with a window of 8 frames (16 ms) and of 34 frames (68 ms; a scratch build with sig.h's limit of 8 raised) stopped on the same 58 cases with the same counts: those stops were pinned arms and late reports after a waiting group, which a longer window does not change | A time: `catchup_ns`, the larger of 50 ms and (the largest bound plus three periods) times 8/7 ("Where each bound comes from"). With the wait for complete input, an exit arms the next state up to the largest bound plus two periods back |
+| The window's logs (1,024 calls, 16,384 ring writes), counted in frames | The Linux desktop, `--sim`, 2026-11-14, `t_v2_window_8k` (60 Hz, two raw mice at 8 kHz, the hold's end at 0.199 s): the two mice put 1,067 calls in four 60 Hz frames, so a log of 1,024 calls runs full, the window is cleared, and the past arm right after falls back (`arm_past_full`): the guard stops (`logs full`). With the logs sized from 8 kHz (on that build over five frames: 1,414 calls at 60 Hz), the 20 trials run with 19 arms run again and no fallback | Sized from the template at load (`v2_window_size()`): every role, and at least two, at 8 kHz (`V2_WINDOW_HZ`) over the span the log holds (`catchup_ns` plus two checkpoint spacings, at most eight, plus a frame), plus 16 calls a frame; each report's ring writes in its role's downstream set. At least 1,024 calls and 16,384 ring writes, and at least what sig.h's hit and event queues need |
 
 ### Decisions: profiling and measuring
 
@@ -1906,6 +1907,13 @@ gave the stand-in to the check's gfx had medians of 49.5 ms (`cal`
 `NULL`) and 36.8 ms (`cal` given) ([Decisions: pl_check()](#decisions-pl_check)).
 Starting the command line on rdk or stroop
 (`--max-trials 1`) took about 10 ms a process on the same machine.
+
+### Refusal sites on the check's path
+
+The static call graph of [Refusals the check does not reach](#refusals-the-check-does-not-reach),
+on the sources of commit 78b7487c (2026-11-18): 206 of 328 refusal sites
+were on the check's path. The sources of 2026-12-22 have 360 `pl_fail()`
+call sites by `grep`, not classified.
 
 ### The wait for the flip record
 
@@ -2244,14 +2252,34 @@ of that build (sized over five frames):
 | Bimanual `reach`, 49 nodes | 10,799,344 | 12,535,408 (1,414, 35,296) | 10,799,344 |
 | Bimanual `track`, 38 nodes | 8,926,576 | 10,034,512 (1,414, 26,572) | 8,926,576 |
 
-Frame work (`--measure` counting the in-place writes, the default build,
-`taskset -c 2`, six runs each, interleaved; load average 0.19 to 0.71):
-with the limits in frames and as times, the largest frame, p99 and p99.9
-agree within the spread at both rates (visuomotor at 60 Hz: largest
-640 to 764 us and 644 to 658 us, p99 17.7 to 18.2 us and 17.7 to 17.9 us).
-Bimanual at 500 Hz had one frame over the 2 ms period in 3 of 6 runs with
-the limits in frames (largest 1,920 to 2,769 us), none as times (1,901 to
-1,916 us).
+Frame work (`--measure`, the default build, `taskset -c 2`, six runs
+each, interleaved). Limits in frames (load average 0.52 at the start and
+0.71 at the end):
+
+| Example | Largest frame | p99 | p99.9 | Frames over the period |
+|---|---|---|---|---|
+| Visuomotor, 60 Hz | 640 to 764 us | 17.7 to 18.2 us | 620 to 626 us | 0 |
+| Visuomotor, 500 Hz | 632 to 835 us | 4.2 us | 100 to 200 us | 0 |
+| Bimanual, 60 Hz | 1,916 to 1,972 us | 29.0 to 30.0 us | 1,035 to 1,043 us | 0 |
+| Bimanual, 500 Hz | 1,920 to 2,769 us | 9.5 to 9.6 us | 11.3 to 12.4 us | 1 in 3 of 6 runs |
+
+Limits as times (load average 0.19 at the start and 0.55 at the end):
+
+| Example | Largest frame | p99 | p99.9 | Frames over the period |
+|---|---|---|---|---|
+| Visuomotor, 60 Hz | 644 to 658 us | 17.7 to 17.9 us | 619 to 624 us | 0 |
+| Visuomotor, 500 Hz | 632 to 875 us | 4.2 to 4.4 us | 55 to 253 us | 0 |
+| Bimanual, 60 Hz | 1,893 to 1,915 us | 29.3 to 29.9 us | 1,021 to 1,035 us | 0 |
+| Bimanual, 500 Hz | 1,901 to 1,916 us | 9.5 to 9.7 us | 11.5 to 25.9 us | 0 |
+
+Visuomotor's ranges overlap at both rates. Bimanual's do not at 60 Hz:
+the largest frame was 1,916 to 1,972 us in frames and 1,893 to 1,915 us
+as times, and p99.9 1,035 to 1,043 us against 1,021 to 1,035 us. At
+500 Hz, bimanual had one frame over the 2 ms period in 3 of 6 runs with
+the limits in frames, none as times. The two sets ran at different load
+(0.52 to 0.71 against 0.19 to 0.55), so these runs do not separate the
+limits' effect from the load's. The largest frame at both rates is a
+trial's end ([Where a frame's time goes](#where-a-frames-time-goes)).
 
 ### Two hands
 
@@ -2299,7 +2327,8 @@ and signal roles on a rig. The Linux desktop at 60 Hz, real runs.
 
 The player's `late_seen_s` per role (`session.json`) is the largest
 `P' - t` of a sample, where `P'` is the poll before the one that read
-it. Two uinput mice at 1 kHz each for 60 s:
+it. Two uinput mice at 1 kHz each for 60 s, 2026-11-16 (the date in
+`V2_RAW_MOUSE_LATE_NS`'s comment; the commit is of 2026-11-18):
 
 | Load | `late_seen_s` | Reports past the 4 ms bound |
 |---|---|---|
@@ -2552,6 +2581,8 @@ readers, are not counted): 0 in each run.
 - The sound lead on a real device at 500 Hz: `--sim` has the null device,
   and no test sees when a sound is scheduled.
 - A real run on Windows or macOS.
+- A fuzzed definition in a real run: `tests/fuzz/player_fuzz.c` loads,
+  lowers and runs each input on `--sim` only.
 - A photodiode or line-in measurement: no tier here is a measured one.
 - A real XID box, parallel port or trigger box, and a real USB board's
   identity (its serial number and location: the tests set them by hand on

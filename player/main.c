@@ -154,7 +154,7 @@ static int run_main(pl_args* ap, int argc, char** argv) {
         }
         else if (!strcmp(s, "--test-sample-bound") && v) {
             /* ROLE=S: the lateness bound the player waits for, not the
-             * late value: a report later than its bound (N1) */
+             * late value: a report later than its bound */
             const char* eq = strchr(v, '=');
             double b = eq ? atof(eq + 1) : -1.0;
             if (!eq || eq == v || !(b >= 0.0 && b <= 10.0) || a.n_bounds == 16) {

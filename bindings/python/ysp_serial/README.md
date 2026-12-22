@@ -242,7 +242,7 @@ write beside the running reader cost within 34 us of a write without one.
 | `port.write(data) -> int` | write a bytes-like object, or any iterable of ints 0..255; returns the count accepted |
 | `port.write_byte(value) -> int` | write one byte; returns 1 |
 | `port.pulse(on, off, width) -> int` | blocking pulse, `width` in seconds from the start of the onset write, and at least `min_hold` (0: `DEFAULT_MIN_HOLD`, 0.25 ms) from the onset write's return to the trailing write; returns 2 |
-| `port.pulse_async(on, off, width) -> int` | queues the pulse for the RT worker thread, which writes both bytes; returns 1, or 0 when the queue is full or an earlier async write timed out |
+| `port.pulse_async(on, off, width) -> int` | queues the pulse for the RT worker thread, which writes both bytes, timed as `pulse` times them (`width` from the start of the onset write, at least `min_hold` after it returned); returns 1, or 0 when the queue is full or an earlier async write timed out |
 | `port.available() -> int` | bytes buffered by the driver |
 | `port.drain()` | wait until the transmit buffer is empty |
 | `port.purge(rx=True, tx=False)` | discard buffered bytes |

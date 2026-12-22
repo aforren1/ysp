@@ -535,7 +535,7 @@ static int log_drain(pl_player* p) {
  * ysp/eye.h numbers an instance's texts from 0, one by one. */
 static unsigned char g_eye_no;
 
-/* A text as ysp/eye.h v0.11.0 writes it (yeye__text()): "<what> <piece>",
+/* A text as ysp/eye.h writes it (yeye__text()): "<what> <piece>",
  * a piece of 36 minus the what's length characters, the text's number at
  * YEYE_TEXT_NO and the record's index at YEYE_TEXT_PIECE; a full piece
  * continues, a shorter one (empty if need be) ends the text; every record
@@ -1011,7 +1011,7 @@ static void log_cases(void) {
 /* Each made box's next text number, as device.h's instance keeps it. */
 static unsigned char g_box_no[8];
 
-/* A TEXT as ysp/device.h v0.9.0 writes it (ydev__text()): "<what> <piece>",
+/* A TEXT as ysp/device.h writes it (ydev__text()): "<what> <piece>",
  * a piece of 36 minus the what's length characters, the text's number at
  * YDEV_TEXT_NO and the record's index at YDEV_TEXT_PIECE; a full piece
  * continues, a shorter one (empty if need be) ends the text. drop has a

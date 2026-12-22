@@ -112,9 +112,10 @@ enum {
                                     * past any record the screen delivers; it
                                     * fires only when records stop (docs/
                                     * player.md) */
-    /* Spans of time, counted in frames at the display's rate
-     * (pl_frames_of()); each is a whole number of frames at 60 Hz, given
-     * beside it */
+    /* Spans of time. The first four are counted in frames at the display's
+     * rate (pl_frames_of(); the lead-in in pl_lead_in()), each a whole
+     * number of frames at 60 Hz, given beside it; the sound's lead stays a
+     * time (pl_sound_ahead() in run.c) */
     PL_OUT_WAIT_NS = 500000000,     /* a row waits this long after its last
                                      * frame for its codes' device records,
                                      * then is written with the missing ones

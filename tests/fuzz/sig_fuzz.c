@@ -9,7 +9,7 @@
  *              negative, NaN, infinity), and for sines a data length
  *   the rest   a stream of events (kind, control, device, time steps that
  *              go back too), frames, resets, resets of a trial, recenters,
- *              sets, arms, value reads; v0.7.0: late events (1 to 20 ms
+ *              sets, arms, value reads; late events (1 to 20 ms
  *              before the newest call), ysig_feed_n() batches with late
  *              events in them, ysig_disarm_at() before and after the
  *              newest call, ysig_detected_to() and ysig_derived_to() with
@@ -33,7 +33,7 @@
 /* ysig_feed_n()'s bound on one feed's log use, checked on every quiet
  * feed of a batch (aborts if a feed asks a log for more) */
 #define YSIG_DEBUG_FEED_BOUND
-/* v0.8.1: each scan that starts at the late hint is checked against the
+/* Each scan that starts at the late hint is checked against the
  * whole scan (aborts if they differ) */
 #define YSIG_DEBUG_LATE_HINT
 #define YSP_SIG_IMPLEMENTATION
@@ -175,14 +175,14 @@ static void run_one(const uint8_t* data, size_t size) {
     d.on_row = on_row;
     d.journal = on_journal;
     {
-        /* v0.6.0: a window of 0 to 4 frames; logs from small (they run
+        /* A window of 0 to 4 frames; logs from small (they run
          * full) to large */
         unsigned w = rb(&r);
         /* the first byte varies most in the inputs: off for one in five */
         d.catchup_frames = b0 % 5 == 0 ? 0 : 1 + (int)((b0 + w) % 4);
         d.catchup_calls = 16 + (int)(rb(&r) % 64) * 16;
         d.catchup_writes = 64 + (int)(rb(&r) % 64) * 256;
-        /* v0.6.0: final-only rows and derived events, a small buffer too */
+        /* Final-only rows and derived events, a small buffer too */
         w = rb(&r);
         d.rows_final = (w & 1) != 0;
         d.derived_final = (w & 2) != 0;
@@ -232,13 +232,13 @@ static void run_one(const uint8_t* data, size_t size) {
             if (!batch) {
                 g_sink += ysig_feed(&g, &e[0]);
             } else {
-                /* v0.7.0: a batch of 1 to 8, late ones among them, the
+                /* A batch of 1 to 8, late ones among them, the
                  * window run again once at its end; n 0 too */
                 unsigned bb = rb(&r);
                 int nb = (int)(bb % 9), q;
                 for (q = 1; q < nb; q++) {
                     read_event(&r, &e[q], &t, &tfed, NULL);
-                    /* v0.8.1: one device's samples, as a tracker sends
+                    /* One device's samples, as a tracker sends
                      * them: behind a frame ahead, each takes the late
                      * hint of the one before */
                     if ((bb / 9) & 1) {
@@ -271,7 +271,7 @@ static void run_one(const uint8_t* data, size_t size) {
                 f.poll_ns = pb % 6 == 1 ? 0 : pb % 6 == 2 ? t - (int64_t)pb * 100000 : pb % 6 == 3 ? tfed
                           : pb % 6 == 4 ? t : t + 1000;
                 if (pb >= 250) { f.onset_ns = pb & 1 ? INT64_MAX : INT64_MIN + 1; f.poll_ns = f.onset_ns; f.has_poll = true; }
-                /* v0.8.1: one frame in four ahead of the events by up to
+                /* One frame in four ahead of the events by up to
                  * 19 ms, as a frame loop keys it at its onset, about one
                  * period past the poll; the events go on from t */
                 else {
@@ -292,7 +292,7 @@ static void run_one(const uint8_t* data, size_t size) {
                 float want[16];
                 int set[16], c, at_end = 1;
                 memset(set, 0, sizeof set);
-                /* v0.7.0: a late frame (R holds a call with a greater key:
+                /* A late frame (R holds a call with a greater key:
                  * an event later than its onset, a state call or a
                  * disarm_at later than it) goes to its place by key; its
                  * channels hold R's values there, not the newest
@@ -330,7 +330,7 @@ static void run_one(const uint8_t* data, size_t size) {
                 g_sink += ysig_detected(&g, h, (int)(rb(&r) % 9));
                 g_sink += ysig_derived(&g, e, (int)(rb(&r) % 9));
             } else {
-                /* v0.7.0: what is due by a limit; the rest stays queued */
+                /* What is due by a limit; the rest stays queued */
                 int64_t lim = t - (int64_t)(lb & 31) * 1000000 + ((lb & 32) ? 2000000 : 0);
                 int nh = ysig_detected_to(&g, h, (int)(rb(&r) % 9), lim), nd = ysig_derived_to(&g, e, (int)(rb(&r) % 9), lim), q;
                 for (q = 0; q < nh; q++)
@@ -361,12 +361,12 @@ static void run_one(const uint8_t* data, size_t size) {
                 /* one in about 24 at the int64 floor: a past group's "N(G)
                  * earlier than tau" must not be read as tau - 1 */
                 g_sink += ysig_arm(&g, node, (b & 0x90) == 0x90 && b % 3 == 0 ? INT64_MIN + (int64_t)(b % 2) : t - (int64_t)(b % 7) * 1000000);
-                /* v0.6.0: a settle at a time input is fed up to */
+                /* A settle at a time input is fed up to */
                 if (b & 0x20) g_sink += ysig_settle(&g, t - (int64_t)(b % 3) * 500000);
             }
             else if (b % 5 == 2) {
                 if (b & 0x40) {
-                    /* v0.7.0: a disarm at a time, 4 ms before to 2 ms after
+                    /* A disarm at a time, 4 ms before to 2 ms after
                      * the newest call's */
                     node = pick_detect(&g, rb(&r), node);
                     g_sink += ysig_disarm_at(&g, node, t + 2000000 - (int64_t)(b % 7) * 1000000);
@@ -374,7 +374,7 @@ static void run_one(const uint8_t* data, size_t size) {
                 } else {
                     g_sink += ysig_disarm(&g, node);
                 }
-                /* v0.6.0: a flush, a barrier that resets nothing */
+                /* A flush, a barrier that resets nothing */
                 if (b & 0x20) g_sink += ysig_flush(&g);
             }
             else if (b % 5 == 3) ysig_reset_trial(&g, t);
@@ -630,12 +630,12 @@ static size_t seed(int which, uint8_t* o) {
         o[n++] = 16;
         for (i = 0; i < 600 && n + 12 < 16000; i++) {
             uint64_t m = gen() % 14;
-            /* v0.7.0: arms on a detect, disarms at a time, limited reads */
+            /* Arms on a detect, disarms at a time, limited reads */
             if (m == 9) { o[n++] = 7; o[n++] = (uint8_t)(1 + 5 * (gen() % 12)); o[n++] = (uint8_t)gen(); continue; }
             if (m == 10) { o[n++] = 7; o[n++] = (uint8_t)(67 + 5 * (gen() % 7)); o[n++] = (uint8_t)gen(); continue; }
             if (m == 11) { o[n++] = 5; o[n++] = (uint8_t)gen(); o[n++] = (uint8_t)(128 + gen() % 128); o[n++] = 8; o[n++] = 8; o[n++] = (uint8_t)gen(); continue; }
             if (m == 8 && gen() % 2) {
-                /* v0.8.1: a frame with its poll at the newest event and,
+                /* A frame with its poll at the newest event and,
                  * one in three, its onset ahead of it */
                 o[n++] = 4;
                 for (k = 0; k < 4; k++) o[n++] = (uint8_t)(gen() % 29);

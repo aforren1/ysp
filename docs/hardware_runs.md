@@ -1303,7 +1303,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 4 | none | docs/parallel.md (a new section); docs/status.md parallel row |
 | 5 | `roles.resp.bounds` | docs/box.md "Verification"; docs/device.md "Measurements"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
 | 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Measurements" (a new table beside "Real liblsl: Windows and WSL2") and "Not done"; net.h LIMITS; docs/status.md net row; README status word for net |
-| 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table, "What a loopback must measure", "Not done"; eye.h LIMITS; docs/player.md "Results" and "Not verified"; docs/status.md eye row; README status word for eye |
+| 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table, "What a loopback must measure", "Not done"; eye.h LIMITS; docs/player.md "Measurements" and "Not verified"; docs/status.md eye row; README status word for eye |
 | 8 | `signals.<role>.late_s`; the `tcp` option | docs/eye.md "What a device run must verify" (answer each item), "Measurements", "Not done"; the width limits in eye.h if the run changes them; docs/status.md eye row |
 | 9 | none | docs/eye.md "Webcam: results" and "Not done" |
 | 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Results" and "Open questions"; dpx.h LIMITS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |

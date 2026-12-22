@@ -1437,7 +1437,7 @@ stays after that call in R (rule 4). A past arm at the time of a hit
 goes after the late report, so later input reaches the arm's nodes
 before it (pinned), or a waiting group sees a late report after its
 place (condition 3). The player's harness (player.md, "Decisions:
-late input and arms in the past") stopped on the guard in 24, 41 and 58 of 1,000 cases at
+limits counted in frames") stopped on the guard in 24, 41 and 58 of 1,000 cases at
 500 Hz for samples 5, 10 and 20 ms late, and the window's length did not
 change that.
 
