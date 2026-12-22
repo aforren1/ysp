@@ -142,8 +142,8 @@
  *   name (YOL_ERR_REFUSED): CFF2 outlines, a font with neither glyf nor
  *   CFF, a point-matched composite component, a seac accent, Type 2
  *   arithmetic operators, a CFF FontMatrix other than 1 / unitsPerEm, and
- *   a variation instance (desc.axes): v0.1 builds the default instance of
- *   a variable font (flag YOL_FONT_VARIABLE). TrueType hinting is not
+ *   a variation instance (desc.axes): the header builds the default
+ *   instance of a variable font (flag YOL_FONT_VARIABLE). TrueType hinting is not
  *   run: value-exact text is exact area, not hinted.
  *   Placement: a TrueType glyph sits where HarfBuzz puts it (HarfBuzz
  *   14.6.0, src/OT/glyf/Glyph.hh, Glyph::get_points). If its glyf xMin
@@ -256,7 +256,7 @@
  *   so ygfx_cset_add() never sees half a glyph. The arrays grow on the
  *   context's allocator, or stay in the caller's storage (ctx NULL at
  *   init; growth past the caps is YOL_ERR_FULL).
- *   yol_cset_add_texels() (v0.5) appends texels that no glyph references:
+ *   yol_cset_add_texels() appends texels that no glyph references:
  *   records a reader finds by texel index, such as ysp/gfx.h's paint
  *   records for color glyphs (gfx.h CURVE RUNS, PAINT RECORDS). The format
  *   allows them: a glyph's list entries reference its own texels only.
@@ -293,12 +293,20 @@
  *   has 5 to 10 times its glyph's curves before the resolve.
  *
  *   ---------------------------------------------------------------------
- *   LEFT OUT
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   Layout, shaping, bidi and kerning (Skribidi). Hinting. Font variations
- *   (gvar, CFF2), color fonts (COLR, SVG, sbix, CBDT) and bitmap fonts.
- *   Dashes. Atlas packing (the pack tool places the alpha images). TrueType
- *   hinting. In SVG: everything SVG lists as refused.
+ *   Left out: layout, shaping, bidi and kerning (Skribidi). Hinting:
+ *   value-exact text is exact area, not hinted. Font variations (gvar,
+ *   CFF2), color font tables (COLR, SVG, sbix, CBDT) and bitmap fonts.
+ *   Dashes. Atlas packing (the pack tool places the alpha images). In SVG:
+ *   everything SVG lists as refused.
+ *   Bars not met (docs/outline.md, "Cost"): a Latin stroke at 0.08 em
+ *   takes 290 to 330 us a glyph against 200, and the curve sets of the two
+ *   heaviest fonts tested (Nirmala UI, Source Han Sans JP) 77 to 106 us a
+ *   glyph against 66.
+ *   Fonts tested: Segoe UI, Bahnschrift, Arial, Times New Roman, Nirmala
+ *   UI, Microsoft YaHei and Source Han Sans JP, and the test's own
+ *   TrueType, CFF and CID-keyed fonts.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -308,106 +316,6 @@
  *   function, or -Wno-unused-function. YOL_SWEEP_WORK and
  *   YOL_GLYPH_POINTS may be defined before the implementation to change
  *   those bounds.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.5.0 - yol_cset_add_texels(): appends texels no glyph references and
- *          returns the first one's index, for paint records that
- *          ysp/gfx.h reads from a set's texels (color glyphs, pack/layout
- *          0.3.0). Not finite values are refused. No output changed.
- *   v0.4.1 - Builds under gcc 11.4 -O1 -Werror (Ubuntu 22.04): gcc
- *          flagged (-Wmaybe-uninitialized) a CFF DICT operand that the
- *          number reader always writes before it returns 0; the reader
- *          now writes 0 first, on the refusals too. A false positive
- *          (gcc 16.1 and clang 11 do not warn). No output changed.
- *   v0.4.0 - Parameter tables: yol_param gains a last field, values, after
- *          offset: for an enum row the C enum's names and values
- *          ("round=0,miter=1,bevel=2"), NULL for every other row. join,
- *          cap, mode and format list them; the doc text no longer does.
- *          The first seven fields are the shared row shape of every ysp
- *          table; offset sits between doc and values, which a reader by
- *          field name does not see. No output changed.
- *   v0.3.2 - Fixed on Linux: this header sets ysp/rt.h's feature-test
- *          macro (_DEFAULT_SOURCE, unless a feature macro is set) before
- *          its system headers. Included before ysp/gfx.h, as gfx's TEXT
- *          asks, it made ysp/rt.h lose clock_gettime() and
- *          pthread_condattr_setclock() under -std=c11 (gcc 11.4 and clang
- *          11: gfx_test did not compile). No change elsewhere.
- *   v0.3.1 - Fixed: yol_resolve() failed "the boundary does not close" on
- *          strokes that cross an edge a few float ulps from horizontal (a
- *          rectangle whose start is rounded to float and whose other
- *          corners are not). Such an edge's x on a strip line is off by
- *          its |dx/dy| times the line's rounding, past the 1e-9 merge.
- *          Neighbors on a strip's bottom line that are out of order, or
- *          closer than either one's x moves in eps_y of y, now meet at the
- *          x of the piece that moves less. Found by gfx_test under gcc
- *          11.4 -O3 (Ubuntu 22.04), which drops the caller's (float) casts
- *          before the inlined yol_line() (docs/outline.md, "v0.3.1").
- *   v0.3.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          The context opens and closes: yol_init() is bool yol_open(),
- *          yol_free() is yol_close(). The path builder's yol_close() (SVG's
- *          Z) is yol_close_path(). yol_font_open() is yol_font_view(): it
- *          keeps pointers into the caller's bytes and has no close.
- *          yol_cset_init() is bool yol_cset_open(), yol_cset_free() is
- *          yol_cset_close(); the message is in yol_error() of the set's
- *          context. Every call on a context that fails leaves a message,
- *          also where v0.2 returned a bare code (a NULL argument, a full
- *          fixed store). USAGE builds as C99 and C++17. No output
- *          changed.
- *   v0.2.1 - TrueType glyphs sit where HarfBuzz puts them: an outline whose
- *          glyf xMin differs from its hmtx left side bearing moves by the
- *          difference (FONTS, "Placement"). Output changes for such glyphs
- *          only: one in Arial, one in Times New Roman.
- *   v0.2.0 - the SVG subset reader (yol_svg, SVG). Strokes: a round join or
- *          cap is the sector of its disk that no band covers, not the whole
- *          disk, and the bands' end lines pass through the segment's ends so
- *          they cancel against the joins' spokes: 2.8 to 4.6 times fewer
- *          positions and crossings in the sweep (docs/outline.md). Tried
- *          and deleted, by measurement: a persistent strip order in the
- *          sweep, and a fitted cubic conversion.
- *   v0.1.0 - first version. Paths, transforms, cubics and arcs; a bounded
- *          TrueType (glyf) and CFF (Type 2, CID-keyed included) reader;
- *          overlap removal; strokes with Nehab's (2020) evolute elements;
- *          exact alpha; curve sets with the RESOLVED flag (docs/outline.md).
- *
- *   STATUS: v0.3.0: the v0.2.1 checks below pass unchanged, and the test
- *   checks open, close and the messages of v0.3. v0.2.1: built and run with MSVC 19.44 (/W4 /WX, C11 and C++17),
- *   MinGW-w64 gcc 16.1 (C99, C11, C++17) and gcc 11.4 on Linux under ASan
- *   and UBSan; the desc literals as C++20. tests/adapt/outline_test.c
- *   writes its own TrueType, CFF and CID-keyed CFF fonts and SVG files and
- *   checks, against references that do not share the header's code:
- *   - curve sets: the format's test vector word for word, ygfx_cset_check()
- *     on every set, band membership and order recomputed from the texels,
- *     the winding equal to ygfx_cset_winding() at every sampled point;
- *   - the reader: every point, implied midpoints, composites, every CFF
- *     operator, cmap 4 and 12, hmtx, collections, every bound and refusal,
- *     the placement shift of a simple glyph, a composite and a
- *     USE_MY_METRICS composite, and no shift for CFF;
- *     30000 mutated fonts without a crash;
- *   - cubics within 0.998 of the tolerance (900 random), ellipses within
- *     1.05e-5 at tol 1e-5;
- *   - resolve: 300 random shapes, area within 2e-13 of an adaptive
- *     Gauss-Kronrod reference, winding 0 or 1 and equal to the input's fill;
- *   - exact alpha within 1.8e-13 of that reference (10698 pixels);
- *   - strokes: 400 random quadratics, 0 wrong of 1254027 pixel centers
- *     against the exact band (the probe's half bands: 186 wrong on 30 of
- *     400); joins, caps, bold and inset by area within 1e-8;
- *   - SVG: shapes, path grammar, transforms, styles and colors against
- *     built paths and exact-alpha images; 33 refusals by name; 20000
- *     mutated files without a crash;
- *   - no allocator call after warm-up.
- *   On the Windows fonts (Segoe UI, Bahnschrift, Arial, Nirmala UI,
- *   Microsoft YaHei, Source Han Sans JP) every glyph tried builds a valid
- *   set. Against HarfBuzz 14.6.0 (uharfbuzz 0.56.3), every glyph of Arial
- *   (4651) and Times New Roman (4731) gives the same segments bit for bit,
- *   and the curve sets from yol_cset_add_font() and from HarfBuzz's
- *   outlines are the same word for word. tests/mutate/outline.toml: 67
- *   deliberate faults, 64 caught, the 3
- *   that survive change no result (docs/outline.md). Missed bars: a
- *   Latin stroke (289 to 303 us a glyph against 200) and the sets of the
- *   two heaviest fonts (Nirmala UI 77 to 85, Source Han Sans 94 to 103 us
- *   a glyph against 66). COST has the rest.
  */
 #ifndef YSP_OUTLINE_H_INCLUDED
 #define YSP_OUTLINE_H_INCLUDED
@@ -619,7 +527,7 @@ typedef struct yol_glyph_desc {
     double        x, y;       /* the pen position, path units                    */
     bool          y_up;       /* false (the default): y down, ysp_gfx's way      */
     double        tol;        /* CFF cubic tolerance in em; 0: 1e-4              */
-    const double* axes;       /* a variation instance: refused in v0.1           */
+    const double* axes;       /* a variation instance: refused                   */
     int           n_axes;
 } yol_glyph_desc;
 
@@ -718,7 +626,7 @@ YOL_API void yol_cset_close(yol_cset* s);
  * contours, the record, the bands and their lists, then the table entry
  * last. An empty or zero-area p gives an empty record. */
 YOL_API int  yol_cset_add(yol_cset* s, uint32_t glyph, const yol_path* p);
-/* v0.5: appends n texels (4 floats each, all finite) that no glyph
+/* Appends n texels (4 floats each, all finite) that no glyph
  * references, such as ysp/gfx.h's paint records. Returns the first one's
  * index, or a code (YOL_ERR_ARG for a value that is not finite). */
 YOL_API int  yol_cset_add_texels(yol_cset* s, const float* texels, uint32_t n);
@@ -768,7 +676,7 @@ typedef struct yol_param {
     const char* unit;
     const char* doc;
     uint32_t    offset;       /* in the desc                                     */
-    const char* values;       /* v0.4, "enum": "name=value" pairs joined by ',',
+    const char* values;       /* "enum": "name=value" pairs joined by ',',
                                * in value order; NULL otherwise. After offset,
                                * so the shared row shape's fields are name to
                                * doc and values                                */
@@ -2732,9 +2640,9 @@ static double yol__xtol(const yol__sw* w, const yol__act* a, double yb) {
 /* yol__xtol()'s bound for a whole piece, once: a monotone quadratic's
  * |dx/dy| is largest at an end. order_xb() skips a pair farther apart than
  * both bounds without the divisions: stroking every Segoe UI glyph, 7.9
- * million pairs reached them (0.5 million with the bound); the stroke
- * took 12 to 21 percent longer than v0.3.0 with them, 2 to 12 with the
- * bound (docs/outline.md, "v0.3.1"). */
+ * million pairs reached them (0.5 million with the bound); with them for
+ * every pair the stroke took 12 to 21 percent longer than with no
+ * reconciling, 2 to 12 with the bound (docs/outline.md, "Decisions"). */
 static double yol__xt(const yol__sw* w, const yol__pc* q) {
     double width = fabs(q->x2 - q->x0), d0, d1;
     if (q->line) return fmin(width / (q->y2 - q->y0) * w->eps_y, width) * 1.0001;
@@ -2750,7 +2658,7 @@ static double yol__xt(const yol__sw* w, const yol__pc* q) {
  * two pieces can also reach the line already crossed. Then the xs are out
  * of the order that the windings came from, or the two pieces keep their
  * order into the next strip and cross inside it unseen; either way their
- * runs miss each other and the boundary does not close (v0.3.0). So two
+ * runs miss each other and the boundary does not close. So two
  * neighbors out of order, or closer than either one's x moves in eps_y of
  * y, meet: both take the x of the one that moves less if moved. A piece
  * that ends on the line moves only its end, a jog of no area along the
