@@ -621,7 +621,8 @@ class Run:
             k = tr.end_frame + 1   # 3.11 rule 10: the next trial starts on the next frame
             if self.L is not None:
                 # the flush waits until G reaches its barrier, the end
-                # frame's onset (docs/player.md, "The trial's end"): the
+                # frame's onset (docs/player.md, "Explanation: late input,
+                # and exits that wait for it"): the
                 # next trial starts on the first frame after it whose
                 # onset is at or after that onset plus LATE minus 1 ns
                 k = max(k, hit_frame(onset(tr.end_frame) + self.L - 1))
@@ -644,7 +645,8 @@ class Run:
             # arrives after it is placed before the trial's arms (R keeps a
             # feed before state calls at its time): the arms read every
             # sample up to the onset, the ones of the frames that the
-            # flush's wait added too (docs/player.md, "The trial's end")
+            # flush's wait added too (docs/player.md, "Explanation: late
+            # input, and exits that wait for it")
             while self.si < len(self.samples) and self.samples[self.si][0] <= e0:
                 s = self.samples[self.si]
                 self.si += 1

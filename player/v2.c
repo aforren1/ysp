@@ -2328,7 +2328,7 @@ int pl_v2_load(pl_player* p) {
              * input the frame fed, runs the graph again from a checkpoint
              * (3.11 rules 2 and 4), and places a late report at its time
              * the same way. The window is catchup_ns of input time in 8
-             * images (docs/sig.md, "The window in time"), whatever the
+             * images (sig.h's catchup_ns), whatever the
              * display's rate. The logs hold the window's input at the
              * fastest raw mouse (docs/signal_spec.md: 125 to 8000 Hz) on
              * every role, and at least two: a full log clears the window,

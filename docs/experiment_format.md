@@ -1047,8 +1047,8 @@ learn").
    Proposal: a mark's name is a label in `events.csv`, outside the
    template's namespace (3.9); `end` stays a valid mark name.
 2. The `visible` stimulus key. Options: keep it at its table default;
-   drop it. Evidence: the player ignores it (player.md, "`visible` as a
-   key"); `on`, `off` and D17's forms drive the property. Proposal:
+   drop it. Evidence: the player ignores it (player.md, "Decisions:
+   lowering", row "`visible` as a key"); `on`, `off` and D17's forms drive the property. Proposal:
    version 2 refuses it on a stimulus, and the migration from version 1
    leaves it out (3.2).
 3. `dot_edge` on an `rdk`. Options: add `dot_edge` for gfx's dot edge
