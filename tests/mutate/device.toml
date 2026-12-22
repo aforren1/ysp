@@ -250,7 +250,7 @@ replace = '''        int i = 0;'''
 
 [[mutant]]
 id = "dev-26"
-name = "the caller's key kept, not copied (v0.3.0)"
+name = "the caller's key kept, not copied"
 test = "device"
 why = "The reader thread reads the key again at every reconnect; a caller's buffer that is gone by then makes the device unfindable."
 find = '''    dev->d.key = dev->key_buf;'''
@@ -258,7 +258,7 @@ replace = ''
 
 [[mutant]]
 id = "dev-27"
-name = "a wait on a FAILED instance waits out its timeout (v0.3.0)"
+name = "a wait on a FAILED instance waits out its timeout"
 test = "device"
 why = "A wrong device never runs: the wait must end at once with the reason, not hang the session start for the whole timeout."
 find = '''        if (s == YDEV_FAILED || s == YDEV_CLOSED) return ydev__wait_fail(dev, YDEV_ERR_STATE, s);'''
@@ -266,7 +266,7 @@ replace = '''        if (s == YDEV_CLOSED) return ydev__wait_fail(dev, YDEV_ERR_
 
 [[mutant]]
 id = "dev-28"
-name = "the wait's message overwrites the wrong-device reason (v0.3.0)"
+name = "the wait's message overwrites the wrong-device reason"
 test = "device"
 why = "ydev_error() after a failed wait must say why the device failed, which the reader thread wrote."
 find = '''    if (dev->snap.state == YDEV_FAILED) {'''
@@ -274,7 +274,7 @@ replace = '''    if (0) {'''
 
 [[mutant]]
 id = "dev-29"
-name = "a host-timed width from the leading write's return (v0.3.1)"
+name = "a host-timed width from the leading write's return"
 test = "device"
 why = "Over USB the code arrives during the leading write: from its return, a pulse was 0.34 to 0.42 ms long at the device (docs/serial.md, Pulses)."
 find = '''            dev->trail_at = yser_pulse_off_at_ns(t0, t1, width_ns, dev->d.min_hold_ns);'''
@@ -282,7 +282,7 @@ replace = '''            dev->trail_at = t1 + width_ns;'''
 
 [[mutant]]
 id = "dev-30"
-name = "no hold after the leading write (v0.3.1)"
+name = "no hold after the leading write"
 test = "device"
 why = "A width shorter than a stalled leading write would put both codes in one USB packet: a pulse of 0 us."
 find = '''            dev->trail_at = yser_pulse_off_at_ns(t0, t1, width_ns, dev->d.min_hold_ns);'''
@@ -290,7 +290,7 @@ replace = '''            dev->trail_at = yser_pulse_off_at_ns(t0, t1, width_ns, 
 
 [[mutant]]
 id = "dev-31"
-name = "the parallel port gets the USB hold (v0.3.1)"
+name = "the parallel port gets the USB hold"
 test = "device"
 why = "An outb does not wait in a USB queue; a 0.1 ms parallel pulse must stay 0.1 ms."
 find = '''    if (dev->d.min_hold_ns == 0 && dev->d.family != YBOX_PARALLEL) dev->d.min_hold_ns = YSER_DEFAULT_MIN_HOLD_NS;'''
@@ -298,7 +298,7 @@ replace = '''    if (dev->d.min_hold_ns == 0) dev->d.min_hold_ns = YSER_DEFAULT_
 
 [[mutant]]
 id = "dev-32"
-name = "a negative hold accepted (v0.3.1)"
+name = "a negative hold accepted"
 test = "device"
 why = "A negative hold moves the trailing write before the leading write's return."
 find = '''    if (desc->min_hold_ns < 0) YDEV__FAIL("desc.min_hold_ns must be >= 0");'''
@@ -310,7 +310,7 @@ replace = ''
 
 [[mutant]]
 id = "dev-33"
-name = "yser_pulse_off_at_ns() from the return (serial.h v0.6.1)"
+name = "yser_pulse_off_at_ns() from the return"
 test = "device"
 file = "ysp/serial.h"
 why = "The rule both pulse calls and ysp/device.h share: from the onset write's start."
@@ -319,7 +319,7 @@ replace = '''    int64_t a = yser__after(return_ns, width_ns), b = yser__after(r
 
 [[mutant]]
 id = "dev-34"
-name = "yser_pulse_off_at_ns() takes the earlier time (serial.h v0.6.1)"
+name = "yser_pulse_off_at_ns() takes the earlier time"
 test = "device"
 file = "ysp/serial.h"
 why = "The hold is a floor: the later of the two times."
@@ -624,7 +624,7 @@ replace = '''            : (width_ns + 500) / 1000 * 1000;'''
 
 [[mutant]]
 id = "ovf-08"
-name = "yser_pulse_off_at_ns() is the plain sum (serial.h v0.6.2)"
+name = "yser_pulse_off_at_ns() is the plain sum"
 test = "device"
 file = "ysp/serial.h"
 why = "start + INT64_MAX overflows into the past: the 0 of a host-timed pulse without end came at once."
@@ -633,7 +633,7 @@ replace = '''    return t + d;'''
 
 [[mutant]]
 id = "ovf-09"
-name = "yser_pulse_off_at_ns(): only INT64_MAX itself saturates (serial.h v0.6.2)"
+name = "yser_pulse_off_at_ns(): only INT64_MAX itself saturates"
 test = "device"
 file = "ysp/serial.h"
 why = "Any sum past INT64_MAX saturates: the test pulses INT64_MAX - 1 ms wide too."
@@ -642,7 +642,7 @@ replace = '''    return d == INT64_MAX ? INT64_MAX : t + d;'''
 
 [[mutant]]
 id = "ovf-10"
-name = "yser_pulse_off_at_ns(): the hold is the plain sum (serial.h v0.6.2)"
+name = "yser_pulse_off_at_ns(): the hold is the plain sum"
 test = "device"
 file = "ysp/serial.h"
 why = "min_hold_ns has no upper bound either: return + INT64_MAX must saturate too."

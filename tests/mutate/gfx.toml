@@ -281,7 +281,7 @@ replace = '        (void)0;'
 
 [[mutant]]
 id = "v04-25"
-name = "straight alpha filtered as v0.3"
+name = "straight alpha filtered before it is premultiplied"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.4 fixes", YGFX_TEST_DEVICES = "hardware" }
 why = "Straight-alpha images must be premultiplied before filtering, or their edges darken."
@@ -809,7 +809,7 @@ count = 3   # v0.23.0: the second output program has a copy
 
 [[mutant]]
 id = "v09-01"
-name = "the CPU twin's key nested as before v0.9"
+name = "the CPU twin's key nested, one hash per coordinate"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
 why = "ygfx_hash2() is the shaders' key; the pinned digests and the twin's formula check it."

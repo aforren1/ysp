@@ -218,7 +218,7 @@ replace = '''        if (!ybox__u64(&p, &a) || !ybox__u64(&p, &b) || !ybox__end(
 
 [[mutant]]
 id = "box-25"
-name = "width not range-checked (v0.3.0)"
+name = "width not range-checked"
 test = "box"
 why = "A negative width_ns or one past the 32-bit wire field would wrap into a different pulse instead of failing."
 find = '''    if (op != YBOX_OP_SET && (width_ns < 0 || width_ns > (int64_t)0xFFFFFFFF * 1000)) return YBOX_ERR_ARG;'''
@@ -226,7 +226,7 @@ replace = ''
 
 [[mutant]]
 id = "box-26"
-name = "LINE pulse width rounded up, not to the nearest us (v0.3.0)"
+name = "LINE pulse width rounded up, not to the nearest us"
 test = "box"
 why = "width_ns goes to the board's whole microseconds, rounded to the nearest: rounding up makes 499 ns a 1 us pulse instead of an error."
 find = '''            int64_t us = (width_ns + 500) / 1000;'''
@@ -234,7 +234,7 @@ replace = '''            int64_t us = width_ns / 1000 + (width_ns % 1000 != 0);'
 
 [[mutant]]
 id = "box-27"
-name = "decoding goes on after an identity line (v0.3.1)"
+name = "decoding goes on after an identity line"
 test = "box"
 why = "ybox_out holds one identity line: a second I line in the same call would overwrite the first."
 find = '''        if (out->n_ev >= out->ev_cap || out->n_pair >= out->pair_cap || out->has_out || out->has_text) break;'''

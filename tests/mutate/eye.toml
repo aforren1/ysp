@@ -2786,7 +2786,7 @@ replace = "        yeye__cam_hex(sha, 5, hex);"
 
 [[mutant]]
 id = "cam-119"
-name = "the GAP from the results' capture times (v0.4.1)"
+name = "the GAP from the results' capture times"
 test = "cam_unit"
 why = "Frames the worker dropped or results the reader lost leave holes while the feed runs; a loaded machine wrote 14 GAPs for 4 feed gaps."
 find = "        it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;"

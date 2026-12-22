@@ -480,7 +480,7 @@
 
 /* yser_pulse_off_at_ns() and its saturation: ysp/serial.h 0.6.2 or later */
 #if YSER_VERSION_MAJOR == 0 && (YSER_VERSION_MINOR < 6 || (YSER_VERSION_MINOR == 6 && YSER_VERSION_PATCH < 2))
-#error "ysp/device.h v0.5.1 needs ysp/serial.h v0.6.2 or later"
+#error "ysp/device.h needs ysp/serial.h v0.6.2 or later"
 #endif
 
 #include <stdint.h>
@@ -953,7 +953,7 @@ static inline yscr_trigger_desc ydev_trigger_channel(ydev_device* dev, int64_t o
 /* ypar_port.name and the empty desc's only listed port: ysp/parallel.h
  * 0.6.0 or later */
 #if YPAR_VERSION_MAJOR == 0 && YPAR_VERSION_MINOR < 6
-#error "ysp/device.h v0.8.0 needs ysp/parallel.h v0.6.0 or later"
+#error "ysp/device.h needs ysp/parallel.h v0.6.0 or later"
 #endif
 #ifdef __cplusplus
 extern "C" {

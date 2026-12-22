@@ -1,4 +1,4 @@
-/* ysp/outline.h - v0.5.0 - public domain single-header outline builder:
+/* ysp/outline.h - v0.5.1 - public domain single-header outline builder:
  *   paths, font outlines, overlap removal, strokes, exact alpha and curve
  *   sets for ysp/gfx.h
  *
@@ -344,8 +344,8 @@ extern "C" {
 
 #define YOL_VERSION_MAJOR  0
 #define YOL_VERSION_MINOR  5
-#define YOL_VERSION_PATCH  0
-#define YOL_VERSION_STRING "0.5.0"
+#define YOL_VERSION_PATCH  1
+#define YOL_VERSION_STRING "0.5.1"
 
 /* YOL_VERSION_STRING, as compiled into the implementation. */
 YOL_API const char* yol_version(void);
@@ -2026,7 +2026,7 @@ static int yol__font_glyph(yol_ctx* c, const yol_font* f, uint32_t glyph, yol_pa
     int rc, visits = 0;
     if (!c || !f || !f->data || !p) return YOL_ERR_ARG;
     if (d) dd = *d; else memset(&dd, 0, sizeof dd);
-    if (dd.n_axes > 0) return yol__err(c, YOL_ERR_REFUSED, "font variation instances (gvar, CFF2): v0.1 builds the default instance");
+    if (dd.n_axes > 0) return yol__err(c, YOL_ERR_REFUSED, "font variation instances (gvar, CFF2) are not built: only the default instance");
     if (glyph >= (uint32_t)f->n_glyphs) return yol__err(c, YOL_ERR_RANGE, "glyph %u of %d", glyph, f->n_glyphs);
     if (!yol__finite(dd.size) || !yol__finite(dd.x) || !yol__finite(dd.y) || !yol__finite(dd.tol) || dd.size < 0 || dd.tol < 0)
         return yol__err(c, YOL_ERR_ARG, "a glyph desc value is not finite or negative");
