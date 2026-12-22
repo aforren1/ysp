@@ -1,9 +1,9 @@
 
-# ysp/video.h mutants: round 2 Media Foundation and soundtrack lists
-# (docs/video.md, "Builds and mutations"). The Media Foundation
-# mutants need the clips of tests/media/make_video_clips.sh in
-# build-vid/media, or YVID_TEST_MEDIA set to their directory. The v0.1
-# list (23) and the base-rate list (9) were not kept.
+# ysp/video.h mutants. The mf- mutants cover Media Foundation
+# (docs/video.md, "Media Foundation") and the snd- mutants the soundtrack
+# ("Soundtrack"). The Media Foundation mutants need the clips of
+# tests/media/make_video_clips.sh in build-vid/media, or YVID_TEST_MEDIA
+# set to their directory.
 header = "ysp/video.h"
 
 [test.video]
@@ -22,7 +22,8 @@ libs = ["-lm"]
 timeout = 1800
 env_default = { YVID_TEST_MEDIA = "{repo}/build-vid/media" }
 
-# v0.2.2: the MSVC load path, which gcc does not compile.
+# The MSVC load path, which gcc does not compile (docs/video.md, "Frame
+# sequence and the index").
 [test.video_msvc]
 source = "tests/adapt/video_test.c"
 compiler = "msvc"
@@ -222,7 +223,8 @@ find = '''
         return YVID_ERR_REFUSED;'''
 replace = '        (void)0;'
 
-# v0.2.1: the decode thread after a decoder's PENDING.
+# The decode thread after a decoder's PENDING (docs/video.md, "Recovery
+# after a decoder outage").
 
 [[mutant]]
 id = "v021-00"
@@ -242,7 +244,8 @@ why = "An outage that begins while the decoder discards frames on the way to the
 find = '''            if (rc == YVID_PENDING) return yvid__pending(mv);'''
 replace = '''            if (rc == YVID_PENDING) return false;'''
 
-# v0.3.0: the conventions: messages, the writer's close.
+# The conventions: messages, the writer's close (docs/video.md, "Open,
+# finish and close; messages").
 
 [[mutant]]
 id = "v030-00"
@@ -260,7 +263,7 @@ why = "yvid_seq_close() on a writer not finished must finish it, or the frames w
 find = '    if (w && w->open) (void)yvid_seq_finish(w);'
 replace = '    (void)w;'
 
-# v0.4.0: inline decoding on ysp/rt.h's virtual clock (test_virtual_inline).
+# Inline decoding on ysp/rt.h's virtual clock (test_virtual_inline).
 
 [[mutant]]
 id = "vi-01"
@@ -270,7 +273,7 @@ why = "A decode thread on real time falls behind a frame loop that never waits; 
 find = "    mv->inline_mode = desc->inline_decode || yrt_is_virtual() ? 1 : 0;"
 replace = "    mv->inline_mode = desc->inline_decode ? 1 : 0;"
 
-# v0.5.0: the parameter table's values and defaults (test_params).
+# The parameter table's values and defaults (test_params).
 
 [[mutant]]
 id = "pv-01"
@@ -288,7 +291,7 @@ why = "A zero ahead decodes 6 frames ahead; a designer writing 4 would shorten t
 find = '{ "ahead", "i32", 0, YVID_MAX_SLOTS - 2, 6, "frame",'
 replace = '{ "ahead", "i32", 0, YVID_MAX_SLOTS - 2, 4, "frame",'
 
-# v0.6.0: UTF-8 paths, error_code, NOT_FOUND from the probe (test_paths and
+# UTF-8 paths, error_code, NOT_FOUND from the probe (test_paths and
 # test_open_refusals). v060-01 and v060-02 are caught on Windows only: on
 # POSIX fopen() takes the UTF-8 bytes as they are.
 
@@ -351,8 +354,8 @@ why = "yvid_seq_open() returns bool; w.error_code gives the reason (NOT_FOUND fo
 find = "    w->error_code = (int32_t)code;"
 replace = "    (void)code;"
 
-# v0.8.0 (v0.7.0 on its branch): the FFmpeg backend (Linux). Each needs YVID_TEST_MEDIA, or the clips
-# of tests/media/make_video_clips.sh in build/clips, and FFmpeg's headers and
+# The FFmpeg backend (Linux). Each needs YVID_TEST_MEDIA, or the clips of
+# tests/media/make_video_clips.sh in build/clips, and FFmpeg's headers and
 # libraries. A clip of the same library's decoder is no check of the bytes;
 # ff-02's reference is the only comparison with ffmpeg's own frames, and the
 # bars are burned in.
@@ -566,7 +569,7 @@ test = "video_ff"
 why = "AUTO on a machine or a stream without VAAPI must still play: the software decoder gives the same bytes."
 find = "    if (rc < 0 && automatic && hw == YVID_HW_VAAPI && rc != YVID_ERR_FORMAT"
 replace = "    if (0 && rc < 0 && automatic && hw == YVID_HW_VAAPI && rc != YVID_ERR_FORMAT"
-# v0.7.0: AVFoundation (macOS). Needs the clips of
+# AVFoundation (macOS). Needs the clips of
 # tests/media/make_video_clips_mac.sh in build-avf/clips, or YVID_TEST_MEDIA
 # set to their directory. gcc is Apple clang there.
 [test.video_avf]
