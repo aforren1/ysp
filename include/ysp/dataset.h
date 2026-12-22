@@ -84,7 +84,7 @@
  *   returns (YTR_FLUSH_ROW, the default), so a crash, an abort() or a
  *   killed process keeps every row written; YTR_FLUSH_SYNC (desc.flush)
  *   also waits for the disk on every row of every table, so a power cut
- *   keeps them too, at milliseconds a row (STATUS). A failed open removes
+ *   keeps them too, at milliseconds a row (docs/dataset.md). A failed open removes
  *   what it made.
  *
  *   ---------------------------------------------------------------------
@@ -119,7 +119,7 @@
  *   it. On macOS fsync() leaves the bytes in the drive's write cache, so the
  *   file and the folder get F_FULLFSYNC, which also flushes that cache; a
  *   volume that refuses it (a network or a FAT volume) gets fsync().
- *   YTR_FLUSH_SYNC rows get the same (ysp/trials.h 0.6.1).
+ *   YTR_FLUSH_SYNC rows get the same (ysp/trials.h 0.6.1 or later).
  *   On Windows the C library's rename() refuses an existing target,
  *   so the writer calls MoveFileExW(MOVEFILE_REPLACE_EXISTING |
  *   MOVEFILE_WRITE_THROUGH): one rename on the volume (NTFS logs it as
@@ -143,8 +143,9 @@
  *   frames.csv   frame, trial_index, target_s, planned_s, onset_s,
  *                residual_s, dropped, path, tier, flags, code_risk,
  *                evaluate_s, script_s, draw_s, upload_s, swap_s, gpu_s,
- *                extension_s (v0.3.0): ysp/screen.h's yscr_record
- *                (yds_frame_from_screen()).
+ *                extension_s: ysp/screen.h's yscr_record
+ *                (yds_frame_from_screen(); extension_s needs ysp/screen.h
+ *                0.20.0 or later, else it is missing).
  *   events.csv   t_s, trial_index, kind, role, stimulus, frame,
  *                planned_s, residual_s, code, control, type, value, x, y,
  *                deadline_s, end_s, tier, flags, ticks, text. kind says
@@ -164,7 +165,7 @@
  *   give the ytr_data for ytr_data_col(), the ytr_data_set_*() setters and
  *   yrsp_data_set(). trials.csv has no session part (ytr_data_desc.trials
  *   NULL, as experiment_format.md 2.10 says: a tree has several
- *   ytr_trials), so the player writes ysp/trials.h v0.6's data-line
+ *   ytr_trials), so the player writes ysp/trials.h's data-line
  *   columns as its own: each variable as a STRING column of
  *   ytr_var_text(), and trial_seed as a YTR_COL_CHARS field of
  *   YDS_SEED_TEXT bytes filled by yds_seed_text(ytr_trial_seed()), the
@@ -225,7 +226,7 @@
  *   MEMORY AND THREADS
  *   ---------------------------------------------------------------------
  *   The handle holds a ytr_data per table (about 38 KB each with
- *   ysp/trials.h v0.6's 256 columns: 4 plus YDS_MAX_STREAMS, 16 by
+ *   ysp/trials.h's 256 columns: 4 plus YDS_MAX_STREAMS, 16 by
  *   default) and the stream names: about 770 KB on a 64-bit ABI. Give it
  *   static storage or calloc(): the open zeroes the four tables and the
  *   rest, and a stream's writer only when yds_stream() makes it, so the
@@ -241,56 +242,16 @@
  *   buffer. One thread writes one data set.
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.4.0 - yds_stream_check(): yds_stream()'s checks of a stream's name
- *          and columns with no data set, no folder and no file, and the
- *          same codes and messages. yds_stream() runs it, so a loader that
- *          checks before a folder exists (the player's pl_check()) refuses
- *          what the open would. No struct change.
- *   v0.3.0 - frames.csv's last column extension_s (yds_frame.extension_ns,
- *          appended): ysp/screen.h 0.20.0's YSCR_PHASE_EXTENSION, a
- *          renderer extension's CPU time on the frame thread
- *          (docs/filly_probe.md, section 5). YDS_FRAME_COLS is 18. With
- *          an older ysp/screen.h, yds_frame_from_screen() leaves it
- *          missing. The other columns keep their names and places.
- *   v0.2.1 - macOS: session.json.tmp and the folder after the rename get
- *          fcntl(F_FULLFSYNC), and fsync() only when the volume refuses
- *          it. fsync() alone left them in the drive's write cache, so a
- *          power cut could lose a rewrite that had returned. Needs
- *          ysp/trials.h 0.6.1 for the same on YTR_FLUSH_SYNC rows. No API
- *          change.
- *   v0.2.0 - yds_abandon(): an abnormal end that leaves "closed": false
- *          (a binding's teardown of a data set never closed, an exception
- *          path); ds.error_code, the YDS_ERR_* of the last failure, set by
- *          yds_open() too, so a caller maps an open's failure by code.
- *   v0.1.0 - first version (docs/experiment_format.md gap G13): the
- *          folder, session.json with the atomic rewrite, the four tables
- *          and the streams on ysp/trials.h's writer, the adapters, the
- *          stored zip. On ysp/trials.h v0.6 (256 columns, a 38 KB writer):
- *          yds_seed_text() for a trial_seed column in trials' spelling.
- *
- *   STATUS: v0.4.0, 2026-11-18, the Linux desktop (GCC 12.2): 800 checks of
- *   tests/adapt/dataset_test.c pass, -O2; each stream call of the refusal
- *   test is checked first by yds_stream_check(), with the same code and
- *   message; mutants dk-01 to dk-07 killed.
- *   STATUS: v0.3.0, 2026-11-18, the Linux desktop (GCC 12.2): 659 checks of
- *   tests/adapt/dataset_test.c pass, -O2 and ASan with UBSan; the golden
- *   frames.csv and zip have extension_s; mutants dx-01 to dx-03 killed.
- *   STATUS: v0.2.1, 2026-11-04: an Apple M2 Mac mini, macOS 27.0.1, Apple clang 21, APFS
- *   (case-insensitive); every test passes, Release, ASan and UBSan, the
- *   crash test's child process included. Each rewrite of session.json
- *   calls F_FULLFSYNC on the file and on the folder; a volume that
- *   refuses it gets fsync(). On its SSD, median: a YTR_FLUSH_SYNC row
- *   3.0 ms (fsync() alone: 26 us, which does not reach the flash), an
- *   atomic rewrite of session.json 7.0 ms (0.18 ms), a YTR_FLUSH_ROW row
- *   2 to 3 us (docs/dataset.md). No power cut.
- *   STATUS: v0.2.0, 2026-10-25: MSVC 19.44, MinGW-w64 gcc 16.1, WSL2 gcc
- *   11.4 (ASan, UBSan); v0.1.0 (2026-10-21) also under emcc. On an i7-1360P laptop's SSD (NTFS, MSVC
- *   /O2), median (p99): a frame or event row 12 us (25), a row with
- *   YTR_FLUSH_SYNC 2.9 ms (7.8), an atomic rewrite of session.json 8.2 ms
- *   (13.1): between trials, never in a trial's frames. docs/dataset.md has
- *   the decisions, the test counts and the costs.
+ *   No power cut was made on any disk: the sync paths are checked by the
+ *   calls they make, not by a lost write. A write failure on a real disk
+ *   is simulated through ysp/trials.h's failure flag, not made. A failed
+ *   open after the folder exists (a table that cannot be made) is not
+ *   reached by a test. No zip64: a file or a zip of 4 GiB or more is
+ *   YDS_ERR_RANGE. ysp/table.h reads a table back up to 32767 rows only.
+ *   No adapter for ysp/device.h's output records or an LSL inlet's
+ *   samples: fill yds_event and stream rows from them.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -365,7 +326,7 @@ typedef struct yds_frame {
     int64_t upload_ns;
     int64_t swap_ns;
     int64_t gpu_ns;
-    int64_t extension_ns; /* v0.3.0: YSCR_PHASE_EXTENSION, a renderer
+    int64_t extension_ns; /* YSCR_PHASE_EXTENSION, a renderer
                            * extension's CPU time on the frame thread      */
 } yds_frame;
 
@@ -437,7 +398,7 @@ typedef struct yds_dataset {
     ytr_data   trials, frames, events, clock;
     ytr_data   stream[YDS_MAX_STREAMS];
     char       error[384];
-    int32_t    error_code;  /* YDS_ERR_* of the last failure, 0 if none (v0.2) */
+    int32_t    error_code;  /* YDS_ERR_* of the last failure, 0 if none */
 } yds_dataset;
 
 YDS_API const char* yds_version(void);
@@ -471,7 +432,7 @@ YDS_API int yds_stream(yds_dataset* ds, const char* name, const ytr_col* cols, i
  * ytr_data; closed again, and not otherwise kept). YDS_OK, or the code
  * yds_stream() returns, with the message yds_error() would give in err
  * (cap bytes; err may be NULL). Makes no file. For a loader that checks a
- * session's streams before its folder exists (v0.4.0). */
+ * session's streams before its folder exists. */
 YDS_API int yds_stream_check(const char* const* taken, int n_taken, const char* name, const ytr_col* cols, int n_cols,
                              ytr_data* scratch, char* err, size_t cap);
 YDS_API int yds_write_stream(yds_dataset* ds, int id, const void* row);
@@ -511,7 +472,7 @@ YDS_API int yds_finish(yds_dataset* ds);
 /* Finish a data set that is open; free the arena. Safe on a zeroed handle,
  * after a failed open and twice. */
 YDS_API void yds_close(yds_dataset* ds);
-/* An abnormal end (v0.2): close every table file and free the arena, and
+/* An abnormal end: close every table file and free the arena, and
  * leave session.json as it is ("closed": false, no "rows"). Safe on a
  * zeroed handle, after a failed open, after the finish and twice. */
 YDS_API void yds_abandon(yds_dataset* ds);
@@ -1098,7 +1059,7 @@ YDS_API bool yds_open(yds_dataset* ds, const yds_desc* desc) {
     if (ds->arena_live) yjs_arena_free(&ds->arena);
     /* Not the streams: each is zeroed when yds_stream() makes it, so a
      * static or calloc'd handle keeps the pages of unused streams
-     * untouched (16 x 38 KB with ysp/trials.h v0.6). */
+     * untouched (16 x 38 KB). */
     memset(ds, 0, offsetof(yds_dataset, stream));
     memset(ds->error, 0, sizeof ds->error);
     ds->error_code = 0;
