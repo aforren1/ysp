@@ -1,5 +1,5 @@
 # ysp/table.h mutants: the number parser, the CSV scanner, type inference,
-# interning and the block view. docs/table.md lists the results.
+# interning and the block view. docs/table.md has the design.
 header = "ysp/table.h"
 
 [test.table]
@@ -227,7 +227,7 @@ why = "A block's text must be UTF-8 like a parse's."
 find = 'if (ytb__utf8_ex(b + pool, (size_t)(size - pool), true) != size - pool)'
 replace = 'if (0)'
 
-# --- conventions (v0.2.0) --------------------------------------------------------
+# --- conventions --------------------------------------------------------
 
 [[mutant]]
 id = "conv-01"
@@ -237,7 +237,7 @@ why = "A closed handle must answer like a zeroed one, not keep reading the block
 find = 'if (tab) memset(tab, 0, sizeof(*tab));'
 replace = 'if (tab) tab->error[0] = 0;'
 
-# --- v0.3.0: 256 columns --------------------------------------------------------
+# --- 256 columns --------------------------------------------------------
 
 [[mutant]]
 id = "b-01"
