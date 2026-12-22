@@ -10,11 +10,12 @@
  *   the ysp/rt.h clock, and several displays.
  *
  *   REQUIRES ysp/rt.h beside it (the clock, the waits, the event ring, the
- *   instrumentation macros), ysp/input.h (the input event, v0.4.0), and
- *   SDL3 (3.2 or later) to link. On Windows it
- *   also needs ANGLE's libEGL.dll and libGLESv2.dll at run time; nothing
- *   ANGLE or Khronos is needed to compile. Under Emscripten, SDL3's port
- *   and ASYNCIFY or JSPI (BACKENDS, WEB). Copy ysp/screen.h and ysp/rt.h.
+ *   instrumentation macros), ysp/input.h 0.7.0 or later (the input
+ *   event), and SDL3 3.2 or later to link (3.4.18 or later on X11). On
+ *   Windows it also needs ANGLE's libEGL.dll and libGLESv2.dll at run
+ *   time; nothing ANGLE or Khronos is needed to compile. Under Emscripten,
+ *   SDL3's port and ASYNCIFY or JSPI (BACKENDS, WEB). Copy ysp/screen.h,
+ *   ysp/rt.h and ysp/input.h.
  *
  *   Written in the single-header style of the stb / sokol libraries. C99 is
  *   the floor: it builds as C99, C11 and C++17, and in the C dialect MSVC
@@ -113,46 +114,33 @@
  *     the newest vblank the OS reported (time and count) and the period:
  *     the mode's rational period at first, then the period fitted from the
  *     OS's vblank times over at least 64 vblanks. The describe line shows
- *     the fitted refresh and its difference from the mode's (this laptop's
- *     panel: 60.0008 Hz). A flip's vblank is the grid's nearest to the
- *     OS's time, not the OS's count: on this laptop's DXGI_FLIP, while
- *     frames were held, the count lost about 1 vblank in 25, and 15% of
- *     the times were up to half a period off the vblanks, which the
- *     scanout (D3DKMTGetScanLine) showed steady on the grid; each frame
- *     flipped on the vblank nearest its time. An OS time more than 1% of a
+ *     the fitted refresh and its difference from the mode's. A flip's
+ *     vblank is the grid's nearest to the OS's time, not the OS's count,
+ *     which DXGI loses while frames are held. An OS time more than 1% of a
  *     period off the grid sets YSCR_FLIP_GRID_UNSTABLE on its record, the
  *     record's onset is then the grid's vblank time, and the grid does not
- *     move to it: a grid moved there woke the next hold before the real
- *     vblank, and that frame was shown a vblank early (v0.4.2 and before).
- *     The grid moves to a new phase when 16 off-grid times in a row agree
- *     on it, as a changed display timing gives (DXGI's off-grid times
- *     agreed on at most 5 in a row). When 48 of the last 64 times are off
- *     the grid, the vblanks themselves move, or no grid fits: then the
- *     grid follows each time and takes the OS's count, as before v0.4.3,
- *     until 16 of 64 or fewer are off it (DXGI's held frames: at most 34
- *     of 64).
- *     After a gap (v0.10.1): when no OS time came for 0.5 s (the host
- *     waited between trials), the first begin() reads DWM's vblank time
- *     (DwmGetCompositionTimingInfo) and anchors the grid there, as an OS
- *     time, when it is within 1% of a period plus 100 ppm of the gap of
- *     the grid's vblank (at most a quarter period). Why: the OS's vblank
- *     times wander by tens of us over seconds, so a period fitted over the
- *     first seconds of a run was 1 to 41 ppm off, and across a gap of 10
- *     to 60 s the grid ended 0.2 to 2 ms off the vblanks; the next 17
- *     records were GRID_UNSTABLE with onsets that late. DWM's time sat
- *     within 4 us of the flip statistics' and is never older than a
- *     period (measured; docs/screen.md, "The grid after a gap"). The
- *     primary display only, at the screen's refresh: elsewhere the grid
- *     extrapolates as before. The describe line says
- *     gap_anchors=N(max move, refused M).
+ *     move to it. The grid moves to a new phase when 16 off-grid times in
+ *     a row agree on it, as a changed display timing gives. When 48 of the
+ *     last 64 times are off the grid (the vblanks themselves move, or no
+ *     grid fits), the grid follows each time and takes the OS's count,
+ *     until 16 of 64 or fewer are off it.
+ *     After a gap, on Windows (DXGI_FLIP and COMPOSITION): when no OS time
+ *     came for 0.5 s (the host waited between trials), the first begin()
+ *     reads DWM's vblank time (DwmGetCompositionTimingInfo) and anchors
+ *     the grid there, as an OS time, when it is within 1% of a period plus
+ *     100 ppm of the gap of the grid's vblank (at most a quarter period);
+ *     else it counts a refusal. Only on the primary display, when DWM's
+ *     refresh is the screen's. On other displays and platforms the grid
+ *     extrapolates its fitted period across the gap. The describe line
+ *     says gap_anchors=N(max move, refused M). Why the grid works this
+ *     way, with the measurements: docs/screen.md, "Decisions".
  *
  *   DEPTH
  *     The depth is the number of vblanks from a present call to the flip
  *     that shows it: 1 on an overlay or independent-flip path, 2 when the
  *     compositor copies the frame (measured, docs/screen.md). It comes
- *     from the path, never from misses (decided 2026-10-09: a depth that
- *     rises after misses adds a vblank of latency in the middle of a
- *     task):
+ *     from the path, never from misses (a depth that rises after misses
+ *     adds a vblank of latency in the middle of a task):
  *       - open(), DXGI_FLIP: measured. Black frames until three flips in
  *         a row agree, at least 6 and at most 40, because a window that
  *         has just gone fullscreen is composed for a few frames.
@@ -163,15 +151,15 @@
  *         flip and a DXGI overlay, 2 for composed and for COMPOSITION's
  *         overlay frames (they come with the compositor's statistics and
  *         showed on the vblank after next). An unknown path keeps it.
- *       - a miss: none. It is a drop, flagged and counted; its tier is as
- *         before.
+ *       - a miss: none. It is a drop, flagged and counted; its tier does
+ *         not change.
  *     desc.depth = N (1 to 8) pins it: no measurement, no path following.
  *     On a path that needs more, every flip shows a vblank late (each
  *     record dropped 1, and f.onset a period early); on a path that needs
  *     less, every frame waits the extra vblanks and shows on time (on
  *     DXGI_FLIP the hold wakes at the path's depth, not the pin). A loop
  *     whose GPU work per frame is close to a period can pin 2.
- *     desc.depth_learn (opt-in, not with a pin) is v0.4.3's rule: on
+ *     desc.depth_learn (opt-in, not with a pin) learns from flips: on
  *     DXGI_FLIP three flips in a row at a new depth change it, and one
  *     flip after a path change; on COMPOSITION three misses in a row
  *     raise it, and it falls only on evidence: per path, the slack of each
@@ -179,11 +167,9 @@
  *     call), on time and missed, must show on 4 flips in a row that one
  *     depth less would have been on time 8 times as often as a miss with
  *     that slack or more; a miss within 4 flips of a lowering clears that
- *     path's on-time counts. Measured (docs/screen.md, "Depth from the
- *     path"): with steady GPU work near a period it dropped 1 to 6 frames
- *     in 600 where the default dropped 3 to 57; after each short run of
- *     misses it moved the depth twice, and the frames after showed early
- *     (DXGI_FLIP) or a vblank apart (COMPOSITION).
+ *     path's on-time counts. It drops fewer frames than the default when
+ *     the GPU work per frame is near a period, and moves the depth after
+ *     each short run of misses (docs/screen.md, "Decisions").
  *     Every change writes a YSCR_EV_DEPTH ring record (old, new, reason,
  *     path, frame), and the describe line reads depth=2(path,3 changes).
  *     When the depth falls (composed to overlay), a flip planned at the
@@ -257,15 +243,15 @@
  *     the raise was forced and the screen still has the foreground. A
  *     refused foreground does not fail open(); settling decides that.
  *     Other platforms and a screen without a window report n/a.
- *     The next screen of the process (v0.10.2): a close() while the
+ *     The next screen of the process: a close() while the
  *     screen has the foreground keeps the right for the process
  *     (AllowSetForegroundWindow), so the next open() gets the foreground
  *     as this one did. With the window thread each run of screens has a
- *     new thread, and Windows had refused the raise of every screen after
- *     the first one in a window (docs/screen.md, "The next screen's
- *     raise").
+ *     new thread, and without that right Windows refuses the raise of
+ *     every screen after the first one in a window (docs/screen.md, "The
+ *     next screen's raise").
  *
- *   CONTEXT HOOK (v0.5.2)
+ *   CONTEXT HOOK
  *     open() settles for 0.5 to 0.8 s fullscreen and 2.5 s in a window.
  *     desc.on_context lets other work use that time: open() calls it
  *     once, when the GL context exists (current on the calling thread),
@@ -311,9 +297,9 @@
  *     (planned - depth), and presents then; DXGI shows a frame at the first
  *     vblank it can, so this is what puts it on the planned one. The same
  *     wait applies when the call comes within the margin before a vblank,
- *     which the plan already put the flip after. (DXGI's
- *     own SyncInterval was measured as the other way to hold a frame and
- *     put 795 of 1800 held frames early; see docs/screen.md.)
+ *     which the plan already put the flip after. (DXGI's own SyncInterval
+ *     holds the frame presented, not the one shown, so it is not used:
+ *     docs/screen.md, "Decisions".)
  *
  *   THE RECORD (yscr_record)
  *     index     the frame number
@@ -358,15 +344,14 @@
  *   PHASES
  *     phase_ns[YSCR_PHASE_EVALUATE, _SCRIPT, _DRAW, _UPLOAD, _EXTENSION]
  *     is the time charged by yscr_mark(); the time not marked before
- *     flip_at() goes to _DRAW. _EXTENSION (v0.20) is a renderer
- *     extension's work on the frame thread (its render and its wait for
- *     the renderer's fence), apart from the host's own script and draw. _SWAP is begin()'s wait for a slot plus the present call,
- *     not flip_at()'s planned wait for a later vblank. _GPU is
- *     YSCR_PHASE_UNKNOWN in v0.1: a GL_EXT_disjoint_timer_query per frame
- *     was built and measured, and it tracked the GPU work but cost about
- *     250 us of CPU per frame through ANGLE, so it was taken out
- *     (docs/screen.md). A frame that was late shows which phase took
- *     the time, with no tool attached.
+ *     flip_at() goes to _DRAW. _EXTENSION is a renderer extension's work
+ *     on the frame thread (its render and its wait for the renderer's
+ *     fence), apart from the host's own script and draw. _SWAP is
+ *     begin()'s wait for a slot plus the present call, not flip_at()'s
+ *     planned wait for a later vblank. _GPU is always YSCR_PHASE_UNKNOWN:
+ *     a GPU timer query per frame costs too much CPU time through ANGLE
+ *     (docs/screen.md, "Decisions"). A frame that was late shows which
+ *     phase took the time, with no tool attached.
  *
  *   THE RING
  *     With desc.ring set, each completed record is one yrt_event:
@@ -389,13 +374,13 @@
  *     depth (DEPTH). YSCR_EV_TEXT_INPUT, YSCR_EV_DEVICE, YSCR_EV_RAW_MICE
  *     and YSCR_EV_INPUT_LOST: INPUT. YSCR_EV_UNSYNCED: SYNC GUARD.
  *     YSCR_EV_VISIBILITY: a page hidden or shown (BACKENDS, WEB).
- *     YSCR_EV_SUBFRAMES (v0.21) at each yscr_set_subframes(): u.i64[0]
+ *     YSCR_EV_SUBFRAMES at each yscr_set_subframes(): u.i64[0]
  *     the layout's period_ns, [1] latency_ns, [2] the screen's period in
  *     ns, u.i32[6] the difference in ppm, u.u16[14] n (0: none), u.u16[15]
  *     the generation's low 8 bits, with 0x100 set over 200 ppm.
  *
  *   SUB-FRAMES
- *     (v0.21; docs/dpx.md). A device that shows each input frame as n
+ *     (docs/dpx.md) A device that shows each input frame as n
  *     sub-frames, such as the PROPixx in QUAD4X (480 Hz) and QUAD12X
  *     (1440 Hz), makes a flip's onset the first sub-frame's input frame,
  *     not each image's light. yscr_set_subframes() takes the layout from
@@ -447,12 +432,12 @@
  *                               cache and set state again.
  *       yscr_gl_generation()  changes when the context is new: every GL
  *                               object made before is gone (0 while
- *                               closed). Today only open() makes a context,
+ *                               closed). Only open() makes a context,
  *                               and a lost device ends the screen with
  *                               YSCR_ERR_LOST, so it is constant from
  *                               open to close.
  *     YSCR_HAS_GL_EPOCH is defined when both exist.
- *     Between flip() and the next begin() (v0.10.3), framebuffer 0 is a
+ *     Between flip() and the next begin(), framebuffer 0 is a
  *     buffer that no present holds: GL work there (ygfx_prime(), uploads,
  *     a clear) does not wait for the screen, and shows nothing until a
  *     frame draws it. Read framebuffer 0 after your drawing and before
@@ -460,12 +445,12 @@
  *     defined. On COMPOSITION, when no buffer is free at the flip, no surface
  *     is current until bind() or begin() finds one: draws to framebuffer
  *     0 then do nothing (measured: a buffer was free at every present;
- *     docs/screen.md, "Between frames"; the case without one is tested
- *     through a hook since v0.10.4).
+ *     docs/screen.md, "Between frames"; a test hook plays the case
+ *     without one).
  *
  *   TIERS (yscr_tier, record.tier, caps.worst_tier, desc.min_tier)
  *     Each flip gets a tier from its backend, its path and the source of its
- *     onset, as measured on the machines of STATUS:
+ *     onset, as measured on the machines of docs/screen.md:
  *       1  the OS observed the flip: DXGI_FLIP on the overlay or
  *          independent-flip path, COMPOSITION on independent flip
  *          (IndependentFlipFrame's displayed time sat within 0.1 ms of the
@@ -492,14 +477,14 @@
  *   BACKENDS
  *   ---------------------------------------------------------------------
  *   YSCR_BACKEND_AUTO (desc.backend 0)
- *     Under Emscripten, WEB. On Windows, COMPOSITION where it opens and the presentation factory reports
- *     independent flip for the window's output (Windows 11 x64), else
- *     DXGI_FLIP. Decided 2026-10-09 on 10-minute runs that showed
- *     COMPOSITION no worse (docs/screen.md, "AUTO"). The describe line
+ *     Under Emscripten, WEB. On Windows, COMPOSITION where it opens and
+ *     the presentation factory reports independent flip for the window's
+ *     output (Windows 11 x64), else DXGI_FLIP: 10-minute runs showed
+ *     COMPOSITION no worse (docs/screen.md, "AUTO, decided"). The describe line
  *     says backend=composition(auto), or backend=dxgi_flip(auto,
  *     composition-refused:"why"), and YSCR_EV_MODE's u.i32[5] is
  *     YSCR_AUTO_NAMED, _COMPOSITION or _FALLBACK. A backend named in
- *     desc.backend is opened or fails, as before.
+ *     desc.backend is opened or fails.
  *   YSCR_BACKEND_DXGI_FLIP (Windows 10 and 11)
  *     SDL3 makes the window, on the window thread (WINDOW THREAD). The
  *     header makes a D3D11 device on the adapter
@@ -532,8 +517,9 @@
  *     ysp/timeline.h's rule, and the header passes the planned vblank's
  *     time itself. On independent flip the shortest lead that met its
  *     vblank was the next vblank; on the composed path, the one after. The
- *     target is QPC time in 100 ns units, not interrupt time, which is 20
- *     ms away from it on this machine (STATUS). Statistics: an independent
+ *     target is QPC time in 100 ns units, not interrupt time, which was 20
+ *     ms away from it on the machine measured (docs/screen.md, "Clock").
+ *     Statistics: an independent
  *     flip reports its displayed time (tier 1); a composed or overlay frame
  *     reports a CompositionFrame, whose time the header reads from
  *     DComp's target statistics and flags ONSET_PLANNED (tier 3). A window
@@ -558,7 +544,7 @@
  *     vblank it was planned for. For tests, CI and dry runs of a timeline.
  *     On the real clock it sleeps to each vblank, so a loaded host drops
  *     frames as a real display does. On ysp/rt.h's virtual clock
- *     (yrt_virtual_begin(), v0.8.0) the sleep jumps the clock to the
+ *     (yrt_virtual_begin()) the sleep jumps the clock to the
  *     vblank: no frame drops, the records are the same on every run, and a
  *     run takes the CPU time of its frames, not their display time. The
  *     describe line then says clock=virtual. Only SIM and CUSTOM open on
@@ -568,7 +554,7 @@
  *     AUTO leaves the window thread off for it; with desc.window_thread
  *     ON its window belongs to the window thread, and the presenter calls
  *     SDL on it only through yscr_window_call() (WINDOW THREAD).
- *   YSCR_BACKEND_WEB (Emscripten, v0.7.0; docs/web.md)
+ *   YSCR_BACKEND_WEB (Emscripten; docs/web.md)
  *     SDL3's Emscripten port makes the window: a canvas, "#canvas" unless
  *     SDL's hint or window property names another. The header makes the
  *     WebGL2 context on it: no alpha, depth, stencil or multisampling, the
@@ -619,11 +605,11 @@
  *     Fullscreen. A page enters fullscreen only from a user gesture, so the
  *     header never asks. desc.windowed false gives a canvas the size of the
  *     page's viewport at open; the page may enter fullscreen before
- *     (examples/web/site). desc.mode must stay zero. From v0.7.2 the header
- *     also keeps SDL from leaving the page's fullscreen: SDL's port applies
- *     a window's flags (not fullscreen) at SDL_CreateWindow, at
- *     SDL_DestroyWindow and when the page is shown again, and that called
- *     document.exitFullscreen() whenever the document was fullscreen. So
+ *     (examples/web/site). desc.mode must stay zero. The header also
+ *     keeps SDL from leaving the page's fullscreen: SDL's port applies a
+ *     window's flags (not fullscreen) at SDL_CreateWindow, at
+ *     SDL_DestroyWindow and when the page is shown again, and that calls
+ *     document.exitFullscreen() whenever the document is fullscreen. So
  *     the document's exitFullscreen does nothing during the create and the
  *     destroy, and SDL's visibilitychange handler is removed after the
  *     create (the header has its own; SDL sends no WINDOW_SHOWN or
@@ -635,7 +621,7 @@
  *     YSCR_EV_VISIBILITY ring record at the next begin().
  *     Input: SDL's Emscripten events. SDL stamps an event when the page's
  *     handler ran (SDL_GetTicksNS), so a key pressed while a frame is drawn
- *     is stamped when that task ends. From v0.7.1 yscr_event_input() gives
+ *     is stamped when that task ends. yscr_event_input() gives
  *     a key, mouse button, touch (finger) or pen press or release the DOM
  *     event's own time (Event.timeStamp, on the performance.now() clock;
  *     for input, when the OS gave it to the browser) where it finds it: a
@@ -649,14 +635,14 @@
  *     stamp. Touch comes as SDL's finger events from pointer events on the
  *     canvas (SDL 3.4.2 sets its touch-action to none): x and y 0..1 of
  *     the canvas's CSS box, finger id the pointerId + 1; SDL's mouse events
- *     made from touch are dropped by ysp/input.h as before. Not measured
+ *     made from touch are dropped by ysp/input.h. Not measured
  *     against a physical key or touch (docs/web.md).
  *     Not for a browser: triggers (they need -pthread and an isolated
  *     page; not tested), codes (drawn through GL, always at risk:
  *     CODE_RISK_COMPOSED), the gamma ramp, raw mice and the panic watchdog
  *     (panic=n/a).
- *   YSCR_BACKEND_METAL (v0.11.0, measured in v0.12.0; macOS 14 and later,
- *     the project's floor: open() refuses an older system; AUTO there): SDL makes the
+ *   YSCR_BACKEND_METAL (macOS 14 and later, the project's floor: open()
+ *     refuses an older system; AUTO there): SDL makes the
  *     window; the header makes its CAMetalLayer (SDL_Metal_CreateView) on
  *     the MTLDevice that ANGLE's Metal display reports. ANGLE draws each
  *     frame straight into the drawable, through a pbuffer on the drawable's
@@ -666,8 +652,8 @@
  *     command buffer waits on it, draws the patch and the codes as blits,
  *     reads codes back, and presents with presentDrawable:atTime:. The
  *     flip's onset is MTLDrawable.presentedTime from the presented handler
- *     (mach time: ysp/rt.h's clock from v0.10.0, an offset correlated at
- *     open and every 10 s before it). A presentedTime of 0 means the
+ *     (mach time, ysp/rt.h's clock; the header still correlates the two
+ *     at open and every 10 s). A presentedTime of 0 means the
  *     drawable was not shown: the record is estimated, and OCCLUDED when
  *     the window was hidden or the session locked (locked= in the describe
  *     line). caps.period_ns comes from CADisplayLink's timestamps at
@@ -699,28 +685,26 @@
  *     refuses another thread. There is no window thread on macOS
  *     (window_thread=off(auto,platform)). The presented handlers run on
  *     Metal's threads and touch only a process-wide table of 64 slots.
- *     Measured (v0.12.0, checked again in v0.14.1; the probe's timing
- *     sessions, docs/screen_macos_probe.md section 6; one machine, with
- *     and without a Screen Sharing session), each constant beside its
- *     rows: (a) a drawable shows at the first presentedTime vblank at or
- *     after its target (less 0 to 0.6 ms), so the target is the planned
- *     vblank minus half a period (YSCR__MTL_TARGET_LEAD), the middle of
- *     the window that showed on it; (b) a commit needs a period plus up to
- *     1.6 ms before its vblank and the presented handler comes 0.3 to 0.8
- *     ms after it, so the depth is 2 with two frames in flight
- *     (caps.max_in_flight 2: begin() waits for the frame two before) and a
- *     margin of 2 ms (caps.margin_ns); one in flight showed every other
- *     vblank. The same depth in every window kind: a fullscreen space kept
- *     one drawable fewer queued than a window (the probe's three-deep
- *     loop: 2 periods from commit to presentedTime against 3), which two
- *     frames in flight never reach, and its commit deadline was a
- *     window's; (c) tier 2 for a shown flip in
- *     every window kind (window, fullscreen, space in the describe line):
- *     presentedTime moved with every late frame and comes before its
- *     handler, so it is an OS time for the vblank shown, as DXGI_FLIP's
- *     composed onset; tier 1 waits for a photodiode, because CVDisplayLink
- *     puts the vblank 0.40 to 0.45 period before presentedTime and macOS
- *     has no public call that says a window goes direct to the display.
+ *     Measured (the probe's timing sessions, docs/screen_macos_probe.md section
+ *     6; one machine, with and without a Screen Sharing session), each constant
+ *     beside its rows: (a) a drawable shows at the first presentedTime vblank
+ *     at or after its target (less 0 to 0.6 ms), so the target is the planned
+ *     vblank minus half a period (YSCR__MTL_TARGET_LEAD), the middle of the
+ *     window that showed on it; (b) a commit needs a period plus up to 1.6 ms
+ *     before its vblank and the presented handler comes 0.3 to 0.8 ms after it,
+ *     so the depth is 2 with two frames in flight (caps.max_in_flight 2:
+ *     begin() waits for the frame two before) and a margin of 2 ms
+ *     (caps.margin_ns); one in flight showed every other vblank. The same depth
+ *     in every window kind: a fullscreen space kept one drawable fewer queued
+ *     than a window (the probe's three-deep loop: 2 periods from commit to
+ *     presentedTime against 3), which two frames in flight never reach, and its
+ *     commit deadline was a window's; (c) tier 2 for a shown flip in every
+ *     window kind (window, fullscreen, space in the describe line):
+ *     presentedTime moved with every late frame and comes before its handler,
+ *     so it is an OS time for the vblank shown, as DXGI_FLIP's composed onset;
+ *     tier 1 waits for a photodiode, because CVDisplayLink puts the vblank 0.40
+ *     to 0.45 period before presentedTime and macOS has no public call that
+ *     says a window goes direct to the display.
  *     Every flip's path is COMPOSED. A target more than 0.5 s ahead is
  *     held by a sleep in flip_at() until it is 0.5 s ahead (held_far= in
  *     the describe line): 2 and 5 s ahead did not show and broke the
@@ -731,14 +715,13 @@
  *     (ANGLE's Metal display has no 10-bit config; the pbuffer takes the
  *     IOSurface's format); 8-bit code values are spread over 10 bits
  *     (v << 2 | v >> 6). Whether 10 bits reach the panel is not measured.
- *     From v0.16.0 the layer's colorspace is nil, so ColorSync does not
- *     convert the frame: SDL's layer came tagged sRGB, and every value was
- *     converted to the display's profile before (CODES). The panic
- *     watchdog (PANIC), raw mice (INPUT), the OS gamma ramp (OS GAMMA) and
- *     the code risk state (CODES) work on macOS from v0.16.0. A display in
- *     a variable refresh mode is refused (VARIABLE REFRESH). Keys and
- *     mouse buttons get NSEvent.timestamp (INPUT, v0.15.0).
-
+ *     The layer's colorspace is nil, so ColorSync does not convert the
+ *     frame (SDL's layer comes tagged sRGB, which ColorSync converts to the
+ *     display's profile; CODES). The panic watchdog (PANIC), raw mice
+ *     (INPUT), the OS gamma ramp (OS GAMMA) and the code risk state
+ *     (CODES) work on macOS. A display in a variable refresh mode is
+ *     refused (VARIABLE REFRESH). Keys and mouse buttons get
+ *     NSEvent.timestamp (INPUT).
  *   YSCR_BACKEND_GLX_OML (Linux X11; AUTO picks it when DISPLAY is set and
  *   XDG_SESSION_TYPE is not wayland)
  *     SDL3 makes the window, on its x11 video driver (the header sets
@@ -788,7 +771,6 @@
  *     libxcb allocates each event
  *     it returns; the header frees it at once: one malloc and free per
  *     flip that are not the header's own.
-
  *   Not implemented; open() refuses it with a message:
  *     YSCR_BACKEND_WAYLAND (presentation-time).
  *
@@ -806,7 +788,8 @@
  *   decision when to present, the patch (unless the presenter sets
  *   draws_patch and paints the rectangle in present), drops, records and
  *   the ring. The presenter owns its OS objects and converts its times to
- *   the ysp_rt clock. Version 2 adds: yscr_present_req.codes, n_codes and
+ *   the ysp_rt clock. Version 2 of the table (YSCR_PRESENTER_VERSION) has:
+ *   yscr_present_req.codes, n_codes and
  *   verify (drawn after the patch by a presenter with draws_patch); in the
  *   open struct n_codes, want_gpu_done and three counters a presenter that
  *   reads codes back writes; and gpu_done(), the highest present id whose
@@ -863,10 +846,10 @@
  *     Bits# T-Lock packets fit a ROW slot; this header builds no packet.
  *   Drawing. DXGI_FLIP and COMPOSITION: a SOLID slot is one
  *   ID3D11DeviceContext1::ClearView; a ROW of up to 8 pixels is one
- *   ClearView per pixel, a longer one an UpdateSubresource (CODES in
- *   STATUS has the costs); after ANGLE's flush, so no GL state changes. On
- *   a presenter without draws_patch the core clears through GL, one
- *   scissored clear per SOLID slot and per ROW pixel, with the patch's
+ *   ClearView per pixel, a longer one an UpdateSubresource
+ *   (docs/screen.md, "Codes", has the costs); after ANGLE's flush, so no GL
+ *   state changes. On a presenter without draws_patch the core clears through
+ *   GL, one scissored clear per SOLID slot and per ROW pixel, with the patch's
  *   save-and-restore list. open() refuses slots that overlap each other or
  *   the patch (the default top-left patch is on the Pixel Mode pixel: move
  *   it with desc.patch.corner), slots outside the display, and codes on a
@@ -894,7 +877,7 @@
  *     UNVERIFIED      the self test did not run (SIM, a custom presenter)
  *     VERIFY_FAILED   a read-back differed (sticky)
  *     STATE_UNKNOWN   the display state could not be read
- *   On macOS (METAL, v0.16.0) open() reads the window's NSScreen, the
+ *   On macOS (METAL) open() reads the window's NSScreen, the
  *   layer, the CGDisplayMode and the transfer table; STATE_UNKNOWN stays
  *   only when one of them could not be read. The describe line says
  *   display=<CGDirectDisplayID> color=sdr|edr-or-matched(edr now/potential)
@@ -954,7 +937,7 @@
  *   display=<RandR output> os_gamma=... Later work:
  *   wlr-gamma-control on wlroots compositors (Wayland has no general
  *   protocol).
- *   macOS (METAL, v0.16.0): the same rule with the display's transfer
+ *   macOS (METAL): the same rule with the display's transfer
  *   table, read at up to 1024 entries a channel
  *   (CGGetDisplayTransferByTable; the M27Q's capacity is 1024) and set
  *   with CGSetDisplayTransferByTable. Identity is the 8-bit identity: each
@@ -996,7 +979,7 @@
  *                            the deadline; GPU work not done means the
  *                            frame will miss, and the trigger moves one
  *                            vblank (YSCR_TRIG_GPU_MOVED). Off by
- *                            default (TRIGGERS in STATUS)
+ *                            default (docs/screen.md, "Decisions")
  *   A miss learned only from the statistic, after the trigger fired, is a
  *   mismatch: the result says FIRED_EARLY and by how many vblanks. A move
  *   never fires a trigger twice: a trigger the worker has taken cannot
@@ -1009,9 +992,9 @@
  *   of every thread, at any priority, so a worker spinning on that CPU at
  *   the vblank waits for it. Which CPUs those are depends on the machine:
  *   the GPU, its driver, the interrupt affinity policy, the core types.
- *   This header knows one machine. On the laptop of STATUS (i7-1360P,
- *   Iris Xe) the DPC took 50 to 400 us from about 75 us before the vblank,
- *   2 to 3% of one P-core, on the P-core the worker spun on, and made
+ *   This header knows one machine. On the laptop of docs/screen.md
+ *   (i7-1360P, Iris Xe) the DPC took 50 to 400 us from about 75 us before the
+ *   vblank, 2 to 3% of one P-core, on the P-core the worker spun on, and made
  *   about 1 trigger in 30 over 20 us late; on the E-cores it did not reach
  *   the worker (p99 1 to 3 us). So the default, on Windows on a hybrid
  *   CPU, is a hard affinity mask of the E-cores (with a soft E-core
@@ -1047,7 +1030,7 @@
  *   records complete: begin(), wait_flip(), close(). For network markers
  *   (stamp them with the record's onset, not with "now"), logs, and
  *   trigger mismatches. It is late by design, by how long the record takes
- *   to complete (TRIGGERS in STATUS); on COMPOSITION's composed path it
+ *   to complete (docs/screen.md, "Triggers"); on COMPOSITION's composed path it
  *   runs before the frame is on the screen, because the statistic is DWM's
  *   plan (ONSET_PLANNED). A trigger not fired yet when its record
  *   completes has YSCR_TRIG_PENDING. fn's time counts in begin().
@@ -1083,12 +1066,12 @@
  *               signals, between begin() and flip_at(): it holds back the
  *               GPU queue, not the thread. Cost, measured with no decoder
  *               on the device: no difference in the header's CPU time per
- *               frame (STATUS). With a decoder, each immediate-context call
- *               takes a lock the decoder may hold; ysp/video.h measures
- *               that. Off by default.
+ *               frame (docs/screen.md, "The video device"). With a decoder,
+ *               each immediate-context call takes a lock the decoder may hold;
+ *               ysp/video.h measures that. Off by default.
  *
  *   ---------------------------------------------------------------------
- *   WINDOW THREAD (desc.window_thread, yscr_window_call; v0.10.0)
+ *   WINDOW THREAD (desc.window_thread, yscr_window_call)
  *   ---------------------------------------------------------------------
  *   On Windows a thread of the header's own makes every window, reads its
  *   messages and makes every SDL video call. The frame thread (the one that
@@ -1107,7 +1090,7 @@
  *           program started SDL's video on its own thread before the first
  *           open() (SDL made that thread its main thread).
  *     ON    the window thread, or open() fails with a message.
- *     OFF   the frame thread owns the window, as in v0.9.0.
+ *     OFF   the frame thread owns the window.
  *   One mode per process, because SDL has one main thread: while screens
  *   with a window are open, open() refuses ON or OFF when it differs from
  *   theirs, and AUTO takes theirs (a custom presenter's AUTO beside the
@@ -1135,7 +1118,7 @@
  *       ImGui's SDL3 backend (docs/screen.md, "Dear ImGui"). Inside fn a
  *       yscr_window_call() runs at once. fn must not wait for the frame
  *       thread, which waits for fn.
- *     - Read events with yscr_poll(). begin() no longer pumps; the window
+ *     - Read events with yscr_poll(). begin() does not pump; the window
  *       thread pumps as messages come, so mouse, focus and close events
  *       reach SDL's queue while the host waits.
  *     - SDL keeps the string of a text, IME, drop or clipboard event in the
@@ -1156,20 +1139,20 @@
  *   message): Windows calls a window hung after 5 s without a message
  *   read, so the thread is hung. Once taken, open()'s command and a window
  *   call run to their end, because they use the caller's memory (open()
- *   waits as long as v0.9.0's open() did on the same driver call).
+ *   waits for a driver call as long as it would without the thread).
  *   close()'s command works on a copy of what it needs: close() waits at
  *   most 5 s more, then returns with "the window thread did not answer" in
  *   yscr_error() and the window left until the process ends, so close()
  *   never hangs the host. After that open() refuses a window, because
  *   SDL's video belongs to the stuck thread. yscr_displays(), yscr_modes()
  *   and yscr_mode_multiple() run on the window thread while it runs (they
- *   are SDL video calls), else on the calling thread, as before.
+ *   are SDL video calls), else on the calling thread.
  *   What stays on other threads: the frame thread reads two window flags
  *   each frame (SDL_TextInputActive(), SDL_GetWindowRelativeMouseMode():
  *   plain reads in SDL 3.4.0) and the HWND. DXGI and DirectComposition
  *   present from the frame thread to the window another thread of the
  *   process owns (measured at tier 1 on the overlay and independent-flip
- *   paths). SDL's raw keyboard thread stamps keys as before. DXGI's rule
+ *   paths). SDL's raw keyboard thread stamps keys. DXGI's rule
  *   "never have the message-pump thread wait on the render thread" holds:
  *   the window thread never waits on the frame thread, and the header
  *   makes no exclusive fullscreen swapchain.
@@ -1201,7 +1184,7 @@
  *   before to 12.1 ms after the call. On Wayland the compositor's time
  *   (not built). Keyboards are not response boxes; use ysp/serial.h for
  *   reaction times.
- *   X11 key times (GLX_OML, v0.17.0). SDL stamps an X11 key when it reads
+ *   X11 key times (GLX_OML). SDL stamps an X11 key when it reads
  *   the X socket, which is in begin()'s pump, once per frame: measured,
  *   keys injected through XTEST at a random point in the frame were
  *   stamped 8.6 to 16.6 ms after the injection (mean 12.7, 199 keys). The
@@ -1217,11 +1200,11 @@
  *   one, and keys then keep SDL's stamps. Mouse buttons, motion, touch and
  *   pens keep SDL's stamps: SDL 3.4.18 stamps every X11 event of these
  *   with SDL_GetTicksNS() when its pump reads it (read in its source;
- *   ysp/input.h gives them tier 3 on Linux). Measured (v0.18.0): 20 left
+ *   ysp/input.h gives them tier 3 on Linux). Measured: 20 left
  *   clicks through XTEST, one poll per 60 Hz frame, stamped 1.50 to 16.65
  *   ms after the injection (means 9.23 to 9.26, five runs); XTEST's
  *   buttons came with which 0 (the core pointer's).
- *   Kernel key times (v0.17.0). Xorg stamps a keyboard's key the same way,
+ *   Kernel key times. Xorg stamps a keyboard's key the same way,
  *   with its own clock when it reads the key, not with the kernel's time:
  *   measured with a uinput keyboard, 0.97 to 1.99 ms before the kernel's
  *   time. When the user can read the keyboards' evdev nodes, the hook
@@ -1237,15 +1220,15 @@
  *   70-ysp-input.rules gives the user at the seat an ACL on keyboards
  *   only (docs/screen.md, "Kernel key times"). The describe line counts
  *   them: key_time=kernel:n,x-server:n,unmatched:n,off-clock:n
- *   evdev_keyboards=n (the nodes open now).
- *   The tier follows the stamp (v0.19.0). caps.os_input_stamps is true
+ *   evdev_keyboards=n (the nodes open).
+ *   The tier follows the stamp. caps.os_input_stamps is true
  *   while the hook reads a keyboard's node; yscr_event_input() then gives a
  *   key with the kernel's time ysp/input.h's kernel entry (stamp 0: no
  *   tier, host part 0.10 to 18.2 us after the write() to uinput, 100 keys)
  *   and a key with the X server's or SDL's time tier 3 on the event. Pass
  *   caps.os_input_stamps to yin_sdl_ctx.os_stamps for the source entry.
  *   Mouse buttons keep SDL's stamps, tier 3.
- *   Fast clicks (v0.19.0). Xorg's libinput driver debounces buttons
+ *   Fast clicks. Xorg's libinput driver debounces buttons
  *   before an X client sees them. libinput 1.22.1 (src/evdev-debounce.c)
  *   takes two more changes of a button within 25 ms of a change for
  *   contact bounce: it drops them and starts its 25 ms timer again at
@@ -1257,7 +1240,7 @@
  *   20 of 20 at 26 ms and more, or with the button held 50 ms. A hand on
  *   a mouse rarely clicks that fast, a script does. desc.raw_mice reads
  *   evdev and gets every click. XTEST is not debounced.
- *   On macOS (METAL, v0.15.0) SDL 3.4 stamps a key or mouse event with
+ *   On macOS (METAL) SDL 3.4 stamps a key or mouse event with
  *   NSEvent.timestamp plus a process-wide offset, the shortest read delay
  *   seen so far (3.8 ms on a process's first key, then down to 0.2 ms),
  *   and a modifier key when it reads it. yscr_event_input() gives keys,
@@ -1273,7 +1256,7 @@
  *   mini, macOS 27.0.1; docs/screen.md): the stamp equal to
  *   NSEvent.timestamp in 1600 of 1600, 49 us to 46.6 ms after the post
  *   (p50 112 to 136 us). os_stamps=found/tried(passed n, bias us) in the
- *   describe line. From v0.16.0 yscr_poll()'s time is the same NSEvent
+ *   describe line. yscr_poll()'s time is the same NSEvent
  *   time for those events (the pair is made once and kept for
  *   yscr_event_input()); motion, the wheel, touch and pens keep SDL's
  *   stamps.
@@ -1287,11 +1270,11 @@
  *   press and a repeat; scan-code injection gave one report, tapped or
  *   held. Keys from a keyboard carry scan codes, so they most likely
  *   report once; screen_input --hand checks keys pressed by hand.
- *   yscr_event_input() drops the second reports (v0.4.1, "Second key
- *   reports" below); SDL's own event stream keeps them.
- *   caps.raw_keyboard says whether keys come on the raw path now: on
+ *   yscr_event_input() drops the second reports ("Second key reports"
+ *   below); SDL's own event stream keeps them.
+ *   caps.raw_keyboard says whether keys come on the raw path: on
  *   Windows, with a window, the hint on and text input off.
- *   Devices (v0.3.4). Keyboards on the raw path are per device: a key
+ *   Devices. Keyboards on the raw path are per device: a key
  *   event's `which` is the keyboard's Raw Input handle, so two keyboards
  *   give two ids (ysp/response.h keeps them apart). Keys on the message
  *   path (text input on, the hint off, keys with no scan code) and keys
@@ -1316,27 +1299,26 @@
  *   report). The ids are Windows handles on Windows: a keyboard unplugged
  *   and plugged in again gets a new id, and ids are not stable across
  *   sessions; map them through the names in the same log.
- *   Raw mice (desc.raw_mice, v0.3.5, Windows). One thread per process
- *   registers Raw Input for mice (usage page 1, usage 2) for a message-only
- *   window of its own, at time-critical priority, as SDL's thread does for
- *   the keyboard, and stamps each report when GetRawInputBuffer() returns
- *   (the reports of one call share the stamp). From v0.4.0 each report
- *   goes over the input bridge as ysp/input.h events (yin_from_mouse():
- *   presses, releases, a movement, a wheel; device the Raw Input handle,
- *   SDL's mouse id and the YSCR_EV_DEVICE id, 0 for injected input), so
- *   yscr_poll() and yscr_event_input() deliver them with everything
- *   else; a mouse SDL does not list gets YIN_UNLISTED. Movement is in
- *   counts, unaccelerated (no pointer ballistics: the system cursor moves
- *   by other rules). A tablet, remote desktop or a VM sends positions
- *   instead (YIN_AXIS_ABSOLUTE, 0..1 of the primary display or the
- *   virtual desktop). yscr_poll_mouse() is DEPRECATED (v0.4.0, goes in
- *   v0.5): it reads the raw mouse records straight from the bridge's
- *   store, one event of a report per call (v0.3.5 gave a whole report),
- *   and their doorbells then decode as already taken. u.u32[1] of the
+ *   Raw mice (desc.raw_mice, Windows). One thread per process registers Raw
+ *   Input for mice (usage page 1, usage 2) for a message-only window of its
+ *   own, at time-critical priority, as SDL's thread does for the keyboard, and
+ *   stamps each report when GetRawInputBuffer() returns (the reports of one
+ *   call share the stamp). Each report goes over the input bridge as
+ *   ysp/input.h events (yin_from_mouse(): presses, releases, a movement, a
+ *   wheel; device the Raw Input handle, SDL's mouse id and the YSCR_EV_DEVICE
+ *   id, 0 for injected input), so yscr_poll() and yscr_event_input() deliver
+ *   them with everything else; a mouse SDL does not list gets YIN_UNLISTED.
+ *   Movement is in counts, unaccelerated (no pointer ballistics: the system
+ *   cursor moves by other rules). A tablet, remote desktop or a VM sends
+ *   positions instead (YIN_AXIS_ABSOLUTE, 0..1 of the primary display or the
+ *   virtual desktop). yscr_poll_mouse() is DEPRECATED: read raw mice with
+ *   yscr_poll() and yscr_event_input(). It reads the raw mouse records straight
+ *   from the bridge's store, one event of a report per call, and
+ *   their doorbells then decode as already taken. u.u32[1] of the
  *   YSCR_EV_RAW_MICE records counts the bridge's overwritten records.
  *   SDL keeps its own mouse events: the system cursor,
  *   clicks on other windows, the focus, Dear ImGui and an operator console
- *   work as before.
+ *   work as without raw mice.
  *   Focus: registered without RIDEV_INPUTSINK, so reports come only while
  *   this process is in front. A participant's clicks while another program
  *   has the focus are not taken; an operator window of this process (an
@@ -1368,7 +1350,7 @@
  *   for two physical mice): reports stamped 0.15 to 0.40 ms after
  *   SendInput (means of three runs), no report lost or doubled with SDL's
  *   raw keyboard running.
- *   Raw mice on Linux X11 (GLX_OML, v0.17.0). One thread per process
+ *   Raw mice on Linux X11 (GLX_OML). One thread per process
  *   (started SCHED_OTHER) reads every mouse's evdev node the user can read
  *   (relative X and Y and a left button; tablets and touchpads are not
  *   read), the uaccess rule's mouse line (tools/linux/70-ysp-input.rules),
@@ -1388,11 +1370,11 @@
  *   guard. Wheel notches are REL_WHEEL's (120 each; the _HI_RES events
  *   repeat them); a SYN_DROPPED (the kernel's buffer overflowed) drops up
  *   to the next report. open() refuses raw_mice when no mouse node is
- *   readable, and with no window. The describe line counts (v0.18.0)
+ *   readable, and with no window. The describe line counts
  *   raw_mice=reports(nodes n, unfocused n, syn_dropped n): reports sent
- *   over the bridge, the nodes open now, reports dropped without the
+ *   over the bridge, the nodes open, reports dropped without the
  *   focus, and the kernel's overflows (each drops up to its next report).
- *   Raw mice on macOS (METAL, v0.16.0). One thread per process runs an
+ *   Raw mice on macOS (METAL). One thread per process runs an
  *   IOHIDManager for mice (usage page 1, usage 2) on its own run loop.
  *   IOKit parses each report and calls back once per element that
  *   changed; the reader joins the values that share a device and a time
@@ -1405,28 +1387,28 @@
  *   its reports carry no YIN_UNLISTED. Buttons 1 to 5, X and Y (counts,
  *   relative; an absolute pointer gives 0..65535 of its logical range and
  *   YSCR_MOUSE_ABSOLUTE), the wheel and AC Pan (120 per detent). The mice
- *   are not seized: the cursor moves as before. Reports count only while
- *   the process is the active app (NSRunningApplication.isActive), as on
+ *   are not seized: the cursor moves as without the reader. Reports count only
+ *   while the process is the active app (NSRunningApplication.isActive), as on
  *   Windows. SDL's relative mode reads NSEvent deltas, not the HID
  *   manager, so there is no guard and no SUSPENDED record. Permission:
  *   Input Monitoring for the program, or the terminal or app that runs it
  *   (open() names it when IOHIDManagerOpen is refused). Empty and stale
- *   values (v0.16.1): IOKit calls back with a relative element's 0 after
+ *   values: IOKit calls back with a relative element's 0 after
  *   a report that moved it, dated the element's last change (hand runs:
  *   the wheel's 0 with every report, 12 to 44 s old; X's and Y's 0 dated
  *   the report before). The reader drops a relative 0 (empty: it adds
  *   nothing), then a value dated before its start or before the newest
  *   stamp it took from that device (stale), and counts both:
  *   raw_mice=reports(inactive n, stale n, empty n) in the describe line.
- *   Measured (v0.16.1's reader, one Dell MS116 behind a USB hub, moved by
- *   hand for 5 s, 2026-11-05 17:19, unlocked, a quiet machine): 626
+ *   Measured (one Dell MS116 behind a USB hub, moved by hand for 5 s,
+ *   unlocked, a quiet machine): 626
  *   reports, one every 8.000 ms at the median (7.926 to 8.074 ms; 125
  *   Hz), none unlisted, no event earlier than the one before; the value
  *   callback 55 us after the stamp at the least, 122 us at the median,
  *   266 us at p99 and 486 us at most (1159 values kept, 719 empty, 0
  *   stale). The USB poll (up to 8 ms here) comes before the stamp and is
- *   in no number above. The runs of v0.16.0's reader: docs/screen.md.
- *   The input bridge (v0.4.0). One loop for every input: a producer on any
+ *   in no number above (docs/screen.md, "Raw mice").
+ *   The input bridge. One loop for every input: a producer on any
  *   thread (desc.raw_mice's reader, a response-box reader, an eye tracker)
  *   calls yscr_push_input(&e) with a ysp/input.h event stamped on the
  *   ysp_rt clock. The header stores it (a store of YSCR_INPUT_STORE
@@ -1446,7 +1428,7 @@
  *   gamepad events through ysp/input.h's adapter, with the screen's raw
  *   keyboard state and the ysp_rt time. A bridged event keeps the
  *   producer's stamp; SDL's push time is never used for it.
- *   Synthetic events (v0.18.0). SDL makes mouse events from a pen or
+ *   Synthetic events. SDL makes mouse events from a pen or
  *   touch (which SDL_PEN_MOUSEID, SDL_TOUCH_MOUSEID) and touch events from
  *   a pen or mouse. yscr_event_input() drops them, so each physical
  *   action reaches a consumer once; desc.keep_synthetic keeps them,
@@ -1471,7 +1453,7 @@
  *   to [3]: overwritten, refused, lost, still waiting; totals);
  *   yscr_get_input_stats() reads them. yscr_push_input() is for any
  *   thread; yscr_poll() and yscr_event_input() for one thread.
- *   The gate (v0.22.0). A push reaches SDL only while a screen has SDL's
+ *   The gate. A push reaches SDL only while a screen has SDL's
  *   video up: from the window part of open() to the last such close().
  *   Outside that, yscr_push_input() returns YSCR_ERR_CLOSED and stores
  *   nothing; yscr_input_stats.closed counts those. SDL's quit destroys
@@ -1527,7 +1509,7 @@
  *   frames, and 65,535 doorbells of overwritten records counted lost. Raw
  *   mice through the bridge: 30 of 30 injected moves, with SDL's keys in
  *   the same loop.
- *   Second key reports (v0.4.1). yscr_event_input() returns false for a
+ *   Second key reports. yscr_event_input() returns false for a
  *   second report of a key press, so every consumer of the loop above
  *   gets one press per key, not only ysp/response.h's collector. The rule,
  *   on keyboard events from SDL (either path) and from doorbells alike:
@@ -1541,7 +1523,7 @@
  *       comes first, and a key-up is paired with a kept key-down of its
  *       own device before one with device 0;
  *     - a key-up with device 0 is dropped first where a press kept with a
- *       keyboard's id has a dropped report pending (v0.4.2): the kept
+ *       keyboard's id has a dropped report pending: the kept
  *       press's own key-up has that id, so this one is the second
  *       report's, also while another keyboard holds the same key;
  *     - an OS repeat (YIN_REPEAT) passes: SDL's key state marks the second
@@ -1664,7 +1646,7 @@
  *   within a frame, so presses 2 and 3 are more aborts, and a program that
  *   saves after press 1 is not killed. A program outside its frame loop
  *   (loading, saving) for longer than the grace time looks hung.
- *   With the window thread (v0.10.0), the panic depends on who answers.
+ *   With the window thread, the panic depends on who answers.
  *   While the window thread answers (its heartbeat is newer than 1 s),
  *   the panic releases the display and the process lives: the window
  *   thread minimizes every screen's window (SDL leaves fullscreen, which
@@ -1676,7 +1658,7 @@
  *   the describe line): the program may only close. No call gets the
  *   session back, and open() refuses a window until every screen has
  *   closed. panic_fn does not run: the program saves after its next
- *   begin(). Why (decided 2026-10-26): the frame thread may only be
+ *   begin(). Why: the frame thread may only be
  *   waiting (MATLAB's pause, Python's input()), the window, the cursor,
  *   the mode and the gamma are what the operator needs back, and a false
  *   release costs a minimized window and an abort, not a session. Measured
@@ -1711,8 +1693,8 @@
  *   what it holds, so it must take no lock the frame loop uses); hardware
  *   a trigger left set (panic_fn may reset it).
  *   When it is armed: DXGI_FLIP and COMPOSITION in fullscreen, on
- *   Windows; GLX_OML in fullscreen, on X11; METAL in fullscreen, on macOS
- *   (v0.16.0). A window has no ramp or mode to put back and its user has
+ *   Windows; GLX_OML in fullscreen, on X11; METAL in fullscreen, on
+ *   macOS. A window has no ramp or mode to put back and its user has
  *   the desktop: the describe line says panic=idle(windowed); on SIM,
  *   CUSTOM and other platforms, panic=n/a. open() refuses desc.panic with
  *   abort_keys.off and with a key the hook cannot name (it takes Esc, F1
@@ -1724,10 +1706,10 @@
  *   hook does a few compares and takes no lock the frame thread holds. A
  *   test hook that stalled for 1.5 s once was still called afterwards, so
  *   the header does not install it again. Keys on SDL's raw path were not
- *   stamped later with the hook armed (STATUS).
- *   Measured (examples/screen/abort.c; a window armed through a test
- *   seam, and fullscreen in a switched mode): see STATUS.
- *   X11 (GLX_OML, v0.17.0): the watchdog is a thread with its own X
+ *   stamped later with the hook armed. Measured with examples/screen/
+ *   abort.c, a window armed through a test seam and fullscreen in a
+ *   switched mode: docs/screen.md, "The panic watchdog".
+ *   X11 (GLX_OML): the watchdog is a thread with its own X
  *   connection that selects XInput 2's raw key events (libxcb-xinput,
  *   loaded at run time) on X screen 0's root: they come whatever window
  *   has the focus, are not taken from it, and come while the frame thread
@@ -1742,7 +1724,7 @@
  *   numbers and refusals as on Windows; with YRT_NO_THREADS open() refuses
  *   desc.panic. Wayland has no global key events: no panic there; the
  *   compositor undoes a dead client's fullscreen.
- *   macOS (METAL, v0.16.0). The frame loop owns the main thread, so a
+ *   macOS (METAL). The frame loop owns the main thread, so a
  *   hung loop also stops the process's events: an NSEvent monitor needs
  *   the main thread and sees nothing then. The watchdog is a thread with
  *   its own run loop and a listen-only event tap (CGEventTapCreate at
@@ -1768,7 +1750,7 @@
  *   Monitoring for the program, or the terminal or app that runs it;
  *   open() fails with a message that names it when the tap is refused.
  *   Measured (tests/adapt/screen_metal_test.c panic and panic-post; M2
- *   Mac mini, macOS 27.0.1, 2026-11-05, unlocked): Shift+Esc posted to
+ *   Mac mini, macOS 27.0.1, unlocked): Shift+Esc posted to
  *   the HID tap 3 times, 300 ms apart, to a child whose main thread
  *   sleeps: exit code 99 17.0 to 25.5 ms after press 3 in a window (6
  *   runs), 24.1 to 29.6 ms in a fullscreen space (6 runs), and 23.4 to
@@ -1780,7 +1762,6 @@
  *   process do not count. Not measured: keys pressed by hand (posted keys
  *   only), a switched display mode (METAL opens in the desktop's mode
  *   unless desc.mode names one).
-
  *
  *   ---------------------------------------------------------------------
  *   WINDOW ICON (desc.icon_rgba, desc.icon_sdl)
@@ -1807,7 +1788,7 @@
  *   or 59.94 Hz, yscr_mode_multiple() finds the mode whose refresh is a
  *   multiple of it, and its error in ppm.
  *
- *   DISPLAY IDS (v0.24.0). SDL numbers the displays anew at each start of
+ *   DISPLAY IDS. SDL numbers the displays anew at each start of
  *   its video, and yscr_displays() without a screen starts it for the
  *   call. The header gives each display one id for the process: the id
  *   SDL gave it when a list first had it. yscr_displays(),
@@ -1839,9 +1820,9 @@
  *   start of SDL's video gave it to; else the display with exactly its
  *   name, bounds and order among such at its last list, when no other
  *   entry has that display (two entries at one key: the one a list gives,
- *   at every start). Everything else is refused: exact or refuse
- *   (the user's choice; earlier builds took a display by its name alone or
- *   by its bounds alone, and named the wrong monitor or relabeled one). So
+ *   at every start). Everything else is refused: exact or refuse (a
+ *   display taken by its name alone or by its bounds alone can be the
+ *   wrong monitor: docs/screen.md, "Decisions"). So
  *   a display moved or resized between starts, a monitor replaced by
  *   another model, and a renamed display are refused; yscr_find_display()
  *   finds the display by its name (NAMING A DISPLAY), or list the displays
@@ -1855,8 +1836,8 @@
  *   refuse every open by id on such a rig. After you rearrange such
  *   displays in the OS, list them again and choose by position.
  *   The refusal says which: the id's name and bounds, whether
- *   displays of that name are there now (then not "gone"), and the
- *   displays now. A resolve writes nothing. An id never given, or given
+ *   displays of that name are there (then not "gone"), and the current
+ *   displays. A resolve writes nothing. An id never given, or given
  *   before 32 other displays, fails with a message that says to list the
  *   displays again. yscr_modes() gives YSCR_ERR_ARG for both; no display
  *   is picked in an id's place. SDL names a display its driver gave no
@@ -1869,8 +1850,7 @@
  *   window thread took the command and never finished it still lets go
  *   (the first step of the command); one that never reached the thread
  *   lets go on the caller's thread.
-
- *   NAMING A DISPLAY (v0.23.0). An SDL display id holds for one process
+ *   NAMING A DISPLAY. An SDL display id holds for one process
  *   only (SDL numbers the displays anew at each start of its video), so a
  *   file that says which display a rig uses (ysp/rigfile.h's monitor)
  *   holds its name, its desktop bounds, or both. yscr_find_display()
@@ -1893,7 +1873,7 @@
  *   On X11, yscr_displays() gives each display's X screen as
  *   yscr_display_info.x_display (":0.1"), and the refusal lists it ("on
  *   :0.1"), when the walk gives SDL's list.
- *   THE DISPLAY USED (v0.23.0). After the window is made, open() reads the
+ *   THE DISPLAY USED. After the window is made, open() reads the
  *   display it is on: yscr_get_display() gives it (id, name, bounds,
  *   desktop mode, primary, and on GLX_OML x_display), and the describe
  *   line says sdl_display='<name>'(id=<id>,<x>,<y>,<w>x<h>), with
@@ -1919,10 +1899,10 @@
  *   SDL_GetDisplayForWindow(): with a mode switch, SDL gives the mode's
  *   display, which is the one asked for, so the check cannot fail; in the
  *   desktop mode, SDL gives the first display in its list that holds the
- *   window's position. SDL's answer on X11 was wrong: every X screen's
+ *   window's position. SDL's answer on X11 can be wrong: every X screen's
  *   root starts at 0,0, and from :0.1 with no primary output on screen 1,
- *   SDL named screen 0's display for a window on screen 1, and open()
- *   failed (docs/screen.md, "The display a run used").
+ *   SDL names screen 0's display for a window on screen 1 (docs/screen.md,
+ *   "The display a run used").
  *
  *   ---------------------------------------------------------------------
  *   MULTIPLE DISPLAYS
@@ -1941,20 +1921,20 @@
  *   and puts every window on that screen, even for a display it lists on
  *   another (measured). desc.x_display (":0.1") sets DISPLAY before SDL's
  *   video starts; a second screen in the process asking for another X
- *   screen is refused. v0.23.0: SDL does not say which X screen a display
+ *   screen is refused. SDL does not say which X screen a display
  *   is on, so open() walks RandR in SDL's own order (the default screen's
  *   primary output, then each screen's outputs that are not disconnected
  *   and have a CRTC) and takes the walk only when it gives SDL's list,
  *   display for display by bounds. A desc.display on another X screen
  *   than $DISPLAY's is then refused before the window is made, and the
- *   message names the desc.x_display for it (":0.0"); before, the window
- *   opened on $DISPLAY's screen while SDL reported, and switched the mode
- *   of, the display asked for. desc.display 0 is the first display on
+ *   message names the desc.x_display for it (":0.0"): else the window
+ *   would open on $DISPLAY's screen while SDL reports, and switches the
+ *   mode of, the display asked for. desc.display 0 is the first display on
  *   $DISPLAY's screen (SDL's primary may be on another when that screen
  *   has no primary output), and open() fails when $DISPLAY's screen has
  *   none that SDL lists (its output disconnected). Without RandR, or with
  *   SDL_VIDEO_DISPLAY_PRIORITY set (it reorders SDL's list), open() goes
- *   on as before. Measured with two processes, one per X screen: both
+ *   on without the walk. Measured with two processes, one per X screen: both
  *   1200 of 1200 tier 1 at once; a GL program opening or closing on the
  *   other X screen cost the running one a frame (open 1, close 2
  *   vblanks), so start the operator program first. One window per output
@@ -1966,14 +1946,14 @@
  *   A capability, never a default. yscr_caps.vrr_capable reports whether
  *   DXGI allows tearing presents, which a variable-refresh panel needs and
  *   which does not prove the panel has it. desc.vrr makes open() fail:
- *   v0.1 does not run variable refresh, which needs the photodiode
+ *   the header does not run variable refresh, which needs the photodiode
  *   interval sweep and the luminance-versus-interval sweep on that panel
  *   first. The header always presents with a sync interval of 1 and never
  *   with tearing. A driver that varies the refresh on its own shows up as
  *   off-grid times (YSCR_FLIP_GRID_UNSTABLE) and as a warning in the
  *   describe line; once most times are off the grid, the grid follows
  *   them (THE GRID).
- *   METAL (v0.13.0) refuses to open on a display in a variable refresh
+ *   METAL refuses to open on a display in a variable refresh
  *   mode (ProMotion, Adaptive-Sync), for the reason it refuses desc.vrr:
  *   the core's fixed grid would be wrong for every flip, and on macOS the
  *   panel varies the interval without being asked. It reads the window's
@@ -2018,7 +1998,7 @@
  *   flip now and then, never many in a row. One stale count or
  *   jittered time is one flip of 32. tests/adapt/screen_test.c plays a
  *   forced-off driver four ways (each fires) and the legitimate paths
- *   (none fires). On this laptop's DXGI_FLIP, with load, misses and held
+ *   (none fires). On the Iris Xe laptop's DXGI_FLIP, with load, misses and held
  *   frames, at most 3 of 64 flips had evidence; on COMPOSITION, none
  *   (docs/screen.md, "Driver-forced vsync off").
  *   When it fires, once per open: the screen is untimed. Every record
@@ -2065,7 +2045,24 @@
  *   yrt_thread_elevate() before open. On Linux the threads the GL driver
  *   makes in open() then inherit its SCHED_FIFO (measured: Mesa's
  *   command-submission, shader compiler and driver threads; ysp/rt.h,
- *   INHERITED POLICY), which cost no frame in the runs of STATUS.
+ *   INHERITED POLICY), which cost no frame in the runs of docs/rt.md,
+ *   "Inherited policy".
+ *
+ *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   No photodiode has run: every onset is the OS's vblank time, not light,
+ *   and desc.onset_offset_ns stays 0 until tests/loopback/ measures it.
+ *   Timing runs: one machine a platform, at 60 Hz. Windows 11 x64 on an
+ *   Intel Iris Xe; Linux X11 on an AMD RX 6600 (Mesa); macOS on an Apple
+ *   M2, where the constants come from the probe's runs (60, 120, 144 Hz)
+ *   and the header's own loop ran functional checks only. Not run: Windows
+ *   10, x86 and ARM64 (COMPOSITION refuses them), two displays on Windows
+ *   (the gap anchor is the primary display's), Wayland (a stub), variable
+ *   refresh (refused), NVIDIA's X11 driver, XWayland, a compositor other
+ *   than Xfwm4's, two X screens in one process (SDL 3 drives one). No
+ *   device has read a code, and no light has shown a gamma ramp. Input
+ *   times leave out the device's scan and polling. Tiers: docs/status.md.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -2101,1056 +2098,6 @@
  *   completes; plots of the residual and the depth.
  *
  *   LICENSE: public domain / MIT-0, see end of file.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.24.2 - The waits read the clock before the look that decides
- *          (ysp/eye.h 0.10.0's rule; docs/screen.md, "The clock before the
- *          look"). Each looked, then read the clock, so a caller stalled
- *          between the two gave up on what came in the stall:
- *          yscr_wait_flip() and close() estimated flips that completed in
- *          the stall; GLX_OML's open refused with "no Present event for a
- *          swap" (and its UST check failed by the stall), and its frame
- *          wait called a shown flip OCCLUDED; the last close of the input
- *          bridge kept SDL up for a push that left in the stall; the
- *          settle at open failed past st_max (and a strict open with it)
- *          on a run that the flips in the stall settled (now a run whose
- *          last statistics come just after st_max settles, with st_ns
- *          past st_max, and a failed run's condition can come from flips
- *          drained after the cap; a strict settle that fails after the
- *          late look's slot wait timed out does not wait again); on
- *          Windows, COMPOSITION's wait called a present OCCLUDED and gave
- *          YSCR_ERR_TIMEOUT for a buffer freed in the stall (not built
- *          here). A clock past the end now gets one more look: no clock
- *          read is added where the first look finds the result, so the
- *          frame loop's cost is the same (SIM, 200,000 frames: wait_flip
- *          116 ns median before and after; a GLX_OML fullscreen open,
- *          463 to 500 ms before and after). No API or layout change.
- *   v0.24.1 - The list of displays in a refusal message bounds the
- *          name's length in its format, so MinGW GCC at -O2 -Werror
- *          (-Wformat-truncation) builds the header. No change in
- *          behavior: a name is at most 63 bytes.
- *   v0.24.0 - Display ids (DISPLAY IDS): one id per display for the
- *          process, the one SDL gave it at the first list that had it, in
- *          yscr_displays(), yscr_find_display() and yscr_get_display(),
- *          also while a screen is open and after a mode switch at open
- *          (open() lists the display before the switch, for display 0 and
- *          a current SDL id too). These are the header's ids: SDL refuses
- *          most of them after its video starts again, so they are not for
- *          SDL calls. v0.23.0 gave new ids at each list without a screen
- *          and kept the last 16: on 2 displays an id from 8 lists back
- *          named nothing, and open() failed with SDL's "Invalid display".
- *          The header keeps up to 32 displays by name and bounds (those of
- *          the last list that had each, made while no screen was open),
- *          not one entry per id. An id that is not current names the
- *          display a list in this start gave it to, or the one with exactly
- *          its name, bounds and order that no other entry has; else it is
- *          refused (exact or refuse): a display moved or resized between
- *          starts, a replaced monitor and a renamed display are refused,
- *          and yscr_find_display() finds them by name. The v0.10.4 rule
- *          took the one display at an id's bounds, then by name: a swap of
- *          two displays or a new primary at 0,0 moved an id to the other
- *          monitor. Now that holds only for displays of one name (two of
- *          one model): an id follows the position, not the monitor, a
- *          limit (DISPLAY IDS). The refusal names the id's display, says whether
- *          displays of that name are there now, and lists the displays. A
- *          display SDL names by its id (no name from its driver) has the
- *          name "". yscr_presenter_open.display is SDL's id of the display
- *          asked for, resolved before the window is made. GLX_OML's
- *          refusal of a display on another X screen names the id given.
- *          Messages and names cut to their buffers end at a UTF-8
- *          character's end (ysp-vis raised UnicodeDecodeError on a cut
- *          one). No
- *          public struct changes; yscr_screen gains a 4-byte field
- *          (disp_held): 26,736 bytes on x86-64, arm64 and Windows x64 (in
- *          padding; measured here on x86-64, GCC 12.2), +4 bytes on i386.
- *   v0.23.0 - Which display (DISPLAYS AND MODES): yscr_find_display() and
- *          yscr_find_display_in() find the one display with a name, desktop
- *          bounds or both (NAMING A DISPLAY; ysp/rigfile.h 0.13.0's
- *          monitor); yscr_get_display() and the describe line's
- *          sdl_display= say which display the window is on (THE DISPLAY
- *          USED). A fullscreen window on another display than the one
- *          asked for fails open(); a window opens with
- *          WARNING=window-on-other-display. On X11, several matches are
- *          narrowed to $DISPLAY's X screen; GLX_OML finds the window's
- *          display from the RandR walk and the window's center as the X
- *          server gives it, not SDL_GetDisplayForWindow();
- *          yscr_display_info.x_display (appended) and the describe line's
- *          x_display= say the X screen.
- *          GLX_OML (MULTIPLE DISPLAYS): a
- *          desc.display on another X screen than $DISPLAY's is refused,
- *          the message naming the desc.x_display for it (v0.22.0 opened
- *          on $DISPLAY's screen and reported the other); desc.display 0 is
- *          the first display on $DISPLAY's screen, and open() fails when
- *          that screen has none that SDL lists. yscr_screen grows (disp,
- *          disp_other). The describe line has one more field after mode=.
- *   v0.22.0 - The input bridge's gate (INPUT, "The input bridge";
- *          docs/screen.md, v0.22.0): yscr_push_input() reaches SDL only
- *          while a screen has SDL's video up, else YSCR_ERR_CLOSED with
- *          nothing stored, and the last such screen's close waits up to
- *          1 s for a push in progress before SDL quits. SDL's quit
- *          destroys the locks of its queue and event watches, and a
- *          failed open closes too: a device reader that pushed during
- *          a failed open (the player opens its VPixx and box devices
- *          before the screen) met that quit. The first screen up drops
- *          the records and refused doorbells an earlier session left.
- *          When the wait runs out, SDL's video stays up to the process's
- *          end, yscr_error() says so, and the next session's first open
- *          flushes SDL's queue once. close() inside an SDL callback is
- *          unsupported; inside a push (yscr_push_input() or the raw
- *          mouse reader's) close() refuses at entry and changes nothing,
- *          and open() clears the handle and returns false. A kept SDL's
- *          message follows any earlier one in yscr_error(); on Windows a
- *          later open with desc.window_thread ON is refused, naming the
- *          kept SDL. yscr_input_stats grows by closed (pushes refused
- *          YSCR_ERR_CLOSED), sdl_kept (closes that kept SDL up) and
- *          close_refused: a minor version. A push costs 7.9 ns more
- *          (27.5 against 35.3 to 35.4 ns on the seam).
- *   v0.21.0 - SUB-FRAMES (docs/dpx.md; docs/screen.md, v0.21.0): the
- *          caller's sub-frame layout, yscr_subframes (n up to
- *          YSCR_MAX_SUBFRAMES 12, a rectangle, channel, onset and length
- *          each, the period and the latency), by yscr_set_subframes(),
- *          read by yscr_subframes_get(); yscr_subframe_onset() gives a
- *          record's sub-frame onsets. The period is checked against the
- *          measured one: over 1% refused, over 200 ppm a describe
- *          warning and a flag in YSCR_EV_SUBFRAMES (18). yscr_record's
- *          reserved_ becomes subframes and subframes_gen (the size stays
- *          80 on x86-64). Flip hooks unchanged.
- *   v0.20.0 - An extension phase (docs/filly_probe.md, section 5):
- *          YSCR_PHASE_EXTENSION (6) for a renderer extension's CPU time
- *          on the frame thread, which yscr_mark() takes; the filly probe
- *          had to charge it to _SCRIPT. YSCR_N_PHASES is 7: the
- *          indices 0 to 5 are unchanged; yscr_record.code_risk moves 4
- *          bytes and the size stays 80 on x86-64 (the phase takes what
- *          was tail padding). The ring's FLIP event has no room for it and
- *          carries phases 0 to 5 as before. yscr_mark() still ignores
- *          _GPU and phases out of range.
- *   v0.19.0 - Linux X11 key tiers by stamp (docs/examples_findings.md,
- *          B7): caps.os_input_stamps is true while the X11 hook reads a
- *          keyboard's evdev node, and yscr_event_input() then sets
- *          yin_sdl_ctx.os_stamps and gives a key with the kernel's time
- *          that time in t_os, so it takes ysp/input.h v0.7.0's kernel
- *          entry; keys with the X server's or SDL's time get tier 3 on the
- *          event. All keys got tier 3 before. yscr_poll() gives a key with
- *          the kernel's time exactly (it rounded to 1 us through SDL's
- *          ticks). INPUT: why fast uinput clicks did not reach SDL
- *          (B8): Xorg's libinput debounces them, measured. Needs
- *          ysp/input.h v0.7.0.
- *   v0.18.0 - Input, from the task examples (docs/examples_findings.md):
- *          desc.keep_synthetic: yscr_event_input() keeps the events SDL
- *          makes from another device (a tablet's mouse events), flagged
- *          YIN_SYNTHETIC; it dropped them with no switch.
- *          yscr_event_input_at(s, ev, t, out): the same conversion with
- *          the caller's time, so a program's own SDL events take the
- *          screen's path on SIM too (yscr_restamp() is 0 there). The
- *          describe line on Linux X11 counts the raw mouse reader:
- *          raw_mice=reports(nodes n, unfocused n, syn_dropped n). The
- *          comments that said raw mice are Windows only (INPUT, the desc,
- *          the parameter table) name Linux X11 and macOS too; INPUT gives
- *          SDL's X11 button stamps as measured with XTEST. A new desc
- *          field (in padding: the size and the other offsets stay) and a
- *          new field in yscr_screen.
- *   v0.17.0 - Linux X11, numbered v0.8.0 on its branch and v0.11.0
- *          after its merge over v0.8.0 to v0.10.4, measured there, and
- *          merged over v0.11.0 to v0.16.1 (STATUS):
- *          YSCR_BACKEND_GLX_OML (BACKENDS), and AUTO picks it
- *          in an X session. SDL3 makes the window; the header makes a GL ES
- *          3.0 GLX context on its own X connection, holds each frame with
- *          glXSwapBuffersMscOML's target vblank (native_target), and takes
- *          each flip's vblank, time and path from the Present extension's
- *          CompleteNotify events on a second connection. It clears Mesa's
- *          _VARIABLE_REFRESH and refuses a swap interval that is not 1
- *          (vblank_mode=0). Key events take the kernel's evdev time when
- *          the keyboard's node is readable, else the X server's (INPUT,
- *          "X11 key times"), not SDL's, which is the next frame's pump.
- *          libX11, libGL and libxcb are loaded at run time; nothing X11 or
- *          GL is needed to compile. The describe line warns on SDL older
- *          than 3.4.18 (an X error race in SDL that ends the process,
- *          docs/screen.md). desc.x11_override_redirect (opt-in): a
- *          fullscreen window a compositor leaves alone, with the focus.
- *          OS GAMMA and PANIC on X11: the CRTC ramp to identity at open,
- *          the user's ramp and a desc.mode switch put back at close, at
- *          exit() and by the panic watchdog (XInput 2 raw keys on its own
- *          connection), because X keeps both after the process ends.
- *          desc.x_display: the X screen of a process's screens (one per
- *          process: SDL 3 drives one X screen). desc.raw_mice on Linux
- *          X11: evdev mice with kernel times and SDL's ids (INPUT).
- *          On GLX_OML the copy path (a window) is depth
- *          1: X11's Present copies on the next vblank (DEPTH's table gave
- *          it DWM's 2). New enum values and desc fields; nothing changes on Windows,
- *          macOS or the web.
- *   v0.16.1 - METAL's raw mouse reader drops empty and stale values:
- *          IOKit called back with relative elements at 0 dated their last
- *          change (the wheel's 12 to 44 s back), and the reader made
- *          reports of the past of them, or kept one dated the last report
- *          before a pause (up to 72 ms late). A relative 0 is dropped as
- *          empty; a value dated before the reader's start, or before the
- *          newest stamp taken from its device, as stale; both counted
- *          (raw_mice= in the describe line). The report rate and the
- *          stamp, measured: INPUT.
- *   v0.16.0 - METAL gets the four features that were Windows only: the
- *          panic watchdog (PANIC: a listen-only event tap on a thread of its
- *          own, the main run loop's heartbeat, the release on the main
- *          queue, else _exit(99)), raw mice (INPUT: an IOHIDManager on a
- *          thread of its own, IOHIDValue time stamps), the OS gamma ramp
- *          (OS GAMMA: the display's transfer table) and the code risk state
- *          (CODES: EDR, the layer's colorspace, the mode against the
- *          panel's native pixels; STATE_UNKNOWN cleared when each was
- *          read). The layer's colorspace is set to nil: SDL's came tagged
- *          sRGB, so ColorSync converted every value to the display's
- *          profile. yscr_poll()'s time on METAL is the NSEvent time
- *          yscr_event_input() gives. Both need Input Monitoring. No struct
- *          or table changes; the minor bump is for the colorspace, which
- *          changes the values shown.
- *   v0.15.0 - METAL: yscr_event_input() gives keys, modifier keys and
- *          mouse buttons NSEvent.timestamp in place of SDL 3.4's Cocoa
- *          stamp, which is late by a per-process offset (INPUT). A local
- *          NSEvent monitor, one per process, writes a ring of 64 entries
- *          (no allocation per event); SDL events pair with their NSEvents
- *          by SDL's own offset arithmetic, and keep SDL's stamp, tier 3,
- *          where none fits. yscr_caps gains os_input_stamps (a bool in the
- *          padding after raw_keyboard: no offset or size changes, a layout
- *          change all the same); the describe line adds os_stamps=. Needs
- *          ysp/input.h v0.5.0 (yin_sdl_ctx.os_stamps, t_os).
- *   v0.14.1 - METAL's first open in a process takes its period from
- *          CADisplayLink as the later opens do: the first callback's
- *          timestamp, off the grid in a process's first windowed open (15.8
- *          to 25.2 ms before the second, 5 of 5 processes), is left out, so
- *          the open no longer fell back to CVDisplayLink with callbacks in
- *          hand. A CADisplayLink whose steps are off its duration is named
- *          (cvdisplaylink-link-off-grid). The constants' comments rest on
- *          the clean timing session (no Screen Sharing); no constant
- *          changed: a fullscreen space's shorter queue does not reach two
- *          frames in flight.
- *   v0.14.0 - METAL needs macOS 14 (Sonoma) or later, ysp's floor: on an
- *          older system open() fails with a message that names the floor
- *          (NSProcessInfo isOperatingSystemAtLeastVersion:, read once),
- *          where an open on macOS 12 or 13 succeeded before. The guards for
- *          older systems are gone (respondsToSelector: before CADisplayLink
- *          and NSScreen's refresh intervals). CVDisplayLink stays, only for
- *          a CADisplayLink that gives no callback in 250 ms, as with the
- *          display asleep: measured asleep, it is the one source with the
- *          display's period. The describe line names the source and why:
- *          period=...ns(cadisplaylink), (cvdisplaylink-no-callback) or
- *          (mode-no-display-link).
- *   v0.13.1 - METAL's period at open comes from CADisplayLink's
- *          timestamps (macOS 14 and later), not CVDisplayLink's nominal
- *          period, which stays as the fallback; caps.mode's refresh is then
- *          1e9 / period. The describe line names the source.
- *   v0.13.0 - METAL refuses to open on a display in a variable refresh
- *          mode (NSScreen's minimum and maximum refresh intervals more
- *          than 0.1% apart): an open that succeeded before now fails, with
- *          a message that names the fix. The intervals are in the describe
- *          line (VARIABLE REFRESH).
- *   v0.12.0 - METAL's constants from the probe's timing session: target
- *          the planned vblank minus half a period (was a quarter); two
- *          frames in flight (one showed every other vblank); a 2 ms margin
- *          before a vblank, through the new caps.margin_ns (yscr_caps'
- *          layout changes; the core takes the larger of its own and the
- *          presenter's); tier 2 for a shown flip (was 3); a target more
- *          than 0.5 s ahead held until it is near. The last frame's code
- *          read-back is checked at close.
- *   v0.11.0 - YSCR_BACKEND_METAL (macOS; AUTO there): a header-owned
- *          CAMetalLayer, ANGLE drawing into the drawable's IOSurface, an
- *          MTLSharedEvent between ANGLE's queue and the header's, onsets
- *          from presentedTime (BACKENDS). desc.color_depth (0, 8 or 10;
- *          10 on METAL only) and yscr_presenter_open.color_depth: struct
- *          layouts change. The target lead, the depth and the tier are
- *          unmeasured constants (tier 3). Objective-C through objc_msgSend
- *          from C, nothing linked, as ysp/video.h's AVFoundation backend.
- *   v0.10.4 - COMPOSITION closes the 5 events its open got (the
- *          presentation manager's statistics and lost events, the 3
- *          buffers' available events): each open and close left 5 handles.
- *          An id from yscr_displays() names its display after SDL's video
- *          starts again (SDL numbers the displays anew each time, so an id
- *          listed with no screen open was invalid at the next call or
- *          open). x86: the 64-bit atomic stores use compare-exchange
- *          (MSVC x86 has no InterlockedExchange64), and COMPOSITION
- *          refuses x86 as it refuses ARM64. A test hook makes the case of
- *          no free buffer after a present happen (YSCR__COMP_IS_AVAILABLE).
- *   v0.10.3 - GL STATE between frames, COMPOSITION: after a present the
- *          shown buffer stayed framebuffer 0, and a draw into it between
- *          flip() and the next begin() (ygfx_prime()) waited until a newer
- *          present or a covered window released it: more than 90 s in
- *          front. flip() now leaves a buffer that no present holds bound
- *          (one that is free; none free: no surface). See STATUS.
- *   v0.10.2 - FOREGROUND, the next screen: with the window thread, the
- *          second and later screens that one process opened after a
- *          close got no foreground in a window (refused: the window opened
- *          behind, and where another window covered it every record was
- *          OCCLUDED at tier 3), and fullscreen only by a forced raise.
- *          Windows let the thread that had the foreground window raise
- *          the next one, and the window thread ends at the last close.
- *          close() now calls AllowSetForegroundWindow for its own process
- *          while the screen has the foreground. Measured: STATUS.
- *          Found by the ysp-vis real-window tests.
- *   v0.10.1 - THE GRID after a gap: when no OS time came for 0.5 s, the
- *          first begin() anchors the grid on DWM's vblank time, so the
- *          records after a wait between trials are not GRID_UNSTABLE.
- *          Measured (docs/screen.md, "The grid after a gap"): gaps of 5 to
- *          60 s, COMPOSITION and DXGI_FLIP, window thread ON and OFF: 17
- *          GRID_UNSTABLE records with onsets up to 1.98 ms late in 29 of 40
- *          runs before, none in 20 of 20 after, the first OS time after
- *          the gap within 2 us of the grid. The describe line's
- *          gap_anchors=. Fixed (PANIC, with the window thread): a release
- *          in a switched display mode ended the process, because
- *          minimizing put the desktop mode back first (1.2 to 1.4 s,
- *          measured) and the watchdog waited 1 s; it now waits 1 s for the
- *          release to begin and 5 s for it to end, reading the hook's
- *          messages meanwhile.
- *   v0.10.0 - The window thread (WINDOW THREAD; decided 2026-10-26 on
- *          docs/winthread_probe.md): on Windows a thread of the header's own
- *          makes the windows, reads their messages and makes every SDL
- *          video call, so a host that waits between frames no longer
- *          leaves a hung window and a ghost in front of it.
- *          desc.window_thread (AUTO, ON, OFF; AUTO is on for DXGI_FLIP and
- *          COMPOSITION, OFF is v0.9.0's path); yscr_window_call() runs SDL
- *          calls on the window there; the describe line's window_thread=.
- *          begin() no longer pumps and yscr_poll() takes events without a
- *          pump; yscr_displays() and yscr_modes() run on the window thread
- *          while it runs; a command not taken in 5 s is withdrawn, and
- *          close() returns after 5 s more. The panic releases the display
- *          (the windows minimized, the gamma put back, the process alive)
- *          while the window thread answers, and ends the process only when
- *          it does not: the new abort reason YSCR_ABORT_PANIC (0x20), from
- *          every begin() after a release; YSCR_EV_PANIC's u.u32[1] 1 for a
- *          release. Text and drop strings SDL keeps for the frame thread
- *          are freed at the next begin(). Breaking: SDL calls on
- *          yscr_window() from the program's own thread (the examples' title
- *          and cursor calls, Dear ImGui's SDL3 backend) must go through
- *          yscr_window_call(), or set desc.window_thread OFF.
- *   v0.9.0 - PARAMETERS: yscr_param gains a last field, values: for an
- *          enum row the names and values of its C enum or YSCR_ macro set
- *          ("top_left=0,top_right=1,..."), NULL for every other row.
- *          backend, patch.corner and settle list them, and backend lists
- *          every yscr_backend (min and max cannot say which values exist).
- *          The doc text no longer lists them. key_dedup_ns's default
- *          is 5e7 (50 ms, what a zero field means; was 0). ysp/gfx.h's and
- *          ysp/video.h's tables are yscr_param too. A positional
- *          initializer of a yscr_param gets values NULL.
- *   v0.8.0 - BACKENDS, SIM on ysp/rt.h's virtual clock (rt.h v0.9.0): the
- *          presenter's sleep to a vblank jumps the clock there, so a
- *          --sim run drops no frame and gives the same records on every
- *          run. The describe line says clock=virtual. open() refuses
- *          every backend but SIM and CUSTOM on the virtual clock. The
- *          examples' --sim checks that allowed whole-frame slips on a
- *          loaded CI runner are exact again. A record's phases are costs
- *          and read yrt_real_ns(), so they stay real on the virtual clock
- *          (they read 0 for DRAW and the jump for SWAP through
- *          yrt_now_ns()). The real clock: no change.
- *   v0.7.2 - BACKENDS, WEB: open() and close() no longer leave a
- *          fullscreen the page entered (Fullscreen, in BACKENDS, WEB). A
- *          program that yielded between the page's request and open() (the
- *          sound demo: its sound's open awaits callbacks) lost fullscreen
- *          when SDL made the window, 2.2 to 3.7 s into the run in Chrome 154
- *          and Firefox 157, and every demo lost it when the page was shown
- *          again after hidden. Nothing changes on the other backends.
- *   v0.7.1 - BACKENDS, WEB: yscr_event_input() stamps a key, mouse
- *          button, touch or pen press or release with the DOM event's own
- *          time where it finds it (Input, in BACKENDS, WEB); the describe
- *          line adds dpr= and dom_stamps=found/tried. Nothing changes on
- *          the other backends.
- *   v0.7.0 - YSCR_BACKEND_WEB (BACKENDS, WEB; docs/web.md): under
- *          Emscripten, SDL3's canvas and the header's WebGL2 context,
- *          frames paced by requestAnimationFrame through an awaited
- *          callback (ASYNCIFY or JSPI), records from the callback times as
- *          estimates (YSCR_TIER_WEB, YSCR_PATH_BROWSER, ONSET_PLANNED),
- *          the period measured at open, settling that warns and never
- *          fails, YSCR_EV_VISIBILITY ring records. AUTO picks it there.
- *          New enum values only; nothing changes on Windows.
- *   v0.6.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          Every call on a screen that returns a negative code writes
- *          yscr_error() first: yscr_begin(), yscr_flip_at(), yscr_flip(),
- *          yscr_wait_flip(), the code and trigger calls, yscr_native(),
- *          yscr_text_input(), and yscr_begin_group() and
- *          yscr_flip_group_at() into the screen at fault (the first when
- *          none). A specific message stays; a call that wrote none gets
- *          "ysp_screen: <call>: <code's text>". Before, a timeout or a
- *          lost device in begin() left the message empty. yscr_native()
- *          takes a non-const screen, so it can write the message.
- *          desc.panic_window_ms and panic_grace_ms are int64_t
- *          panic_window_ns and panic_grace_ns; desc.trigger_spin_ns is
- *          int64_t. yscr_params() names the new fields. The time
- *          parameters of flip_at, trigger_at and flip_group_at are t_ns
- *          (a name only: they were int64_t ns). USAGE builds as
- *          C99 and C++17. Nothing else changed.
- *   v0.5.2 - desc.on_context (CONTEXT HOOK; decided 2026-10-10): open()
- *          calls it once when the GL context exists, before the warm-up
- *          and settling, so the caller's work on other threads overlaps
- *          them; ysp/gfx.h v0.11.1's ygfx_open_start() submits its
- *          programs there. Its time is added to the settle cap; the
- *          describe line (settle=...,hook=0.015s) and
- *          yscr_settle_info.hook_ns report it. Measured on the Iris Xe
- *          (docs/screen.md, "Compiles during settling"), cold program
- *          cache, on AC: gfx ready 2.57 s after the open() call in a
- *          window (4.79 to 4.83 s without), 2.46 to 2.47 s fullscreen
- *          (2.87 to 2.91 s); on battery 3.41 s (5.37 to 5.40) and 3.46
- *          to 3.47 s (3.85 to 3.89); a warm cache 24 to 51 ms earlier.
- *          Settling took the same time and presents with the compiles
- *          running; every one of 260 opens settled.
- *   v0.5.1 - The foreground (FOREGROUND; decided 2026-10-10): desc.foreground
- *          AUTO forces the raise fullscreen (SDL_HINT_FORCE_RAISEWINDOW)
- *          and honors the OS policy in a window; HONOR and FORCE. The
- *          describe line (foreground=granted, forced or refused, and
- *          WARNING=not-foreground), YSCR_EV_SETTLE's u.u32[8] and
- *          yscr_settle_info.foreground say how the window got it. A
- *          forced raise gives the foreground back at close to the window
- *          that had it. Measured from a background launch (docs/screen.md,
- *          "The foreground"): the OS refused 20 of 21, open() still
- *          settled, and the keys went to the other program; forced,
- *          25 of 25 got it. Fixed
- *          (IDLE WAKE): on COMPOSITION the first frame after 67 ms or
- *          more without a present showed one vblank late (72 of 72 after
- *          a gap); a thread now waits on the display's vblank event
- *          while the screen is open: 0 of 36. DXGI_FLIP was not
- *          affected (0 of 54). Fixed: open() returned with the back
- *          buffer it had just presented bound, so a draw before the
- *          first begin() (ygfx_prime) waited forever on COMPOSITION;
- *          open() now holds a free slot, as the warm-up did.
- *   v0.5.0 - open() settles the start of the run (SETTLE; decided
- *          2026-10-09): black frames until an OS time, 6 clean flips on
- *          one path and depth, the spread of the last 20 vblank intervals
- *          and, in a window, 2.5 s; capped at 3 s (4 s in a window). At
- *          the cap AUTO fails open() fullscreen and warns in a window;
- *          desc.settle, settle_flips, settle_min_ns, settle_max_ns and the
- *          YSP_SETTLE variable change it. Every outcome is in the describe
- *          line, a YSCR_EV_SETTLE ring record and yscr_settle_check().
- *          Measured before (docs/screen.md, "Settling at open"): every bad
- *          record, path and depth change of 120 opens came in the first
- *          0.66 s. Fixed: COMPOSITION in a window reported each flip a
- *          second time as an overlay frame, and the path and depth flapped
- *          on frames 0 to 5 (9 to 13 depth changes per open); a statistic
- *          for a completed present now changes no path.
- *   v0.4.4 - The depth comes from the path, never from misses (DEPTH;
- *          decided 2026-10-09): measured at open on DXGI_FLIP (never above
- *          the smallest depth 2 of open's flips showed), the path's on
- *          COMPOSITION (independent flip 1, composed and overlay 2), the
- *          new path's at each path change. A miss is a drop and nothing
- *          more. On DXGI_FLIP a flip that was not held and showed early
- *          lowers it to what it showed, since only that proves it too high.
- *          desc.depth pins it; desc.depth_learn keeps v0.4.3's rule
- *          (opt-in: with steady GPU work near a period it dropped 1 to 6
- *          frames in 600 where the default dropped 3 to 57). Each change
- *          writes a YSCR_EV_DEPTH ring record and the describe line counts
- *          them. Measured on v0.4.3's stress runs: no early flip after
- *          heavy frames (3 per run before); every early flip and depth
- *          change left is in a run's first 6 frames.
- *          AUTO picks COMPOSITION where it opens with independent flip,
- *          else DXGI_FLIP (BACKENDS; decided 2026-10-09 on 10-minute runs:
- *          equal prediction p99, drops and tiers, no early flip); the
- *          describe line and YSCR_EV_MODE's u.i32[5] say what AUTO did.
- *          Fixed: when open() got no OS time (a window covered at open;
- *          COMPOSITION after a session unlock), the guessed grid stayed:
- *          every record tier 3 and the sync guard fired on on-time flips.
- *          The first OS time now replaces the guess.
- *   v0.4.3 - Fixed: held frames shown a vblank early on DXGI_FLIP (THE
- *          GRID; docs/screen.md, "Held frames a vblank early"). While
- *          frames were held, DXGI's refresh count lost about 1 vblank in
- *          25 and 15% of its vblank times were up to half a period off
- *          the vblanks, which D3DKMTGetScanLine showed steady. The grid
- *          moved to those times, so the next hold woke before the real
- *          vblank: 26 to 72 of 1200 held frames were shown a vblank
- *          early in fullscreen, idle, in every version since v0.2.0, and
- *          the lost counts flagged about 145 more EARLY that were on time.
- *          Now a flip's vblank is the grid's nearest to the OS's time;
- *          only times on the grid move it, or 16 in a row that agree on a
- *          new phase; when 48 of 64 times are off it, it follows them as
- *          before. A record whose OS time is off the grid has the grid's
- *          vblank time as onset (GRID_UNSTABLE, tier 2). Measured: 0 early
- *          in 1200 held frames fullscreen; with load, misses and holds,
- *          3 of 3600 (from the depth rule, not the grid).
- *   v0.4.2 - The sync guard (SYNC GUARD): a driver setting that forces
- *          vsync off is detected from the flips. When 32 of the last 64
- *          flips with an OS time came two in one refresh, flipped with no
- *          vblank after their present, or tore, or a block of 64 or more
- *          refreshes saw more presents complete than its refreshes plus
- *          8, the screen is untimed: from that flip
- *          on every record is tier 3 with the new flag YSCR_FLIP_UNSYNCED,
- *          a YSCR_EV_UNSYNCED ring record marks the flip, the describe
- *          line warns, and yscr_sync_check() gives the evidence and a
- *          message that names the AMD, NVIDIA, Intel and Mesa settings.
- *          Fixed (INPUT, "Second key reports"): a device-0 key-up of a
- *          dropped report could take another keyboard's held key, so
- *          key_double_ups missed it and that keyboard's own key-up passed
- *          too; a device-0 key-up now goes first to a press kept with a
- *          keyboard's id that has a dropped report pending, and a key-up
- *          pairs with its own device's press before one with device 0.
- *   v0.4.1 - yscr_event_input() drops SDL 3.4's second key reports (INPUT,
- *          "Second key reports"): a key-down of the same key within 50 ms
- *          of the last one kept, from the same keyboard or with either
- *          device 0, and that report's key-up. It was ysp/response.h's
- *          rule R3, which only its collector got. Counted in
- *          yscr_input_stats (key_doubles, key_double_ups) and logged as a
- *          YSCR_EV_KEY_DOUBLE ring record each; desc.key_dedup_ns sets
- *          the window or turns the filter off; yscr_key_filter() applies
- *          it to events from elsewhere.
- *   v0.4.0 - The input bridge (INPUT, "The input bridge"): any thread hands
- *          ysp/input.h events to yscr_push_input(); each one is stored
- *          and announced by an SDL event (a doorbell) in SDL's queue, so
- *          yscr_poll() returns keyboard, mouse, raw mice, response boxes
- *          and eye trackers in one stream, and yscr_event_input() turns
- *          any input event of that stream (a doorbell or SDL's own) into a
- *          yin_event. Raw mice go over the bridge; yscr_poll_mouse()
- *          is deprecated and reads them back for one more version.
- *          Breaking: ysp/screen.h requires ysp/input.h beside it (types and
- *          inline adapters only); yscr_mouse_event is ysp/input.h's
- *          yin_mouse_report. Defaults unchanged: no producer, no doorbell.
- *   v0.3.5 - Raw mice (INPUT, "Raw mice"): desc.raw_mice reads every
- *          mouse's Raw Input on a thread of its own, per device and
- *          stamped when read, and yscr_poll_mouse() hands the reports
- *          out (buttons, wheel, unaccelerated deltas). A guard registers
- *          again after SDL's relative mode took the mice, and logs it.
- *          Off by default: mice come through SDL as before.
- *   v0.3.4 - The input devices in the ring (INPUT, "Devices"): a
- *          YSCR_EV_DEVICE record for each keyboard, mouse, touch device
- *          and (with desc.gamepads) gamepad SDL lists at open, and for each
- *          one added or removed later (seen in yscr_poll()), and for a
- *          pen or touch device the first time it is used: kind, id and
- *          name, so a data file's device column maps to a device.
- *   v0.3.3 - Input for ysp/response.h (INPUT): desc.gamepads starts SDL's
- *          gamepad subsystem and opens each gamepad, so its events come
- *          through yscr_poll() (off by default, as before);
- *          caps.raw_keyboard says whether keys come on SDL's raw path. The
- *          Text input is observed, not only commanded: flip_at() reads
- *          SDL_TextInputActive(), so text input that another library
- *          started (Dear ImGui's SDL3 backend) gets the ring record (with
- *          u.u32[5] 1, external) and the flip flag too. The
- *          INPUT text on SDL 3.4's double key report is narrowed to what
- *          was measured: it comes from keys whose window message has no
- *          scan code (virtual-key injection), not from every key. Reports
- *          of one abort press within 50 ms (was 30) are one press: the
- *          second report came up to 34.2 ms later, and a tool that injects
- *          by virtual key could otherwise turn two presses into a panic.
- *   v0.3.2 - yscr_text_input() (INPUT, "Text input"): starts or stops SDL
- *          text input on a screen's window and sets the IME area, for a
- *          text box. Each change writes a YSCR_EV_TEXT_INPUT ring record,
- *          and every flip planned while it is on carries
- *          YSCR_FLIP_TEXT_INPUT, so analysis sees when keys were off the
- *          raw timed path. Off at open, as before.
- *   v0.3.1 - Aborts (ABORT): Shift+Esc, a close request, Alt+F4, SDL's
- *          quit event and yscr_request_abort() each make one begin()
- *          return YSCR_QUIT with f.abort, f.abort_presses and f.abort_ns,
- *          and a YSCR_EV_ABORT ring record; the header sees them through
- *          an SDL event watch, also when the caller reads the events first.
- *          The panic watchdog (PANIC, desc.panic, off by default): Shift+Esc
- *          3 times in 2 s while the frame loop reports no abort puts back
- *          the gamma ramps and ends the process (exit code 99); Windows
- *          puts back a switched mode as it ends. The window icon
- *          (WINDOW ICON): Escher's impossible cube at 16, 32 and 48
- *          pixels; desc.icon_rgba, desc.icon_sdl.
- *          desc.d3d11_video (NATIVE HANDLES): a D3D11 device with video
- *          support and multithread protection; yscr_native_info gains
- *          video and mt_protected. yscr_begin_group() reports an abort on
- *          every member and begins none. close(), exit and the watchdog
- *          claim a gamma entry atomically, so one of them puts it back.
- *          Breaking: Esc alone no longer
- *          ends the loop; desc.no_esc_quit is gone (desc.abort_keys);
- *          yscr_frame gains abort, abort_presses and abort_ns;
- *          yscr_presenter_open gains d3d11_video (the presenter version
- *          stays 2).
- *   v0.3.0 - Flip hooks for triggers. Codes (CODES): exact device values in
- *          the frame, per flip or held, as rectangles or rows, drawn last,
- *          with presets for VPixx Pixel Mode and pixel sync, a self test at
- *          open, an optional read-back, record.code_risk and a CODE ring
- *          record. Triggers (TRIGGERS): callbacks on a deadline worker at
- *          a flip's planned vblank, armed when the present returns, moved
- *          when the header learns the flip will be late, a TRIGGER ring
- *          record, and an optional GPU fence check; the worker runs on the
- *          E-cores of a hybrid CPU on Windows and arms itself for the next
- *          vblank after a flip trigger. After flip (AFTER
- *          FLIP): yscr_on_flip(); yscr_frame.done lists every
- *          record completed since the last begin(). yscr_native()
- *          (NATIVE HANDLES). Fixed: after a flip shown early when the
- *          depth fell, begin() planned the next frame for the same vblank
- *          (DEPTH). Before present (GL STATE):
- *          yscr_on_present(), yscr_gl_epoch(), yscr_gl_generation().
- *          OS GAMMA: a fullscreen screen on Windows takes the OS gamma ramp
- *          to identity and gives it back at close and at exit. Breaking:
- *          yscr_record gains code_risk; yscr_frame gains done, n_done
- *          and done_lost; yscr_present_req, the presenter
- *          and its open struct gain fields (YSCR_PRESENTER_VERSION 2).
- *   v0.2.0 - The Windows 11 composition swapchain (YSCR_BACKEND_COMPOSITION)
- *          with present at a target time. Tiers: each flip record carries
- *          yscr_tier, caps.worst_tier and the describe line report the
- *          worst since open, and desc.min_tier flags flips below it. New
- *          flags SKIPPED, CANCELED, ONSET_PLANNED and BELOW_TIER. Breaking:
- *          yscr_record.path and yscr_vblank.path are uint8_t and a tier
- *          byte follows each; the ring's mode word is path in bits 0..2,
- *          flags in bits 3..12 and the tier in bits 13..15 (read it with
- *          YSCR_EV_PATH_OF, _FLAGS_OF and _TIER_OF). On Windows the raw
- *          keyboard path is on (SDL_HINT_WINDOWS_RAW_KEYBOARD, at default
- *          priority) and SDL text input is stopped. AUTO stays DXGI_FLIP.
- *          The depth on a backend that holds frames to their target is
- *          raised by misses and lowered only on slack evidence, per path,
- *          never by a try (DEPTH); begin() never predicts a vblank a flip
- *          in flight already has. Fixed: on DXGI_FLIP a flip_at() call
- *          within the margin before a vblank presented at once, and the
- *          frame showed a vblank before the one planned (EARLY set); it now
- *          waits for that vblank.
- *   v0.1.0 - first release: the DXGI flip swap path (Windows 10 and 11)
- *          through ANGLE, the simulated display, the presenter interface,
- *          prediction, the snap, the per-flip record, phases, the patch,
- *          groups, input restamping, mode lists and the parameter table.
- *          The other swap paths are stubs that refuse to open.
- *
- *   STATUS: v0.24.2 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
- *   12.2): screen_test.c's test_wait_stall() stalls the caller 300 ms at
- *   a clock read inside yscr_wait_flip(), close() and the input bridge's
- *   last close (the test's clock seam), and test_settle_stall() stalls
- *   an open's settle past st_max after the flip before the last;
- *   test_screen_glx part 15 stalls the GLX_OML open's probe and a
- *   frame's acquire on X screen 0. Each test also checks that the stall
- *   came at the read it means (the settle: one present short of a clean
- *   open; part 15: the next Present call is the late read). Both pass,
- *   test_screen also under ASan and UBSan; test_screen_displays and the
- *   compile checks pass. Mutants wst-01 to wst-04, glx-58 and glx-60
- *   restore the old order, and glx-59 the old UST check: 7 of 7 killed;
- *   bg-01 and fg-07, their anchors moved, killed. The COMPOSITION
- *   waits (Windows) are not built or run. The settle's skipped second
- *   slot wait is built, not run: the scripted display's slot wait never
- *   times out.
- *
- *   v0.24.0 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
- *   12.2): screen_test.c's test_display_ids() (lists the test makes, no
- *   SDL): lists across starts, twins, a desktop size changed with the
- *   video up, open(id), open(0) and open(SDL's id) with a mode, the other
- *   displays moved for a switch, refusals of moved, resized, renamed,
- *   swapped and replaced displays with their messages and the same answer
- *   at each try, two entries at one key (the id a list gives resolves at
- *   every start), one model twice with one gone, a full table; names of
- *   3-byte characters cut at every byte (test_utf8_cuts); and
- *   test_display_ids_fuzz(), 3,000 random seeds of 120 steps (starts,
- *   hotplugs, moves, lists, resolves, opens with a mode switch and the
- *   others moved, plugs and moves during an open) checking seven
- *   invariants after every step, 0.25 s CPU; 100,000 seeds passed (docs/screen.md,
- *   "What holds for display ids").
- *   tests/adapt/screen_displays_test.c (ctest test_screen_displays on
- *   Linux; SDL's dummy driver, x11 with 2 displays, no DISPLAY): 41 lists
- *   give the first list's ids, open() and yscr_modes() take them,
- *   yscr_get_display() and a list while the screen is open give the same
- *   id; open(the first id), open(0) and open(SDL's id now) with a mode
- *   switch as the table sees it (two seams) keep the first ids through
- *   the close and the next start; a moved entry is refused twice with one
- *   message; the presenter gets SDL's id; an unknown id and a display
- *   that went are refused with the message. Before the fix 6 (dummy) and
- *   7 (x11) of its checks failed: an id from the first list named nothing
- *   after list 17 (dummy) or 9 (x11). Also under ASan and UBSan.
- *   test_screen_glx passed on X screen 0 (71 s, under other jobs' load;
- *   two runs before it timed out, as c28e392c's build and main's did:
- *   docs/screen.md). Mutants ds-01 and dk-01 to dk-37 less 8
- *   removed with the fallbacks, 30 of 30 killed. Not run:
- *   the window thread's stuck close (Windows).
- *   STATUS: v0.22.0 (2026-12-17, the Linux desktop, SDL 3.4.18):
- *   screen_test.c's gate and refusal cases (a push after the last close,
- *   the next session's store, two screens, the close's wait for a push
- *   inside, the one flush, 2000 opens against a refused pusher; a close
- *   inside a push refused, the screen still running);
- *   test_screen_glx part 5, a failed open (vblank_mode=0) with a thread
- *   pushing every 200 us: its held push saw SDL's events still up 20 ms
- *   after the gate shut, and 118 to 152 later pushes returned
- *   YSCR_ERR_CLOSED, 4 of 4 runs. With the wait removed, SDL quit under
- *   the held push. Part 13: a close from an event watch refused, the
- *   window running 5 more frames, then the owner's close took SDL's
- *   video down; a push held 1.5 s past the owner's close kept SDL up
- *   (the close 1.0 s; yscr_error() the refused close's message, then the
- *   kept SDL's), the next open flushed an old event, the open after did
- *   not. Part 12: a close in a watch on the raw mouse reader's thread
- *   refused, the reader kept until the owner's close. Mutants bg-00 to
- *   bg-19, 20 of 20 killed. Not built here: the Windows window-thread
- *   rule after a kept SDL (yscr__wt_decide() is checked on the seam).
- *   Part 10 (":0.1") fails here with and without this change: its window
- *   opens on X screen 0.
- *   STATUS: v0.20.0 (2026-11-18, the Linux desktop): tests/adapt/
- *   screen_test.c's phase test puts 250 us marked to _EXTENSION there and
- *   none in _SCRIPT, ignores marks of _GPU, 7 and -1; the compile checks;
- *   test_screen_glx on the display; mutants ex-01 to ex-03 killed. The
- *   filly probe built against it: filly's CPU time in _EXTENSION, 0.130 /
- *   0.183 ms (p50 / p99) over 3,600 GLX_OML frames, none dropped
- *   (docs/gfx.md, "The filly probe again").
- *   STATUS: v0.19.0 (2026-11-06, the Linux desktop, under a lock on the
- *   display): tests/adapt/screen_glx_test.c part 11 gives 20 of 20 uinput
- *   keys stamp 0 and the kernel's time from yscr_event_input(), equal to
- *   yscr_poll()'s, and part 4 20 of 20 XTEST keys tier 3, in five runs
- *   (the keys are now 60 ms apart: the key filter takes a press within 50
- *   ms for a second report). The libinput measurement:
- *   tests/probe/input_evdev/click_debounce.c (docs/screen.md, "Fast clicks
- *   on Linux X11"). Mutants glx-37 to glx-39 killed (3 of 3). Not built
- *   here: Windows, macOS, the web.
- *   STATUS: v0.18.0 (2026-11-06, the Linux desktop of v0.17.0's STATUS,
- *   other builds running beside it): tests/adapt/screen_glx_test.c with
- *   its new checks (SDL's X11 button stamps through XTEST; the raw_mice
- *   counts in the describe line) under a lock on the display;
- *   tests/compile/screen.c converts a pen-made SDL button with
- *   yscr_event_input_at() on SIM with and without desc.keep_synthetic.
- *   Mutants glx-31 to glx-36 and glx-25 (its anchor moved) killed, 7 of 7.
- *   Not built here: Windows, macOS, the web.
- *   STATUS: v0.17.0 (GLX_OML, at the end of this block).
- *   STATUS: v0.16.1 (METAL, raw mice, 2026-11-05, unlocked, a quiet
- *   machine): v0.16.0's reader, moved by hand, gave values 12 to 44 s
- *   old (relative 0s dated their last change); the fix drops them as
- *   empty or stale. The hand run of the fix (17:19, the Dell MS116, 5 s):
- *   6 of 6 checks, 626 reports at 125 Hz (8.000 ms p50, 7.926 to 8.074
- *   ms), no event earlier than the one before, the callback 55 / 122 /
- *   266 / 486 us after the stamp (min / p50 / p99 / max, 1159 values).
- *   tests/adapt/screen_metal_test.c's rawmice case also checks the rules
- *   with injected values, through an accumulator of its own; the whole
- *   test 74 of 74 (17:21, unlocked).
- *   STATUS: v0.16.0 (METAL, 2026-11-05, M2 Mac mini, macOS 27.0.1, the
- *   M27Q on HDMI in its 1920 x 1080 mode at "60 Hz", AC, load average 0.8
- *   to 1.4): tests/adapt/screen_metal_test.c 73 of 73 unlocked, and its
- *   v0.16.0 cases (state, gamma, rawmice, panic) also locked. The layer
- *   read sRGB-tagged before the fix and untagged after it; the code risk
- *   SCALED (1920 x 1080 on a 2560 x 1440 panel) with STATE_UNKNOWN clear;
- *   the gamma set path on hardware (a table one entry off, set to
- *   identity, read back, put back at close); the panic's times in PANIC.
- *   Not measured: the raw mouse report rate and stamp (a person must move
- *   the mouse; done for v0.16.1), the light (whether the table and the untagged layer reach
- *   the panel unchanged: no Screen Recording permission for a capture, no
- *   photodiode), keys by hand.
- *   STATUS: v0.15.0 (METAL, input, 2026-11-05, unlocked, no Screen
- *   Sharing, AC; Accessibility granted): tests/adapt/screen_metal_test.c
- *   42 of 42. Its input case, run with 200 events per kind: F19, the
- *   left shift key and the left button posted with CGEventPostToPid and
- *   CGEventPost(kCGHIDEventTap) while a frame loop read them through
- *   yscr_poll() and yscr_event_input(): 1600 of 1600 stamps equal to the
- *   test's own NSEvent monitor's to the ns, none left with SDL's; stamp
- *   minus post 49 us to 44.6 ms (p50 112 to 136 us, p99 up to 3.8 ms);
- *   SDL's own stamps 0.5 to 0.8 ms later at the median, its modifier keys
- *   8 to 9 ms (the frame's read). SDL delivered no button posted to the
- *   process (0 of 200); the pairing passed over those entries. Not
- *   measured: real keys and mice, IME, two windows.
- *   STATUS: v0.14.1 (METAL, 2026-11-05, unlocked, no Screen Sharing, AC,
- *   the M27Q at "60 Hz"): tests/adapt/screen_metal_test.c 33 of 33, the
- *   process's first open now period=16680375ns(cadisplaylink) (before:
- *   cvdisplaylink-no-callback in every process); a fullscreen space ran
- *   119 of 119 shown flips a vblank apart, 0 dropped, at depth 2. The
- *   probe's clean session (docs/screen_macos_probe.md section 6) set no
- *   new constant: depth, target and margin held in every kind.
- *   STATUS: v0.14.0 (METAL, the macOS 14 floor): no system older than 14
- *   was at hand; tests/adapt/screen_metal_test.c acts as one through a seam
- *   (YSCR__MTL_OS_14) and checks the refusal and its message. The asleep
- *   measurement behind the CVDisplayLink case (2026-11-05, Apple M2, M27Q
- *   over HDMI at "60 Hz", the display asleep, a 320 x 240 window, 1 s
- *   each): CADisplayLink 0 callbacks; CAMetalDisplayLink 59 updates with
- *   its drawables dropped, its targetPresentationTimestamp stepping exactly
- *   16666667 ns (a 60.000 Hz grid, not the display's 16680375, so 0.8 ms
- *   a second off), and 3 updates with them presented; CVDisplayLink's
- *   nominal period 16680417 ns (2.5 ppm off).
- *   STATUS: v0.13.1 (METAL, the period): CADisplayLink's timestamps
- *   stepped by 16680375 ns (+-1) on the M27Q's "60 Hz", on presentedTime's
- *   grid, where its duration said 16680417 (the probe, 2026-11-05). The
- *   header's own read did not get a callback here: the display was asleep
- *   (the session locked), so every real open took the CVDisplayLink
- *   fallback (16680417 ns); the CADisplayLink path ran only with its
- *   timestamps injected through a test seam. 2 of 2 new mutants killed.
- *   STATUS: v0.13.0 (METAL, variable refresh): no ProMotion or variable-
- *   mode display was attached. tests/adapt/screen_metal_test.c injects the
- *   two intervals through a seam (YSCR__MTL_SCREEN_INTERVALS): 8.333 and
- *   33.333 ms are refused with the message, 8.333 and 8.333 ms open; the
- *   M27Q's own read 16680416 ns for both (a fixed mode). 3 of 3 new
- *   mutants killed.
- *   v0.12.0 (METAL; docs/screen_macos_probe.md section 6, timing
- *   session of 2026-11-05 on the probe, not on this header): Apple M2, M27Q
- *   over HDMI at 59.9505 Hz (also 120 and 144 Hz), AC, a Screen Sharing
- *   session open (screensharingd about 11% CPU), unlocked. presentedTime
- *   sat on its own grid to 0.64 us (max over every run) and moved with 30
- *   of 30 late frames per kind and rate; presentAtTime 2 to 5 vblanks
- *   ahead showed on the planned vblank from 0.9 or 0.95 period before it
- *   up to it (2155 of 2160); a frame loop waiting for the frame before
- *   showed every other vblank (1701 of 1896 steps of 2). This header's own
- *   frame loop afterwards (tests/adapt/screen_metal_test.c, unlocked, 800
- *   x 600 window at 59.95 Hz, about 4.5 ms of GPU time a frame): 120 of 120
- *   shown, 119 of 119 a vblank after the one before, 0 dropped, tier 2; 10
- *   bits 30 of 30 and 29 of 29. No timing run of the header's own.
- *   v0.11.0 (METAL; docs/screen.md, "macOS: the header owns the
- *   CAMetalLayer"): built and run on an Apple M2 Mac mini, macOS 27.0.1,
- *   ANGLE from Electron 43.8.3, SDL 3.4.0, with the console session locked
- *   the whole time, so no frame was shown: every presentedTime was 0, and
- *   every record OCCLUDED, estimated and tier 3. What ran without a shown
- *   frame: tests/adapt/screen_metal_test.c read every frame's center pixel
- *   back after the wait on ANGLE's signal, under a 400-iteration fragment
- *   loop, 120 of 120 frames its own (8 bits) and 30 of 30 (10 bits); with
- *   the wait removed (mutant mt-08), 21 of 120 and 2 of 30 read the frame
- *   two before; the code self test passed and 150 to 158 codes read back
- *   in each 60-frame run with none differing; 2 pbuffers per run. A
- *   gfx on a METAL screen has its origin at the top. Not measured: anything about a shown frame, so the
- *   target lead, the depth, the tier, presentAtTime's rule, direct against
- *   composed, other refresh rates, the panel's 10 bits, input timestamps
- *   on macOS.
- *   v0.10.4 (docs/screen.md, "Handles, no free buffer, display
- *   ids"): on the laptop below, 10 opens and closes a backend gained 40
- *   handles (Event 40) on COMPOSITION before, ON and OFF, and 0 after on
- *   COMPOSITION and DXGI_FLIP; the no-free-buffer case (a hook) in front:
- *   no surface, a draw and a read return at once and do nothing, the next
- *   begin() runs (16 of 16 checks); an id listed with no screen opens its
- *   display after SDL's video restarted (one display). MSVC x86 compile
- *   checks and the core test pass; no x86 window was opened.
- *   v0.10.3 (GL between frames; docs/screen.md, "Between
- *   frames"): on the laptop below, AC, COMPOSITION in front, a prime or a
- *   clear and read of framebuffer 0 after flip() waited more than 90 s
- *   before (4 of 4 C runs, 3 of 3 Python) and took 0.7 to 102 ms after
- *   (7 of 7 primes, 24 of 24 window-test checks; Python 9 of 9). The park
- *   costs 13 to 16 us at p50, 97 us at p99, after the present call; no
- *   drop and every record tier 1 in 1800-frame runs before and after.
- *   tests/adapt/screen_window_test.c --only between; 1 new mutant, killed.
- *   v0.10.2 (the next screen's raise; docs/screen.md, "The next
- *   screen's raise"): on the laptop below, AC, screens one after another
- *   in one process with the window thread ON, every screen after the first
- *   was refused in a window before (7 of 7 in C, every record OCCLUDED; 4
- *   of 4 in Python) and granted after (8 of 8 in C, 6 of 6 in Python, no
- *   OCCLUDED or PATH_UNKNOWN record); OFF was granted before and after.
- *   tests/adapt/screen_window_test.c --only sequence: 17 checks (windowed,
- *   fullscreen, two at once); 1 new mutant, killed (11 checks fail).
- *   v0.10.1 (the grid after a gap; docs/screen.md, "The grid
- *   after a gap"): 60 runs with a gap of 5 to 60 s on the laptop below,
- *   AC, both backends, window thread ON and OFF; the core test plays a
- *   0.5 ms move during a 30 s gap with and without the system's vblank,
- *   a vblank too far off, and a short gap; 4 new mutants, all killed.
- *   examples/screen/abort.c --mode-test released a switched mode with the
- *   window thread (1.4 to 1.5 s, the process alive).
- *   v0.10.0 (the window thread; docs/screen.md, "The window
- *   thread"): measured on the laptop below, AC, no photodiode; the numbers
- *   and their conditions are in docs/screen.md. tests/adapt/screen_test.c
- *   checks the mode rule and a released screen without SDL;
- *   tests/adapt/screen_window_test.c runs the thread on real windows (a
- *   host that sleeps, window calls from 3 threads, the display lists, text
- *   input and its memory, the release, a blocked window thread ended by
- *   the panic, two screens, open and close cycles, a fullscreen change
- *   while open, gamepads (none attached), raw mice, triggers, and a mode
- *   switch); examples/screen/abort.c sends the keys for the release and
- *   the end; 19 new mutants, all killed.
- *   v0.7.2 (WEB fullscreen; docs/web.md): every demo of
- *   examples/web ran with fullscreen asked in headed Chrome 154 and
- *   Firefox 157, isolated and not; each page stayed fullscreen until it
- *   left fullscreen itself at the end (before: av.html lost it when SDL
- *   made the window in all four runs). A page shown again after a scripted
- *   hidden state kept fullscreen (before: it left). JavaScript only: no
- *   native test or mutant.
- *   v0.7.1 (WEB input; docs/web.md): scripted keys (desktop) and
- *   taps (Pixel 7 emulation) in Chrome 154 got the DOM's time in
- *   yscr_event_input() (dom_stamps in the describe line, the self-test's
- *   table); a run of av_sync_mt opened this backend with -pthread. No
- *   physical key or touch measured; the matching is JavaScript, with no
- *   native test or mutant.
- *   v0.7.0 (WEB; docs/web.md): built with emsdk 6.0.12 and SDL3's
- *   port 3.4.2, ASYNCIFY, YRT_NO_THREADS; the demos of examples/web ran in
- *   Chrome 154 (headless and headed), Edge 155 (headless) and Firefox 154
- *   to 157 (headless) on the laptop below. Chrome headed on its 60 Hz
- *   panel, isolated, 5 runs of 600 frames: callback intervals SD 47 to 99
- *   us, p1 16.51 to 16.55 ms, p99 16.78 to 16.84 ms, no frame dropped, the
- *   program's time per frame 35 us p50. The browser's clock step: 100 us
- *   (Chrome) and 1 ms (Firefox) not isolated, 5 us and 20 us isolated, also
- *   when a service worker isolated the page. JSPI against ASYNCIFY: 27 %
- *   less wasm and 15 to 20 us less per frame. No light was measured: the
- *   compositor's delay after a web onset is unknown. tests/adapt/
- *   screen_test.c checks the presenter's two pure rules (the onset after a
- *   late task, settling); the presenter itself runs only in a page.
- *   v0.6.0: tests/adapt/screen_test.c checks a message after each
- *   failing call on a screen and the ns panic fields; the rest below is
- *   v0.4.4's and the later versions' as stated. v0.4.4 (the depth from the path, AUTO = COMPOSITION;
- *   docs/screen.md, "Depth from the path" and "AUTO, decided"). Two swap paths run, DXGI_FLIP and COMPOSITION, on one
- *   machine: a Windows 11 25H2 laptop whose Intel Iris Xe drives a 1920 x
- *   1200 panel at 60.0008 Hz (60 Hz is its only rate), with the ANGLE that
- *   ships in Docker Desktop's Electron front end (2.1.23876, git
- *   fffbc739779a; not a pinned build) and SDL3 3.4.0. Built with MSVC 19.4
- *   under /W4 /WX as C11 and C++17 and with MinGW-w64 gcc 16.1 under
- *   -Werror, and run from the MSVC build. No photodiode has been attached:
- *   tests/loopback/screen_loopback.c is built and has never run, so the
- *   delay from a reported vblank to light is UNMEASURED, and
- *   desc.onset_offset_ns stays 0 until it is.
- *   DXGI_FLIP (v0.1.0, unchanged; docs/screen.md has the tables):
- *   fullscreen on the overlay path, the onset was within 2.3 us of the
- *   prediction at p99 over 7200 frames, no frame dropped or late; in a
- *   plain window (composed) for 10 minutes, 5.7 us p99, no drop. In v0.2
- *   runs a window kept on top moved between the overlay and the composed
- *   path every 5 to 11 s; per minute that gave 27 to 67 drops, 9 to 15
- *   flips a vblank early (each flagged EARLY) and 13 to 96 flips with no
- *   statistic, and twice the waitable object freed no slot for 333 ms
- *   (begin() returned YSCR_ERR_TIMEOUT). The cause was not found.
- *   COMPOSITION (new; Windows 11, x64): in a window kept on top every flip
- *   but 2 to 9 per run was an independent flip, tier 1 (the rest were
- *   overlay frames, tier 3). For 10 minutes (36000 frames): 2.3 us
- *   p99 and 8.1 us max from the prediction, 12 drops, no flip without a
- *   statistic. Six 1-minute runs that alternated with DXGI_FLIP: 0 to 24
- *   drops for COMPOSITION against 27 to 67, 0 to 15 flips without a
- *   statistic against 13 to 96, no early flip against 9 to 15, 2.1 to 2.5
- *   us p99 against 4.5 to 5.4 us (the two DXGI_FLIP runs without a
- *   timeout). These window runs, and the 10-minute run, came before the
- *   depth rule that lowers only on evidence and before the fix for a flip
- *   called inside the margin before a vblank, which showed one vblank
- *   early on DXGI_FLIP. That fault may explain some of DXGI_FLIP's early
- *   flips above. None of them was run again.
- *   Fullscreen on AC, 1 minute each on the quiet machine: v0.2
- *   DXGI_FLIP 2.33 us p99, COMPOSITION 2.36 us, a v0.1 control 2.32 us, no
- *   drop. (While another program ran load threads on the machine, both
- *   backends gave 75 to 110 us p99 and 21 to 29 drops in fullscreen.) From
- *   the present call's return to the reported onset (scanout start, not
- *   light): 15.96 ms p50 on DXGI_FLIP overlay, 15.63 ms on COMPOSITION
- *   independent flip, every frame on the next vblank; a composed DXGI_FLIP
- *   frame took a vblank more (32.6 ms). Holds 0 to 4 vblanks ahead: 1800
- *   of 1800 fullscreen and 2979 of 2998 in a window on the vblank asked for,
- *   19 late, 0 early. Overruns of 17 and 20 ms: 84 of 84 flagged
- *   LATE_TARGET with the draw phase charged, no miss without a flag. The
- *   header's CPU time per frame in the 10-minute window run: begin() 21.8
- *   us mean (SDL_PumpEvents() 11.0 us, statistics 7.9 us), flip_at() 1.8
- *   us; that misses the 20 us bar, on the OS calls. The present call costs
- *   more than on DXGI_FLIP: 530 to 1230 us mean against 380 to 730 us
- *   in the alternating runs. No C runtime heap call per frame in a debug
- *   build (2 once per run, made by the runtime for an OS component's C++
- *   exception on the frame thread). With one frame in flight, the next
- *   frame waits for the last one's statistic, and the loop used about 99%
- *   of vblanks
- *   in a window (16.85 ms mean frame time).
- *   AUTO (v0.4.4) picks COMPOSITION where it opens with independent
- *   flip. 10 minutes each, idle, AC: fullscreen 1.92 us p99 against
- *   DXGI_FLIP's 1.88, in a window 1.82 against 1.78; 0 and 1 drops on
- *   both; no early flip against 4 (DXGI_FLIP's window, at the start).
- *   Against it: its present call costs about twice as much (463 against
- *   222 us mean), it needs Windows 11 x64, its composed onset is tier 3
- *   where DXGI_FLIP's is tier 2, and a covered window gets no statistic.
- *   What the onset is (measured against the scanout's own vblank entry,
- *   polled with D3DKMTGetScanLine): an independent flip's DisplayedTime
- *   was 13 us after it at p50 and 77 us at p99, came 0.3 ms later, and
- *   moved with a late frame: an observation, tier 1. A composed frame's
- *   time from DComp's target statistics also sat on the vblank (26 us p50)
- *   and moved with a late frame, but came about 15 ms BEFORE that vblank:
- *   it is DWM's plan, so it carries YSCR_FLIP_ONSET_PLANNED and tier 3.
- *   A second window loading the GPU did not make DWM miss a frame (its own
- *   counters stayed 0), so whether a DWM miss shows in the record is
- *   UNMEASURED: on COMPOSITION, a composed onset is DWM's claim. Present
- *   targets and displayed times are QPC time in 100 ns units here (QPC
- *   runs at 10 MHz); interrupt time is 20.03 ms away and was wrong. On a
- *   machine whose QPC runs at another rate this is unverified.
- *   Tiers, from these runs: DXGI_FLIP overlay and COMPOSITION independent
- *   flip are tier 1; DXGI_FLIP composed is tier 2 (DWM's vblank, measured
- *   against nothing else); a flip whose OS time is off the grid (up to
- *   half a period; the scanout's vblanks stayed on it) is tier 2, with the
- *   grid's vblank time as onset; COMPOSITION composed or
- *   overlay frames and every ESTIMATED flip are tier 3.
- *   Input: SDL's tick clock correlates to the ysp_rt clock within 0.1 us.
- *   Keys sent with SendInput(): on the raw path, stamped 0.18 to 0.67 ms
- *   after the call (mean 0.39 ms, 199 keys); through the message loop,
- *   from 6.2 ms before to 12.1 ms after it.
- *   The core (prediction, snap, drops, depth, estimated, skipped and
- *   canceled records, tiers, the ring record, phases, groups, errors, the
- *   mode picker, preemption, codes, triggers and their moves, the
- *   after-flip and present callbacks, aborts, the panic rule, the icon
- *   data) is checked without SDL or a display by
- *   tests/adapt/screen_test.c against a scripted swap path on a
- *   virtual clock, so the host's load cannot change a result, on MSVC,
- *   MinGW gcc 16.1, gcc 11.4 (WSL2; also as C99 at -O3, as C++17, and
- *   under ASan and UBSan, and 8 of 8 runs with a busy loop on its CPU) and
- *   clang (emcc, run in node); 43 deliberate mutations of the header
- *   each make it fail (v0.3.1's 12 and v0.3.2's 2 checked with MinGW
- *   only), and the 9 of v0.4.3 (eg- in tests/mutate/screen.toml). v0.3.2's text input: its records and flag on the scripted path
- *   (MSVC, MinGW); its SDL calls by hand in examples/layout/gfx_layout.c.
- *   CODES and TRIGGERS (v0.3.0, measured on battery, Balanced plan; the
- *   tables are in docs/screen.md): the open-time self test passed on
- *   DXGI_FLIP and COMPOSITION, and 1800 code read-backs in fullscreen
- *   differed 0 times. Drawing a 1-pixel and an 8-pixel code cost 3.8 us
- *   mean on the GPU context with one ClearView per pixel, 5.3 us with
- *   UpdateSubresource, so rows of up to 8 pixels use ClearView. This
- *   laptop runs auto color management (color=wcg in the describe line),
- *   so every code here is at risk (CODE_RISK_ADVANCED_COLOR); no device
- *   has read one. A trigger fired p50 1.0 to 2.1 us, p99 59 to 300 us and
- *   at most 0.6 to 7.9 ms after its deadline (TIME_CRITICAL worker; the
- *   larger numbers in a window), on the P-cores where ysp/rt.h puts the
- *   worker. The cause, measured: the display's vblank DPC, 50 to 400 us
- *   from about 75 us before the vblank, ran on the P-core the worker spun
- *   on; the trigger lock and the spin window were not the cause. The
- *   worker now runs on the E-cores of a hybrid CPU: this machine's way
- *   to keep it off the vblank DPC's CPU, not a rule (TRIGGERS). On AC, 1
- *   minute each: fullscreen p99 1.6 to 2.6 us on both backends (31 and 29
- *   us before); in a window 1.0 to 3.2 us (32 to 169 us before). The
- *   tail is the OS's and stays: 1 to 15 triggers a minute fired over 200
- *   us late (1 to 22 before), the largest 0.35 to 43 ms (0.37 to 12.6 ms
- *   before), so the 200 us bar for the largest is missed. Without a
- *   display, examples/rt/jitter.c on the same cores woke up to 2.6 and
- *   32.6 ms late with the same 1.2 ms spin window (on the P-cores, 3.0
- *   ms and 20 us). With 3 frames of 25 ms GPU work every
- *   300 frames: without the GPU check 72 of 72 triggers fired a frame
- *   early; with desc.trigger_fence 140 of 142 moved in time and 0 moved
- *   in error, and no move in 10800 idle frames. The fence stays off by
- *   default until it runs on more than one GPU. Arming a trigger cost the
- *   frame thread about 8 us on battery and 3.8 us on AC in flip_at(), most
- *   of it the worker's wake-up; the worker now arms itself for the next
- *   vblank after each flip trigger, so a trigger every frame arms with no
- *   wake-up: 0.6 to 0.9 us mean on AC, flip_at() 1.7 to 2.6 us in all.
- *   The OS gamma ramp: this laptop's is the identity, so
- *   open() set nothing; setting the same ramp again and reading it back
- *   was exact; one GetDeviceGammaRamp costs 0.8 ms, so it is read at open
- *   only. Whether the ramp acts on independent-flip and overlay frames,
- *   and under Night Light, was not measured.
- *   ABORT, PANIC, ICON and d3d11_video (v0.3.1, AC, keys sent with
- *   SendInput; docs/screen.md has the tables): Shift+Esc gave one
- *   abort per press, stamped 0.12 to 0.70 ms after the call, also when the
- *   loop read its events before begin(); Esc alone gave none; a held
- *   Shift+Esc gave one. SDL 3.4 reports a key injected by virtual-key code
- *   twice on the raw path (INPUT); the header counts one. A hung program ended 28 to 85 ms after
- *   the third press, after its panic_fn ran and a gamma entry was put
- *   back; after a 7 s hang, with Windows' ghost window in front, too; a
- *   held Shift+Esc did not panic; a responsive loop got 5 aborts for 5
- *   presses and no panic. Fullscreen at 1680 x 1050 on the 1920 x 1200
- *   desktop, hung: the desktop mode was back 1.2 s after press 3, as the
- *   process ended. With the watchdog's hook armed, keys on the raw path
- *   were stamped no later (p50 0.30 to
- *   0.31 ms against 0.35 to 0.46 ms, 3 interleaved runs of 199 keys). The
- *   header's CPU time per frame, begin() without its wait, 3 interleaved
- *   rounds of 1800 frames in a window on top: 22.5 to 25.2 us mean with
- *   d3d11_video off, 19.6 to 26.3 us with it on, 20.0 to 29.5 us for the
- *   v0.3.0 header; flip_at() 1.5 to 2.2 us in all. No difference shows
- *   beyond the spread between rounds. Alt+F4 was not sent (if the focus
- *   moved, it would close another program); the core test checks it
- *   through the feed. The icons reach the window at 16 and 32 pixels as
- *   drawn (read back, 96 dpi).
- *   tests/compile/screen_com.cpp checks every COM slot and struct the
- *   header declares against the Windows SDK (MSVC; MinGW for DComp only).
- *   GLX_OML (v0.17.0, v0.11.0 before the merge over v0.16.1; measured as v0.8.0 on its branch, on the same code
- *   before the v0.6 to v0.10.4 changes came in; after v0.7.2, on 2026-10-13, test_screen_glx passed and
- *   its 31 glx- mutants gave the expected results, 30 killed and glx-21
- *   survived as listed, with SDL 3.4.18; after v0.10.4, on 2026-11-04,
- *   test_screen_glx passed and its 31 glx- mutants gave the expected results,
- *   30 killed and 1 survived as listed, with the window thread off; after
- *   v0.16.1, on 2026-11-05, the same, 30 killed and glx-21 survived): one machine, Debian 12, kernel
- *   6.11.5-liquorix,
- *   Xorg 21.1 with the amdgpu DDX, Mesa 22.3.6 radeonsi on an AMD RX 6600,
- *   one 1920 x 1080 output at 60.000000 Hz (dot clock), Xfwm4 with its
- *   compositor off, SDL 3.4.18 (with 3.4.0 an X error race in SDL ended
- *   7 of 14 short runs, docs/screen.md), gcc 12.2, frame thread
- *   at normal priority, no photodiode. Fullscreen through SDL's window
- *   (the window manager's fullscreen): every flip a Present flip, tier 1.
- *   1 minute idle, 3600 frames: no drop, late or early flip, every onset
- *   observed, 0.15 us p50, 2.15 us p99 and 17.15 us max from the
- *   prediction; the same with 20 spinning threads, 1.16 us p99. Held 0 to
- *   4 vblanks (600 frames): all on the vblank asked for. 17 caller
- *   overruns of 20 ms: all flagged LATE_TARGET, nothing else late. A
- *   window is the Present copy path, tier 2: 600 of 600 on time, 2.86 us
- *   p99. The header's own time: begin() without its wait 4.5 us p50 and
- *   14.8 us p99, flip_at() without the swap call 5.5 and 17.0 us; the
- *   swap call 36 us p50. The probe (docs/screen_x11_probe.md) gave the
- *   basis: OML's target held 1100 of 1100 frames, UST is CLOCK_MONOTONIC
- *   in us and equals Present's, a late frame moves it. vblank_mode=0 is
- *   refused at open. Keys injected through XTEST: SDL's stamp 8.6 to 16.6
- *   ms late, the X server's time 1.0 to 2.0 ms early (INPUT); through a
- *   uinput keyboard, the kernel's time, inside the write() (INPUT); raw
- *   mice through a uinput mouse, the kernel's time and SDL's id, none
- *   without the focus (INPUT).
- *   tests/adapt/screen_glx_test.c checks these on a
- *   display (not in ctest); tests/compile/screen_glx.cpp checks the
- *   header's own X11, GLX and xcb declarations against the system's.
- *   NOT done: any rate but 60 Hz, any other GPU, Windows 10 (COMPOSITION
- *   needs 11), ARM64 and x86 (COMPOSITION refuses them: the hidden-pointer returns
- *   are checked only on x64), two physical displays, variable refresh
- *   (refused), the Wayland swap path (a stub), a shown frame on macOS
- *   (METAL ran only with the session locked). On X11: a
- *   compositing manager other than Xfwm4's, two X screens in one process
- *   (SDL 3 cannot), XWayland, NVIDIA's driver, the delay from a key or a
- *   click to its kernel time (the device's scan and polling are in no
- *   host stamp), two physical mice by hand, a panic or ramp on a second X screen, and a ramp the panic must
- *   put back that light or a capture card can see (the checks read RandR).
- *   Outside this STATUS block and docs/screen.md, a number in this
- *   header is a measurement only where the text says "measured".
  */
 #ifndef YSP_SCREEN_H_INCLUDED
 #define YSP_SCREEN_H_INCLUDED
@@ -3200,8 +2147,8 @@ union SDL_Event;
 #define YSCR_PHASE_DRAW     2   /* draw submission; unmarked time too     */
 #define YSCR_PHASE_UPLOAD   3   /* texture upload                         */
 #define YSCR_PHASE_SWAP     4   /* begin's wait for a slot + present call */
-#define YSCR_PHASE_GPU      5   /* GPU time: always UNKNOWN in v0.1       */
-#define YSCR_PHASE_EXTENSION 6  /* v0.20: a renderer extension's CPU time
+#define YSCR_PHASE_GPU      5   /* GPU time: always UNKNOWN              */
+#define YSCR_PHASE_EXTENSION 6  /* a renderer extension's CPU time
                                  * on the frame thread (rig_spec.md 12)   */
 #define YSCR_N_PHASES       7
 #define YSCR_PHASE_UNKNOWN  0xFFFFFFFFu
@@ -3280,7 +2227,7 @@ typedef enum yscr_tier {
 #define YSCR_RAW_MICE_REGISTERED 2u   /* registered again after a loss     */
 #define YSCR_RAW_MICE_SUSPENDED  3u   /* SDL relative mode holds the mice  */
 
-/* desc.raw_mice's report is ysp/input.h's yin_mouse_report (v0.4.0). */
+/* desc.raw_mice's report is ysp/input.h's yin_mouse_report. */
 #define YSCR_MOUSE_LEFT            YIN_MOUSE_LEFT
 #define YSCR_MOUSE_RIGHT           YIN_MOUSE_RIGHT
 #define YSCR_MOUSE_MIDDLE          YIN_MOUSE_MIDDLE
@@ -3380,7 +2327,7 @@ typedef yin_mouse_report yscr_mouse_event;
  * hidden; written by the begin() after the change. */
 #define YSCR_EV_VISIBILITY 17u
 
-/* desc.window_thread (WINDOW THREAD, v0.10.0). */
+/* desc.window_thread (WINDOW THREAD). */
 #define YSCR_WINDOW_THREAD_AUTO 0  /* on for DXGI_FLIP and COMPOSITION         */
 #define YSCR_WINDOW_THREAD_ON   1  /* on, or open() fails                      */
 #define YSCR_WINDOW_THREAD_OFF  2  /* the frame thread owns the window (0.9.0) */
@@ -3444,13 +2391,13 @@ typedef struct yscr_input_stats {
     uint32_t refused;       /* doorbells SDL refused (its queue full)          */
     uint32_t pending;       /* refused doorbells not pushed again yet          */
     uint32_t lost;          /* doorbells decoded after their record was gone   */
-    uint32_t key_doubles;   /* second key-downs dropped (v0.4.1)               */
+    uint32_t key_doubles;   /* second key-downs dropped                        */
     uint32_t key_double_ups;/* their key-ups dropped                           */
-    uint32_t closed;        /* pushes refused, YSCR_ERR_CLOSED (v0.22.0)       */
+    uint32_t closed;        /* pushes refused, YSCR_ERR_CLOSED                */
     uint32_t sdl_kept;      /* closes that left SDL's video up: a push still
-                             * inside after 1 s (v0.22.0; INPUT, "The gate") */
+                             * inside after 1 s (INPUT, "The gate")         */
     uint32_t close_refused; /* yscr_close() calls refused inside a push's
-                             * SDL event watch (v0.22.0)                    */
+                             * SDL event watch                              */
 } yscr_input_stats;
 
 /* --- abort and panic (ABORT, PANIC) --------------------------------------- */
@@ -3464,7 +2411,7 @@ typedef struct yscr_input_stats {
                                     * logoff, the last window closed          */
 #define YSCR_ABORT_REQUEST 0x10u /* yscr_request_abort()                   */
 #define YSCR_ABORT_PANIC   0x20u /* the panic released the display: close
-                                    * the screen (PANIC; v0.10.0)             */
+                                    * the screen (PANIC)                      */
 
 /* yscr_abort_keys.mods. Either side's key counts. */
 #define YSCR_MOD_SHIFT 0x01u
@@ -3689,12 +2636,12 @@ typedef struct yscr_record {
     uint16_t flags;      /* YSCR_FLIP_*                                     */
     uint32_t phase_ns[YSCR_N_PHASES];
     uint16_t code_risk;  /* YSCR_CODE_RISK_*; 0 on a screen with no codes   */
-    uint8_t  subframes;  /* v0.21: n of the sub-frame layout at this flip; 0
+    uint8_t  subframes;  /* n of the sub-frame layout at this flip; 0
                           * = none (SUB-FRAMES)                            */
     uint8_t  subframes_gen; /* which layout: yscr_set_subframes() calls, mod 256 */
 } yscr_record;
 
-/* --- sub-frames (SUB-FRAMES, v0.21) ----------------------------------- */
+/* --- sub-frames (SUB-FRAMES) ------------------------------------------ */
 
 #define YSCR_MAX_SUBFRAMES 12
 
@@ -4006,7 +2953,7 @@ typedef struct yscr_screen {
     yscr_caps             caps;
     yrt_ring*             ring;
     uint32_t                display_index;
-    yscr_display_info       disp;         /* the window's display at open (v0.23.0) */
+    yscr_display_info       disp;         /* the window's display at open */
     int32_t                 disp_other;   /* a window not on the display asked for */
     uint32_t                disp_held;    /* the id whose entry this screen holds (DISPLAY IDS) */
     double                  lead;
@@ -4202,7 +3149,7 @@ YSCR_API int yscr_mode_multiple_in(const yscr_mode* modes, int n,
                                        int32_t num, int32_t den, int32_t w, int32_t h,
                                        double tol_ppm, yscr_mode* out, double* err_ppm);
 
-/* The display a rig names (v0.23.0, NAMING A DISPLAY): every field given
+/* The display a rig names (NAMING A DISPLAY): every field given
  * must match, name exactly (SDL's name, yscr_display_info.name) and bounds
  * as x, y, w, h (the desktop bounds), and exactly one display must.
  * name NULL or "": the bounds alone; bounds NULL: the name alone. YSCR_OK
@@ -4224,7 +3171,7 @@ YSCR_API int yscr_find_display_in(const yscr_display_info* list, int n, const ch
  * desc.on_context once before it settles (CONTEXT HOOK). On false, yscr_error() says why. The handle must be zeroed
  * or closed. Refuses desc.vrr, a desc.mode that is not a listed mode of the
  * display, a lead outside 0, (0, 1) or YSCR_LEAD_NONE, and a backend that
- * v0.1 does not have. desc.display is an id from yscr_displays(): one
+ * is a stub here (BACKENDS). desc.display is an id from yscr_displays(): one
  * that names no display exactly now (moved, resized, renamed, replaced,
  * gone) is refused, and the message says to find it by name
  * (yscr_find_display) or list again (DISPLAY IDS). Not at the same time
@@ -4255,7 +3202,7 @@ YSCR_API bool        yscr_is_open(const yscr_screen* s);
  * screen is not open. */
 YSCR_API void        yscr_get_caps(const yscr_screen* s, yscr_caps* out);
 
-/* The display the window is on, read after open() made it (v0.23.0): its
+/* The display the window is on, read after open() made it: its
  * id (valid in this process only), name, desktop bounds, desktop mode and
  * whether it is the primary. A fullscreen screen is on the display asked
  * for, or open() failed; a window may not be (describe says so). Zeroes
@@ -4308,7 +3255,7 @@ YSCR_API int  yscr_flip_at(yscr_screen* s, int64_t t_ns, yscr_record* out);
 /* yscr_flip_at() at the onset begin() predicted for this frame. */
 YSCR_API int  yscr_flip(yscr_screen* s);
 
-/* SUB-FRAMES (v0.21). Sets the layout of what the device shows of each
+/* SUB-FRAMES. Sets the layout of what the device shows of each
  * input frame (n 0 or sf NULL: none); records from the next flip carry its
  * n and generation. Checks: n at most YSCR_MAX_SUBFRAMES; each rectangle
  * at x, y >= 0 with w, h > 0; channel a YSCR_SUB_*; onsets >= 0 and in
@@ -4391,7 +3338,7 @@ YSCR_API int yscr_native(yscr_screen* s, yscr_native_info* out);
 /* begin() and flip_at() on n screens. Each screen keeps its own grid, so
  * f[i].onset differ unless the displays are genlocked; flip_group_at snaps
  * t_ns (the ysp_rt clock) on each grid. YSCR_ERR_NOT_IMPLEMENTED for a swap path whose wait
- * blocks a thread (none in v0.1). An abort pending is reported in every
+ * blocks a thread (none here). An abort pending is reported in every
  * f[i] with YSCR_QUIT, and no member begins a frame. */
 YSCR_API int  yscr_begin_group(yscr_screen* const* s, int n, yscr_frame* f);
 YSCR_API int  yscr_flip_group_at(yscr_screen* const* s, int n, int64_t t_ns);
@@ -4438,8 +3385,8 @@ YSCR_API bool    yscr_poll_mouse(yscr_screen* s, yscr_mouse_event* out);
  * YSCR_OK (also when SDL refused the doorbell: it is pushed again
  * later), YSCR_ERR_ARG, YSCR_ERR_CLOSED (nothing stored, counted in
  * yscr_input_stats.closed) while no screen has SDL's video up: before the
- * window part of the first open and after the last such screen's close
- * (v0.22.0). */
+ * window part of the first open and after the last such screen's close.
+ */
 YSCR_API int      yscr_push_input(const yin_event* e);
 
 /* The doorbell's SDL event type; 0 before the first screen with SDL. */
@@ -4497,7 +3444,7 @@ typedef struct yscr_param {
     double      def;      /* the value a zero field means                   */
     const char* unit;     /* "", "px", "ns", "ms", "Hz", "frame"            */
     const char* doc;      /* one line                                       */
-    const char* values;   /* v0.9, "enum": "name=value" pairs joined by ',',
+    const char* values;   /* "enum": "name=value" pairs joined by ',',     
                            * in value order; NULL for the other types       */
 } yscr_param;
 
@@ -4764,8 +3711,8 @@ static void yscr__unlock(yscr_screen* s) { if (s->lock_ok) pthread_mutex_unlock(
 /* Drops a UTF-8 character that a cut left incomplete at the end of s. A
  * message cut inside a display's name (60 bytes of a 3-byte character)
  * was not UTF-8: ysp-vis's PyErr_SetString then raised an empty message
- * (CPython 3.11) or UnicodeDecodeError (3.12, 3.13) in place of the error
- * (review of c28e392c). */
+ * (CPython 3.11) or UnicodeDecodeError (3.12, 3.13) in place of the error.
+ */
 static void yscr__utf8_end(char* s) {
     size_t n = strlen(s), i, want;
     unsigned char lead;
@@ -4816,7 +3763,7 @@ static int yscr__a_cas(volatile int32_t* p, int32_t want, int32_t v) {
     return InterlockedCompareExchange((volatile LONG*)p, (LONG)v, (LONG)want) == (LONG)want;
 }
 static int64_t yscr__a_load64(volatile int64_t* p) { return (int64_t)InterlockedCompareExchange64((volatile LONG64*)p, 0, 0); }
-/* x86 MSVC has no InterlockedExchange64 (CI's 32-bit build, v0.10.4);
+/* x86 MSVC has no InterlockedExchange64 (CI's 32-bit build);
  * its 64-bit compare-exchange (cmpxchg8b) is the one 64-bit atomic there. */
 static void yscr__a_store64(volatile int64_t* p, int64_t v) {
 #if defined(_M_IX86) || defined(__i386__)
@@ -4878,7 +3825,7 @@ static struct {
     int64_t  window_ns, grace_ns;
 } yscr__ab;
 
-/* The panic released the display (PANIC, v0.10.0): every later begin() of a
+/* The panic released the display (PANIC): every later begin() of a
  * screen whose window the window thread owns returns YSCR_QUIT with
  * YSCR_ABORT_PANIC, until the last such screen closes. */
 static volatile int32_t yscr__released;
@@ -5080,7 +4027,7 @@ static int yscr__doorbell(int32_t seq) {
 #endif
 #endif
 
-/* The gate (v0.22.0). SDL's quit destroys its queue's and its event
+/* The gate. SDL's quit destroys its queue's and its event
  * watches' locks while a producer thread may be inside SDL_PushEvent()
  * (SDL 3.4.18, SDL_StopEventLoop()): a push then blocked for ever or
  * touched freed memory. A push reads up, counts itself busy, then reads
@@ -5186,8 +4133,8 @@ static int yscr__in_down(void) {
     if (v != 1 || yscr__a_load(&yscr__in.keep)) return 1;
     end = yscr__now() + YSCR__IN_QUIET_NS;
     for (;;) {
-        /* the clock before the look (v0.24.2): a close stalled past the
-         * end after a look kept SDL up for a push that left in the stall */
+        /* the clock before the look: a close stalled past the end after a
+         * look would keep SDL up for a push that left in the stall */
         int64_t now = yscr__now();
         if (yscr__a_load(&yscr__in.busy) <= 0) return 1;
         if (now >= end) return 0;
@@ -5316,7 +4263,7 @@ static int yscr__key_keep(yscr_screen* s, const yin_event* e) {
          * keyboard's id, so where such a press has a dropped report
          * pending, it is that report's. Else it could take another
          * keyboard's held key, and that keyboard's own key-up would pass
-         * too (found by examples/response/trial_two_keyboards.c, v0.4.2). */
+         * too (examples/response/trial_two_keyboards.c plays it). */
         if (e->device == 0)
             for (i = 0; i < YSCR__KEYS; i++) {
                 k = &yscr__in.key[i];
@@ -5802,20 +4749,18 @@ YSCR_API int yscr_find_display_in(const yscr_display_info* list, int n, const ch
     return YSCR_ERR_ARG;
 }
 
-/* DISPLAY IDS (v0.24.0). SDL numbers the displays anew at each start of
- * its video, and yscr_displays() without a screen starts and stops it for
- * the call. Before v0.24.0 each list gave new ids, and the header kept
- * the last 16 it gave: on 2 displays an id from a list 8 lists back named
- * nothing. Now the header gives one id per display, the id SDL gave it
- * the first time it was listed, so the memory is one entry per display
- * (name, bounds and which of several with both), not one per list. SDL
- * never gives an id out twice in a process (SDL_GetNextObjectID), so an
- * id given once cannot name another display by accident, and SDL's id of
- * the moment (raw) names one display for as long as its video runs.
- * Only a list (yscr__known_ids) ties an entry to a display. A resolve
- * reads the entries and writes none, and takes only SDL's id or an exact
- * match: a guess named the wrong display or relabeled one (reviews of
- * d3a99882, 803ad466 and 8701e9aa), so anything else is refused.
+/* DISPLAY IDS. SDL numbers the displays anew at each start of its
+ * video, and yscr_displays() without a screen starts and stops it for the call,
+ * so new ids at each list would name nothing a few lists later (docs/screen.md,
+ * "Decisions"). The header gives one id per display, the id SDL gave it the
+ * first time it was listed, so the memory is one entry per display (name,
+ * bounds and which of several with both), not one per list. SDL never gives an
+ * id out twice in a process (SDL_GetNextObjectID), so an id given once cannot
+ * name another display by accident, and SDL's id of the moment (raw) names one
+ * display for as long as its video runs. Only a list (yscr__known_ids) ties an
+ * entry to a display. A resolve reads the entries and writes none, and takes
+ * only SDL's id or an exact match: a guess can name the wrong display or
+ * relabel one (docs/screen.md, "The design"), so anything else is refused.
  * The entries have no lock: SDL video calls run on one thread (WINDOW
  * THREAD), and the API asks the same of a caller of yscr_displays(),
  * yscr_find_display(), yscr_modes(), yscr_open() and yscr_close()
@@ -5910,7 +4855,7 @@ static void yscr__known_ids(yscr__dkey* cur, int n, uint32_t* out) {
  * and place and a list would pick it over e (seen later, or as late and
  * earlier in the table: yscr__known_ids). So of two entries at one key,
  * the id a list gives resolves and the other is refused, in every start;
- * c28e392c refused both for good (review of c28e392c). NULL: none. */
+ * refusing both would refuse an id a list gives, for good. NULL: none. */
 static const yscr__known_display* yscr__known_claimer(const yscr__known_display* e, const yscr__dkey* cur, int c) {
     int k, j;
     uint32_t nth = 0;
@@ -5930,8 +4875,8 @@ static const yscr__known_display* yscr__known_claimer(const yscr__known_display*
  * only: a current display with that SDL id; the display a list in this
  * start of SDL's video gave it to (raw); the display with the name, the
  * bounds and the place among such of its entry, when no other entry has
- * it. Nothing else: no name alone, no bounds alone (exact or refuse; the
- * user's choice after the review of 8701e9aa). A display moved, resized,
+ * it. Nothing else: no name alone, no bounds alone (exact or refuse;
+ * docs/screen.md, "Decisions"). A display moved, resized,
  * renamed or replaced between starts is refused; yscr_find_display()
  * finds it by name. */
 static uint32_t yscr__known_resolve(uint32_t id, const yscr__dkey* cur, int n, int* why) {
@@ -6820,7 +5765,7 @@ static const yscr_presenter yscr__web_presenter = {
  * owns the CAMetalLayer"). These few rules compile on every platform, so the
  * core test checks them without a Mac; the presenter itself is macOS's.
  *
- * The constants come from the probe's timing sessions of 2026-11-05
+ * The constants come from the probe's timing sessions
  * (docs/screen_macos_probe.md, section 6; Apple M2, M27Q over HDMI at
  * 59.9505, 120 and 144 Hz): set from the first, with a Screen Sharing
  * session open, and checked on the clean one (no Screen Sharing), each
@@ -6944,7 +5889,7 @@ static int64_t yscr__mtl_period(int64_t value, int32_t scale) {
  * (measured, docs/screen_macos_probe.md 6.4). The first callback's
  * timestamp is not on the grid in a process's first windowed open: it came
  * 15.8 to 25.2 ms before the second, then every step was 16680375 ns (5 of
- * 5 processes, 2026-11-05; the second open and fullscreen opens were on
+ * 5 processes; the second open and fullscreen opens were on
  * the grid), so it is left out. A missed callback (a gap of two periods)
  * keeps its count. 0 with fewer than 3 callbacks, or when the timestamps
  * do not span a period within 1% of the duration's. */
@@ -7096,7 +6041,7 @@ static uint32_t yscr__mtl_code_of(uint32_t px, int bits10) {
     return (((px >> 20) & 0x3FFu) >> 2) | ((((px >> 10) & 0x3FFu) >> 2) << 8) | (((px & 0x3FFu) >> 2) << 16);
 }
 
-/* --- the macOS panic, gamma, code risk and raw mice: the rules (v0.16.0) ---
+/* --- the macOS panic, gamma, code risk and raw mice: the rules ----------
  * Pure, so the core test checks them without a Mac; the system calls are
  * in the METAL block below. */
 
@@ -7256,7 +6201,7 @@ static int yscr__hid_add(yscr__hid_acc* a, uint32_t device, int64_t t, uint32_t 
     return closed;
 }
 
-/* A value that is not from a report read since the reader started (v0.16.1).
+/* A value that is not from a report read since the reader started.
  * IOKit keeps each element's last value with the stamp of the report that
  * set it, and the value callback gave some of those cached values after
  * the open, dated before it: a hand run got values 43.5 to 44.0 s old,
@@ -7268,7 +6213,7 @@ static int yscr__hid_stale(int64_t t, int64_t t_start, int64_t newest) {
     return t < t_start || (newest && t < newest);
 }
 
-/* A value that says nothing (v0.16.1): a relative element at 0. The hand
+/* A value that says nothing: a relative element at 0. The hand
  * runs showed IOKit calls back with a relative element's 0 after a report
  * that moved it, dated with the element's last change: the wheel's 0 with
  * every report of a move, 12 to 44 s old, and X's or Y's 0 with the stamp
@@ -7299,8 +6244,8 @@ static int yscr__hid_flush(yscr__hid_acc* a, yscr_mouse_event* done) {
  * frames were read unfinished under GPU load (docs/screen_macos_probe.md).
  *
  * The onset is MTLDrawable.presentedTime from the presented handler: mach
- * time, which is ysp/rt.h's clock from v0.10.0 on, and an offset correlated
- * at open (and every 10 s) before. 0 means not shown.
+ * time, which is ysp/rt.h's clock (0.10.0 or later), and an offset
+ * correlated at open (and every 10 s) for an older one. 0 means not shown.
  *
  * Nothing is linked and no Apple header is included, as in ysp/video.h's
  * AVFoundation backend: libobjc and the frameworks are loaded at run time,
@@ -7731,7 +6676,7 @@ static int yscr__nsm_hold(int64_t mach_off) {
     yscr__nsm.block.reserved = 0;
     yscr__nsm.block.invoke = yscr__nsm_handler;
     yscr__nsm.block.descriptor = &yscr__nsm_bdesc;
-    /* ysp/rt.h reads mach time from v0.10.0, converted as here: an offset
+    /* ysp/rt.h 0.10.0 or later reads mach time, converted as here: an offset
      * from the correlation would only add its noise (20 ns, bracket 42 ns) */
 #if YRT_VERSION_MAJOR > 0 || YRT_VERSION_MINOR >= 10
     (void)mach_off;
@@ -7817,9 +6762,10 @@ static uint64_t yscr__mach_ns(uint64_t t) {
 
 static uint64_t yscr__mach_read(void) { return yscr__mach_ns(mach_absolute_time()); }
 
-/* The ysp_rt time of mach ns: identical from ysp/rt.h v0.10.0 on (the
- * offset is then 0 to the bracket); before, CLOCK_MONOTONIC, which counts
- * sleep and is slewed, so the offset is measured again every 10 s. */
+/* The ysp_rt time of mach ns: identical with ysp/rt.h 0.10.0 or later
+ * (the offset is then 0 to the bracket); an older ysp/rt.h reads
+ * CLOCK_MONOTONIC, which counts sleep and is slewed, so the offset is
+ * measured again every 10 s. */
 static void yscr__mtl_correlate(yscr__mtl* m) {
     yrt_corr_desc d;
     yrt_corr c;
@@ -7970,10 +6916,10 @@ static void yscr__mtl_link_tick(yscr__id self, void* cmd, yscr__id link) {
  * 250 ms, then invalidates the link. Nothing waits on another thread, so it
  * cannot deadlock against SDL's pump: SDL's pump is this thread. The 6
  * callbacks came within 86 to 141 ms of the link's start (first and second
- * opens, 2026-11-05). With fewer than 3 callbacks in 250 ms the caller
+ * opens). With fewer than 3 callbacks in 250 ms the caller
  * falls back to CVDisplayLink:
  * a display asleep gave CADisplayLink no callback at all (0 in 2 s, while
- * CVDisplayLink went on, 2026-11-05). Test seam, not API:
+ * CVDisplayLink went on). Test seam, not API:
  * tests/adapt/screen_metal_test.c defines YSCR__MTL_LINK_TIMESTAMPS(ts, n,
  * duration) to replace the callbacks' timestamps (mach ns), their count
  * and the duration (s). */
@@ -8102,8 +7048,8 @@ static int yscr__mtl_open(void* vctx, const yscr_presenter_open* in, yscr_caps* 
     yscr__vo(m->layer, yscr__mac.setDevice, m->device);
     yscr__vu(m->layer, yscr__mac.setPixelFormat, m->bits10 ? YSCR__MTL_BGR10A2 : YSCR__MTL_BGRA8);
     yscr__vb(m->layer, yscr__mac.setFramebufferOnly, 0);   /* the patch, codes and read-back are blits */
-    /* No color matching (v0.16.0): the layer came tagged sRGB (read at
-     * open on the M27Q, SDL 3.4.0), so ColorSync converted every value from
+    /* No color matching: SDL's layer comes tagged sRGB (read at open on
+     * the M27Q, SDL 3.4.0), so ColorSync would convert every value from
      * sRGB to the display's profile; nil means "no colormatching occurs"
      * (CAMetalLayer.h), so a code value and a stimulus value reach the
      * display as drawn, as on Windows' SDR path. */
@@ -8167,7 +7113,7 @@ static int yscr__mtl_open(void* vctx, const yscr_presenter_open* in, yscr_caps* 
     /* the period: CADisplayLink's timestamps; with no callback, which a
      * display asleep gives, CVDisplayLink's nominal timing. CVDisplayLink is
      * deprecated in macOS 15 and kept for that case only, because it is the
-     * one source measured right asleep (2026-11-05, the M27Q asleep:
+     * one source measured right asleep (the M27Q asleep:
      * CADisplayLink 0 callbacks in 1 s; CAMetalDisplayLink 59 updates in 1 s
      * on a 16666667 ns grid, a 60 Hz default unrelated to the display's
      * 16680375, 0.8 ms/s off; CVDisplayLink's nominal 16680417 ns, 2.5 ppm
@@ -8607,7 +7553,7 @@ static int64_t yscr__nsm_stamp(const SDL_Event* ev, int64_t s_rt) {
 
 /* The pick takes its entry, so an SDL event is paired once: yscr_poll()
  * pairs it and yscr_event_input() on the same event finds the result
- * here (v0.16.0). The last 16 events paired, keyed by SDL's stamp, type
+ * here. The last 16 events paired, keyed by SDL's stamp, type
  * and key or button; the thread that polls. */
 #define YSCR__NSM_MEMO 16
 static struct { uint64_t ticks; uint32_t type, code; int64_t t_os; } yscr__nsm_memo[YSCR__NSM_MEMO];
@@ -8654,7 +7600,7 @@ static const yscr_presenter yscr__mtl_presenter = {
 };
 
 /* --- macOS: the panic watchdog, the OS gamma ramp, the code risk state and
- * raw mice (v0.16.0) ------------------------------------------------------
+ * raw mice -------------------------------------------------------------
  * The calls the Windows side makes through user32 and gdi32, made through
  * CoreGraphics, CoreFoundation, IOKit and libdispatch, loaded at run time
  * as the presenter's are. The rules are the pure functions above. */
@@ -9284,8 +8230,9 @@ static void yscr__wd_disarm(yscr_screen* s) {
  * thread of its own, its run loop on that thread. IOKit parses each
  * report and calls back per element (yscr__hid_add groups them again);
  * each report carries the time the HID driver took it
- * (IOHIDValueGetTimeStamp, mach time: the ysp_rt clock from ysp/rt.h
- * v0.10.0). The devices are not seized: the cursor moves as before. As on
+ * (IOHIDValueGetTimeStamp, mach time: the ysp_rt clock with ysp/rt.h
+ * 0.10.0 or later). The devices are not seized: the cursor moves as
+ * without the reader. As on
  * Windows, reports count only while this process is the active app. */
 #define YSCR__RM_DEVS 16
 static struct {
@@ -10839,8 +9786,8 @@ static void yscr__comp_close(void* vctx) {
     YSCR__CREL(c->pf);
     if (c->surface_handle) CloseHandle(c->surface_handle);
     /* The Get*Event calls return a new handle each; releasing the manager
-     * and the buffers does not close them (5 handles an open before
-     * v0.10.4, measured). */
+     * and the buffers does not close them (measured: else 5 handles
+     * leak per open). */
     for (i = 0; i < YSCR__COMP_BUFFERS; i++) if (c->avail[i]) CloseHandle(c->avail[i]);
     if (c->stat_event) CloseHandle(c->stat_event);
     if (c->lost_event) CloseHandle(c->lost_event);
@@ -10857,10 +9804,10 @@ static void yscr__comp_close(void* vctx) {
 #define YSCR__COMP_IS_AVAILABLE(c, k, ok) YSCR__C((c)->buf[k], IsAvailable, (ok))
 #endif
 
-/* Between frames no presented buffer stays bound (v0.10.3). A shown
- * buffer is released only by a newer present or a covered window, and a
- * draw into it waited until then: ygfx_prime() between flip() and begin()
- * in front, more than 90 s (docs/screen.md, "Between frames"). So after a
+/* Between frames no presented buffer stays bound. A shown buffer is
+ * released only by a newer present or a covered window, and a draw into
+ * it waits until then: ygfx_prime() between flip() and begin() in front,
+ * more than 90 s (docs/screen.md, "Between frames"). So after a
  * present framebuffer 0 is a buffer no present holds; with none free,
  * no surface (draws to framebuffer 0 do nothing; reads of it fail). */
 static void yscr__comp_park(yscr__comp* c) {
@@ -10902,9 +9849,9 @@ static int yscr__comp_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newe
         while (!c->last_resolved) {
             int64_t left = give_up - yscr__now();
             DWORD rc;
-            /* The clock before the look (v0.24.2): a caller stalled past
-             * give_up after a drain called a present whose statistic came
-             * in the stall OCCLUDED. A clock past give_up drains again. */
+            /* The clock before the look: a caller stalled past give_up
+             * after a drain would call a present whose statistic came in
+             * the stall OCCLUDED. A clock past give_up drains again. */
             if (left <= 0) {
                 yscr_vblank v;
                 yscr__comp_drain(c);
@@ -10936,9 +9883,9 @@ static int yscr__comp_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newe
                 return YSCR_OK;
             }
         }
-        /* The clock before the look (v0.24.2): a caller stalled past the
-         * deadline after a look got TIMEOUT for a buffer freed in the
-         * stall. A clock past the deadline gets one more look. */
+        /* The clock before the look: a caller stalled past the deadline
+         * after a look would get TIMEOUT for a buffer freed in the stall.
+         * A clock past the deadline gets one more look. */
         if (late) return YSCR_ERR_TIMEOUT;
         left = deadline_ns - yscr__now();
         if (left <= 0) { late = 1; continue; }
@@ -11696,11 +10643,11 @@ static void yscr__panic(void) {
     if (InterlockedCompareExchange(&yscr__wd.panicking, 1, 0) != 0) return;
     yscr__wd.t_panic = now;
 #if defined(YSCR__WT)
-    /* Release, not end, while the window thread answers (decided
-     * 2026-10-26): the frame thread may only be idle (MATLAB's pause,
-     * Python's input()), and only the windows, the cursor, the mode and the
-     * gamma ramps are the operator's to get back. The program learns it at
-     * its next begin() and may only close. */
+    /* Release, not end, while the window thread answers: the frame thread
+     * may only be idle (MATLAB's pause, Python's input()), and only the
+     * windows, the cursor, the mode and the gamma ramps are the operator's
+     * to get back. The program learns it at its next begin() and may only
+     * close. */
     if (yscr__wt_alive()) {
         LONG req = InterlockedIncrement(&yscr__wt.release_req);
         int k, quit = 0;
@@ -11708,7 +10655,7 @@ static void yscr__panic(void) {
         /* 1 s for the window thread to begin the release, then up to 5 s
          * for it to end: minimizing a fullscreen window in a switched mode
          * puts the desktop mode back first, which took 1.2 to 1.4 s
-         * (measured; v0.10.0's 1 s in all ended the process). The hook
+         * (measured; a 1 s wait in all ended the process). The hook
          * runs on this thread, so its messages are read meanwhile; a later
          * press is the same panic. */
         for (k = 0; k < 500 && yscr__wt.release_done != req && (k < 100 || yscr__wt.release_start == req); k++) {
@@ -12482,7 +11429,7 @@ static int64_t yscr__xk_take(uint16_t raw, int down, int* kernel) {
 
 /* The keys yscr_poll() gave the kernel's time, for yscr_event_input() on
  * the same event: only the kernel's time has the source entry's tier, the
- * X server's and SDL's get tier 3 (v0.19.0). The last 16, keyed by the
+ * X server's and SDL's get tier 3. The last 16, keyed by the
  * stamp yscr_poll() wrote, the key and the direction; the thread that
  * polls. */
 #define YSCR__XK_MEMO 16
@@ -12677,9 +11624,9 @@ static int yscr__glx_open(void* vctx, const yscr_presenter_open* in, yscr_caps* 
         g->map_id[0] = 0;
         g->map_next = 1;
         end = yscr__now() + 4 * g->period_ns + 100000000;
-        /* The clock before the look (v0.24.2): the probe stalled past the
-         * end after a look refused a driver whose event came in the stall.
-         * A clock past the end gets one more read of the socket. */
+        /* The clock before the look: the probe stalled past the end after
+         * a look would refuse a driver whose event came in the stall. A
+         * clock past the end gets one more read of the socket. */
         for (;;) {
             now = yscr__now();
             if (g->done_sbc >= g->sent_sbc || g->lost) break;
@@ -12782,9 +11729,9 @@ static int yscr__glx_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newes
         if (give_up > deadline_ns) give_up = deadline_ns;
         while (g->done_sbc < g->sent_sbc && !g->lost) {
             int64_t left = give_up - yscr__now();
-            /* The clock before the look (v0.24.2): a caller stalled past
-             * give_up after a pump called a swap whose event came in the
-             * stall OCCLUDED. A clock past give_up reads the socket again. */
+            /* The clock before the look: a caller stalled past give_up
+             * after a pump would call a swap whose event came in the stall
+             * OCCLUDED. A clock past give_up reads the socket again. */
             if (left <= 0) {
                 yscr_vblank v;
                 yscr__glx_read(g);
@@ -13002,7 +11949,7 @@ static uint32_t yscr__xx_root(void* xc, int n) {
     return 0;
 }
 
-/* --- X11: which X screen a display is on (MULTIPLE DISPLAYS, v0.23.0) -------
+/* --- X11: which X screen a display is on (MULTIPLE DISPLAYS) ---------------
  * SDL 3 lists the displays of every X screen but puts each window on
  * $DISPLAY's screen (measured: docs/screen.md, "Two X screens"), and says
  * nothing of a display's screen. Its list has a fixed order
@@ -13244,7 +12191,7 @@ static void yscr__x_display_of(const char* dstr, int screen, char* out, size_t c
  * display on $DISPLAY's screen, which is SDL's primary unless that
  * screen has no primary output set. When the screens cannot be told
  * apart (no RandR, SDL_VIDEO_DISPLAY_PRIORITY reorders the list, or the
- * walk does not give SDL's list) open() goes on as before v0.23.0. */
+ * walk does not give SDL's list) open() goes on without the walk. */
 static bool yscr__glx_display(yscr_screen* s, uint32_t asked, SDL_DisplayID* id) {
     yscr__xo xo[YSCR__XO_MAX];
     SDL_DisplayID* ids;
@@ -14526,18 +13473,18 @@ static void yscr__anchor(yscr_screen* s, int64_t t, int64_t count, int restart) 
     }
 }
 
-/* --- the grid after a gap (THE GRID, v0.10.1) ---------------------------------
+/* --- the grid after a gap (THE GRID) -----------------------------------------
  * With no OS time for a while (the host waited between trials) the grid
- * extrapolates its period across the gap. Measured on this laptop's panel
- * (docs/screen.md, "The grid after a gap"): the period fitted over the
- * first 2 s of a run was 1 to 41 ppm off the long-run rate, because the
- * OS's vblank times wander by tens of us over seconds, so after a gap of
- * 10 to 60 s the grid was 0.2 to 2 ms off the vblanks and the next 17
- * records had GRID_UNSTABLE. DWM's vblank time (DwmGetCompositionTimingInfo)
- * sat within 4 us of the flip statistics' times, before, during and after
- * a gap, and is never older than a period. So the first begin() after a
- * gap reads it and anchors the grid there, as an OS time: the phase
- * follows the vblanks, and the period gains the gap as baseline. */
+ * extrapolates its period across the gap. Measured on the Iris Xe laptop's
+ * panel (docs/screen.md, "The grid after a gap"): the period fitted over the
+ * first 2 s of a run was 1 to 41 ppm off the long-run rate, because the OS's
+ * vblank times wander by tens of us over seconds, so after a gap of 10 to 60 s
+ * the grid was 0.2 to 2 ms off the vblanks and the next 17 records had
+ * GRID_UNSTABLE. DWM's vblank time (DwmGetCompositionTimingInfo) sat within 4
+ * us of the flip statistics' times, before, during and after a gap, and is
+ * never older than a period. So the first begin() after a gap reads it and
+ * anchors the grid there, as an OS time: the phase follows the vblanks, and the
+ * period gains the gap as baseline. */
 #define YSCR__GAP_NS 500000000   /* no OS time for 0.5 s: a gap */
 
 /* DWM's last vblank, for the screen's display: 1 and *t, else 0. DWM's
@@ -14906,7 +13853,7 @@ static void yscr__complete(yscr_screen* s, const yscr_vblank* v) {
      * that agree on a new phase, as a changed display timing gives. When
      * 48 of the last 64 times are off the grid, the vblanks themselves
      * move (or the grid is wrong): the grid then follows each time and
-     * takes the OS's count, as before v0.4.3, until 16 of 64 or fewer
+     * takes the OS's count, until 16 of 64 or fewer
      * are off it. DXGI's held frames put at most 34 of 64 off it. */
     if (s->anchor_guessed) {
         /* open() got no OS time, so the grid is a guess: a window covered
@@ -15780,10 +14727,10 @@ static int yscr__settle(yscr_screen* s) {
             break;
         }
         if (el >= s->st_max) {
-            /* The clock before the look (v0.24.2): the last look was the
-             * drain in the last begin(), so a stall past st_max after it
-             * failed a run that the flips in the stall settled (and a
-             * strict open). A clock past st_max gets one more look. */
+            /* The clock before the look: the last look was the drain in
+             * the last begin(), so a stall past st_max after it would fail
+             * a run that the flips in the stall settled (and a strict
+             * open). A clock past st_max gets one more look. */
             if (!late) {
                 yscr_vblank nv;
                 late = 1;
@@ -16230,7 +15177,7 @@ static bool yscr__window_open(yscr_screen* s, const yscr_desc* desc, yscr_mode* 
     in->display = (uint32_t)id;   /* SDL's id now: a presenter may call SDL with it */
     /* a list's match of the display now, before a mode switch moves its
      * bounds, so that the window's display keeps the id (0 and a current
-     * SDL id included; review of 803ad466) */
+     * SDL id included) */
     (void)yscr__display_given(id);
     s->disp_held = yscr__known_hold((uint32_t)id);
     YSCR__TEST_DISPLAY_LISTED(id);
@@ -16637,8 +15584,8 @@ YSCR_API bool yscr_open(yscr_screen* s, const yscr_desc* desc) {
     s->auto_pick = YSCR_AUTO_NAMED;
     if (s->backend == YSCR_BACKEND_AUTO) {
 #if defined(YSCR__DXGI)
-        /* COMPOSITION, decided 2026-10-09 on the 10-minute runs (BACKENDS,
-         * docs/screen.md "AUTO"); DXGI_FLIP where it does not open */
+        /* COMPOSITION, from the 10-minute runs (BACKENDS; docs/screen.md,
+         * "AUTO, decided"); DXGI_FLIP where it does not open */
         s->backend = YSCR_BACKEND_COMPOSITION;
         s->auto_pick = YSCR_AUTO_COMPOSITION;
 #elif defined(YSCR__WEB)
@@ -16993,8 +15940,8 @@ YSCR_API void yscr_close(yscr_screen* s) {
         int late = 0;
         yscr_vblank newest;
         /* Let the last flip complete, so its record reaches the ring. The
-         * clock before the last look (v0.24.2): a close stalled past the
-         * end after a look estimated a flip that completed in the stall. */
+         * clock before the last look: a close stalled past the end after a
+         * look would estimate a flip that completed in the stall. */
         while (yscr__pending(s) > 0) {
             int64_t now;
             if (!s->slot_held && s->pr->acquire(s->pr_ctx, end, &newest) == YSCR_OK) s->slot_held = 1;
@@ -17025,13 +15972,13 @@ YSCR_API void yscr_close(yscr_screen* s) {
     yscr__wd_disarm(s);
     yscr__win_gamma_release(s);
     yscr__wake_stop(s);
-    /* The next screen's raise (v0.10.2): Windows let the thread that had the
+    /* The next screen's raise: Windows lets the thread that had the
      * foreground window raise the next one, and with the window thread the
-     * next open's window belongs to a new thread, so its raise was refused
-     * and the window opened behind (runs 2 and 3 of 3 in a window: every
-     * record OCCLUDED, tier 3). While this window has the foreground, the
-     * process keeps the right for its next window; as before, input
-     * the user gives another program takes it away. */
+     * next open's window belongs to a new thread, so its raise is refused
+     * and the window opens behind (measured: in a window, every record
+     * OCCLUDED, tier 3). While this window has the foreground, the process
+     * keeps the right for its next window; input the user gives another
+     * program takes it away. */
     if (s->hwnd && yscr__win.foreground && yscr__win.allow_foreground && yscr__win.foreground() == (HWND)s->hwnd)
         yscr__win.allow_foreground(GetCurrentProcessId());
     /* A forced raise took the foreground from another window: give it back
@@ -17656,10 +16603,10 @@ static int yscr__wait_flip(yscr_screen* s, yscr_record* out) {
             for (i = 0; i < YSCR__MAX_PEND; i++) if (s->pend[i].used) yscr__estimate(s, &s->pend[i]);
             break;
         }
-        /* The clock before the look that decides (v0.24.2): a caller
-         * stalled past the end after a look estimated the flips that
-         * completed in the stall. A clock past the end gets one more
-         * drain; the frame loop's first drain needs no clock read. */
+        /* The clock before the look that decides: a caller stalled past
+         * the end after a look would estimate the flips that completed in
+         * the stall. A clock past the end gets one more drain; the frame
+         * loop's first drain needs no clock read. */
         now = yscr__now();
         if (now >= end) late = 1;
         else YSCR__SLEEP_UNTIL((int64_t)(now + 100000), 0);
@@ -18111,7 +17058,7 @@ static void yscr__text_input_set(yscr_screen* s, int on, int external, int x, in
     yrt_ring_push(s->ring, &ev);
 }
 
-/* Deprecated (v0.4.0): raw mice come through the bridge. This reads the
+/* Deprecated: raw mice come through the bridge. This reads the
  * raw mouse records straight from the store, oldest first, one event of a
  * report at a time, so their doorbells then decode as taken. */
 YSCR_API bool yscr_poll_mouse(yscr_screen* s, yscr_mouse_event* out) {
