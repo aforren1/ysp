@@ -99,9 +99,13 @@ typedef struct fake_el {
     volatile int quiet;          /* recording, but no samples          */
     volatile int open_block_ms;  /* an open that blocks this long      */
     /* with open_hold, open k (from 0) returns once open_release > k, or
-     * after 2 s: a test that moves the clock itself ends the open when it
-     * has moved it (an open on the test's own thread does not hang it) */
+     * after 10 s: a test that moves the clock itself ends the open when it
+     * has moved it. The bound is for a test thread starved that long; an
+     * open for which open_hold_on() gives 0 is not held, as an open on
+     * the test's own thread (a connect on the caller's thread) would wait
+     * for itself */
     volatile int open_hold, open_release;
+    int (*open_hold_on)(void);
     volatile int events;         /* fixations and saccades            */
     volatile int loss_every;     /* every n-th sample: right eye missing; 0 none */
     volatile int record_delay_ms;
@@ -499,7 +503,8 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_eyelink_connection)(int16_t mode) {
     if (f->open_block_ms) fake_el__sleep_ms(f->open_block_ms);
     {
         int w;
-        for (w = 0; w < 2000 && FAKE_LD(&f->open_hold) && FAKE_LD(&f->open_release) <= k; w++) fake_el__sleep_ms(1);
+        int hold = FAKE_LD(&f->open_hold) && (!f->open_hold_on || f->open_hold_on());
+        for (w = 0; w < 10000 && hold && FAKE_LD(&f->open_release) <= k; w++) fake_el__sleep_ms(1);
     }
     f->rtprio_seen = -1;
     f->open_policy = fake_el__policy();

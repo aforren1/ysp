@@ -3926,7 +3926,7 @@ replace = '''    if (t > t_read) { t = t_read + YRT_MS(30); e->st.clamped++; }''
 id = "eye-147"
 name = "every retry 60 ms late"
 test = "eye"
-why = "v0.12.1 review: each retry gap's 90 ms bound (for loaded runners) let a constant delay live; the least late gap catches one of 40 ms or more."
+why = "v0.12.1 review: each retry gap's 90 ms bound (for loaded runners) let a constant delay live. From v0.12.3 connect_schedule times the retries on a clock the test moves, each gap within 1 ms of its back-off, and kills it."
 find = '''    return yeye__after(yeye__now(e), d);
 }'''
 replace = '''    return yeye__after(yeye__now(e), d + YRT_MS(60));

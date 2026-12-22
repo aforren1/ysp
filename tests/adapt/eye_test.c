@@ -635,11 +635,6 @@ static void test_loader(void) {
     CHECK(F->overlap == 0);
 }
 
-/* With g_map_retry set, a p99 of the map's error past its bound does not
- * fail test_run but sets g_map_again: test_run_map() runs it once more.
- * The other checks count in both runs. */
-static int g_map_retry, g_map_again;
-
 /* The main run: samples, the clock map, events, marks, commands, records,
  * and the newest slot under two readers. */
 static void test_run(int rate, double ppm, int seconds, int newest_readers) {
@@ -926,20 +921,13 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
          * passed its bound once (2026-12-21); in 277 runs of each call
          * under that load and more, the largest p99 was 944 us (spread
          * 1213 us) at 1 kHz and 836 us (spread 663 us) at 500 Hz. So the
-         * first of 2 runs that passes (test_run_map): a map late on every
-         * run (eye-146, p99 30.2 ms) fails both */
+         * bound has 1 ms more. Not a rerun: a fault that fails half the
+         * runs would pass 3 of 4. A map late on every run (eye-146, p99
+         * 30.2 ms) fails it */
         CHECKF(p50 > 0, "%lld", (long long)p50);
         CHECKF(u01 > 0, "%lld (p1 %lld)", (long long)u01, (long long)p01);
-        {
-            int64_t bound = st.bracket.spread_ns > YRT_MS(1) ? st.bracket.spread_ns : YRT_MS(1);
-            if (p99 >= bound && g_map_retry) {
-                printf("  the p99 %lld us is past its bound %lld us: the run once more\n", (long long)(p99 / 1000),
-                       (long long)(bound / 1000));
-                g_map_again = 1;
-            } else {
-                CHECKF(p99 < bound, "%lld (spread %lld)", (long long)p99, (long long)st.bracket.spread_ns);
-            }
-        }
+        CHECKF(p99 < (st.bracket.spread_ns > YRT_MS(1) ? st.bracket.spread_ns : YRT_MS(1)) + YRT_MS(1),
+               "%lld (spread %lld)", (long long)p99, (long long)st.bracket.spread_ns);
         CHECKF(u99 < YRT_US(100), "%lld", (long long)u99);
     }
 
@@ -2933,6 +2921,8 @@ static volatile uint64_t g_rv;
 static int64_t rv_now(void) { return (int64_t)yeye__ld64r(&g_rv); }
 static int64_t rv_desc_now(void* ctx) { (void)ctx; return rv_now(); }
 
+static int off_main(void) { return !on_main(); }
+
 static void connect_schedule(void) {
     yeye_desc d;
     yeye_tracker* e = &g_e;
@@ -2943,6 +2933,7 @@ static void connect_schedule(void) {
     yeye__st64r(&g_rv, (uint64_t)v0);
     F->now = rv_now;
     FAKE_ST(&F->link_down, 1);
+    F->open_hold_on = off_main;
     FAKE_ST(&F->open_hold, 1);
     base_desc(&d);
     d.manual = true;
@@ -2976,6 +2967,7 @@ static void connect_schedule(void) {
                (long long)(gap / 1000), (long long)(want / 1000000));
     }
     FAKE_ST(&F->open_hold, 0);
+    F->open_hold_on = NULL;
     F->now = host_now;
 }
 
@@ -3812,15 +3804,6 @@ static void test_close_connect(void) {
     CHECKF(k >= 0 && strcmp(F->cmds[k], "v_nl = 7") == 0, "%s", k >= 0 ? F->cmds[k] : "(none)");
 }
 
-/* test_run, and once more when the map's p99 passed its bound */
-static void test_run_map(int rate, double ppm, int seconds, int newest_readers) {
-    g_map_retry = 1;
-    g_map_again = 0;
-    test_run(rate, ppm, seconds, newest_readers);
-    g_map_retry = 0;
-    if (g_map_again) test_run(rate, ppm, seconds, newest_readers);
-}
-
 /* v0.12.3: the connect's command wait on the helper (yeye__wait_poll)
  * reads its clocks before it looks for the answer (v0.10.0); with the old
  * order, a look that found none, then a clock read past the end, a helper
@@ -3994,8 +3977,8 @@ int main(int argc, char** argv) {
     test_basics();
     test_text_numbers();
     test_loader();
-    test_run_map(1000, 50.0, 6, 2);
-    test_run_map(500, -20.0, 2, 0);
+    test_run(1000, 50.0, 6, 2);
+    test_run(500, -20.0, 2, 0);
     test_variants();
     test_clamp_and_wrap();
     test_lifecycle();
