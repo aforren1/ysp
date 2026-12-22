@@ -367,6 +367,13 @@
  *   resolution is at least the project's (float counts as 24 bits). There
  *   is no fallback.
  *
+ *   A known limit: ALSA shared mode through a sound server's plugin
+ *   (ALSA's "default" on a desktop) takes any rate, and the server
+ *   converts it to the sink's rate where the header cannot see it.
+ *   STRICT OPEN checks the plugin's rate, not the sink's, so it does not
+ *   hold there. AUTO (ALSA exclusive) and YAU_BACKEND_PULSE run at the
+ *   device's own rate.
+ *
  *   On Windows the device rate is the endpoint's Default Format in the
  *   Sound control panel, in shared AND in exclusive mode: miniaudio opens
  *   exclusive mode at that format too. Change it there (Sound > the device
@@ -725,7 +732,9 @@
  *   with the output on a card's hw: device (AUTO, or ALSA exclusive) and
  *   the input on the same card (one converter clock): the capture desc's
  *   device, else the card's first input. Six periods per buffer and four
- *   of silence written before the start (DUPLEX START, BACKENDS).
+ *   of silence written before the start (DUPLEX START, BACKENDS). Both
+ *   halves run at the output's rate: yau_open() refuses a capture desc
+ *   at another rate before it opens the device.
  *   PulseAudio and ALSA's "default" are refused. The capture desc's
  *   keep_sound_server counts as yau_desc's: either keeps the card's
  *   sound server.
@@ -821,10 +830,14 @@
  *     or the nearest it offers, with no resampling, which STRICT OPEN
  *     refuses ("The card does not offer the project rate"). Shared asks
  *     for none, so miniaudio's ALSA open asks for 48000 Hz and ALSA picks
- *     the nearest rate the device offers. A sound server's plugin (the
- *     "default" here) offers every rate and the server converts to its
- *     own unseen, which STRICT OPEN cannot see; asked for the project's
- *     rate, it would open every project so.
+ *     the nearest rate the device offers. PulseAudio's plugin (the
+ *     "default" here) takes any rate: with the sink idle, PulseAudio
+ *     moved the sink to the stream's 48000 Hz; with another stream
+ *     holding it at 44100 Hz, the 48000 Hz stream opened and PulseAudio
+ *     converted it unseen (STRICT OPEN, the known limit). Asked for the
+ *     project rate, the plugin would open every rate the same way, so
+ *     shared mode does not ask. For the device's own rate, use AUTO or
+ *     YAU_BACKEND_PULSE.
  *     A sound server holds the card on a desktop: when the open
  *     says busy, open() suspends PulseAudio's sinks and sources on that
  *     card (their alsa.card property; Psychtoolbox's PsychPortAudio
@@ -7373,16 +7386,18 @@ static const char* yau__rate_why(yau_backend b, int input, int duplex, int excl)
     case YAU_BACKEND_COREAUDIO:
         return "On macOS the rate is the device's own. Set it in Audio MIDI Setup or change the project rate.";
     case YAU_BACKEND_ALSA:
-        /* miniaudio asks for its default of 48000 Hz unless the open names
-         * a rate. An exclusive (hw:) open names the project's. A DUPLEX
-         * input is asked for the output's, which passed its own check
-         * first: a capture desc at another rate is the likely cause. */
-        if (!excl)
-            return "The ALSA open asks for 48000 Hz and ALSA picks the nearest rate the device offers. "
-                   "Change the project rate.";
+        /* An exclusive (hw:) open asks for the project rate, and a DUPLEX
+         * device is always hw:, whatever its capture desc says. Its input
+         * is asked for the output's rate, which yau_open() made the
+         * capture desc's: a refusal there is the card's capture side. A
+         * shared open asks for none, so miniaudio asks for 48000 Hz; a
+         * sound server's plugin takes that and converts it unseen, so the
+         * advice is not to change the project rate to it. */
+        if (!excl && !duplex)
+            return "The ALSA open asks for 48000 Hz; a sound server's plugin takes any rate and converts it "
+                   "unseen. Use AUTO (ALSA exclusive) or YAU_BACKEND_PULSE, which run at the device's own rate.";
         return input && duplex
-            ? "A DUPLEX input on ALSA is asked for the output's rate. Give the capture desc yau_desc's "
-              "rate; if it has it, the card does not record at that rate through ALSA."
+            ? "The card does not record at the project rate through ALSA. Change the project rate."
             : "The card does not offer the project rate through ALSA. Change the project rate.";
     case YAU_BACKEND_PULSE:
         return input ? "Through PulseAudio the rate is the source's. Set default-sample-rate in PulseAudio's "
@@ -7439,6 +7454,16 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
     if (d.capture && (d.backend == YAU_BACKEND_CUSTOM || yau__cap_desc(d.capture, d.capture_desc) < 0)) {
         yau__err(au, "%s", d.backend == YAU_BACKEND_CUSTOM ? "ysp_audio: desc.capture (DUPLEX) needs a miniaudio "
                  "backend; a CUSTOM device records through its own yau_capture" : d.capture->error);
+        return false;
+    }
+    /* A DUPLEX device runs both halves at the output's rate on every
+     * backend that opens one (a converter between them is refused), so
+     * another capture rate is refused here, before the open suspends a
+     * sound server */
+    if (d.capture && d.capture->desc.format.rate != d.format.rate) {
+        yau__err(au, "ysp_audio: a DUPLEX input runs at the output's rate, %u Hz; the capture desc asks for %u Hz "
+                 "(0 is 48000). Give the capture desc the output's rate", (unsigned)d.format.rate,
+                 (unsigned)d.capture->desc.format.rate);
         return false;
     }
     au->desc = d;

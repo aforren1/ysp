@@ -25,7 +25,10 @@
  *      other than 48000 Hz (YAU_ALSA_TEST_RATE, default 44100) opens at
  *      it; 12345 Hz, which no card offers, is refused with the rate advice
  *      (not as a conversion), for the output and for an input of its own
- *      on the same device (skipped where it has no input).
+ *      on the same device (skipped where it has no input). Where PulseAudio
+ *      runs, shared mode ("default", its plugin) asks for no rate: a
+ *      16-bit project at that rate is refused at 48000 Hz, with advice
+ *      that names YAU_BACKEND_PULSE.
  *   4. Exclusive at 64-frame periods for 10 s: the position source is
  *      ALSA's status, no underrun or halt, the fit's spread under 50 us,
  *      the drift within 100 ppm, and the frame written last plays after
@@ -817,6 +820,21 @@ int main(int argc, char** argv) {
             CHECK(strstr(yau_capture_error(&cap), "does not offer the project rate") != NULL);
         } else {
             printf("input at 12345 Hz: SKIP (%s)\n", yau_capture_error(&cap));
+        }
+        /* the plugin takes any rate it is asked for (docs/audio.md,
+         * "Measured: the ALSA rate"), so only an open that asks for none
+         * is refused */
+        if (access("/usr/bin/pactl", X_OK) == 0 && system("pactl info > /dev/null 2>&1") == 0) {
+            yau_desc sd;
+            memset(&sd, 0, sizeof sd);
+            sd.backend = YAU_BACKEND_ALSA;
+            sd.format.sample = YAU_S16;
+            sd.format.rate = rate;
+            CHECK(!yau_open(&au, &sd));
+            printf("shared at %u Hz: %s\n", rate, yau_error(&au));
+            CHECK(strstr(yau_error(&au), "runs at 48000 Hz") != NULL);
+            CHECK(strstr(yau_error(&au), "YAU_BACKEND_PULSE") != NULL);
+            if (yau_is_open(&au)) yau_close(&au);
         }
     }
     /* 5 */

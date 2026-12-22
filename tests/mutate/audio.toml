@@ -293,7 +293,7 @@ replace = "                  yau__rate_why(YAU_BACKEND_WASAPI, 1, c->duplex, c->
 id = "conv-06"
 name = "an ALSA DUPLEX input counts as an input of its own"
 test = "audio"
-why = "A DUPLEX input is asked for the output's rate, not its capture desc's: the likely cause of its refusal is a capture desc at another rate."
+why = "A DUPLEX input is asked for the output's rate, which the output opened at: its refusal is the card's capture side, not the card's output."
 find = "        return input && duplex"
 replace = "        return input && duplex && 0"
 
@@ -351,7 +351,7 @@ id = "conv-13"
 name = "the input's rate refusal ignores DUPLEX"
 test = "audio"
 expect = "survived"
-why = "Only a miniaudio DUPLEX device on hardware reaches it (a DUPLEX ALSA input runs at the output's rate); CUSTOM refuses DUPLEX, so the core test cannot."
+why = "Nothing reaches it: yau_open() refuses a DUPLEX capture desc at another rate than the output's before the open, and a DUPLEX input that opens runs at the output's rate (a converter is refused)."
 find = "                  yau__rate_why(b, 1, c->duplex, c->desc.exclusive));"
 replace = "                  yau__rate_why(b, 1, 0, c->desc.exclusive));"
 
@@ -360,7 +360,7 @@ id = "conv-14"
 name = "a DUPLEX input's advice takes the capture desc's backend"
 test = "audio"
 expect = "survived"
-why = "Only a miniaudio DUPLEX device on hardware reaches it: the output's backend opens both halves, and the capture desc's is unset (AUTO). CUSTOM refuses DUPLEX, so the core test cannot."
+why = "The backend reaches only the rate advice, and nothing reaches that for DUPLEX: yau_open() refuses a capture desc at another rate than the output's before the open (conv-13)."
 find = "        if (yau__cap_setup(d.capture, d.backend) < 0) {"
 replace = "        if (yau__cap_setup(d.capture, d.capture->desc.backend) < 0) {"
 
@@ -369,16 +369,32 @@ id = "conv-15"
 name = "an ALSA exclusive output takes the shared advice"
 test = "audio"
 why = "An exclusive (hw:) output asks for the project rate; miniaudio's 48000 Hz is the shared open's."
-find = "        if (!excl)"
-replace = "        if (!excl || !input)"
+find = "        if (!excl && !duplex)"
+replace = "        if ((!excl && !duplex) || !input)"
 
 [[mutant]]
 id = "conv-16"
 name = "an ALSA DUPLEX output takes the DUPLEX input's advice"
 test = "audio"
-why = "The output half asks for the project rate itself: its refusal is the card's, not a capture desc's."
+why = "The output half asks for the project rate itself: its refusal is the card's output, not its capture side."
 find = "        return input && duplex"
 replace = "        return duplex"
+
+[[mutant]]
+id = "conv-17"
+name = "an ALSA DUPLEX half counts as shared when its desc is"
+test = "audio"
+why = "A DUPLEX device on ALSA is always hw: (the output's share mode); the capture desc's exclusive is normally false, and the shared advice would be false."
+find = "        if (!excl && !duplex)"
+replace = "        if (!excl)"
+
+[[mutant]]
+id = "conv-18"
+name = "a DUPLEX capture desc at another rate opens the device"
+test = "audio"
+why = "Both halves run at the output's rate on every backend, so the refusal comes after the open, after a sound server was suspended for nothing."
+find = "    if (d.capture && d.capture->desc.format.rate != d.format.rate) {"
+replace = "    if (0) {"
 
 # PulseAudio's position source. These need a running PulseAudio server,
 # the test_audio_pulse program, and YSP_MINIAUDIO set to the folder that
@@ -544,6 +560,23 @@ test = "audio_alsa"
 why = "As for the output: an exclusive input asks for the desc's rate, and the card's nearest is a rate refusal with its advice."
 find = "    if (d->pContext->backend == ma_backend_alsa && d->capture.shareMode == ma_share_mode_exclusive"
 replace = "    if (0 && d->pContext->backend == ma_backend_alsa && d->capture.shareMode == ma_share_mode_exclusive"
+
+[[mutant]]
+id = "alsa-70"
+name = "ALSA shared mode asks for the project rate"
+test = "audio_alsa"
+why = "PulseAudio's plugin takes any rate and the server converts it unseen: a 44100 Hz project would open on a sink at 48000 Hz."
+find = "    dc.sampleRate = is_null || (m->backend == ma_backend_alsa && excl) ? in->format->rate : 0;"
+replace = "    dc.sampleRate = is_null || m->backend == ma_backend_alsa ? in->format->rate : 0;"
+
+[[mutant]]
+id = "alsa-71"
+name = "a DUPLEX input's card refusal takes an own input's advice"
+test = "audio_alsa"
+expect = "survived"
+why = "Only a card whose capture side lacks a rate its output offers reaches it; hw:0,0's ADCs offer 44100, 48000, 96000 and 192000 Hz, its DACs 44100 and 48000."
+find = "                 yau__rate_why(YAU_BACKEND_ALSA, 1, d->type == ma_device_type_duplex, 1));"
+replace = "                 yau__rate_why(YAU_BACKEND_ALSA, 1, 0, 1));"
 
 # The Web Audio path's two rules in the core (BACKENDS, WEB).
 

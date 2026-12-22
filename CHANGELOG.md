@@ -7,12 +7,11 @@ version, and what changed for a caller. Newest first. Entries before
 
 ## 2026-12-22: audio.h 0.10.3
 
-- ALSA exclusive output (AUTO on Linux) asks for the project rate. A
-  project at a rate the card offers opens at that rate (44100 Hz on
-  `hw:0,0` was refused before). A rate the card does not offer is refused
-  with the rate advice, on the output and on an exclusive input, not as a
-  conversion. A DUPLEX input at a rate other than the output's gets its
-  own advice. ALSA shared mode is unchanged.
+- ALSA exclusive output (AUTO on Linux) asks for the project rate: a rate
+  the card offers opens; one it lacks is refused with the rate advice.
+- A DUPLEX capture desc at another rate than the output's is refused
+  before the device opens. ALSA shared mode's refusal names AUTO and
+  YAU_BACKEND_PULSE.
 
 ## 2026-12-22: audio.h 0.10.2
 
