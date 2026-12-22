@@ -279,9 +279,9 @@
  *   COUNTS    count = desc.count, or llround(density x area) in double,
  *             area = 3.141592653589793 x r x r (CIRCLE, r = w / 2, left to
  *             right) or w x h. Lifetime L = lifetime_frames x frame_ns, or
- *             lifetime_ns (v0.1: llround(lifetime x 1e9) of a float in
- *             seconds, which the Python binding and tests/compare/rdk_ref.py
- *             keep for a lifetime in seconds). EXACT: m = rnd(c count);
+ *             lifetime_ns (the Python binding and tests/compare/rdk_ref.py
+ *             take a lifetime in seconds: L = llround(lifetime x 1e9) of a
+ *             float). EXACT: m = rnd(c count);
  *             BERNOULLI: threshold floor(c 2^32), c clamped to 0..1.
  *   WORDS     W(dot, u, slot) = Philox4x32-10 (Salmon, Moraes, Dror and
  *             Shaw 2011) with key (seed low 32 bits, seed high 32 bits) and
@@ -362,6 +362,19 @@
  *   A field is used by one thread at a time; two fields are independent.
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   The CPU moves the dots; there is no GPU path. yrdk_update() takes 9 to
+ *   16 us for 1000 dots that draw nothing and 18 to 43 us for 1000 that
+ *   draw, 0.1 to 0.45 ms for 10,000 (Iris Xe laptop, MSVC 19.44 and gcc
+ *   16.1; docs/rdk.md, "Cost").
+ *   No geometric lifetime (f_kill; see LIFETIME). YRDK_REPLOT does not keep
+ *   the density uniform; it is there to replicate PsychoPy and Psychtoolbox.
+ *   yrdk_out.age_s is float seconds, the one time that is not int64 ns.
+ *   No photodiode run: no number here is a measurement of light, and no run
+ *   counted late frames with the swap path.
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Link libm on Linux. Define YRDK_API to change the linkage. The state
@@ -372,76 +385,6 @@
  *   the bits).
  *
  *   LICENSE: public domain / MIT-0; the notice is at the end of the file.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.3.1 - builds under GCC 12 with -Werror again: it took a placement's
- *          scratch words for maybe uninitialized (they are written on the
- *          first odd try, before an even one reads them); they start at
- *          0 now. No rule changed: every dot and digest is v0.2.0's.
- *   v0.3.0 - yrdk_param gains a last field, values, after offset: NULL in
- *          each of the three rows (none is an enum). Every ysp parameter
- *          table has one row shape: name, type, min, max, def, unit, doc
- *          and values; offset sits between doc and values, which a reader
- *          by field name does not see. The rules and the digests do not
- *          change.
- *   v0.2.0 - the repository conventions (README.md). Breaks the API:
- *          yrdk_open() returns bool (the message was already in
- *          yrdk_error()); desc.lifetime (float seconds) is int64_t
- *          lifetime_ns; yrdk_out.age is age_s (still float seconds: a
- *          per-dot GPU attribute, OUTPUT); every call that returns a code
- *          writes yrdk_error() when it fails, so yrdk_xy(), yrdk_write()
- *          and yrdk_snapshot() take a non-const field. The header defines
- *          ysp/rt.h's YRT_* macros under the same guard. The rules and
- *          the digests do not change for the same L. USAGE builds as C99
- *          (C, { 0 }); the CHANGELOG moved to the end of this comment.
- *   v0.1.0 - first version.
- *
- *   STATUS: v0.3.0, 2026-10-21: the parameter table's rows checked against
- *   the field's floats and a field opened with them at 0; the golden
- *   digests unchanged; 1 of 1 new mutant killed (docs/rdk.md, "The shared
- *   row shape").
- *   STATUS: v0.2.0, 2026-10-10: the test passes with its golden digests and
- *   new checks of close and the messages (MinGW-w64 gcc 16.1, MSVC 19.44);
- *   the Python binding's C trial is the same bytes; the USAGE blocks
- *   compile as C99 (C, { 0 }); 2 of 2 new mutants caught (docs/rdk.md,
- *   "Lifetime in ns").
- *   v0.1.0. See docs/rdk.md for the tables.
- *   Built with MSVC 19.44 (/W4 /WX: the default C dialect, C11, C++17),
- *   MinGW-w64 gcc 16.1 (C99, C11, C++17) and gcc 11.4 on WSL2 (C99, C11,
- *   C++17; the test under ASan and UBSan, at -O3 -march=native and at
- *   -Ofast -march=native). tests/adapt/rdk_test.c checks statistics,
- *   not pixels: the realized coherence counted from the dots'
- *   displacements (EXACT: round(c n) on every update; BERNOULLI: the
- *   binomial mean and variance), density against uniform by chi-square in
- *   equal-area cells and in the band along the edge for 36 configurations
- *   (0.42 to 0.79 of the p = 1e-7 critical value; REPLOT 18.6 to 21.2
- *   times it), lifetimes (exact under the frame clock, the mean within
- *   1.4e-5 under the onset clock, no pulse), the displacement of signal
- *   dots against speed x elapsed time under jittered and dropped onsets
- *   (4.7e-7 units on a 5-unit radius, the float output's resolution), the
- *   noise rules' direction and position distributions, frozen noise
- *   across coherence levels, dropped frames under both clocks, interleaved
- *   sets, LEAST_RECENT's rule, the edge invariant under stalls of up to
- *   1000 s; and the exact pieces: Philox against Random123's known
- *   answers, the angle conversion against exact rationals, sincos within
- *   2.6e-9 of libm, and 8 golden digests that tests/compare/rdk_ref.py, an
- *   independent Python model written from REPRODUCIBILITY, reproduces.
- *   26 of 26 non-equivalent mutations of the header caught (one by the
- *   digests only), 2 equivalent (tests/mutate/rdk.toml).
- *   Cost on the Iris Xe laptop (AC, the lock held; examples/rdk/bench.c,
- *   MSVC 19.44 and gcc 16.1; docs/rdk.md has the tables):
- *   yrdk_update() for 1000 dots 8.9 to 16 us (SAME with DIRECTION
- *   noise, which draws nothing) and 18 to 43 us (the rules that draw for
- *   every dot), for 10,000 dots 102 to 172 us and 183 to 443 us. The bars
- *   set in the design, 10 and 100 us, are missed by every rule that draws
- *   and, at 10,000 dots, by every rule. With ysp/gfx.h
- *   (examples/rdk/gfx_rdk_bench.c, 1920 x 1200): 10,000 dots updated and
- *   drawn in 0.30 ms of CPU and 0.32 to 0.38 ms of GPU over the empty
- *   frame; 10,000 gabors riding the dots 0.41 ms of CPU and 1.36 to 1.48
- *   ms of GPU. No number is a measurement of light.
- *
  */
 #ifndef YSP_RDK_H_INCLUDED
 #define YSP_RDK_H_INCLUDED
@@ -602,7 +545,7 @@ typedef struct yrdk_param {
     double      min, max, def;
     const char* unit, *doc;
     uint32_t    offset;                  /* in yrdk_field                    */
-    const char* values;                  /* v0.3, an enum's "name=value"
+    const char* values;                  /* an enum's "name=value"
                                           * pairs; NULL here (no enum row).
                                           * After offset: the shared row
                                           * shape is name to doc, values   */
