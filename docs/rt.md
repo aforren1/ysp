@@ -987,10 +987,10 @@ ordinary thread with each of the two waits, interleaved in blocks of 100,
 had none (the critical timer's worst was 163 us). That points at the
 unprivileged thread waiting for a core, not at the timer. Not traced.
 
-The serial pulses with v0.10.1 (docs/serial.md, [Results with ysp/rt.h
-0.10.1](serial.md#results-with-ysprth-0101)): `yser_pulse()`'s width error
-went from +0.7 to +2.2 ms at the median (2 to 10 ms) to -31 to -7 us, p99
-at most +37 us.
+The serial pulses with v0.10.1 (docs/serial.md, [Pulses on
+macOS](serial.md#pulses-on-macos)): `yser_pulse()`'s width error went from
++0.7 to +2.2 ms at the median (2 to 10 ms) to -31 to -7 us, p99 at most
++37 us.
 
 Checks: `tests/adapt/rt_test_darwin_wait.h` (new, run by rt_test.c on
 macOS) checks the median lateness of 5 ms waits without a spin (under

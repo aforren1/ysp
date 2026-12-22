@@ -408,7 +408,7 @@ selected), and maps the tracker's device-clock times with `ydpx_map()`.
 ## Sub-frames in ysp/gfx.h
 
 Built in ysp/gfx.h 0.23.0 and ysp/screen.h 0.21.0 (2026-12-13; design
-notes and measurements in [gfx.md](gfx.md#v0230-sub-frames-propixx-quad4x-and-quad12x)
+notes and measurements in [gfx.md](gfx.md#sub-frames)
 and [screen.md](screen.md#sub-frames)). What the build changed
 from the plan below:
 
@@ -422,7 +422,7 @@ from the plan below:
 - M16 takes an R32F scene and C48 an RGBA32F one, not the RGBA16F one
   this section's plan assumed: half floats hold 11 bits near 1. RGBA32F
   costs 2.3 to 2.9 times the GPU time on blend-heavy frames on the RX
-  6600; R32F costs what RGBA16F does (gfx.md, v0.23.1).
+  6600; R32F costs what RGBA16F does (gfx.md, "The cost of the 32-bit scene").
 - The NOISE key takes the channel only with one-channel sub-frames, in a
   second output program: the extra branches in the 8-bit program cost
   GPU time on the RX 6600 (measured).

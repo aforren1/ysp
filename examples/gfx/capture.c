@@ -6,7 +6,7 @@
  * one result line: the flip records (late targets, dropped vblanks, early
  * flips, onset intervals), the frame thread's CPU time in ygfx_end(), and
  * the capture's counts. Run it with --off and with --every N, in a window
- * and fullscreen, to see whether capture moves a flip (docs/gfx.md, "v0.12").
+ * and fullscreen, to see whether capture moves a flip (docs/gfx.md, "Measured: no flip moved").
  *
  * Usage: gfx_capture [--sim] [--fullscreen] [--size W H] [--frames N]
  *                    [--off | --every N | --mark N] [--slots N]

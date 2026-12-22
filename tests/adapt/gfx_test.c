@@ -18,7 +18,7 @@
  * YGFX_TEST_DEVICES=warp,swiftshader,hardware,mesa picks renderers; with
  * none named it runs the first that opens. YGFX_TEST_FULL=1 runs every
  * renderer and every condition (run it before a report); the default is
- * the quick run, about a minute (docs/gfx.md, v0.7).
+ * the quick run, about a minute (docs/gfx.md, "Test time").
  * YGFX_TEST_THREADS sets the CPU references' threads.
  *
  *     gcc -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Werror -O2 -Iinclude \
@@ -79,7 +79,7 @@ static const char* g_where = "cpu";
  * reduce the arrays afterwards, in row order, so the results do not depend
  * on the thread count. */
 /* YGFX_TEST_FULL=1: every renderer, every condition (docs/gfx.md,
- * v0.7); the default is the quick run of the edit-test loop. */
+ * "Test time"); the default is the quick run of the edit-test loop. */
 static int cs_full(void) { const char* e = getenv("YGFX_TEST_FULL"); return e && e[0] == '1'; }
 
 typedef void (*par_fn)(void* ctx, int row);
@@ -9178,7 +9178,7 @@ static void cs_cross(int v, int cond, int dev) {
 /* YGFX_TEST_FULL=1: every condition of the text part (4 sizes, 3
  * rotations, 2 offsets: 24 exact references, about 25 s of CPU on 12
  * threads). The default runs 5 of them, chosen so that every mutant of
- * tests/mutate/gfx.toml is still caught (docs/gfx.md, v0.7). */
+ * tests/mutate/gfx.toml is still caught (docs/gfx.md, "Test time"). */
 static int cs_cond_on(int si, int ri, int oi) {
     static const int def[5][3] = { { 0, 1, 0 }, { 1, 0, 1 }, { 1, 2, 0 }, { 2, 1, 1 }, { 3, 0, 0 } };
     int k;

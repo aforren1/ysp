@@ -5,7 +5,7 @@ This note records two probes that decided the text plan in
 a session scratchpad and is lost; the numbers below are the record.
 `ysp/gfx.h` v0.6.0 has Slug curve runs and the blur pass. Their pixel
 errors and GPU times were measured again in [gfx.md](gfx.md)
-("v0.6" sections), which is now the current record. The cause of the
+(the curve run and blur sections), which is now the current record. The cause of the
 D3D11 difference below is there: interpolated em coordinates.
 
 Conditions for every number: Windows 11 laptop, Intel Iris Xe, ANGLE

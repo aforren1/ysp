@@ -1,5 +1,5 @@
 /* profile.c - list, check, create and change rig profiles (ysp/rigfile.h,
- * docs/device.md "The rig profile").
+ * docs/device.md, "The rig profile file").
  *
  *   rigfile_profile [--rig NAME | --file PATH] [--dir DIR] [--canonical]
  *       Loads the profile (the user's profile.json, NAME.json, or PATH),

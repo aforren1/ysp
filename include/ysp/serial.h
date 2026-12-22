@@ -160,7 +160,7 @@
  *         libraries' RTS calls (pyserial, EscapeCommFunction) do not reach
  *         such a device.
  *     Linux, the same board on cdc_acm, Debian 12, kernel 6.11 (liquorix,
- *     PDS), Intel Core i5-14500 (docs/serial.md, "Results on
+ *     PDS), Intel Core i5-14500 (docs/serial.md, "Pulses on
  *     Linux"; 1600 pulses per call, 1 to 10 ms, the worker on SCHED_FIFO 1
  *     under an rtprio grant of 50):
  *       - Onset (the clock fit's bound is 35 to 56 us): yser_pulse() 48 us
@@ -174,7 +174,8 @@
  *       - yser_pulse_async() returns in 1.2 us median, 3 us p99.
  *       - Missed: 0 of 14400.
  *     macOS, the same board on AppleUSBACMData, one Apple M2 Mac mini:
- *     docs/serial.md, "macOS with the Teensy 4.0 echo board".
+ *     docs/serial.md, "macOS with the Teensy 4.0 echo board" and "Pulses on
+ *     macOS".
  *     Not measured: FTDI and other bridges, RS-232, another macOS, Linux
  *     or Windows machine or driver. Do not carry these numbers to them.
  *     To timestamp a trigger, bracket the call:
@@ -2627,11 +2628,12 @@ YSER_API int yser_send_break(yser_port* p, int64_t duration_ns) {
  *  own deadline, which follows yser_pulse()'s rule: the width from the
  *  onset write's start, and at least min_hold_ns after its return.
  *
- *  The callback is the one place that submits the trailing deadline, always
- *  under st, and yser_pulse_async() submits "now" under st when the queue
- *  goes from empty to one. The last submit therefore always matches the
- *  state it was computed from, and a replacement never strands a queued
- *  onset or an armed byte.
+ *  Two places submit the trailing deadline, both under st: the callback,
+ *  and yser_drain() or yser_send_break() when they write the queued onsets
+ *  on the caller's thread and keep the trailing byte armed. yser_pulse_async()
+ *  submits "now" under st when the queue goes from empty to one. The last
+ *  submit therefore always matches the state it was computed from, and a
+ *  replacement never strands a queued onset or an armed byte.
  * ======================================================================= */
 #ifndef YSER_NO_THREADS
 

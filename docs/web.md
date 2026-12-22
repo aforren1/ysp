@@ -343,8 +343,8 @@ sh tests/probe/web_audio/run.sh web_site 30
 It opens `av.html` 30 times in each browser on each audio path, with a
 real click on Start, and prints the silent opens, the AudioContexts made
 a page (1 from v0.6.1) and the sound's range against its plan (design
-notes: [audio.md](audio.md#web-envelope-v052) and
-[audio.md](audio.md#one-context-on-the-audioworklet-path-v061)). Add `--headed` to see the
+notes: [audio.md](audio.md#web-envelope) and
+[audio.md](audio.md#one-context)). Add `--headed` to see the
 windows. Run nothing else while it counts: the ScriptProcessorNode path
 shares the main thread with the page.
 

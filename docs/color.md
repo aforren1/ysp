@@ -280,7 +280,7 @@ that keeps the matrices) are caught.
 
 The math is double. The calibration stores float readings, spectra and
 CLUT. ysp/gfx.h's GPU paint path keeps its measured tolerances against
-the double reference (docs/gfx.md, v0.3 pixel tests): paint RGB 2e-6,
+the double reference (docs/gfx.md, "Pixel accuracy: the vector program"): paint RGB 2e-6,
 OKLAB 2e-5 (SwiftShader 1e-4), DKL_POLAR 1e-4 (SwiftShader 1e-3).
 `ycol_output_code()` repeats the output stage's float arithmetic, so
 the CPU code and the GPU code agree with dither NONE for a value the

@@ -1,10 +1,10 @@
-# v0.5.2: dev-thr-00 runs the test on Linux (test device_linux) for a
-# user with an rtprio grant in limits.conf; without one the check skips
-# and the mutant survives.
-# ysp/device.h mutants: brackets, the map, the lifecycle, identify, keys;
-# since v0.2.0 the outputs, the trigger channel and roles.
+# dev-thr-00 runs the test on Linux (test device_linux) for a user with
+# an rtprio grant in limits.conf; without one the check skips and the
+# mutant survives.
+# ysp/device.h mutants: brackets, the map, the lifecycle, identify, keys,
+# the outputs, the trigger channel and roles.
 # The test runs simulated devices on a virtual clock (about 2 s with the
-# thread part). docs/device.md lists the results.
+# thread part). docs/device.md explains the design.
 header = "ysp/device.h"
 
 [test.device]
@@ -21,8 +21,8 @@ flags = ["-std=c11", "-O2", "-w", "-pthread"]
 libs = ["-lm"]
 timeout = 120
 
-# v0.7.0: the parallel transport's key (needs ysp/parallel.h: Windows or
-# Linux). The par- mutants of Linux code run here; the Windows branch of
+# The parallel transport's key (needs ysp/parallel.h: Windows or Linux).
+# The par- mutants of Linux code run here; the Windows branch of
 # ydev__par_key() has no mutant, because no Windows run was possible.
 [test.device_parallel_linux]
 source = "tests/adapt/device_parallel_test.c"
@@ -326,7 +326,7 @@ why = "The hold is a floor: the later of the two times."
 find = '''    return a > b ? a : b;'''
 replace = '''    return a < b ? a : b;'''
 
-# --- the parameter tables (v0.4.0) -------------------------------------------
+# --- the parameter tables ---------------------------------------------------
 
 [[mutant]]
 id = "dp-01"
@@ -388,7 +388,7 @@ why = "A zero kind on PHOTO is SYNC: a photodiode edge is no response."
 find = '''YDEV__P_KIND(YIN_KIND_SYNC)'''
 replace = '''YDEV__P_KIND(YIN_KIND_BOX)'''
 
-# --- response rules (v0.5) --------------------------------------------------
+# --- response rules ---------------------------------------------------------
 
 [[mutant]]
 id = "rule-01"
@@ -551,8 +551,8 @@ why = "ysp/response.h saturates onset + duration; a wrapped end is before the st
 find = '''    if (c->duration_ns > 0) *until = c->onset.t_ns > INT64_MAX - c->duration_ns ? YDEV_RULE_NEVER : c->onset.t_ns + c->duration_ns;'''
 replace = '''    if (c->duration_ns > 0) *until = (int64_t)((uint64_t)c->onset.t_ns + (uint64_t)c->duration_ns);'''
 
-# test_thread waits on the reader's progress, not on 1.2 s of wall time
-# (2026-10-22). Its checks must still see a reader that never queries.
+# test_thread waits on the reader's progress, not on 1.2 s of wall time.
+# Its checks must still see a reader that never queries.
 
 [[mutant]]
 id = "ld-01"
@@ -562,7 +562,7 @@ why = "probe_ns 0 means 100 ms; with no queries the box clock is never fitted. t
 find = '''    if (dev->d.probe_ns == 0) dev->d.probe_ns = 100000000;'''
 replace = '''    if (dev->d.probe_ns == 0) dev->d.probe_ns = -1;'''
 
-# v0.5.1: times near INT64_MAX (docs/device.md, "Times without end").
+# Times near INT64_MAX (docs/device.md, "Times without end").
 
 [[mutant]]
 id = "ovf-01"
@@ -657,7 +657,7 @@ why = "A no_elevate reader started by an elevated frame thread must not run SCHE
 find = "            if (pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED) == 0 &&"
 replace = "            if (pthread_attr_setinheritsched(&a, PTHREAD_INHERIT_SCHED) == 0 &&"
 
-# v0.6.0: escapes in match keys (MATCH KEYS). key-01 to key-17.
+# Escapes in match keys (MATCH KEYS). key-01 to key-17.
 
 [[mutant]]
 id = "key-01"
@@ -800,7 +800,7 @@ find = '''        while (ydev__key_byte(k, j, last) >= 0) {}
         if (k[*j]) (*j)++;'''
 replace = '''        while (ydev__key_byte(k, j, last) >= 0) {}'''
 
-# v0.7.0: the parallel key per platform (par-01 to par-09) and a failed
+# The parallel key per platform (par-01 to par-09) and a failed
 # open's reason in the wait's message (rsn-01 to rsn-07).
 
 [[mutant]]
@@ -943,7 +943,7 @@ why = "A port that opens and then fails would read as no reason at all."
 find = '''        ydev__open_err(dev, "the port failed during identify");'''
 replace = ''''''
 
-# v0.8.0: which port the serial transport opens (wp-01 to wp-21): more
+# Which port the serial transport opens (wp-01 to wp-21): more
 # ports than the stack list, an ambiguous key, the pin, one port per
 # instance, port: keys for ports without USB identity, the match kept.
 # test_which_port() runs on POSIX (pseudo-terminals); wp-07 needs a user
@@ -1123,7 +1123,7 @@ find = '''            if (pin)
 replace = '''            if (0)
                 /* mid-session a new key is no remedy'''
 
-# v0.8.0, the parallel port that opened (stats.found). The call in
+# The parallel port that opened (stats.found). The call in
 # ydev__par_open() has no mutant: only a real port reaches it.
 [[mutant]]
 id = "par-10"
@@ -1161,7 +1161,7 @@ find = '''    a = key + 9;
 replace = '''    a = key + 9;
     if (!a[0]) a = "/dev/parport0";'''
 
-# v0.9.0, TEXT numbers: the last two bytes of a TEXT record number the
+# TEXT numbers: the last two bytes of a TEXT record number the
 # text and the record in it (device_test.c, split_texts()'s g_split_bad)
 [[mutant]]
 id = "tn-01"
@@ -1196,9 +1196,9 @@ why = "The string and its NUL end at [37]: the numbers are bytes 38 and 39."
 find = '''    room = (size_t)CAP - 4 - w;   /* the string's NUL at [37] at the latest */'''
 replace = '''    room = (size_t)CAP - 2 - w;   /* the string's NUL at [37] at the latest */'''
 
-# v0.9.1, the waits read the clock before they look (device_test.c,
+# The waits read the clock before they look (device_test.c,
 # test_wait_stall): each mutant puts a deadline's clock read back after
-# the look or the read, as v0.9.0 had it
+# the look or the read
 [[mutant]]
 id = "wst-01"
 name = "ydev_wait_running() reads the clock after the state"
@@ -1231,9 +1231,9 @@ why = "A reader stalled after an empty read for longer than silent_ns made a dev
 find = '''        if (dev->d.silent_ns > 0 && t0 - dev->st.last_rx_ns > dev->d.silent_ns) ydev__lose(dev, YDEV_WHY_SILENT);'''
 replace = '''        if (dev->d.silent_ns > 0 && ydev__now(dev) - dev->st.last_rx_ns > dev->d.silent_ns) ydev__lose(dev, YDEV_WHY_SILENT);'''
 
-# v0.9.2, a FAILED device's message (device_test.c, test_fail_message):
-# each mutant puts back v0.9.1's side of the race between the reader's
-# message and a wait's TIMEOUT message
+# A FAILED device's message (device_test.c, test_fail_message): each
+# mutant opens the race between the reader's message and a wait's TIMEOUT
+# message
 [[mutant]]
 id = "fmg-01"
 name = "the reader's message before its FAILED is published"
@@ -1265,7 +1265,7 @@ why = "A wait that looked before the reader's FAILED and wrote its message after
 find = '''    if (dev->snap.state == YDEV_FAILED) {'''
 replace = '''    if (state == YDEV_FAILED && dev->err[0]) {'''
 
-# v0.9.3: the FAILED snapshot's stats.
+# The FAILED snapshot's stats.
 [[mutant]]
 id = "fsn-01"
 name = "FAILED published without the try's stats"

@@ -543,8 +543,8 @@ which frames dropped, so a drop at a depth change is not ruled out.
 ### Early flips lower the depth (DXGI_FLIP)
 
 ysp/video.h ran the path rule without this step in 39 runs
-(docs/video.md, "Rerun: the early flips"), scanout as reference. In a
-window in the foreground the system moved the window from the composed
+(docs/video.md, "Early flips in the composed window"), scanout as
+reference. In a window in the foreground the system moved the window from the composed
 path to an overlay plane 1.7 to 1.9 s after open; presents then showed
 at depth 1, but `GetFrameStatisticsMedia` reported "composed" for 5 more
 flips, so the path rule waited for the report: 6 early flips per run (a
@@ -2841,7 +2841,7 @@ A PROPixx in QUAD4X or QUAD12X shows each 120 Hz input frame as 4 or 12
 sub-frames ([dpx.md](dpx.md#sub-frames)). A flip record's onset is then
 the input frame's, not each image's light. The design is
 [dpx.md](dpx.md#what-screenh-must-report); ysp/gfx.h draws the
-sub-frames ([gfx.md](gfx.md#v0230-sub-frames-propixx-quad4x-and-quad12x)).
+sub-frames ([gfx.md](gfx.md#sub-frames)).
 
 | Part | Why |
 |---|---|
@@ -3351,7 +3351,7 @@ NSEvent.timestamp. Times in us.
 | `CGEventPost(kCGHIDEventTap)`, left button up | 200 | 0 | 0 | 64.2 / 122.5 / 3194 / 3725 | 580.9 / 639.1 / 3711 / 4242 |
 
 Every pair was exact (1600 of 1600). The details are in
-[input.md](input.md#macos-nsevent-stamps-v050).
+[input.md](input.md#macos-key-and-button-stamps).
 
 **Not verified:** real keys and mice (scan, debounce, USB poll, and a
 real event's path to the window server); IME composition; a second
@@ -5324,7 +5324,7 @@ gap](#the-grid-after-a-gap)).
 - The icons at a display scale above 100%.
 - Early flips on DXGI_FLIP when a window leaves the composed path, under
   decode load and by light. ysp/video.h's runs found them (docs/video.md,
-  "Rerun: the early flips"): at 1.7 to 1.9 s the system moves a
+  "Early flips in the composed window"): at 1.7 to 1.9 s the system moves a
   foreground window from the composed path to an overlay plane; presents
   then show at depth 1, but `GetFrameStatisticsMedia` reports the
   composed path for 5 more flips, so no path change opens the one-flip

@@ -45,7 +45,7 @@ if(YSP_BUILD_LAYOUT)
         target_compile_definitions(layout_fuzz PRIVATE YSCR_NO_SDL YSP_FUZZ_SELF)
         add_test(NAME layout_fuzz_seeds COMMAND layout_fuzz 0)
         # What color glyphs cost, and text and images before and after them
-        # (docs/gfx.md v0.22.0); a window on the display, not a test.
+        # (docs/gfx.md, "Paint records"); a window on the display, not a test.
         if(TARGET SDL3::SDL3)
             ysp_add_program(emoji_bench ${PROJECT_SOURCE_DIR}/tests/probe/colr/emoji_bench.c rig)
             target_link_libraries(emoji_bench PRIVATE ysp_layout)

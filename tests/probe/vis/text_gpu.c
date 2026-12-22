@@ -1,5 +1,5 @@
 /* text_gpu.c - the ysp-vis text loop's scene drawn from C, with the GPU's
- * time (docs/gfx.md, "v0.17.2: text runs batched").
+ * time (docs/gfx.md, "Text runs batched").
  *
  * Usage: text_gpu [--mode runs|one|empty] [--n N] [--seconds S] [--csv PATH]
  *                 [--gpu] [--finish] [--windowed]

@@ -427,7 +427,7 @@ helper with its scheduling guard.
 
 A full ring refuses a record and counts it, and the next drain puts a
 LOSS record first. The LOSS record's place does not say which record was
-lost (docs/device.md, "Text numbers (v0.9.0)"). Before v0.11.0, a TEXT
+lost (docs/device.md, "TEXT records"). Before v0.11.0, a TEXT
 record did not say which text or which piece it was. So a reader could
 not see a lost middle or last piece: the player wrote such an
 `eye_text` row with `flags` 0 (docs/player.md, "The tracker's log").

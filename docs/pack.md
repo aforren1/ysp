@@ -1811,7 +1811,7 @@ one function in the tool.
 |---|---|---|
 | `include/ysp/pack.h` | 0.2.0 | The reader (2.12) |
 | `include/ysp/audio.h` | 0.2.1 | `yau_wav_probe()` (docs/audio.md, "The WAV probe") |
-| `include/ysp/gfx.h` | 0.10.5 | `YGFX_SHADER_CONTRACT` (docs/gfx.md, "v0.10.3"; 2 from v0.10.5); encoded R8 and RG8 textures, so a TEXTURE entry loads as stored (docs/gfx.md, "v0.10.5") |
+| `include/ysp/gfx.h` | 0.10.5 | `YGFX_SHADER_CONTRACT` (docs/gfx.md, "The shader contract version"; 2 from v0.10.5); encoded R8 and RG8 textures, so a TEXTURE entry loads as stored (docs/gfx.md, "Encoded textures from a pack") |
 | `pack/ysp/pack_tool.h`, `pack/pack_tool.c`, `pack/pack_impl.c` | 0.3.0 | The tool library. 0.1.1 (2026-10-09): the JSON reader and writer moved to `include/ysp/json.h`; every corpus pack is byte-identical to 0.1.0's but for the manifest, which now names ysp/json.h. 0.2.0 (2026-10-09): TEXTURE encoding bytes as `ygfx_texture()` takes them, `primaries` (4.9); the shader contract 2 in SHADER entries. 0.3.0 (2026-10-10): the core build without pack/layout (5.1); the manifest names the layout library only for a pack with glyph runs |
 | `include/ysp/json.h` | 0.1.1 | The strict JSON reader and canonical writer (docs/json.md) |
 | `pack/ypak.c` | 0.3.0 | The CLI (it prints the tool library's version, and "core build" without pack/layout) |
@@ -2552,7 +2552,7 @@ Emoji from COLR fonts (versions 0 and 1), end to end. The scope is the
 user's decision of 2026-11-18 ([emoji_colr_survey.md](emoji_colr_survey.md),
 "Decisions"). The layout library flattens each color glyph
 ([layout.md](layout.md#color-glyphs)); this section is what the pack
-stores and refuses. ysp/gfx.h draws the layers (gfx.md, "v0.22.0").
+stores and refuses. ysp/gfx.h draws the layers (gfx.md, "Paint records").
 
 ### Decisions
 
