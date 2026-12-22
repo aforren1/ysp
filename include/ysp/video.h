@@ -364,9 +364,9 @@
  *     sequence holds device values. Slots: ahead + 2 of the frame's bytes
  *     (1.5 a pixel for YUV), one allocation at open (or desc.mem); none on
  *     the GPU path. Nothing allocates per frame on either thread
- *     (yvid_heap_calls()). yvid_yuv_to_rgba() is the CPU conversion
- *     v0.1 ran on the pump, kept as a tool (an export, a test): integer
- *     arithmetic within 1 code of a double reference.
+ *     (yvid_heap_calls()). yvid_yuv_to_rgba() is a CPU conversion, kept
+ *     as a tool (an export, a test): integer arithmetic within 1 code of a
+ *     double reference.
  *     desc.inline_decode runs the decode step inside yvid_update()
  *     instead, so a run is a pure function of its inputs (tests).
  *
@@ -407,9 +407,8 @@
  *     YVID_EV_RATE record says so. Under desc.strict_cadence a rate whose
  *     cadence judders holds the frame on screen and yvid_update() returns
  *     YVID_ERR_REFUSED until the rate gives a multiple again or the movie
- *     closes; a seek alone does not clear it (it lands, then holds). At
- *     rate 1 the records are those of v0.1.0, byte for byte.
-
+ *     closes; a seek alone does not clear it (it lands, then holds).
+ *
  *   RECORDS (desc.ring; source YRT_SRC_VIDEO, aux desc.movie_index)
  *     YVID_EV_FRAME, one per display frame while playing, pushed when its
  *     flip record arrives (yscr_frame.done in a later yvid_update(), or
@@ -522,7 +521,7 @@
  *   source are not available for MPEG-1). Its heap calls go through
  *   YVID_MALLOC, YVID_REALLOC and YVID_FREE (default: the C
  *   library's), which yvid_heap_calls() counts. YRT_NO_THREADS forces
- *   desc.inline_decode, and so do ysp/rt.h's virtual clock (v0.4.0) and a
+ *   desc.inline_decode, and so do ysp/rt.h's virtual clock and a
  *   decode thread that cannot start (wasm built without -pthread): the
  *   movie plays, each decode inside yvid_update() on the frame thread, and
  *   yvid_describe() says so.
@@ -531,230 +530,20 @@
  *   Define YVID_API to change the linkage.
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.8.0 - Linux, numbered v0.7.0 on its branch and merged over v0.7.0
- *          (AVFoundation). FFMPEG: H.264 and HEVC in MP4 on Linux with
- *          YVID_FFMPEG (off by default), through libavformat and libavcodec
- *          loaded at run time, software or VAAPI (desc.hw_decode; AUTO is
- *          VAAPI, by measurement), each frame in NV12 with the index's
- *          hashes. yvid_index_make() makes the same index there. yvid_desc
- *          gains decode_threads and hw_device (layout change), yvid_hw gains
- *          YVID_HW_VAAPI (4; it was 3 on its branch, which is VIDEOTOOLBOX
- *          here), and hw_decode's parameter row gains vaapi=4. Each MP4
- *          backend refuses another platform's decoder by name
- *          (YVID_ERR_REFUSED at open, YVID_ERR_ARG in yvid_index_make()):
- *          VAAPI on Media Foundation and AVFoundation, DXVA and VIDEOTOOLBOX
- *          on FFmpeg. Off Linux or without YVID_FFMPEG nothing plays
- *          differently, and an MP4 on Linux without it is refused with a
- *          message that names the option. yvid_describe() has room for a
- *          longer backend line (319 characters).
- *   v0.7.0 - AVFOUNDATION (macOS): H.264 and HEVC in MP4 through
- *          AVAssetReader (demux) and VideoToolbox (decode), loaded at run
- *          time, from C99 and C++ through the Objective-C runtime; an MP4
- *          file is YVID_BACKEND_AVF on Apple platforms. yvid_index_make()
- *          makes the same index there (same checks, same 100 ns rate fit;
- *          the color also from CoreMedia's format description, so HEVC needs
- *          none in the desc). YVID_HW_VIDEOTOOLBOX (3) requires VideoToolbox's
- *          hardware decoder; AUTO takes it and falls back to the software
- *          one; DXVA is refused on Apple and VIDEOTOOLBOX on Windows
- *          (YVID_ERR_REFUSED). Memory and yvid_reader sources through an
- *          AVAssetResourceLoader delegate. yvid_params(): hw_decode lists
- *          videotoolbox=3. Breaking: yvid_hw gains a value (a switch on it
- *          without default stops compiling under -Wswitch); an MP4 file on
- *          macOS opened YVID_ERR_NOT_IMPLEMENTED and now plays. Windows:
- *          the H.264 VUI parser, the edit list check, the color pick and the
- *          rate fit moved out of the Media Foundation block unchanged.
- *          yvid_open() checks that the index belongs to the file (its size
- *          and ends) before the backend opens, not after: the frame thread
- *          read a yvid_reader while AVFoundation's loader read it on its
- *          queue (ThreadSanitizer), and a reader is called one call at a
- *          time. A decoder's failure message keeps the backend's reason:
- *          "decode of frame 164 failed (-6): VideoToolbox decode failed
- *          (-12909)" (Media Foundation: its HRESULT).
- *   v0.6.0 - PATHS: every path is UTF-8, converted to UTF-16 for _wfsopen
- *          on Windows, as ysp/dataset.h and ysp/pack.h take paths. fopen()
- *          read them in the ANSI code page, so a folder named with a
- *          character outside it (U+03A9 on Windows-1252) could not be
- *          opened. Also the index beside a file, the writer's file,
- *          yvid_index_make()'s files, pl_mpeg's file under
- *          YVID_PL_MPEG_EXTERNAL (through plm_create_with_file()), and the
- *          soundtrack's WAV, which this header now opens and gives to
- *          ysp/audio.h as a reader (audio.h's own path open reads the ANSI
- *          code page). Breaking: a path in the ANSI code page with a byte
- *          above 127 that is not UTF-8 is YVID_ERR_ARG. mv.error_code and
- *          w.error_code: the YVID_ERR_* of the last failure, set by every
- *          failing call and by yvid_open() and yvid_seq_open() (bool),
- *          cleared by an open that succeeds. A file that is not there is
- *          YVID_ERR_NOT_FOUND from yvid_probe() (it was YVID_ERR_REFUSED),
- *          from open and from the soundtrack (it was YVID_ERR_IO); a file
- *          that is none of the three kinds is YVID_ERR_FORMAT from probe
- *          (it was REFUSED). Messages say why a file did not open. Fixed:
- *          yvid_seq_open() leaked its buffers when the first write of the
- *          file failed. x86 MSVC:
- *          a compare-exchange loop stands in for _InterlockedExchange64 and
- *          _InterlockedIncrement64, which it lacks.
- *   v0.5.1 - The soundtrack's close waits on this header's clock
- *          (YVID__NOW) and a sleep of its own, not on ysp/audio.h's
- *          private YAU__NOW and YAU__SLEEP_UNTIL, which only audio.h's
- *          implementation defines. The soundtrack part now uses audio.h's
- *          public functions only, so it builds beside audio.h's
- *          declarations with the implementation in another module
- *          (bindings/share, tests/compile/share_shims.c). No API or
- *          behavior change.
- *   v0.5.0 - PARAMETERS: yvid_params() fills yscr_param's new last field,
- *          values (ysp/screen.h v0.9.0): light, gpu_path, hw_decode and
- *          chroma list their C enum's names and values
- *          ("auto=0,upload=1,shared=2,gpu=3"); every other row has NULL.
- *          The doc text no longer lists them. Needs ysp/screen.h v0.9.0.
- *   v0.4.0 - VIRTUAL CLOCK: on ysp/rt.h's virtual clock (yrt_virtual_begin,
- *          rt.h v0.9.0) a movie decodes inline, as with
- *          desc.inline_decode: a decode thread on real time fell behind a
- *          frame loop that never waits, and video_play --sim showed a
- *          different count of shown and dropped frames each run. Now the
- *          same each run. Decode and upload times are costs and read
- *          yrt_real_ns(), so they stay real on the virtual clock. Real
- *          clock: no change.
- *   v0.3.1 - pl_mpeg.h builds under -Wfloat-conversion (gcc and clang): its
- *          double-to-integer and double-to-float conversions are its own,
- *          so the include silences that warning as it already did
- *          -Wshorten-64-to-32. No change to ysp code.
- *   v0.3.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          The frame sequence writer opens, finishes and closes:
- *          yvid_seq_create() is yvid_seq_open(); yvid_seq_finish() (new)
- *          writes the index and the header and returns 0 or a code;
- *          yvid_seq_close() returns void, is safe on a zeroed writer,
- *          after a failed open and twice, and finishes a writer that was
- *          not finished. yvid_probe() returns 0 or a negative code
- *          instead of bool. Every call on a movie or a writer that fails
- *          writes yvid_error() or yvid_seq_error() first (play_at,
- *          pause_at, seek, seek_frame, show, update, follow, soundtrack,
- *          follow_audio, seq_write, seq_finish); a call that wrote none
- *          gets "ysp_video: <call>: <code's text>". Time parameters say
- *          ns (t_ns, movie_ns, resume_at_ns, m_ns, period_ns); every
- *          time was already int64_t ns. YVID_NS_PER_S is gone (YRT_S(1)).
- *          USAGE builds as C99 (C, { 0 }).
- *   v0.2.2 - XXH64 on MSVC: little-endian loads through memcpy instead of
- *          byte by byte, which MSVC did not fuse; yvid_xxh64() on 1 GiB
- *          went from 5.9 to 6.3 GB/s to 11.9 to 14.1 GB/s (MinGW gcc
- *          unchanged at 13.0 to 13.6), the same hashes. A 1080p I420
- *          frame's hash is half as long on the decode thread.
- *   v0.2.1 - Fixed: after a decoder's YVID_PENDING the decode thread
- *          slept until the next seek or control, so a custom decoder that
- *          stalled once showed no new frame again (the frame on screen
- *          REPEATED with DECODE_LATE). It now asks again once a display
- *          frame, and catches up as before: it decodes the due frame (from
- *          its keyframe), and the frames passed over are DROPPED with
- *          DECODE_LATE. The built-in backends never return PENDING.
- *   v0.2.0 - Media Foundation (Windows): H.264 and HEVC (8-bit 4:2:0) in
- *          MP4, decoded into NV12 by the software decoder or DXVA
- *          (desc.hw_decode; AUTO is DXVA, by measurement). yvid_index_make()
- *          makes the index of an MP4 file too: B-frames, a rate that no
- *          frame grid fits, a varying GOP, an edit list, interlace,
- *          rotation, non-square pixels, 10-bit and 4:2:2 or 4:4:4 are
- *          refused by name, the color is read from the H.264 SPS, and every
- *          keyframe is decoded again after a seek to prove it is a clean
- *          entry point. Planar upload: a YUV slot holds its planes and
- *          ysp/gfx.h's video program converts them, so light EOTF works;
- *          the CPU conversion left the play path (yvid_yuv_to_rgba()
- *          stays). YVID_PATH_GPU: DXVA on the screen's device, one GPU
- *          copy a frame, no readback and no upload. yvid_soundtrack(): a
- *          WAV played as a ysp/audio.h stream, locked to the picture by
- *          yvid_follow_audio(). Base rates: the movie plays at its
- *          ysp/timeline.h base's rate. Fixed: after a PENDING decode the
- *          decode thread pushed its slot onto the free queue, whose one
- *          producer is the frame thread (a data race). Breaking:
- *          yvid_index_desc gains backend, hw and no_seek_check;
- *          yvid_desc gains hw_decode and yvid_info gains hw;
- *          YVID_PATH_ZERO_COPY is now YVID_PATH_GPU; a YUV movie's
- *          texture is YGFX_NV12 or YGFX_I420, not RGBA8; light AUTO is
- *          EOTF under a calibration; a file that is not a frame sequence,
- *          MPEG-PS or MP4 is refused at open.
- *   v0.1.0 - first release: the scheduler (due frame by the timeline's
- *          lead rule, cadence, slips, drops and repeats with reasons), the
- *          movie clock read from a ysp_timeline base, the decoder
- *          interface, the frame sequence container (raw, QOI), pl_mpeg
- *          with its index, decode-ahead on a pump, upload through
- *          ysp/gfx.h, I420 and NV12 converted to RGBA8 on the decode
- *          thread, manual mode, seek, loop, the records.
- *
- *   STATUS: v0.8.0 (measured as v0.7.0 on its branch): on Linux (Debian 12,
- *   i5-14500, AMD RX 6600, Mesa 22.3.6, GLX_OML, FFmpeg 5.1.6): the frame
- *   sequence, pl_mpeg and FFmpeg paths on
- *   the real display, fullscreen and in a window, with the soundtrack on
- *   ALSA and PulseAudio; docs/video.md, "Linux". Software records against the
- *   kernel's vblank times, no photodiode or line-in: no timing tier is
- *   claimed from them. FFmpeg's other major versions and Windows did not run
- *   here.
- *   STATUS: v0.8.0, 2026-11-06, after the merge over v0.7.0 (AVFoundation),
- *   the same desktop, gcc 12.2: ctest 105 of 105 with YVID_FFMPEG, 104 of
- *   104 without; the core test with the clips passes, also under ASan and
- *   UBSan. The core test's 24 mutants and FFmpeg's 24 give the expected
- *   result, except v060-01 (Windows paths), which no Linux build reaches.
- *   ff-04 survived the first run: the r_offset clip's check had become
- *   "edit list", which the first-frame refusal also says; it asks for "has
- *   an edit list" again off Apple. video_play on GLX_OML in a window,
- *   1080p30 H.264, VAAPI and software: 0 of 300 frames dropped. The
- *   AVFoundation and Media Foundation code was not compiled here.
- *   STATUS: v0.7.0: AVFoundation on one Apple M2 Mac mini, macOS 27.0.1,
- *   Apple clang 21: the core test with YVID_TEST_MEDIA on clips made by
- *   VideoToolbox (tests/media/make_video_clips_mac.sh) passes as C11 and as
- *   C++17, under ASan and UBSan, and under ThreadSanitizer: every frame's
- *   time, keyframe flag and hash against the index, seeks to keyframes and
- *   between them, the hardware and software decoders bit-exact with one
- *   index, memory and reader sources, a path outside ASCII, missing and
- *   truncated files, the refusals the clip set has (B-frames, a variable
- *   rate, a GOP that changes, HEVC Main 10, non-square pixels, Motion JPEG,
- *   rotation, a 1 ms timescale, an edit list). Compile checks C99, C11,
- *   C++17, Objective-C with and without ARC; x86_64 compiled, not run.
- *   Mutations: 15 of 15 (avf-01 to avf-15). Measured (2026-11-05, the M2
- *   on AC power, a quiet machine, docs/video.md M1, M3, M4 on macOS), the
- *   decode thread per frame with the hardware decoder, mean / p99: 2.0 /
- *   3.3 ms at 720p30, 3.6 / 6.7 ms at 1080p30 and 1080p60; the software
- *   decoder 7.7 / 15 ms at 720p, 20 to 24 / 38 to 52 ms at 1080p (misses
- *   the 1080p bars; AUTO is hardware). Open 68 to 93 ms cold, 9 to 14 ms
- *   warm; a seek 37, 67, 129 ms (hardware, GOP 30, 30, 60). VideoToolbox
- *   decodes in its own process, so this process's CPU does not show the
- *   decoder's. Not measured: the frame thread in a window. Not built: the GPU
- *   path on macOS (ysp/screen.h's macOS swap path is a stub). Windows not
- *   rebuilt for v0.7.0: the Media Foundation code moved but did not change.
- *   STATUS: v0.6.0: tests/adapt/video_test.c opens, probes, writes and
- *   plays files in a folder named with non-Latin, CJK and non-BMP
- *   characters, and checks every open refusal's code; it passes on MSVC
- *   19.44 x64 and x86 (C, C++17), MinGW gcc 16.1, WSL2 gcc 11.4 (ASan,
- *   UBSan) and emcc 6.0.12. Mutations: 7 of 7. Media Foundation's clips
- *   not run for v0.6.0.
- *   STATUS: v0.5.1: tests/compile/share_shims.c builds this implementation
- *   beside audio.h's declarations only (MSVC 19.44 C and C++17, MinGW-w64
- *   gcc C11, warnings as errors); the core test passes as before.
- *   STATUS: v0.3.0: tests/adapt/video_test.c checks the writer's open,
- *   finish and close, yvid_probe()'s codes and the movie's messages; the
- *   rest is v0.2.0's. v0.2.0, on one Windows 11 laptop (i7-1360P, Iris Xe, ANGLE),
- *   in a 640 x 360 composed window (tier 2); docs/video.md has the
- *   tables. Measured at 1920 x 1080 with Media Foundation: yvid_update()
- *   on the frame thread with the planar upload 0.39 to 0.61 ms mean, 0.7
- *   to 1.3 ms p99 (v0.1's RGBA8 upload 0.9 to 1.07 / 1.5 to 2.0 ms), a
- *   repeat 0.01 ms, YVID_PATH_GPU 0.01 to 0.02 ms. The decode thread at
- *   1080p60: DXVA 5.3 ms mean, 8.5 ms p99 a frame; the software decoder
- *   1.9 / 3.3 ms on it but 13 to 21 ms of CPU a frame on Media
- *   Foundation's threads. Open 115 to 308 ms cold; a seek 32 to 42 ms mean
- *   with DXVA, about 155 ms with the software decoder. pl_mpeg 5.5 ms a
- *   1080p frame. The soundtrack on the real device (WASAPI shared, 48 kHz):
- *   each start within 14 us of its target on ysp_audio's fit, and the
- *   flips' onsets within -0.42 to +0.08 ms (p1 to p99) of each frame's
- *   time on the audio clock, outside a few frames the composed window
- *   flipped a vblank early or late; no gap, no underrun. No heap call per
- *   frame. The core test (a scripted decoder, display and audio device on
- *   a virtual clock; with YVID_TEST_MEDIA the generated MP4 clips)
- *   passes on MSVC 19.44 (C, C++17), MinGW gcc 16.1 (C99, C++17) and gcc
- *   11.4 (C99 -O3, ASan and UBSan, ThreadSanitizer); emcc ran for v0.1.
- *   Mutations: 23 of 23 (v0.1), 29 of 31 (v0.2; two Media Foundation
- *   checks not caught, docs/video.md says why). Not measured: light
- *   and sound (no photodiode or microphone), fullscreen, slips on the
- *   real panel, another GPU. Not built: YVID_PATH_SHARED,
- *   capture; open() refuses the ones a desc can ask for, by name.
- *   Outside it and this block, a number in this header is a measurement
- *   only where the text says "measured".
+ *   Every timing record is software: flip onsets and the audio clock's
+ *   fit, never light or sound. No photodiode or line-in has run, so no
+ *   timing tier is claimed from the records (docs/status.md).
+ *   Not built: YVID_PATH_SHARED; the GPU path on macOS and Linux; capture.
+ *   open() refuses the ones a desc can ask for, by name.
+ *   Not measured: the frame thread on macOS.
+ *   Ran on one machine a platform: Windows 11 on an Iris Xe laptop; macOS
+ *   on an Apple M2 (x86_64 compiled, not run); Linux on an i5-14500 with
+ *   an RX 6600 and its Intel UHD (docs/video.md). On Linux only FFmpeg 5.1
+ *   (libavcodec.so.59) has run; another major's sonames are refused.
+ *   HEVC's color comes from the desc on Windows: the SPS parser reads
+ *   H.264 only.
  */
 #ifndef YSP_VIDEO_H_INCLUDED
 #define YSP_VIDEO_H_INCLUDED
@@ -866,8 +655,8 @@ typedef enum yvid_backend {
     YVID_BACKEND_SEQ,        /* frame sequence                              */
     YVID_BACKEND_PLMPEG,     /* MPEG-1 in MPEG-PS, pl_mpeg, CPU             */
     YVID_BACKEND_MF,         /* Media Foundation (Windows): H.264, HEVC in MP4 */
-    YVID_BACKEND_AVF,        /* AVFoundation (Apple): H.264, HEVC in MP4 (v0.7) */
-    YVID_BACKEND_FFMPEG,     /* FFmpeg (Linux, YVID_FFMPEG): H.264, HEVC in MP4 (v0.8) */
+    YVID_BACKEND_AVF,        /* AVFoundation (Apple): H.264, HEVC in MP4    */
+    YVID_BACKEND_FFMPEG,     /* FFmpeg (Linux, YVID_FFMPEG): H.264, HEVC in MP4 */
     YVID_BACKEND_CUSTOM      /* desc.decoder                                */
 } yvid_backend;
 
@@ -889,8 +678,8 @@ typedef enum yvid_hw {
     YVID_HW_OFF,             /* the software decoder (Microsoft's, Apple's,
                                 * FFmpeg's)                                    */
     YVID_HW_DXVA,            /* Windows: DXVA on a D3D11 device              */
-    YVID_HW_VIDEOTOOLBOX,    /* Apple: VideoToolbox's hardware decoder, required (v0.7) */
-    YVID_HW_VAAPI            /* Linux, FFmpeg: VAAPI, each frame read back (v0.8) */
+    YVID_HW_VIDEOTOOLBOX,    /* Apple: VideoToolbox's hardware decoder, required */
+    YVID_HW_VAAPI            /* Linux, FFmpeg: VAAPI, each frame read back   */
 } yvid_hw;
 
 typedef enum yvid_light {
@@ -1144,7 +933,7 @@ typedef struct yvid_seq {
     uint8_t* scratch;
     size_t   scratch_bytes;
     int      open;
-    int32_t  error_code;     /* YVID_ERR_* of the last failure, 0 if none (v0.6) */
+    int32_t  error_code;     /* YVID_ERR_* of the last failure, 0 if none    */
     char     error[256];
 } yvid_seq;
 
@@ -1263,7 +1052,7 @@ typedef struct yvid_movie {
     int32_t             rate_num, rate_den;  /* the movie base's rate, as last seen */
     int                 nom_resync;          /* the nominal schedule starts again here */
     /* YVID_ERR_* of the last failure, 0 if none; with yvid_error()'s
-     * message. Read it; the header writes it (v0.6). */
+     * message. Read it; the header writes it. */
     int32_t             error_code;
     char                error[512];
 #if !defined(YRT_NO_THREADS)
@@ -2194,9 +1983,8 @@ static int yvid__fseek(FILE* f, int64_t off) {
 }
 
 /* Paths are UTF-8 on every platform, as ysp/dataset.h and ysp/pack.h take
- * them. Until v0.6.0 fopen() on Windows read them in the ANSI code page, so
- * a folder named with a character outside it (U+03A9, omega, on Windows-1252) could
- * not be opened. A read denies no one and a write denies other writers, as
+ * them. fopen() on Windows reads the ANSI code page, which cannot name a
+ * folder with a character outside it (U+03A9, omega, on Windows-1252). A read denies no one and a write denies other writers, as
  * ysp/dataset.h opens its files. 0, or YVID_ERR_ARG (not UTF-8, or longer
  * than YVID__PATH_MAX - 1 characters), YVID_ERR_NOT_FOUND or YVID_ERR_IO. */
 #define YVID__PATH_MAX 1024
@@ -2489,7 +2277,7 @@ static const uint8_t yvid__zeros[YVID__SEQ_ALIGN] = { 0 };
 
 YVID_API const char* yvid_seq_error(const yvid_seq* w) { return w ? w->error : ""; }
 
-/* A writer's open that failed: the message, the code (v0.6.0), and the
+/* A writer's open that failed: the message, the code, and the
  * memory back, since a writer that is not open is never finished. */
 static bool yvid__seq_ofail(yvid_seq* w, int code, const char* fmt, ...) {
     va_list ap;
@@ -6623,8 +6411,8 @@ static const char* yvid__dec_why(const yvid_movie* mv, char* buf, size_t cap) {
     return buf;
 }
 
-/* A decoder call failed: the message, then the backend's reason (v0.7.0;
- * before, "decode of frame 164 failed (-6)" said nothing more). */
+/* A decoder call failed: the message, then the backend's reason, since
+ * "decode of frame 164 failed (-6)" alone does not say why. */
 static void yvid__dt_fail_dec(yvid_movie* mv, const char* fmt, ...) {
     char why[200];
     size_t n;
@@ -6657,7 +6445,7 @@ static void yvid__on_msg(void* ctx, const void* msg, uint32_t seq) {
 /* PENDING: nothing now, ask again later. The pump blocks when on_idle has
  * no more to do, and only a message wakes it: marked idle, the thread gets
  * one from the next yvid_update(), so the decoder is asked again once a
- * display frame. Before v0.2.1 nothing woke it until a seek. */
+ * display frame. Without the mark nothing would wake it until a seek. */
 static bool yvid__pending(yvid_movie* mv) {
     if (!mv->inline_mode) yvid__xchg32(&mv->idle, 1);
     return false;
@@ -6870,7 +6658,7 @@ YVID_API int yvid_probe(const yvid_desc* d, yvid_info* out, char* err, size_t ca
     if (!d || !out) { yvid__fmt(err, cap, "ysp_video: probe: no desc or no info"); return YVID_ERR_ARG; }
     memset(out, 0, sizeof *out);
     b = yvid__backend_for(d);
-    /* v0.6.0: a file that is not there is NOT_FOUND (it was REFUSED) */
+    /* a file that is not there is NOT_FOUND, not REFUSED */
     if (b < 0) { yvid__backend_why(d, b, err, cap); return b; }
     if (b == YVID_BACKEND_SEQ) {
         yvid__src s;
@@ -6935,8 +6723,8 @@ static void yvid__close_partial(yvid_movie* mv) {
     mv->tex.id = 0;
 }
 
-/* An open that failed: the code beside the message (v0.6.0). Before it a
- * binding told a missing file from a bad option only by the message. */
+/* An open that failed: the code beside the message, so that a binding
+ * tells a missing file from a bad option without parsing the message. */
 static bool yvid__ofail(yvid_movie* mv, int code) {
     mv->error_code = (int32_t)code;
     return false;
@@ -7096,10 +6884,10 @@ YVID_API bool yvid_open(yvid_movie* mv, ygfx_gfx* g, const yvid_desc* desc) {
     in.reader = desc->reader; in.reader_ctx = desc->reader_ctx;
     in.index = desc->index; in.index_size = desc->index_size;
     /* The index belongs to this file (its size and the hashes of its ends):
-     * checked before the backend opens. After it, the frame thread read a
-     * yvid_reader while AVFoundation's resource loader read it on its own
-     * queue (ThreadSanitizer, v0.7.0); a reader is called one call at a
-     * time. An index that does not load is reported below, as before. */
+     * checked before the backend opens. After it, the frame thread would
+     * read a yvid_reader while AVFoundation's resource loader reads it on
+     * its own queue (ThreadSanitizer saw it); a reader is called one call
+     * at a time. An index that does not load is reported below. */
     if ((backend == YVID_BACKEND_PLMPEG || backend == YVID_BACKEND_MF || backend == YVID_BACKEND_AVF || backend == YVID_BACKEND_FFMPEG ||
          desc->index || (backend == YVID_BACKEND_CUSTOM && desc->path)) &&
         (backend == YVID_BACKEND_PLMPEG || backend == YVID_BACKEND_MF || backend == YVID_BACKEND_AVF || backend == YVID_BACKEND_FFMPEG ||
@@ -7294,7 +7082,7 @@ YVID_API bool yvid_open(yvid_movie* mv, ygfx_gfx* g, const yvid_desc* desc) {
     mv->late_from = INT64_MAX;
     mv->next_id = 1;
     mv->state = YVID__STOPPED;
-    /* On ysp/rt.h's virtual clock (v0.4.0) the frame loop never waits, so
+    /* On ysp/rt.h's virtual clock the frame loop never waits, so
      * a decode thread on real time fell behind it: shown 6, dropped 54 of
      * 60 frames in video_play --sim, a different count each run. */
     mv->inline_mode = desc->inline_decode || yrt_is_virtual() ? 1 : 0;
@@ -7894,8 +7682,8 @@ static void yvid__inline_decode(yvid_movie* mv) {
 /* A decoder failure ends the movie once the frames it made before are
  * used up: they are good frames. */
 static int yvid__fail_check(yvid_movie* mv) {
-    /* a failed movie says why at each call (v0.3: a failing call writes
-     * its message) */
+    /* a failed movie says why at each call: a failing call writes its
+     * message */
     if (mv->state == YVID__FAILED) { yvid__fmt(mv->error, sizeof mv->error, "%s", mv->dt_error); return YVID_ERR_DECODER; }
     if (yvid__ld32(&mv->dec_err) && yvid__ready_count(mv) == 0) {
         if (mv->state != YVID__FAILED) {
@@ -8149,7 +7937,7 @@ static int yvid__update_body(yvid_movie* mv, const yscr_frame* f) {
 
     if (mv->state == YVID__PLAYING && yvid__rate_refused(mv)) {
         /* strict_cadence at a rate that judders: the frame on screen holds;
-         * each refusal says why (v0.3: a failing call writes its message) */
+         * each refusal says why: a failing call writes its message */
         yvid__err(mv, "ysp_video: the movie base runs at %lld/%lld: %.4f display frames per frame, not a multiple, and desc.strict_cadence refuses judder; the frame holds until the rate gives a multiple",
                     (long long)mv->rate_num, (long long)mv->rate_den, mv->info.per_frame);
         refused = 1;
@@ -8421,7 +8209,7 @@ typedef struct yvid__snd {
 
 /* A WAV named by path is opened here and read through ysp/audio.h's reader:
  * audio.h's own path open reads the ANSI code page on Windows, and this
- * header takes UTF-8 paths (v0.6.0). Called on the decode thread only, as
+ * header takes UTF-8 paths. Called on the decode thread only, as
  * audio.h reads its own file. */
 static int64_t yvid__snd_read(void* ctx, int64_t off, void* dst, int64_t n) {
     return yvid__src_read((yvid__src*)ctx, off, dst, n) == YVID_OK ? n : (int64_t)YVID_ERR_IO;
