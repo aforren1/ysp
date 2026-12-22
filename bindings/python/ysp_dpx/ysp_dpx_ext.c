@@ -58,7 +58,10 @@
 #include <math.h>
 #include <string.h>
 
-#define DP_VERSION YDPX_VERSION_STRING ".2"   /* .2: the CPython 3.11 floor, buffers read in place; .1: stats() has the trigger channel's counts */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_dpx.py checks it against
+ * pyproject.toml. */
+#define DP_VERSION YDPX_VERSION_STRING ".2"
 #define DP_QUEUE_DEFAULT 1024
 #define DP_QUEUE_MAX (1u << 20)
 #define DP_RECORDS_DEFAULT 4096

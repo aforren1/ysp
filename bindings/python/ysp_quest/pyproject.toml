@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-quest"
-version = "0.7.0.3"  # binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.7.0.2: ysp/quest.h v0.7.0, binding change 2 (enums as members only, Policy from ysp.rt, the stub; 0.7.0.1 was the CPython 3.10 floor); tests/test_quest.py checks it against __version__
+version = "0.7.0.3"  # ysp/quest.h's version; a fourth number counts binding-only changes (docs/bindings.md, "Versions"); tests/test_quest.py checks it against __version__
 description = "QUEST+ Bayesian adaptive psychophysics on a grid, with a background inference thread"
 readme = "README.md"
 requires-python = ">=3.11"

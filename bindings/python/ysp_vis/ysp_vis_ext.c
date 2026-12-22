@@ -670,7 +670,7 @@ static void vs_free_parked(ScreenObject* s) {
  * meanwhile, then busy off. Busy stays set through the frees: a movie's
  * unpin can run Python that gives up the GIL (an Audio's close), and with
  * busy off another thread's begin(), flip() or open walked the gfx's
- * movies while this one freed them (a review saw 9 such frees in 15 s).
+ * movies while this one freed them (9 such frees in 15 s in one run).
  * A call on the screen from a finalizer here raises BusyError. The caller
  * holds a reference to s. */
 static void sc_idle(ScreenObject* s) {

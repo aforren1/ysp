@@ -44,7 +44,7 @@ typedef struct ysp_penum {
 /* by[] from the class: every member now; an IntFlag's combinations of bits
  * at their first result (ysp_penum_out). Making all of them at import cost
  * ysp.response 15.5 ms of its import for two sets of 11 and 12 bits (Linux
- * desktop, CPython 3.12, 2026-12-14), against about 1 ms for a module
+ * desktop, CPython 3.12), against about 1 ms for a module
  * without such a set. */
 YSP_ENUM_FN int ysp_penum__table(ysp_penum* p) {
     const ysp_enum* d = p->d;

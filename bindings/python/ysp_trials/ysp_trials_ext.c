@@ -700,9 +700,10 @@ static int t_parse_constraint(PyObject* c, const ytr_desc* d, ytr_constraint* ou
 }
 
 /* A number of seconds, or a column name (kept as bytes in `names`). The
- * header takes nanoseconds since v0.3.0; ytr__s_ns() converts the way
- * v0.2.1 read seconds, so a draw is the nanosecond it was, and turns a
- * value out of [0, 1e6] s into -1 ns, which the header refuses by name. */
+ * header takes nanoseconds; ytr__s_ns() converts them as the header
+ * converts a column's seconds, so a value gives the same nanosecond either
+ * way, and turns a value out of [0, 1e6] s into -1 ns, which the header
+ * refuses by name. */
 static int t_jit_num(PyObject* dict, const char* key, int64_t* out, const char** col, PyObject* names) {
     double x;
     PyObject* v = PyDict_GetItemString(dict, key);
@@ -2340,8 +2341,7 @@ PyMODINIT_FUNC PyInit_trials(void) {
 
     /* From the compiled implementation, so it names the header actually built
      * in; the tests check pyproject.toml against it. */
-    /* .2: binding change 2, the CPython 3.11 floor, bytes read in place
-     * (2026-12-15); .1: binding change 1, the enum classes only (2026-12-14) */
+    /* the fourth number counts changes of the binding alone (docs/bindings.md, "Versions") */
     if (PyModule_AddStringConstant(m, "__version__", YTR_VERSION_STRING ".2") < 0) goto fail;
     PyModule_AddIntConstant(m, "INVALID", YTR_INVALID);
     PyModule_AddIntConstant(m, "REQUEUE", YTR_REQUEUE);

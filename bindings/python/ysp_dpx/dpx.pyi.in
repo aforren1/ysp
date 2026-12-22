@@ -211,7 +211,7 @@ class _Counts(TypedDict):
     overlaps: int
 
 # A record's fields after kind, t, t_ns, seq and aux depend on its kind
-# (docs/dpx.md, "Python binding"); kind is None for a kind this build does
+# (docs/dpx.md, "Bindings"); kind is None for a kind this build does
 # not know.
 _Record = dict[str, Any]
 

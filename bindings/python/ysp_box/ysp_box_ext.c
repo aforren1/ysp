@@ -44,10 +44,10 @@
 #include <math.h>
 #include <string.h>
 
-/* The distribution's version is the header's; a change to this binding
- * alone adds a fourth number. tests/test_box.py checks it against
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_box.py checks it against
  * pyproject.toml. */
-#define BOX_VERSION YBOX_VERSION_STRING ".4"   /* .4: the CPython 3.11 floor, buffers read in place (2026-12-15); .3: Kind.user(n) in and out (2026-12-14); .2: enums as members only, the stub (2026-12-14); .1: the CPython 3.10 floor */
+#define BOX_VERSION YBOX_VERSION_STRING ".4"
 
 /* Entries the decoder fills per ybox_decode() call. The header needs 1;
  * more means fewer calls per chunk. 64 events are 3 KB in the object. */

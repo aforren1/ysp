@@ -71,25 +71,8 @@
 #include "../python/ysp_eye/ysp_eye_bind.h"
 #include <limits.h>
 
-/* The binding's own version; the second output of 'version' is the header's. */
-/* 3.1.1: 'error' no longer reads the state first: ysp/eye.h 0.12.0's
- * yeye_error() takes the lock and gives a FAILED tracker's reason
- * (2026-12-21).
- * 3.1.0: stats.probe_backoffs (ysp/eye.h v0.10.0, 2026-12-20).
- * 3.0.0: the one-backend names of ysp/eye.h v0.8.0: 'eyelink_read',
- * 'eyelink_saved', 'pupil_core_notify', the open's eyelink_restore,
- * stats.eyelink_mode; the 2.4.0 names are gone (2026-12-16).
- * 2.4.0: 'read', an EyeLink variable's value; stats.eyelink_mode; the open's
- * restore (a cell of names) and 'saved'; 'notify', a Pupil Core
- * notification (ysp/eye.h v0.7.0, 2026-12-16).
- * 2.3.0: 'cal_shown', a target's flip onset (ysp/eye.h v0.6.0, 2026-12-15).
- * 2.2.0: the webcam: backend 'webcam', the open's cam struct, 'cam_feed',
- * 'cam_stats', 'cam_lost' (2026-12-14).
- * 2.1.0: the shared tables (bindings/share/): 'constants' Kind has USER, as
- * ysp.input.Kind (2026-12-14).
- * 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
- * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
- * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define EM_BINDING_VERSION "3.1.1"
 
 typedef struct em_eye {

@@ -54,9 +54,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The header's version and the binding's change (tests check pyproject.toml):
- * .1, the enum classes (binding change 1, 2026-12-14); .2, the CPython 3.11
- * floor, samples read in place (binding change 2, 2026-12-15). */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_audio.py checks it against
+ * pyproject.toml. */
 #define AU_VERSION YAU_VERSION_STRING
 #define AU_S_MAX 4611686018.0
 

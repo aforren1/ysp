@@ -83,26 +83,10 @@
 #endif
 
 /* The distribution's version tracks screen.h's, with a fourth number for a
- * change of the binding alone (docs/bindings.md, ysp-vis). None on
- * screen.h 0.24.2 (the waits read the clock before they look; no binding
- * change), nor on 0.24.1 (a format bound for MinGW). None on 0.24.0 (one
- * display id for the process: displays(),
- * find_display() and Screen.display() give it, and it holds across
- * lists and a mode switch). Before, on 0.23.0: .1: find_display(), Screen.display() and
- * Display.x_display.
- * 0.23.0 itself: a display by name, not bound; built on ysp/audio.h
- * 0.10.0, whose shared table refuses another minor (ysp-audio>=0.10,<0.11).
- * None on 0.22.0 (the input bridge's gate). Before, on 0.21.0: .4: built on
- * ysp/timeline.h 0.9.0, whose shared table refuses another minor (the
- * ysp-timeline range moves to >=0.9,<0.10). .3: the
- * CPython 3.11 floor, buffers read in place (pixels, numbers, a
- * SeqWriter frame of any buffer). .2: enums as
- * IntEnum and IntFlag members only (ysp_vis_enums.h; docs/bindings.md,
- * "One way: enums"), the stubs. .1: ysp/gfx.h 0.23.1 (M16 on an R32F
- * scene; targets of format 0 RGBA32F with M16 and C48). The fourth number
- * belongs to one screen.h; a new screen.h drops it. While there is one,
- * an #error here stops the build at a new screen.h until someone drops
- * it (the review of 0.19.0.1); with none, there is no guard. */
+ * change of the binding alone (docs/bindings.md, "Versions"). The fourth
+ * number belongs to one screen.h; a new screen.h drops it. While there is
+ * one, an #error here stops the build at a new screen.h until someone
+ * drops it; with none, there is no guard. */
 #define YV_VERSION YSCR_VERSION_STRING
 
 #define YV_RECORDS 4096   /* flip records kept between records() calls */

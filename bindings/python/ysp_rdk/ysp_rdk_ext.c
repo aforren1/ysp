@@ -43,12 +43,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The distribution's version is the header's. A change to this binding
- * alone adds a fourth number (0.3.0.1 was the CPython 3.10 floor; 0.3.1.1
- * the enum classes, one spelling per value; 0.3.1.2 the CPython 3.11
- * floor), which goes when the header's
- * version moves; tests/test_rdk.py checks that this and pyproject.toml
- * agree. */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_rdk.py checks it against
+ * pyproject.toml. */
 #define RDK_VERSION YRDK_VERSION_STRING ".2"
 
 /* The largest time in seconds that converts back to its ns exactly. With

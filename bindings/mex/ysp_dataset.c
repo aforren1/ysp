@@ -42,11 +42,8 @@
 #define PM_MOD "ysp_dataset"
 #include "ysp_mex_util.h"
 
-/* The MEX function's own version (docs/bindings.md, Versions); the
- * header's is the second output of 'version'. */
-/* 2.0.0: a column's type by its one name, matched without case ('float',
- * 'logical', 'str' and 'char' are gone). 1.1.0: frames.csv's extension_s
- * (ysp/dataset.h 0.3.0). */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define MEX_BINDING_VERSION "2.0.0"
 
 #define YSP_DATASET_IMPLEMENTATION

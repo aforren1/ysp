@@ -199,7 +199,7 @@ def test_instances_match_single_stimuli():
         g.prime()
         a = np.frombuffer(scene(s, g, lambda: g.draw(singles)), np.float32)
         b = np.frombuffer(scene(s, g, lambda: g.draw(I)), np.float32)
-        # ysp/gfx.h STATUS: each element within 9.2e-6 of the same stimulus drawn alone
+        # docs/gfx.md, "v0.4: instances", Tests: each element within 9.2e-6 of the same stimulus drawn alone
         assert np.abs(a - b).max() < 2e-5
         assert np.abs(a - 0.5).max() > 0.1
 

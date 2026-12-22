@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-box"
-version = "0.3.1.4"  # binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.3.1.3: ysp/box.h v0.3.1, binding change 3 (Kind.user(n) in and out; 2: enums as members only, the stub; 1: the CPython 3.10 floor); tests/test_box.py checks it against __version__
+version = "0.3.1.4"  # ysp/box.h's version; a fourth number counts binding-only changes (docs/bindings.md, "Versions"); tests/test_box.py checks it against __version__
 description = "Response and trigger box protocols: captured bytes to input events and clock pairs, and output bytes"
 readme = "README.md"
 requires-python = ">=3.11"

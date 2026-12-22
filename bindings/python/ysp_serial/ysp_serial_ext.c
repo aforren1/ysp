@@ -89,13 +89,10 @@ static ysp_penum ps_enum[YSB_N_SETS];
 static ysp_penum ps_policy;
 #define PS_E(i) (&ps_enum[i])
 
-/* The distribution's version is the header's. A change to this binding
- * alone adds a fourth component (0.5.0.1: times in seconds, 0.5.0.2: the
- * async reader), so such a change gets a new version without naming a
- * header that does not exist. When the header's version moves, the suffix
- * goes, here and in pyproject.toml (0.6.0 has none);
- * tests/test_serial.py checks that the two agree. */
-#define PS_VERSION YSER_VERSION_STRING   /* the header's alone from v0.7.2 (0.7.1.2: the CPython 3.11 floor, write() reads in place; .1: enums as members only, Policy from ysp.rt) */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_serial.py checks it against
+ * pyproject.toml. */
+#define PS_VERSION YSER_VERSION_STRING
 
 /* ps_seconds() flags. */
 #define PS_S_INF  1  /* math.inf means "forever" (YSER_TIMEOUT_INFINITE) */

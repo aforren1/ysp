@@ -45,8 +45,7 @@ PyMODINIT_FUNC PyInit_input(void) {
         if (ysp_penum_init(&in_enum[i], in_sets[i], m, "ysp.input", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
     Py_DECREF(enum_mod);
     /* the header's version; a change to this binding alone adds a fourth number
-     * (.2: the CPython 3.11 floor, 2026-12-15; .1: Kind.user(n), the caller's
-     * kinds 9 to 15, 2026-12-14) */
+     * (docs/bindings.md, "Versions") */
     if (PyModule_AddStringConstant(m, "__version__", YIN_VERSION_STRING ".2") < 0) goto fail;
     return m;
 fail:

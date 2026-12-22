@@ -29,9 +29,9 @@
 #include "ysp_mex_util.h"
 #include "ysp_mex_enum.h"
 
-/* The MEX function's own version (docs/bindings.md, Versions); the
- * header's is the second output of 'version'. */
-#define MEX_BINDING_VERSION "2.1.0"   /* 2.1.0: kinds 'user+1' to 'user+7' in and out (2026-12-14); 2.0.0: enums as names only, in and out (2026-12-14) */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
+#define MEX_BINDING_VERSION "2.1.0"
 
 #define YSP_BOX_IMPLEMENTATION
 #include "ysp/box.h"

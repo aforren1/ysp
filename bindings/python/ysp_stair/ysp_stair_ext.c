@@ -498,8 +498,7 @@ PyMODINIT_FUNC PyInit_stair(void) {
 
     /* From the compiled implementation, so it names the header actually built
      * in; the tests check pyproject.toml against it. */
-    /* .3: the CPython 3.11 floor, load() reads in place (2026-12-15); .2: enums as members
-     * only, the stub (2026-12-14); .1 was the CPython 3.10 floor */
+    /* the fourth number counts changes of the binding alone (docs/bindings.md, "Versions") */
     if (PyModule_AddStringConstant(m, "__version__", YST_VERSION_STRING ".3") < 0) goto fail;
     PyModule_AddIntConstant(m, "MAX_TRIALS", YST_MAX_TRIALS);
     PyModule_AddIntConstant(m, "MAX_REVERSALS", YST_MAX_REVERSALS);

@@ -662,9 +662,7 @@ PyMODINIT_FUNC PyInit_pack(void) {
         Py_XDECREF(enum_mod);
         if (bad) goto fail;
     }
-    /* .3: the CPython 3.11 floor, the hashes read in place (binding change 3,
-     * 2026-12-15); .2: Verify and Kind, members only (binding change 2,
-     * 2026-12-14); .1 was the CPython 3.10 floor (2026-10-27) */
+    /* the fourth number counts changes of the binding alone (docs/bindings.md, "Versions") */
     if (PyModule_AddStringConstant(m, "__version__", YPAK_VERSION_STRING ".3") < 0) goto fail;
     PyModule_AddIntConstant(m, "FORMAT", YPAK_FORMAT);
     PyModule_AddIntConstant(m, "ALIGN", YPAK_ALIGN);

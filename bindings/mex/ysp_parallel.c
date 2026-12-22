@@ -66,11 +66,8 @@
 #include "../python/ysp_parallel/ysp_parallel_bind.h"
 #include "ysp_mex_enum.h"
 
-/* The binding's own version, apart from ysp/parallel.h's (the second output
- * of 'version'): 2.1.0 has 'info' (ysp/parallel.h 0.6.0: an empty 'open'
- * takes the only port listed, and 'info' says which); 2.0.0 takes and gives
- * names (docs/bindings.md, "One way: enums"); before it, the binding had no
- * number of its own. */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define PP_BINDING_VERSION "2.1.0"
 
 /* ---- handle table: tracks every open port for cleanup ------------------ */

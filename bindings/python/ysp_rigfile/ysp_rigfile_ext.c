@@ -55,14 +55,9 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* .0 of 0.11.1: desc() of an eyelink role gives eyelink_restore, ysp-eye 0.8.0's name for the list (2026-12-16).
- * .0 of 0.11.0: role()['eye'] has commands and restore, desc() of an eye role passes them to ysp.eye.Tracker
- * (ysp-eye 0.7.0) (2026-12-16). .1 of 0.9.0: the CPython 3.11 floor (2026-12-15). .0 of 0.9.0: role()['eye']['edf'] (2026-12-15).
- * .2 of 0.8.0: the CPython 3.11 floor (2026-12-15), on its branch. .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
- * binds the webcam) (2026-12-15). .0: the mouse and webcam families; role()['eye'] has camera, camera_size, threads, workers
- * and cpus (2026-12-14). Before, on 0.7.0: */
-/* .2: a source's kind may be Kind.user(n) (2026-12-14); .1: binding change 1, enums as members only,
- * desc() for eye and dpx roles, the stub (2026-12-14) */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_rigfile.py checks it against
+ * pyproject.toml. */
 #define RG_VERSION YRIG_VERSION_STRING ".0"
 
 static PyObject* RgError;

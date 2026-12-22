@@ -47,13 +47,12 @@
 
 #include <stddef.h>
 
-/* The binding's own version (README.md, "Versions"); the second output of
- * 'version' is the header's. */
-#define AUM_VERSION "2.1.0"   /* 2.1.0: the device's id in caps and capture_info (ysp/audio.h 0.10.0);
-                               * 2.0.0: names only, in and out (the enum tables); 1.0.2: WAV paths as UTF-8 */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
+#define AUM_VERSION "2.1.0"
 #define AUM_S_MAX 4611686018.0
 
-/* A path as UTF-8, which ysp/audio.h takes from 0.7.3; mxMalloc'd for this
+/* A path as UTF-8, which ysp/audio.h takes; mxMalloc'd for this
  * call. mxArrayToString() gives MATLAB's local code page, where a folder
  * named with Omega or a CJK ideograph is lost. Octave keeps char as UTF-8
  * bytes and has no mxArrayToUTF8String(). */

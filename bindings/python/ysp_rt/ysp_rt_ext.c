@@ -594,9 +594,7 @@ PyMODINIT_FUNC PyInit_rt(void) {
         Py_XDECREF(enum_mod);
         if (bad) goto fail;
     }
-    /* .4: Fit(quantum=) (binding change 4, 2026-12-16); .3: the CPython 3.11
-     * floor (binding change 3, 2026-12-15); .2: DirKind, FitMode and FitFlag,
-     * members only (binding change 2, 2026-12-14); .1 was the Policy class */
+    /* the fourth number counts changes of the binding alone (docs/bindings.md, "Versions") */
     if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".4") < 0) goto fail;
     if (rt_add_obj(m, "DEFAULT_SPIN", rt_s(YRT_DEFAULT_SPIN_NS)) < 0 ||
         rt_add_obj(m, "VIRTUAL_T0", rt_s(YRT_VIRTUAL_T0_NS)) < 0)

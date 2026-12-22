@@ -341,9 +341,8 @@ function test_mex_eye()
     tok = regexp(txt, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
-    % 44 since 2.4.0: eyelink_read, eyelink_saved, pupil_core_notify (named so
-    % since 3.0.0); 41 since 2.3.0: cal_shown; 40 since 2.2.0: cam_feed,
-    % cam_stats, cam_lost (test_mex_eye_webcam.m)
+    % 44 commands, among them eyelink_read, eyelink_saved, pupil_core_notify,
+    % cal_shown, and cam_feed, cam_stats, cam_lost (test_mex_eye_webcam.m)
     check(numel(cmds) == 44 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
     for i = 1:numel(cmds)
         try
@@ -365,7 +364,7 @@ function test_mex_eye()
     expect_error('ysp_eye:handle', @() ysp_eye('mouse_feed', h, 1, 1));
 
     % ---- clear closes what is open ----
-    % MATLAB, and Octave 7.3 too (measured 2026-12-14), unloads the MEX file
+    % MATLAB, and Octave 7.3 too (measured), unloads the MEX file
     % at the clear, and the fake's state with it: what the close did can be
     % read only where the file stays loaded (the fake's opens survive). In
     % all of them the old handle is gone and a new open runs.

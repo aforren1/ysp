@@ -309,9 +309,9 @@ static int yv_font_sync(yv_font* f, char* err, size_t cap) {
         }
         /* The first set made the text program: prime it, so the first
          * frame that draws text does not pay its first draw (TEXT, PRIME).
-         * Between frames too: since ysp/screen.h 0.10.3 no presented
-         * buffer stays bound after a flip, so the prime no longer waits
-         * for the screen (it did, 19 s to more than 5 min). */
+         * Between frames too: no presented buffer stays bound after a flip
+         * (ysp/screen.h), so the prime does not wait for the screen (a wait
+         * there took 19 s to more than 5 min). */
         if (first && g->prime && ygfx_prime(&g->g) < 0) return yv_gfx_err(g, YGFX_ERR_GL, err, cap);
     }
     return 0;

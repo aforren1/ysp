@@ -136,8 +136,8 @@ static int ysp_timeline_api_import_py(void) {
     char err[256];
     const ysp_timeline_api* a;
     /* PyCapsule_Import() imports "ysp" and then reads attributes, so in
-     * CPython 3.12 it failed for an owner not imported yet (found 2026-10-27,
-     * ysp-vis importing ysp.timeline). */
+     * CPython 3.12 it fails for an owner not imported yet (ysp-vis importing
+     * ysp.timeline). */
     PyObject* owner = PyImport_ImportModule("ysp.timeline");
     if (!owner) return -1;
     Py_DECREF(owner);
