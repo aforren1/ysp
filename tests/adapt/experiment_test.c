@@ -907,7 +907,8 @@ static void run_numbers(void) {
         yjs_arena_free(&ar);
     }
     {
-        /* a boolean's true without rules that make it: no warning, no refusal (pack.md 16) */
+        /* a boolean's true without rules that make it: no warning, no refusal
+         * (pack.md, "Decisions: the definition and its lookups") */
         static yexp_report r;
         yjs_arena ar;
         yexp_def* d = NULL;

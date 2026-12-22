@@ -1,5 +1,5 @@
 /* emoji_bench.c - what color glyphs cost, and what text and images cost
- * before and after them (docs/gfx.md, "Paint records"; docs/pack.md 18).
+ * before and after them (docs/gfx.md, "Paint records"; docs/pack.md 5.6).
  *
  * Usage:
  *   emoji_bench --info FONT...

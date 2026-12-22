@@ -516,7 +516,7 @@ another job was using the machine during the run.
 - The player ([player.md](player.md)) lowers the checked form and runs it
   on the simulated display. A real window and a real device are not built.
 - The pack tool calls `yexp_load()` and `yexp_canonical()` from v0.8.0
-  (pack.md 16). It supplies entries, columns, levels and `ytr_rules()`; the
+  (pack.md 5.4). It supplies entries, columns, levels and `ytr_rules()`; the
   rig, the parameter tables and `ytl_check_ops()` are skipped at build.
 - The player is the first host that calls `ytr_rules()`, a dry `ytr_open()`
   and `ytl_check_ops()` at the variables' extremes; `tests/player/` runs them

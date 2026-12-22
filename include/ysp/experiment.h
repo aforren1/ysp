@@ -118,7 +118,7 @@
  *   CANONICAL BYTES
  *   ---------------------------------------------------------------------
  *   yexp_canonical() writes ysp/json.h's canonical form with one LF after
- *   the value, as the pack tool does (pack.md 16), and with every key at its
+ *   the value, as the pack tool does (pack.md 5.4), and with every key at its
  *   default left out; the SHA-256 of those bytes is the experiment ID. A
  *   duration is the exact decimal of its nanoseconds. Another real goes
  *   through its double (yjs_double(), then yjs_new_double()), so
@@ -6861,8 +6861,9 @@ static void yexp__check_steps(yexp__ctx* c, const yexp__scope* s, const yexp_ste
 }
 
 /* Whether the leaf's rules can make practice, warmup and after_break true:
- * a key is required only for a value some trial can take (pack.md 16). Rules
- * this cannot read keep both values. */
+ * a key is required only for a value some trial can take (pack.md,
+ * "Decisions: the definition and its lookups"). Rules this cannot read
+ * keep both values. */
 static void yexp__rules_truth(const yexp_node* leaf, int rt[3]) {
     const char* p = leaf->rules;
     rt[0] = rt[1] = rt[2] = 0;

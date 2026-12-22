@@ -40,8 +40,9 @@
  *   manifest differs from v0.2.0's by that line, and every other entry is
  *   byte-identical to v0.2.0's.
  *
- *   v0.4.0 (2026-10-13): phase 3 (docs/pack.md 13). VIDEO and its
- *   VIDEO_INDEX from an MPEG-1 or MP4 file, as given or made by an ffmpeg
+ *   v0.4.0 (2026-10-13): phase 3 (docs/pack.md, "Sources from other
+ *   programs"). VIDEO and its VIDEO_INDEX from an MPEG-1 or MP4 file,
+ *   as given or made by an ffmpeg
  *   step whose argument vector and version the manifest records (the tool
  *   encodes on one thread, `-threads 1` and libx265's pools=1, and refuses
  *   the author's thread settings, so any machine rebuilds the bytes; the
@@ -55,7 +56,7 @@
  *   of the v0.3.0 test corpus is byte-identical.
  *
  *   v0.6.0 (2026-10-21): the experiment's glyph runs (gap G9 of
- *   docs/experiment_format.md; docs/pack.md 4.5 and 15). When the
+ *   docs/experiment_format.md; docs/pack.md 4.5 and 5.5). When the
  *   experiment entry is a version 1 definition, every text its text
  *   stimuli can show (literals, string-column levels of every table a node
  *   names, vars values and choices, every value of a lookup's map) is laid
@@ -71,7 +72,7 @@
  *   tool version.
  *
  *   v0.8.0 (2026-11-09): the definition goes through ysp/experiment.h
- *   (docs/pack.md 16). A definition the loader refuses stops the build with
+ *   (docs/pack.md 5.4). A definition the loader refuses stops the build with
  *   its message; the entry is the loader's canonical bytes, keys at their
  *   defaults left out, so a pack whose definition writes one gets another
  *   experiment ID and pack ID than v0.7.0 gave. The tool gives the loader
@@ -90,7 +91,7 @@
  *   byte-identical.
  *
  *   v0.11.0 (2026-11-18): color glyphs (pack/layout 0.3.0, ysp/pack.h
- *   0.5.0, docs/pack.md 18). An emoji of a COLR font in a block's text is
+ *   0.5.0, docs/pack.md 5.6). An emoji of a COLR font in a block's text is
  *   laid out as its layers in a paint run; the GLYPHRUNS entry is then
  *   version 2 (a run's flags above its 16-bit font index), the font's
  *   CURVESET holds the paint records first and the layer glyphs after the
@@ -106,7 +107,7 @@
  *   0.3.0); entries without color glyphs are byte-identical.
  *
  *   v0.7.0 (2026-10-22): the definition's canonical bytes and its lookups
- *   (docs/pack.md 16). An experiment entry that is a definition ("format":
+ *   (docs/pack.md 5.4). An experiment entry that is a definition ("format":
  *   "ysp-experiment") is stored as ysp/json.h's canonical form with one
  *   LF after it, derivation {"op": "canonical"} (experiment_format.md
  *   D2), not as the source's bytes; so definitions that differ only in
@@ -129,7 +130,8 @@
  *   the encode.
  *
  *   v0.5.0 (2026-10-20): the ffmpeg step runs on N threads, not one (the
- *   user's decision of 2026-10-20, docs/pack.md 14): N is the resource's
+ *   user's decision of 2026-10-20, docs/pack.md, "The ffmpeg step:
+ *   threads and the CPU"): N is the resource's
  *   "threads" (1 to 64) or the machine's logical processors, passed as
  *   `-threads N` (libx265: pools=N and x265's frame threads for N),
  *   recorded in the derivation, and used again by `ypak rebuild`. With N

@@ -1,4 +1,4 @@
-/* pack_bench - the costs of docs/pack.md section 8, on packs ypak built:
+/* pack_bench - the costs of docs/pack.md, "Reader costs", on packs ypak built:
  *
  *     pack_bench PACK [rounds]
  *

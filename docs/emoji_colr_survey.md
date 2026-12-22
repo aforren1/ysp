@@ -129,7 +129,7 @@ repository; the URLs and hashes below get the same bytes.
 - Default emoji font: Twemoji (Mozilla's COLRv0 build; art CC BY 4.0).
 
 Built 2026-11-18: [layout.md](layout.md#color-glyphs) (the flattening and
-the refusals), [pack.md](pack.md#18-color-glyphs-tool-v0110-2026-11-18)
+the refusals), [pack.md](pack.md#56-color-glyphs-the-forms-and-the-refusals)
 (the forms and the measured packs) and [gfx.md](gfx.md#paint-records)
 (the drawing and its cost). The exact overlap test refuses 15 of Noto's
 group-opacity glyphs and 8 of Fluent Color's, within the box bounds

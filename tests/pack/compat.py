@@ -1,5 +1,5 @@
 """Reads ysp packs with other zip readers and compares every entry with the
-manifest's SHA-256 (docs/pack.md 9.1). A reader that is not installed is
+manifest's SHA-256 (docs/pack.md, "Zip readers"). A reader that is not installed is
 skipped with a message. Exit 0 when every reader that ran agreed.
 
     uv run --no-project python tests/pack/compat.py PACK [PACK...]

@@ -1001,7 +1001,7 @@ int pl_stim_set_text(pl_player* p, pl_stim* s) {
         memset(&d, 0, sizeof d);
         d.set = p->csets[run->font];
         /* a run of color glyph layers: each item's color is its paint
-         * record's texel in the set (pack format 2, docs/pack.md 18) */
+         * record's texel in the set (pack format 2, docs/pack.md 5.6) */
         if (run->flags & YPAK_RUN_PAINT) d.fields = YGFX_I_PAINT;
         d.items = (const ygfx_citem*)(const void*)(p->runs.items + 8 * (size_t)(block->item_first + run->first));
         d.n = (int)run->n;

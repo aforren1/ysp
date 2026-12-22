@@ -22,7 +22,7 @@ acceptance tests of its loader and player; its decisions are D21 to D41
 | Decision | Source |
 |---|---|
 | Durations in definitions, scripts and data files are seconds. C APIs take `int64_t` ns. (2026-10-07) | rig_spec 14.6; conventions.md, Units |
-| An experiment names roles. Only the rig profile names ports, paths and serial numbers, and the profile and the display calibration stay on the rig. | devices_spec 3 (principle 7), 11.1, 11.2; pack.md 10, question 1 |
+| An experiment names roles. Only the rig profile names ports, paths and serial numbers, and the profile and the display calibration stay on the rig. | devices_spec 3 (principle 7), 11.1, 11.2; pack.md, "Open questions", question 1 |
 | ysp/json.h is the strict reader and the canonical writer: unknown and duplicate keys refused, errors with a line and a column, keys in bytewise order, two spaces, LF. | json.md; devices_spec 11.2 |
 | The definition is the pack's one EXPERIMENT entry. The manifest records its SHA-256, so the pack ID commits to it. Resources are in their canonical forms. | rig_spec 5; pack.md 2.8, 2.11, 3, 4.12 |
 | The tree is fixed at load. No node is added or removed at run time. | rig_spec 14.6 |
@@ -106,7 +106,7 @@ that structure; it does not invent a new one.
   loader that writes each real back through `yjs_double()` and
   `yjs_new_double()` makes them one; the experiment ID then depends on
   the double, not the text.
-- Built (pack tool v0.7.0, 2026-10-22; pack.md 16): the tool stores a
+- Built (pack tool v0.7.0, 2026-10-22; pack.md 5.4): the tool stores a
   definition as ysp/json.h's canonical bytes with one LF after the value,
   as the manifest and the rig profile end, and records `"op":
   "canonical"`. The source's SHA-256 in the manifest is the canonical
@@ -1100,7 +1100,7 @@ writer's column rule). A pack entry is named by its exact pack name
 |---|---|
 | A number, a string, a bool, an array of numbers | The value |
 | `"$name"` | A variable (2.3). A literal text that starts with `$` is written `"$$..."` |
-| `{"by": VALUE, "map": {KEY: VALUE, ...}}` | A lookup. KEY is the text of `by`'s value; a bool is `"true"` or `"false"`; a number is its canonical text (`0.50` is `"0.5"`). The loader checks that `map` has every level that `by` can take (table levels, `choice` lists, outcomes). The pack tool does it at build (v0.7.0, pack.md 16), in each leaf that reaches the lookup: a level without a key is an error that names the stimulus, the key and the levels; a key no level reaches is a warning. A boolean built-in takes only the values the leaf's rules can make: `practice` is `"true"` only with `practice N`, `warmup` with `warmup N`, `after_break` with `block_size N` or blocked groups; otherwise `"false"` only, and a `"true"` key is a key no level reaches |
+| `{"by": VALUE, "map": {KEY: VALUE, ...}}` | A lookup. KEY is the text of `by`'s value; a bool is `"true"` or `"false"`; a number is its canonical text (`0.50` is `"0.5"`). The loader checks that `map` has every level that `by` can take (table levels, `choice` lists, outcomes). The pack tool does it at build (v0.7.0, pack.md 5.4), in each leaf that reaches the lookup: a level without a key is an error that names the stimulus, the key and the levels; a key no level reaches is a warning. A boolean built-in takes only the values the leaf's rules can make: `practice` is `"true"` only with `practice N`, `warmup` with `warmup N`, `after_break` with `block_size N` or blocked groups; otherwise `"false"` only, and a `"true"` key is a key no level reaches |
 | `{"linspace": [lo, hi, n]}` | n values from lo to hi (`yqst_linspace()`) |
 | `{"gamut": "stimulus.property"}` | The largest value of the property inside the display's gamut (`ycol_max_scale()`; for a `michelson` contrast, `ycol_michelson()`'s `max`) |
 | `{"michelson": VALUE}` | Only for `contrast`: a Michelson contrast in light through the calibration; defines `$contrast_shown` (`ycol_michelson()`: `scene` is the stimulus's contrast, `shown` is `$contrast_shown`) |

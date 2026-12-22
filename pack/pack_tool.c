@@ -1540,7 +1540,7 @@ static int build_shader(B* b, E* e) {
  * alike: a profile is accepted when it is sRGB's, which the default and
  * the "encoding" name already say, and refused otherwise. v0.3.0 refused
  * every iCCP; 3 of the 4 profiles in PsychoPy's demo photographs are
- * sRGB's (docs/pack.md 13). */
+ * sRGB's (docs/pack.md 4.9). */
 static int icc_ok(B* b, const E* e, const char* what, const void* p, size_t n) {
     char why[256];
     int s = ypt_icc_srgb(p, n, why, sizeof why);
@@ -1908,8 +1908,9 @@ static int ffmpeg_version(const char* prog, char* out, size_t cap) {
 /* Every encoder measured gives other bytes with another thread count
  * (libx264, libx265, mpeg1video, mpeg2video), and ffmpeg's default count
  * is the machine's, so the tool sets the count and records it. Decided
- * 2026-10-20 (docs/pack.md 4.10, 9.1), replacing one thread for every
- * encode (2026-10-14), 3 to 4 times slower at 1080p than 16 threads: with the count
+ * 2026-10-20 (docs/pack.md 4.10, "The ffmpeg step: threads and the
+ * CPU"), replacing one thread for every encode (2026-10-14), 3 to 4
+ * times slower at 1080p than 16 threads: with the count
  * fixed, each encoder gave one set of bytes under every CPU affinity and
  * on Windows and Linux, so the count is a parameter like any other, and a
  * rebuild runs ffmpeg with the recorded one. libx265 needs its pool and
@@ -1935,7 +1936,7 @@ static int machine_threads(void) {
  * pools=1, 4, 8 and 16), written out so the command states it. */
 static int x265_frame_threads(int n) { return n >= 32 ? 5 : n >= 16 ? 4 : n >= 8 ? 3 : n >= 4 ? 2 : 1; }
 
-/* Decided 2026-10-20 (docs/pack.md 10, question 12): flags that keep an
+/* Decided 2026-10-20 (docs/pack.md, "Open questions", 12): flags that keep an
  * encoder's bytes the same on another CPU and another build of the same
  * ffmpeg version. libx265's info message (an SEI) names the build's OS and
  * compiler and the CPU flags x265 detected; with info=0 its bytes were one

@@ -615,7 +615,7 @@ layers, 2: version 1 paints).
 
 `ylay_add_font()` flattens every color glyph of a COLR font (v0.3.0), so
 a layout gives an emoji as layers that `ysp/gfx.h` draws, and the pack
-stores them (pack.md 18). The decisions are the user's of 2026-11-18
+stores them (pack.md 5.6). The decisions are the user's of 2026-11-18
 ([emoji_colr_survey.md](emoji_colr_survey.md), "Decisions").
 
 - Each glyph that COLR has (version 1 paint, or version 0 layers) is
@@ -669,7 +669,7 @@ stores them (pack.md 18). The decisions are the user's of 2026-11-18
 - What the layers cannot draw exactly is refused per glyph; a layout that
   uses the glyph fails with `YLAY_ERR_REFUSED`, naming the font, the
   cluster's codepoints, the glyph, the feature and what to use instead.
-  The list is in [pack.md](pack.md#what-the-tool-refuses) 18.
+  The list is in [pack.md](pack.md#56-color-glyphs-the-forms-and-the-refusals), 5.6.
 - A layout puts each color glyph's layers, in order, in a run of their
   own (`ylay_run.flags` `YLAY_RUN_PAINT`): one per font and size, so a
   page of emoji is one draw. The items' `color` is the record's texel
@@ -680,7 +680,7 @@ stores them (pack.md 18). The decisions are the user's of 2026-11-18
 Twemoji Mozilla v0.7.0: COLR version 0,
 3,689 color glyphs, no gradients and no transforms, so every glyph draws
 exactly (0 refused; 33,179 layers, no layer glyph of its own), and the
-smallest pack of the fonts measured (pack.md 18). "Default" means:
+smallest pack of the fonts measured (pack.md, "Color glyphs: packs"). "Default" means:
 
 - `tools/fetch_twemoji.py` fetches the font and its `LICENSE.md` at tag
   v0.7.0 and writes them only when their SHA-256 values match the ones in

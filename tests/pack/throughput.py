@@ -1,4 +1,5 @@
-"""Throughput of `ypak build` per resource kind (docs/pack.md 8.2).
+"""Throughput of `ypak build` per resource kind (docs/pack.md, "The
+tool's throughput per kind").
 
     uv run --no-project python tests/pack/throughput.py YPAK CORPUS [--rounds 5] [--json OUT]
 

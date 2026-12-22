@@ -267,7 +267,7 @@ an entry or a range of it as a copy (bytes, or a `uint8` column), read the
 manifest and the experiment definition, and verify the whole pack or one
 entry. A failure raises the header's message (`ysp.pack.CorruptError`,
 `ysp_pack:corrupt`, ...). The Python calls that hash or copy entry data
-release the GIL. [docs/pack.md](pack.md#17-bindings-2026-10-25) has what is
+release the GIL. [docs/pack.md](pack.md#not-bound-and-why) has what is
 not bound and why.
 
 ### VPixx: ysp.dpx, ysp_dpx
