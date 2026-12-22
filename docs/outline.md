@@ -2,8 +2,8 @@
 
 Status: v0.5.0, 2026-11-18 (v0.2.1, 2026-10-07, for the measurements; v0.5.0: [texels no glyph references](#v050-texels-no-glyph-references)). v0.1.0 built the font reader, the sweep,
 exact alpha, strokes and curve sets; v0.2.0 adds the SVG subset reader and
-cheaper strokes; v0.2.1 places TrueType glyphs where HarfBuzz places them. The design was reviewed and approved by the coordinator
-on 2026-10-06; "Decisions" records the answers. The manual in the header
+cheaper strokes; v0.2.1 places TrueType glyphs where HarfBuzz places them. "Decisions" records the design
+decisions. The manual in the header
 says what the calls do; this note says why, and holds the measurements.
 
 ## Why an outline builder
@@ -32,22 +32,31 @@ The probe of 2026-10-06 left four jobs open, and this header does them:
 
 ## Decisions
 
-| Question | Decision | Why |
+Options considered for the design, each with its measurement where one
+was made. Rows are not deleted.
+
+| Option | Measured | Decision |
 |---|---|---|
-| Font reader | Our own, bounds-checked | stb_truetype stores vertices as `short` and casts CFF coordinates and composite transforms to integers, so fractional CFF points move by up to half a unit; it says "NO SECURITY GUARANTEE"; the player reads fonts from other labs' packs. |
-| One core | A sweep over pieces monotone in x and y, with algebraic crossings | It removes overlaps, it feeds the rasterizer, and strokes need it. |
-| Overlap removal | `yol_resolve()`, on by default for curve sets (`keep_overlaps` turns it off) | Coordinator, 2026-10-06. It makes exact-area coverage exact for every glyph and lets ysp/gfx.h trust the RESOLVED flag. |
-| RESOLVED flag | Glyph flag bit 2 (`YGFX_CSET_RESOLVED`), set on every glyph the builder resolves, never with `keep_overlaps` | Assigned by the gfx worker on 2026-10-06. ysp/gfx.h does not verify it. |
-| Exact alpha | Resolve once, then closed-form signed-area accumulation per pixel cell | Measured in phase 1: equal to a direct exact sweep to 3.8e-13 of full scale on 25,000 glyphs, and 3 to 4 times cheaper per size. |
-| Stroke fold | Nehab (2020): evolute elements where the curvature radius is below the half width | Measured: 0 wrong pixel centers on 400 random curves, against 186 on 30 curves for half bands alone (phase 1). |
-| Cubics | Uniform split with a proven bound | A fitted conversion cut Source Han Sans JP's curves by 16 percent at best, under the 20 percent the coordinator set, and built sets 1.4 to 11 times slower (Cost). Deleted. |
-| No-pack layout | cmap and hmtx lookups only; examples/outline/font.c lays out a Latin label by advances | Coordinator, 2026-10-06. Real text needs shaping, kerning and bidi: Skribidi. |
-| Variable fonts | The default instance; an instance is refused by name | Coordinator, 2026-10-06. gvar is about 300 lines, when an experiment needs it. |
-| New code | `YOL_ERR_NUMERIC` = -12 | -11 is ysp/video.h's NOT_IMPLEMENTED. |
-| SVG subset | Built in v0.2.0 (SVG below) | After the font path, the tests, the bars and the stroke knobs, as planned. |
-| Round joins and caps | The sector of the disk that no band covers, and band end lines split at the segment's ends | Exact for the round stroke, and 2.8 to 4.6 times fewer positions and crossings in the sweep (Cost). |
-| TrueType placement | HarfBuzz's rule (v0.2.1): the outline moves in x by the hmtx left side bearing minus the glyf xMin, or by the USE_MY_METRICS component's difference; CFF never moves | Coordinator, 2026-10-07, after the layout probe (docs/layout_probe.md 4.1). Skribidi positions glyphs with HarfBuzz, so an outline that HarfBuzz moves must move the same distance, or the glyph sits off its pen position. HarfBuzz follows the TrueType rasterizer's phantom points; fontTools does not. Placement against HarfBuzz, below, has the numbers. |
-| Sweep order | Sorted in each strip, as in v0.1 | A persistent order (Bentley-Ottmann with binary-search placement) computed more positions on Latin strokes and was 1.2 to 1.3 times slower there, and no faster on CJK (Cost). Deleted. |
+| Font reader: stb_truetype | Not measured. It stores vertices as `short` and casts CFF coordinates and composite transforms to integers, so fractional CFF points move by up to half a unit; it says "NO SECURITY GUARANTEE"; the player reads fonts from other labs' packs | Our own reader, bounds-checked |
+| One core for overlaps, alpha and strokes | Not measured. The sweep removes overlaps, feeds the rasterizer, and strokes need it | A sweep over pieces monotone in x and y, with algebraic crossings ([The sweep](#the-sweep)) |
+| Overlap removal | Not measured. It makes exact-area coverage exact for every glyph and lets ysp/gfx.h trust the RESOLVED flag | `yol_resolve()`, on by default for curve sets (`keep_overlaps` turns it off) |
+| RESOLVED flag | Not measured. ysp/gfx.h does not verify it | Glyph flag bit 2 (`YGFX_CSET_RESOLVED`), set on every glyph the builder resolves, never with `keep_overlaps` |
+| Exact alpha by a direct exact sweep at each size | Resolve once, then accumulate: equal to the direct sweep to 3.8e-13 of full scale on 25,000 glyphs, and 3 to 4 times cheaper per size | Resolve once, then closed-form signed-area accumulation per pixel cell ([Exact alpha](#exact-alpha)) |
+| Stroke fold by half bands alone (the text probe's) | 186 wrong pixel centers on 30 of 400 random curves, against 0 with evolute elements | Nehab (2020): evolute elements where the curvature radius is below the half width ([Strokes](#strokes)) |
+| Cubics by a fitted conversion | Cut Source Han Sans JP's curves by 16 percent at best, under the 20 percent bar, and built sets 1.4 to 11 times slower ([A fitted cubic conversion, tried and deleted](#a-fitted-cubic-conversion-tried-and-deleted)) | Deleted. A uniform split with a proven bound |
+| No-pack layout | Not measured. Real text needs shaping, kerning and bidi: Skribidi | cmap and hmtx lookups only; examples/outline/font.c lays out a Latin label by advances |
+| Variable font instances | Not measured. gvar is about 300 lines, for when an experiment needs it | The default instance; an instance is refused by name |
+| New error code | Not measured. -11 is ysp/video.h's NOT_IMPLEMENTED | `YOL_ERR_NUMERIC` = -12 |
+| SVG subset | Not measured | Built after the font path, the tests, the bars and the stroke knobs ([SVG subset](#svg-subset)) |
+| Round joins and caps as whole disks | Sectors and band end lines through the segment's ends: 2.8 to 4.6 times fewer positions and crossings in the sweep; Segoe UI strokes 500 to 531 us a glyph down to 271 to 279 us (gcc, the Iris Xe laptop on AC, [Strokes, 0.08 em, round joins](#strokes-008-em-round-joins)) | The sector of the disk that no band covers, and band end lines split at the segment's ends. Exact for the round stroke |
+| Stroke knobs: every adjacent pair tested every strip, 64-quadratic disks, no cancelling | Segoe UI 1517 us a glyph, YaHei 8.7 ms; with each pair's crossings once, disks sized to the tolerance and exact reverse edges cancelled, 474 us and 2.3 ms (same section) | All three kept |
+| Sweep order kept from strip to strip (Bentley-Ottmann, binary-search placement) | More positions on Latin strokes, 1.2 to 1.3 times slower there, and no faster on CJK (same section) | Deleted. The pieces are sorted in each strip |
+| TrueType placement as fontTools has it (no shift) | Skribidi positions glyphs with HarfBuzz, which follows the TrueType rasterizer's phantom points. With the shift, every glyph of Arial (4651) and Times New Roman (4731) gives HarfBuzz 14.6.0's segments bit for bit ([Placement against HarfBuzz](#placement-against-harfbuzz); docs/layout_probe.md 4.1) | HarfBuzz's rule: the outline moves in x by the hmtx left side bearing minus the glyf xMin, or by the USE_MY_METRICS component's difference; CFF never moves |
+| The extremum copied into a piece's neighbors; a clamp of each run's control point | No test or mutant could see either ([Mutations](#mutations)) | Deleted |
+| Which x two neighbors on a strip's bottom line take when they meet | On 100 grids: out-of-order pairs only, 92 with the wrong area (worst 0.19); also pairs in order within \|dx/dy\| eps_y, 37 wrong (worst 1.2e-9); only pairs within \|dx/dy\| eps_y, 54 refused; the kept rule, none refused, area within 2.8e-16 ([The fix](#the-fix)) | Any inversion, and pairs within the x uncertainty, meet; the piece that goes on keeps its x, else the one with the smaller uncertainty |
+| Both x uncertainties for every adjacent pair | Stroking every Segoe UI glyph: 7.9 million pairs a font, strokes 12 to 21 percent slower than with no reconciling; with a bound per piece (`yol__xt()`), 0.53 million pairs and 2 to 12 percent (MinGW gcc 16.1 -O2, the Windows 11 laptop on AC, [Cost](#cost-1)) | A bound per piece, computed once |
+| A pragma for gcc 11.4's `-Wmaybe-uninitialized` on a CFF DICT operand | Only gcc 11.4 at -O1 warns; MinGW gcc 16.1 and clang 11 do not ([gcc 11 at -O1](#v041-gcc-11-at--o1)) | No pragma: the number reader writes 0 first, one store a number |
+| `values` after `offset` in `yol_param`, or `offset` moved to the end | Not measured. A reader by field name does not see the order | After `offset` ([Enum values in the parameter tables](#v040-enum-values-in-the-parameter-tables)) |
 
 ## The sweep
 

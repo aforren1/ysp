@@ -12,12 +12,12 @@
  *   WAV files (RIFF, RF64, BW64) streamed or loaded, tones, noise and clicks
  *   at the project rate, a strict open that refuses any format or rate
  *   conversion, and the device and source interfaces of the rig's Audio
- *   device and Audio source extensions. v0.5.0: CAPTURE, an input on the
- *   same clock, each captured frame mapped to ysp_rt time by a fit of the
+ *   device and Audio source extensions. CAPTURE: an input on the same
+ *   clock, each captured frame mapped to ysp_rt time by a fit of the
  *   input's own clock, alone or as one duplex device; a voice key and a
- *   click finder (DETECTORS); a WAV writer (WAV OUT). v0.9.0: on Linux,
- *   ALSA exclusive on a card's hw: device with a device position (AUTO
- *   there) and PulseAudio's stream timing info as its position.
+ *   click finder (DETECTORS); a WAV writer (WAV OUT). On Linux: ALSA
+ *   exclusive on a card's hw: device with a device position (AUTO there),
+ *   and PulseAudio's stream timing info as its position.
  *
  *   REQUIRES ysp/rt.h beside it (the clock, the event ring, the thread
  *   elevation, the instrumentation macros), and miniaudio 0.11.25 or a
@@ -100,7 +100,8 @@
  *     on another clock converts at the boundary: WASAPI's position stamp is
  *     QueryPerformanceCounter time in 100 ns units, the counter
  *     yrt_now_ns() reads; CoreAudio's is mach_absolute_time(), which
- *     yrt_now_ns() reads from ysp/rt.h 0.10.0 (BACKENDS, COREAUDIO).
+ *     yrt_now_ns() reads with ysp/rt.h 0.10.0 or later (BACKENDS,
+ *     COREAUDIO).
  *
  *   THE STREAM
  *     The stream frame W counts the frames the header has handed to the
@@ -109,7 +110,7 @@
  *     device's output at ysp_rt time t. On WASAPI it is
  *     IAudioClock::GetPosition(), read at every callback; on CoreAudio the
  *     render time stamp of an earlier block (BACKENDS, COREAUDIO). On
- *     PulseAudio (v0.9.0) it is the stream's timing info: the bytes the
+ *     PulseAudio it is the stream's timing info: the bytes the
  *     server has read from the stream, less the sink's latency, at the
  *     reply's timestamp. The header asks for it at most every 50 ms; the
  *     reply comes in a later callback, and the callbacks between replies
@@ -152,11 +153,11 @@
  *     completes then, about a buffer after the callback rendered the
  *     frame. An onset with no such report (no reports on this backend, an
  *     underrun, the stream closed first) completes with the same kind of
- *     time and YAU_ONSET_UNCONFIRMED. A time between two reports around
- *     the frame was the first design; measured on the test laptop, a
- *     WASAPI position is the audio engine's last pass, stamped when the
- *     call is made, so a single report can be hundreds of microseconds
- *     late, and the fit over many reports is the better time.
+ *     time and YAU_ONSET_UNCONFIRMED. The time is not taken from the
+ *     reports around the frame: a WASAPI position is the audio engine's
+ *     last pass, stamped when the call is made, so a single report can be
+ *     hundreds of microseconds late, and the fit over many reports is the
+ *     better time (docs/audio.md, "Decisions").
  *
  *   NO RESAMPLING, NO INSERTED FRAMES
  *     The header never resamples a buffer or the stream and never adds or
@@ -196,7 +197,7 @@
  *     run dry before the late block arrives. Measured on the test laptop:
  *     shortest safe lead 40 ms at 2, 30 ms at 1; a stall of 15 ms was
  *     ridden out at 2 and not at 1. miniaudio by itself renders one period
- *     before it waits for room, which the header no longer lets it do.
+ *     before it waits for room; the header does not let it.
  *     An underrun at either queue is found and recorded (UNDERRUNS), but
  *     the sound still has a gap in it. Use 1 only on a machine where
  *     audio_clockstats --queue 1 under the experiment's load shows
@@ -248,21 +249,21 @@
  *
  *   TIERS (yau_tier, record.tier, caps.worst_tier, desc.min_tier)
  *     1  the onset is the OS's observation of that frame at the output,
- *        on a path a loopback test verified. No v0.1 path: every onset is
- *        a fit's time (CONFIRMATION).
+ *        on a path a loopback test verified. No path is tier 1: every
+ *        onset is a fit's time (CONFIRMATION).
  *     2  good under stated conditions: the time from the device-clock fit
  *        of OS position reports, the frame confirmed played with no
  *        underrun, on a path whose placement and time a loopback test
  *        checked on this machine. WASAPI shared on the test laptop: every
  *        burst at its planned frame in WASAPI's own loopback capture, and
  *        the capture against the record 67 us p99 from its median idle and
- *        20 us under load in one run (STATUS)
+ *        20 us under load in one run (docs/audio.md, "Scheduling
+ *        accuracy (M4)")
  *     3  unconfirmed (no report past the frame), or a path no loopback
  *        checked (WASAPI exclusive, which the loopback capture cannot see;
  *        CoreAudio, confirmed by the HAL's time stamps but with no
  *        loopback on any Mac), or callback times only (ALSA shared, Web
  *        Audio), or PulseAudio's position, which no loopback has checked
- *        yet (v0.9.0)
  *     YAU_TIER_SIM  the null device, or a device that says so
  *     desc.min_tier (1 to 3) flags BELOW_TIER on each onset worse than it;
  *     the run goes on.
@@ -303,7 +304,7 @@
  *     YAU_EV_OPEN    i32[0] rate, [1] channels, [2] device format
  *                      (YAU_OUT_*), [3] period, [4] buffer, [5] exclusive,
  *                      [6] low latency, [7] backend, [8] reports (0 or 1)
- *     YAU_EV_NAME    (v0.10.0) after OPEN: the device's name (u16[18] 0)
+ *     YAU_EV_NAME    after OPEN: the device's name (u16[18] 0)
  *                      and its id (u16[18] 1, DEVICES), each in parts of
  *                      at most YAU_EV_NAME_BYTES (35) bytes in bytes[0..35]
  *                      with a NUL after, u16[19] the part's number from
@@ -327,14 +328,14 @@
  *     stream position of the sample that is currently playing through the
  *     speakers", so the claim is 0; the stream figure is
  *     IAudioClient::GetStreamLatency, "the maximum latency for the current
- *     stream". On CoreAudio (v0.8.0) the position point is the render time
+ *     stream". On CoreAudio the position point is the render time
  *     stamp, the frame's time at the IO point, so the claim is
  *     kAudioDevicePropertyLatency plus the first output stream's
  *     kAudioStreamPropertyLatency ("coreaudio:ltnc+strm"; Apple: "the total
  *     latency for the stream is the device latency summed with the stream
  *     latency"), and the stream figure adds the safety offset and the IO
  *     buffer, the frame's wait from the render callback to the IO point.
- *     PulseAudio (v0.9.0): the position already subtracts the sink's
+ *     PulseAudio: the position already subtracts the sink's
  *     latency, so the claim is 0 ("pulse:timing-info"). ALSA: no claim.
  *     PortAudio's equivalents are Pa_GetStreamInfo()->outputLatency and a
  *     callback's outputBufferDacTime; PsychPortAudio reports the same
@@ -462,7 +463,7 @@
  *   on the next block; the ONSET record shows when that was.
  *
  *   CONFIRMATION. The ONSET of a stream is confirmed exactly as a
- *   buffer's: tier 2 on WASAPI shared under the STATUS conditions,
+ *   buffer's: tier 2 on WASAPI shared under the conditions of TIERS,
  *   UNCONFIRMED and tier 3 otherwise. GAP records are not confirmed: a
  *   gap's frames are exact by construction (the mixer wrote the silence on
  *   them) and its time is the fit's, as an END record's is; whether the
@@ -563,7 +564,7 @@
  *   while a sound from the arena is playing or waiting.
  *
  *   ---------------------------------------------------------------------
- *   CAPTURE (v0.5.0)
+ *   CAPTURE
  *   ---------------------------------------------------------------------
  *   A yau_capture records an input on the same clock as the output: every
  *   frame it captures has a capture frame number and a ysp_rt time from a
@@ -592,7 +593,7 @@
  *   array may have 4 channels; the rate is the endpoint's Default Format
  *   under Sound > Recording. open() starts the input and waits until the
  *   fit spans 0.5 s, as yau_open() does. Backends: WASAPI reads the capture
- *   client's IAudioClock (shared and exclusive); on Linux (v0.9.0) ALSA
+ *   client's IAudioClock (shared and exclusive); on Linux ALSA
  *   exclusive reads the hw: PCM's status and PulseAudio its record
  *   stream's timing info (BACKENDS); every other backend fits callback
  *   times; the null backend's input is silence on a timer, tier SIM.
@@ -609,9 +610,10 @@
  *   the capture client's IAudioClock, fitted by least squares), else the
  *   callback times (the frame after the block, at the callback's entry,
  *   fitted by the lower envelope); a device with reports adds no callback
- *   point for a block without one (REPORTS ONLY, v0.9.0). A report is used only when its stamp is
- *   new: measured on the test laptop's microphone, WASAPI's capture clock
- *   moves the position every 10 ms but the stamp every 20 ms, and only
+ *   point for a block without one (REPORTS ONLY). A report is used only
+ *   when its stamp is new: measured on the test laptop's microphone,
+ *   WASAPI's capture clock moves the position every 10 ms but the stamp
+ *   every 20 ms, and only
  *   the pair read when the stamp changes lies on the line. Once the fit is
  *   ready, a report more than half a period off it is set aside and
  *   counted. Neither source is the sound at the input: a report's time is
@@ -681,7 +683,7 @@
  *   the first of them. A device that flags an underrun in its tick
  *   (YAU_TICK_XRUN) restarts the fit with no count. Every loss counts in
  *   .xruns; counts in .lost.
- *     RESTART (Linux, ALSA hw:, v0.9.0): miniaudio recovers an overrun
+ *     RESTART (Linux, ALSA hw:): miniaudio recovers an overrun
  *     inside its read (the buffer is dropped, the PCM started again) and
  *     says nothing. The PCM's trigger stamp moves; the frames lost are the
  *     frame the last report puts at the new status stamp less the frame
@@ -690,7 +692,7 @@
  *     64-frame periods: each stall of 45 and 60 ms lost 46.4 to 47.3 and
  *     61.0 to 62.2 ms, found with the first block after the stall; the
  *     frames after a 70 ms stall lay within 30 us of the fit from before.
- *   WATCHDOG (v0.9.0): a device that stops calling back says nothing
+ *   WATCHDOG: a device that stops calling back says nothing
  *   (a stalled PCM, a sound server suspended under its source). While no
  *   block has come for 200 ms or 4 buffers, whichever is longer,
  *   yau_capture_update() returns YAU_ERR_LOST and says so in
@@ -709,7 +711,7 @@
  *   input paces the device thread (miniaudio reads the input, then writes
  *   the output), so the output has no queue gate (desc.queue does not
  *   apply; caps.queue is 0). Not with YAU_BACKEND_CUSTOM: a custom device
- *   records through its own yau_capture (DEVICE). On Linux (v0.9.0) only
+ *   records through its own yau_capture (DEVICE). On Linux only
  *   with the output on a card's hw: device (AUTO, or ALSA exclusive) and
  *   the input on the same card (one converter clock): the capture desc's
  *   device, else the card's first input. Six periods per buffer and four
@@ -718,14 +720,14 @@
  *   keep_sound_server counts as yau_desc's: either keeps the card's
  *   sound server.
  *
- *   RECORDS (desc.ring): YAU_EV_CAP_OPEN, _NAME (as YAU_EV_NAME, v0.10.0),
- *   _FIT (as YAU_EV_FIT, in capture
- *   frames), _XRUN, _DROP (their fields at the YAU_EV_CAP_* definitions),
- *   and once a second the raw report, YRT_KIND_CLOCK with aux 0x41430000 +
- *   device_index, u.u64[0] the capture frame.
+ *   RECORDS (desc.ring): YAU_EV_CAP_OPEN, _NAME (as YAU_EV_NAME), _FIT (as
+ *   YAU_EV_FIT, in capture frames), _XRUN, _DROP (their fields at the
+ *   YAU_EV_CAP_* definitions), and once a second the raw report,
+ *   YRT_KIND_CLOCK with aux 0x41430000 + device_index, u.u64[0] the
+ *   capture frame.
  *
  *   ---------------------------------------------------------------------
- *   DETECTORS (v0.5.0)
+ *   DETECTORS
  *   ---------------------------------------------------------------------
  *   Pure functions on float frames and their capture frame numbers: no
  *   handle, no allocation, deterministic (the same events from the same
@@ -761,7 +763,7 @@
  *           rt = yau_capture_time_at(&mic, ev[0].frame) - beep.onset;
  *
  *   ---------------------------------------------------------------------
- *   WAV OUT (v0.5.0)
+ *   WAV OUT
  *   ---------------------------------------------------------------------
  *   yau_wavw writes float frames to a WAV file: 32-bit float (default),
  *   16-bit or 24-bit PCM, rounded to nearest with no dither and clipped at
@@ -789,7 +791,7 @@
  *     silent buffer written before Start (EXCLUSIVE START: without it the
  *     test laptop's driver underran for the whole run in half the opens).
  *     Positions: IAudioClock, called in each callback.
- *   YAU_BACKEND_ALSA (Linux; AUTO there, exclusive, v0.9.0)
+ *   YAU_BACKEND_ALSA (Linux; AUTO there, exclusive)
  *     AUTO on Linux is ALSA exclusive on a device of AUTO'S CARD (below)
  *     unless desc.device names one, at 32 bits for a project of 24 bits
  *     or more: the fastest path measured here. AUTO takes the card for this
@@ -799,7 +801,7 @@
  *     that wants the sound server says YAU_BACKEND_PULSE. Shared (YAU_BACKEND_ALSA without
  *     desc.exclusive): the device desc.device names, "default" without
  *     one (often a sound server's plugin); callback times only. Exclusive
- *     (desc.exclusive, v0.9.0): the card's own device (hw:), past any
+ *     (desc.exclusive): the card's own device (hw:), past any
  *     sound server, with the shortest periods and a device position (the
  *     frames handed over less snd_pcm_status()'s delay, at its timestamp).
  *     desc.device must name it (an id like ":0,0" or "hw:0,0"); open()
@@ -828,7 +830,7 @@
  *     callback (SCHED_FIFO under an rtprio grant): miniaudio's "highest"
  *     keeps the creator's policy there, and this kept 64-frame periods
  *     whole under load (above).
- *     AUTO'S CARD (v0.10.0). The first of these that answers:
+ *     AUTO'S CARD. The first of these that answers:
  *       1. ALSA_PCM_CARD, else ALSA_CARD (a card's number or id), as
  *          alsa-lib's default PCM reads them; one that names no card is
  *          refused, not passed over; with ALSA_PCM_DEVICE, that device,
@@ -863,12 +865,9 @@
  *     the configuration's device (rule 3),
  *     else the card's lowest that /proc/asound lists: miniaudio's list
  *     also holds ids such as ":1,0" made from an hdmi: hint's index on a
- *     card whose devices start at 3, which do not open. Until v0.10.0
- *     AUTO took ALSA_CARD, else card 0, and its lowest listed device: on
- *     a desktop whose default output is another card (a USB interface,
- *     an HDMI codec probed first) it played to, and silenced, the wrong
- *     card, and on card 1 here it took ":1,0". A desktop with HDMI and
- *     analog outputs is not refused: the rule picks one and says which.
+ *     card whose devices start at 3, which do not open. A desktop with
+ *     HDMI and analog outputs is not refused: the rule picks one and says
+ *     which.
  *     The describe line's backend field says where the card came from
  *     (ALSA,auto-card=env, pulse-default, alsa-conf or card0) and its
  *     id field which device it is; yau_list_devices(YAU_BACKEND_AUTO)
@@ -880,12 +879,12 @@
  *     sink's monitor, so AUTO's input is ":0,0" from defaults.pcm.card
  *     (alsa-conf). The check asks the sound server once per open (25 to
  *     28 ms here, against 11 to 14 ms for the list alone without one).
- *     EXCLUSIVE START (v0.5.1) is WASAPI's alone: miniaudio starts the
+ *     EXCLUSIVE START is WASAPI's alone: miniaudio starts the
  *     PCM before its first write and recovers the underrun at that write,
  *     and the position counts only the frames the header handed over, so
  *     the start adds no frames to it (docs/audio.md, "Linux: ALSA
  *     exclusive").
- *   YAU_BACKEND_PULSE (Linux, v0.9.0)
+ *   YAU_BACKEND_PULSE (Linux)
  *     Shared through the sound server, which keeps the desktop's sound:
  *     the choice for an operator's machine. The device format is the
  *     sink's: PulseAudio's default-sample-format, s16le unless configured
@@ -896,7 +895,7 @@
  *     info (THE STREAM), asked for at most every 50 ms; a fit spread of 3
  *     to 4 us, the shortest safe lead 15 to 17 ms here. Tier 3: no
  *     loopback.
- *   CAPTURE on Linux (v0.9.0; docs/audio.md, "Linux: capture")
+ *   CAPTURE on Linux (docs/audio.md, "Linux: capture")
  *     AUTO: ALSA exclusive on a capture device of AUTO'S CARD (hw:0,0
  *     here), 32 bits for a desc of 24 bits or more (16 for
  *     YAU_S16), the desc's rate, as the output. ALSA exclusive needs a
@@ -934,8 +933,8 @@
  *     first callback after a restart reports at once, so its loss lands
  *     before its frames.
  *     Tier 3 on every path: no line-in run (TIERS).
-
- *   YAU_BACKEND_COREAUDIO (macOS; AUTO there; v0.8.0)
+ *
+ *   YAU_BACKEND_COREAUDIO (macOS; AUTO there)
  *     Through miniaudio's AUHAL AudioUnit. desc.period is the device's IO
  *     buffer (kAudioDevicePropertyBufferFrameSize, a setting of this
  *     process), 15 to 4096 frames on the test Mac; it ran at 480, 128 and
@@ -973,15 +972,16 @@
  *     it. Measured: another process's shared open on the hogged device
  *     still got its callbacks and stamps; whether its sound reached the
  *     output was not measured. miniaudio itself has no exclusive mode on
- *     CoreAudio. Whether hog mode changes any timing is not measured
- *     yet (docs/audio.md, "CoreAudio"). The capture side (CAPTURE) fits
- *     callback times, as before: no Mac here had an input.
+ *     CoreAudio. On the built-in speakers hog mode changed no timing that
+ *     was measured; on HDMI it is not measured (docs/audio.md,
+ *     "CoreAudio"). The capture side (CAPTURE) fits callback times: no
+ *     Mac here had an input.
  *     The describe line's backend part is the driver stack the HAL shows:
  *     transport (hdmi, bltn, usb, ...), the device UID, the reports, the
  *     latency, safety offset and stream latency in frames, the IO buffer,
  *     the nominal and actual rate, hog mode, the skips, and "dead".
-
- *   YAU_BACKEND_WEB (Emscripten; AUTO there; v0.4.1; docs/web.md)
+ *
+ *   YAU_BACKEND_WEB (Emscripten; AUTO there; docs/web.md)
  *     miniaudio's Web Audio backend, on one of its two paths:
  *       AudioWorklet  build with -DMA_ENABLE_AUDIO_WORKLETS -pthread
  *                     -sAUDIO_WORKLET=1 -sWASM_WORKERS=1; it needs
@@ -992,8 +992,8 @@
  *                     page's main thread, desc.period frames rounded up to
  *                     a power of 2 (256 to 16384); a stalled main thread
  *                     stalls the sound, and after a stall of seconds the
- *                     blocks' playbackTime no longer told where they
- *                     played (Chrome 154, Firefox 157): open the sound
+ *                     blocks' playbackTime does not tell where they play
+ *                     (Chrome 154, Firefox 157): open the sound
  *                     again after a long setup (examples/web/av_sync.c)
  *     Both need -sASYNCIFY or -sJSPI: on the main thread open() and
  *     yau_wait() sleep through emscripten_sleep(), so the page runs the
@@ -1003,7 +1003,7 @@
  *     after a user gesture (a tap or click on the page; on iOS Safari the
  *     gesture must come first): open from the gesture's handler, or the
  *     context waits for miniaudio's next tap.
- *     ONE CONTEXT (v0.5.2; AudioWorklet path v0.6.1): the page keeps the
+ *     ONE CONTEXT: the page keeps the
  *     first output's AudioContext. yau_close() suspends it (its close()
  *     does nothing), and a later yau_open() at the same rate (and, on the
  *     AudioWorklet path, the same channel count) resumes it, so a reopen
@@ -1013,13 +1013,12 @@
  *     new open (a scope boots once per context, and an old node's
  *     processor runs on after a disconnect). An output open makes one
  *     context or none: miniaudio's two sample-rate queries get the
- *     device's (they made 2 more an open before v0.6.1). A second output
- *     open at the same time gets a context of its own, kept by nobody;
- *     another rate or channel count gets a new context that the page then
- *     keeps (the old one is closed). A DUPLEX device or a capture makes
- *     its own context and miniaudio's query contexts at each open, as
- *     before. The describe line says which: context=kept (the page's,
- *     made by this open), reused, or own.
+ *     device's. A second output open at the same time gets a context of
+ *     its own, kept by nobody; another rate or channel count gets a new
+ *     context that the page then keeps (the old one is closed). A DUPLEX
+ *     device or a capture makes its own context and miniaudio's query
+ *     contexts at each open. The describe line says which: context=kept
+ *     (the page's, made by this open), reused, or own.
  *     Positions: a timer on the main thread reads getOutputTimestamp()
  *     every 10 ms (and the ScriptProcessorNode's handler each block):
  *     contextTime, the context frame the browser says is at the output,
@@ -1031,8 +1030,8 @@
  *     buffer: late by up to the audio device's chunk (10 ms there). A
  *     block that moves it (a skipped block) is an XRUN. The reader passes
  *     over a read more than 0.5 ms later, against its contextTime, than
- *     the least late of its last 32 reads (v0.5.2: of every read, not of
- *     the pairs the blocks saw): Firefox 157's pairs spread -3.3 to
+ *     the least late of its last 32 reads (of every read, not only of
+ *     the pairs the blocks see): Firefox 157's pairs spread -3.3 to
  *     +3.1 ms (p1 to p99), its contextTime stepping with its callback
  *     while performanceTime follows the read. Firefox 157 also gives
  *     performanceTime outputLatency before the read; where a pair is that
@@ -1055,7 +1054,7 @@
  *     docs/web.md, "Audio".
  *   YAU_BACKEND_NULL
  *     miniaudio's null device: a timer, no hardware. Tier SIM.
- *     VIRTUAL CLOCK (v0.6.0): on ysp/rt.h's virtual clock
+ *     VIRTUAL CLOCK: on ysp/rt.h's virtual clock
  *     (yrt_virtual_begin) it is the header's own device instead, named
  *     "virtual null": a virtual timer on the driver thread renders one
  *     block a period (desc.period, 10 ms by default; at most 8 KB a
@@ -1070,25 +1069,23 @@
  *     desc.dev and desc.dev_ctx: your device (DEVICE).
  *
  *   ---------------------------------------------------------------------
- *   DEVICES (desc.device, yau_list_devices(), v0.9.0)
+ *   DEVICES (desc.device, yau_list_devices())
  *   ---------------------------------------------------------------------
  *   desc.device is a device's id (WASAPI endpoint id, ALSA ":card,device"
  *   or "hw:card,device", PulseAudio sink name, CoreAudio UID), or a part of
  *   its name that only one device has. A part that two devices share is
  *   refused, and the message lists their ids: names repeat (one Linux
- *   desktop lists "HDA Intel PCH, HDMI 1" twice). Until v0.9.0 the first
- *   match was taken. yau_list_devices() gives each playback device's name,
- *   id and whether it is the backend's default (for AUTO on Linux, the
- *   device AUTO opens, v0.10.0); yau_list_inputs() the
- *   same for capture devices, and a capture desc.device follows the same
+ *   desktop lists "HDA Intel PCH, HDMI 1" twice). yau_list_devices()
+ *   gives each playback device's name, id and whether it is the backend's
+ *   default (for AUTO on Linux, the device AUTO opens); yau_list_inputs()
+ *   the same for capture devices, and a capture desc.device follows the same
  *   rule (a PulseAudio source name is an input's id).
- *   THE DEVICE OPENED (v0.10.0). caps.name and caps.id (yau_capture_info's
+ *   THE DEVICE OPENED. caps.name and caps.id (yau_capture_info's
  *   for an input) say which device opened, and the describe line has both
  *   (device='HDA Intel PCH, ALC3246 Analog' id=':0,0'), as do the ring's
  *   YAU_EV_NAME (YAU_EV_CAP_NAME) records at open: the name alone
- *   repeats. The name is the device list's for that id (until v0.10.0 an
- *   ALSA card's device said "Playback Device"). id is "" when the backend
- *   opened its own default and does not say which (ALSA's "default"); a
+ *   repeats. The name is the device list's for that id. id is "" when the
+ *   backend opened its own default and does not say which (ALSA's "default"); a
  *   PulseAudio stream says its sink or source. An ALSA id is card and
  *   device, and the card's number can change between boots (a USB
  *   interface plugged in first): to name a device across boots, give
@@ -1169,6 +1166,25 @@
  *   (yau_wavw_error).
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   No path is tier 1 (TIERS). WASAPI shared mode reports tier 2 on any
+ *   machine, on the conditions a digital loopback capture checked on one
+ *   Windows laptop; every other path is tier 3 or lower. docs/status.md
+ *   has the tier of each platform.
+ *   No delay to sound has been measured by cable on any machine: an onset
+ *   is the position point's time plus desc.onset_offset_ns (0 by default),
+ *   and the OS latency claims are unchecked. The loopback test's --line
+ *   and --line --stream modes are built, not run.
+ *   No capture time has been checked against a line-in or photodiode
+ *   reference: every input is tier 3 or lower.
+ *   Not run: CoreAudio capture (the Mac had no input); hog mode and stalls
+ *   on HDMI; Web Audio capture (compiled only); Safari and phones;
+ *   PipeWire; ALSA shared capture; WASAPI exclusive output under load.
+ *   Measured on one Windows laptop, one Linux desktop and one Mac
+ *   (docs/audio.md).
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Put miniaudio.h (0.11.25 or a later 0.11) on the include path, or name
@@ -1195,580 +1211,6 @@
  *   frames.
  *
  *   LICENSE: public domain / MIT-0, see end of file.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.10.1 - The waits read the clock before they look (ysp/eye.h
- *          0.10.0's rule). Each read the state, then the clock, so a
- *          caller stalled between the two (preempted) gave up on what
- *          came in the stall: yau_wait() gave YAU_ERR_TIMEOUT for an
- *          onset that came; yau_stream_close() left a stream the device
- *          had let go of detached, its arena ring held; yau_open() and
- *          yau_capture_open() failed a fit that warmed; the input's
- *          watchdog called an input LOST that gave blocks all through the
- *          stall; on Linux the sound server's connect and operation waits
- *          failed on a reply that came. Now the timeout comes from the
- *          clock read before the look, so a wait can end one look after
- *          its deadline. yau_lead_ns() read the frames written, then the
- *          clock: a stall made the lead short by the frames written in it,
- *          and a sound planned from it came late. Now the clock first, so
- *          a stall makes the lead long, the safe side. A look at the sound server runs its main loop
- *          until it has nothing more to do (one call ran one kind of
- *          event): a connect takes 2.1 ms, not 21.2 (docs/audio.md, "The
- *          clock before the look"). No API change.
- *   v0.10.0 - AUTO'S CARD on Linux (BACKENDS): ALSA_PCM_CARD or ALSA_CARD,
- *          else the sound server's default sink (input: default source)
- *          when it is a card's, else the card and device of alsa-lib's
- *          default PCM (a pcm.!default on hw:N[,D], else
- *          defaults.pcm.card and defaults.pcm.device; a card or a device
- *          that is not there refused), else
- *          card 0; on that card the sink's device or the lowest device
- *          /proc/asound lists. v0.9.x took ALSA_CARD else card 0 and the
- *          lowest listed id, so a desktop whose default output was another
- *          card got the wrong one, and a card whose devices start above 0
- *          got an id that does not open; its doc said "ALSA_CARD, as
- *          alsa-lib reads it", which alsa-lib does not do alone. A
- *          variable that names no card is refused. Changes AUTO's device
- *          where the default sink is not on card 0 or ALSA_PCM_CARD is
- *          set. yau_list_devices(AUTO) marks AUTO's device is_default.
- *          THE DEVICE OPENED (DEVICES): caps.id, yau_capture_info.id and
- *          yau_device_caps.id (a CUSTOM device may fill it; open() zeroes
- *          the caps before the device's open), an id='' field after
- *          device= in both describe lines, the backend field's
- *          auto-card=, and ring records YAU_EV_NAME (13) and
- *          YAU_EV_CAP_NAME (14) after the OPEN records. caps.name is the
- *          device list's name for the id ("Playback Device" before, for
- *          an ALSA card's device). yau_caps, yau_capture_info and
- *          yau_device_caps grow by 256 bytes at their ends.
- *   v0.9.1 - Documentation only (BACKENDS): AUTO on Linux takes the card
- *          for the program alone, and through PulseAudio the project's
- *          format must not be wider than the sink's (s16le unless
- *          configured): a float project is refused there.
- *   v0.9.0 - Linux, numbered v0.8.0 on its branch and merged over
- *          v0.8.0 and v0.8.1 (STATUS). PulseAudio: the stream's
- *          timing info is a device position
- *          (THE STREAM), so the fit uses reports instead of callback times
- *          (spread 3 us against 0.5 ms). PulseAudio reports every few
- *          callbacks; v0.5.1's report-only fit keeps the callback times
- *          between them out, which otherwise put the fit a queue early
- *          and read as a halt each 0.9 s. New on Linux: the describe
- *          line's os_claim says pulse:timing-info. Tier 3 still.
- *          ALSA exclusive (BACKENDS): the card's hw: device with a device
- *          position (alsa:status), three periods, desc.device required.
- *          AUTO on Linux is ALSA exclusive on the default card, at 32
- *          bits for a float project; open() suspends PulseAudio to free
- *          the card and resumes it at close and exit()
- *          (desc.keep_sound_server: fail instead). The Linux device
- *          thread takes ysp/rt.h's ladder. DEVICES: yau_list_devices(), and
- *          desc.device takes an exact id; a name part that two devices
- *          share is refused (it took the first). Breaks a program that
- *          relied on the first of several matches. STATUS: the first ALSA
- *          and PulseAudio runs, on v0.4.0 (docs/audio.md, "Linux: first
- *          runs"). CAPTURE on Linux (BACKENDS): AUTO's input is ALSA
- *          exclusive on the default card's first capture device, with the
- *          hw: PCM's status as its position (alsa:status), a buffer of
- *          40 ms (3 to 32 periods), and an overrun restart counted to the frame
- *          (LOSS, RESTART); ALSA exclusive capture needs a card's device;
- *          PulseAudio capture reads its record stream's timing info
- *          (pulse:timing-info) and refuses a monitor as the default input
- *          and a card this program holds suspended. The capture device
- *          thread takes ysp/rt.h's ladder. Breaks a Linux program whose
- *          default input was the sound server's: it says YAU_BACKEND_PULSE
- *          now. DUPLEX on Linux only on one card's hw: devices, with six
- *          periods and four of silence before the start (DUPLEX START);
- *          PulseAudio duplex refused. yau_list_inputs(); a capture
- *          desc.device takes an id or a name part only one input has (it
- *          took the first match); yau_capture_desc.keep_sound_server.
- *          The sound server suspension (ALSA exclusive, output or input)
- *          is narrowed to the card's sinks and sources, only on a busy
- *          open (was: every sink and source, after any failed open).
- *          WATCHDOG: no block for 200 ms or 4 buffers makes
- *          yau_capture_update() return YAU_ERR_LOST while it lasts. Fixed:
- *          miniaudio's failed ALSA duplex init left the capture PCM open,
- *          so the open after a suspension failed; the header closes it.
- *          Every hw: device on a suspended card holds the suspension; a
- *          suspension that half failed is taken back. A device with reports no longer runs
- *          the late-blocks loss rule on its blocks without one (it counted
- *          a pipeline's lateness as a loss when reports were sparse), and
- *          REPORTS ONLY: such a block adds no point to the input's fit, as
- *          v0.5.1 made it for the output (WASAPI, which reports with every
- *          block, is unchanged). CLAMPED LATENCIES: on an ALSA source that
- *          is no monitor, a reply whose source latency is 0 is no report
- *          (docs/audio.md, "Clamped latencies"). A source woken from suspend
- *          gives reports up to 218 us off for about 15 s.
- *          Tier 3 on every Linux input: no line-in run.
- *   v0.8.1 - Documentation only: the CoreAudio timing runs on HDMI
- *          (STATUS). No code change.
- *   v0.8.0 - CoreAudio (BACKENDS, COREAUDIO): position reports from the
- *          HAL's render time stamps (a render notification on miniaudio's
- *          AudioUnit), so the fit is of the HAL's time line and onsets are
- *          confirmed, tier 3; a skip after a late callback is an underrun
- *          of exactly the skipped frames and keeps the fit; the claim is
- *          the device plus stream latency from the IO point (it was the
- *          device latency plus the safety offset, and left out the stream
- *          latency, 408 frames on the test Mac's speakers); caps.buffer is
- *          the IO buffer; desc.exclusive takes hog mode (it failed: miniaudio
- *          has no exclusive mode there); the default device is opened by
- *          its id, so a default change no longer moves the stream to the
- *          new default (LOST and still playing, before); a device that goes
- *          away is LOST and gets silence (the AudioUnit moved itself to the
- *          speakers); the describe line has the driver stack (transport,
- *          UID, latencies in frames, IO buffer, rates, hog mode, skips).
- *          The IO thread sets itself up in its first callback: miniaudio's
- *          start notice came on the caller's thread, so ring records had the
- *          frame thread's tid and ThreadSanitizer found a race.
- *   v0.7.3 - Builds for 32-bit Windows with MSVC: the 64-bit atomic store
- *          is a compare-exchange loop on x86, which has no
- *          _InterlockedExchange64 (LNK2001 in the cp39-win32 wheel). LEAD
- *          and yau_lead_ns() say when the lead is negative or above two
- *          periods. WAV paths (yau_wav_desc.path, yau_wavw_desc.path) are
- *          UTF-8 on Windows too: converted to UTF-16 for _wfsopen(), read
- *          sharing every access and a write denying other writers, as
- *          ysp/dataset.h opens its files. fopen() read them in the ANSI
- *          code page, so a folder named with Omega failed. A path that is
- *          not UTF-8 is YAU_ERR_ARG; a missing file stays YAU_ERR_IO, now
- *          with "no such file" in the message.
- *   v0.7.2 - yau_wait() with a timeout near INT64_MAX ("forever") waits:
- *          its deadline is now plus the timeout, saturated at INT64_MAX.
- *          The plain sum overflowed (undefined behavior) and in practice
- *          gave YAU_ERR_TIMEOUT at once. No API change.
- *   v0.7.1 - On Windows the implementation includes <objbase.h> before
- *          miniaudio.h. Under WIN32_LEAN_AND_MEAN miniaudio defined
- *          CLSCTX_ALL itself, and a COM header later in the same
- *          translation unit (ysp/screen.h's D3D11, ysp/video.h's Media
- *          Foundation) redefined it: MSVC C4005, an error under /WX, so
- *          audio.h before screen.h (the order ysp/video.h asks for) did
- *          not build. No API or behavior change.
- *   v0.7.0 - PARAMETERS: yau_param gains a last field, values: for an enum
- *          row the C enum's names and values ("f32=0,s16=1,s24=2"), NULL
- *          for every other row. format.sample and backend list them; the
- *          doc text no longer does. format.channels is "u16", the
- *          field's type (was "u32"). stream.preroll's default is 12000,
- *          a quarter of the default ring, as stream.frames's is that
- *          ring (was 0). A positional initializer of a
- *          yau_param gets values NULL.
- *   v0.6.1 - ONE CONTEXT on the AudioWorklet path too: the page keeps the
- *          AudioContext of its first output open, made in the user's tap,
- *          with one worklet scope and one AudioWorkletNode; a later open
- *          at the same rate and channel count resumes it and points the
- *          node at the new device (was: 3 contexts an open, the device's
- *          and 2 of miniaudio's sample-rate queries, so a reopen asked a
- *          context made after the tap for sound, which iOS Safari may
- *          keep suspended). The queries get the device's context on both
- *          paths. The describe line says context=kept, reused or own.
- *          A failed init frees only its own context (was: the kept one,
- *          also when another open held it).
- *   v0.6.0 - VIRTUAL CLOCK (ysp/rt.h v0.9.0): BACKEND_NULL on the virtual
- *          clock is a device of the header's own, its blocks on a virtual
- *          timer at their own times, for output, capture and DUPLEX; every
- *          other backend is refused there. miniaudio's null device is a
- *          real-time thread: its onsets moved with the host's load, and
- *          the --sim checks of audio_schedule, audio_av_sync,
- *          trial_audio_keyboard and trial_stop_signal allowed 2 to 10 ms.
- *          Now within half a sample. The real clock: no change.
- *   v0.5.2 - WEB: the reader on the main thread keeps the lower envelope
- *          of getOutputTimestamp() over every read and publishes only the
- *          pairs on it (was: the block kept it over the pairs it saw). A
- *          ScriptProcessorNode block sees one pair, read at a phase locked
- *          to the browser's audio callback; in Firefox 157 those stayed
- *          above the envelope for up to a second, the fit did not warm
- *          up in 3 s, and yau_open() failed: 8 of 30 opens of av.html had
- *          no sound, 0 of 30 with the fix (docs/audio.md, "Web
- *          envelope"). The describe line's passed count is the reader's.
- *          ONE CONTEXT: on the ScriptProcessorNode path a reopen resumes
- *          the page's kept AudioContext instead of making one after the
- *          user's tap, which iOS Safari may keep suspended (no iPhone
- *          tested; docs/web.md has the hand test). WARM-UP:
- *          open() gives the fit 3 s from the first callback, at most 5 s
- *          from the start (was 3 s from the start).
- *   v0.5.1 - EXCLUSIVE START: WASAPI exclusive mode writes one silent
- *          buffer before Start, and position reports count stream frames
- *          from after it. miniaudio started the stream on an empty buffer;
- *          in 19 of 35 opens on the test laptop's Intel SST endpoint the
- *          driver then pulled one or two blocks per group of wakes and
- *          played silence between them: 13 to 37 XRUN records before
- *          the first sound, 20 to 26 a second after, LATE at every lead.
- *          With the buffer: 0 of 22 (docs/audio.md, "Exclusive start"). A
- *          device with position reports (YAU_POS_DEVICE) fits reports
- *          only: a block without one adds no callback point (was: web
- *          devices only); such points made a false halt record at every
- *          exclusive open with the buffer. Shared mode: no change.
- *   v0.5.0 - CAPTURE: yau_capture, an input on the rig clock. Capture
- *          frames that keep their place through drops and losses; a fit of
- *          the input's clock by THE FIT's method (refit shared with the
- *          output's), from WASAPI's capture IAudioClock where the stamp is
- *          new, else from callback times; a ring to one or two readers
- *          (acquire, release, read, save), drops counted; losses found from
- *          the reports or from late blocks; records YAU_EV_CAP_OPEN, _FIT,
- *          _XRUN, _DROP. DUPLEX: yau_desc.capture and .capture_desc open
- *          one miniaudio duplex device. yau_device_open.capture and
- *          .capture_host for the device interface. DETECTORS: yau_vkey (a
- *          voice key) and yau_edge (a click finder). WAV OUT: yau_wavw.
- *          Examples: audio_capstats, audio_loopback_latency,
- *          audio_first_sound, audio_voice_rt. No change to the output.
- *          Under Emscripten an input has YAU_TIER_WEB, as v0.4.1's output
- *          (compiled with emcc, never run in a browser).
- *   v0.4.1 - YAU_BACKEND_WEB (BACKENDS, WEB): position reports from the
- *          AudioContext's getOutputTimestamp() on miniaudio's AudioWorklet
- *          and ScriptProcessorNode paths, the context at the project's
- *          rate and channels, the lower envelope of the pairs and
- *          Firefox's outputLatency put back on its performanceTime,
- *          YAU_TIER_WEB (5) for every web onset, no fit
- *          point from a web block without a report, main-thread waits that
- *          yield (emscripten_sleep). The describe line's backend part may be
- *          160 bytes (was 32). Nothing changes on the other backends.
- *   v0.4.0 - the repository conventions (README.md). Breaks the API:
- *          yau_stream_init()/yau_stream_release() are bool
- *          yau_stream_open() and void yau_stream_close(), which never
- *          fails (a play still running is canceled and close waits for
- *          the device: STREAMS, CLOSE); yau_wav_open() returns bool (code
- *          in w->error_code), yau_wav_close() is void and never fails.
- *          YAU_S and YAU_MS are gone: ysp/rt.h's YRT_S and YRT_MS.
- *          Desc time fields end in _ns: yau_play_desc.at_ns,
- *          yau_tone_desc, yau_noise_desc and yau_click_desc dur_ns and
- *          ramp_ns; time parameters are named _ns. Every failing call of
- *          the frame thread writes yau_error() (ERRORS); the producer's
- *          calls return codes only. yau_stream_sample_at() and
- *          yau_stream_time_of() take a non-const handle for it. USAGE
- *          builds as C99 (C, { 0 }); the CHANGELOG moved to the end of
- *          this comment.
- *   v0.3.1 - HALT: an underrun of about a period is now found. On WASAPI
- *          shared mode it halts the position short of the frames written,
- *          so v0.3.0 never saw it, and every later onset time was off by
- *          the halt (10 ms here) while its record said tier 2. A report late
- *          against the fit by more than half a period, three moving reports
- *          in a row, is a halt: an XRUN record (u.i64[2] the halt in ns,
- *          [3] the position where it was seen), counted in caps.xruns, the
- *          fit starts over from that report, and every sound in flight is
- *          flagged XRUN, UNCONFIRMED, tier 3. Late reports confirm nothing
- *          until the run ends. An early report that comes just before the
- *          run (measured at queue 2) is the same underrun, counted once.
- *   v0.3.0 - QUEUE: on WASAPI shared mode the device thread renders a
- *          block only when the engine has taken the buffer down to
- *          desc.queue - 1 periods (default 2), on the event miniaudio waits
- *          on, instead of a period before it waits. Shortest safe lead on
- *          the test laptop 50 ms before, 40 ms at the default, 30 ms at
- *          desc.queue = 1; each period saved is also a period less margin
- *          against a stalled callback. miniaudio's own order (0 before) is
- *          gone. yau_desc.queue, yau_caps.queue, yau_device_open.queue,
- *          yau_device_caps.queue; queue= in the describe line. WASAPI
- *          exclusive mode asks miniaudio for one period per buffer: with
- *          three, each event took three callbacks in a burst and the run had
- *          underruns and onsets 62 ms off the plan; with one, no underrun and
- *          onsets on the plan, but this laptop's driver still buffers about
- *          100 ms in exclusive mode (docs/audio.md, "Periods and buffers").
- *   v0.2.1 - yau_wav_probe(): the WAV parse without a device, for the pack
- *          tool (docs/pack.md, AUDIO), with the same refusals except the
- *          device's rate, channels and speaker map, which the caller
- *          compares with the project's. The parse is split into that scan
- *          and the device checks; yau_wav_open() and yau_wav_load() give
- *          the same results and messages as v0.2.0.
- *   v0.2.0 - streams: yau_stream, a ring-fed voice played by yau_play()
- *          with .stream (or yau_play_stream), planned, recorded and
- *          confirmed as a buffer is; sample s on stream frame origin + s,
- *          late starts and ring underruns skip samples (GAPS); records
- *          YAU_EV_STREAM and YAU_EV_GAP, flag YAU_ONSET_GAP,
- *          yau_onset.sample and .gap_frames, yau_caps.gaps. WAV files:
- *          yau_wav (RIFF, RF64, BW64; 16-bit, 24-bit, 24 in 32, float)
- *          streamed from a path, memory or a byte-range reader, with
- *          yrt_pump hooks, and yau_wav_load into the arena. One gain,
- *          fade and routing kernel for buffers and streams (a buffer's
- *          output is byte for byte v0.1.0's). YAU_ERR_IO.
- *   v0.1.0 - first release: the scheduler and mixer, the device-clock fit,
- *          the onset confirmed by position reports past its frame, WASAPI
- *          shared and exclusive through miniaudio with IAudioClock
- *          positions, miniaudio's null device, the device and source
- *          interfaces, synthesis, the records, the parameter table.
- *
- *   STATUS: v0.10.1, 2026-12-21 (docs/audio.md, "The clock before the
- *   look"): the Linux desktop (i5-14500, PulseAudio 17.0, gcc 12.2).
- *   tests/adapt/audio_test.c stalls the caller inside each wait on the
- *   virtual clock (the scripted devices and the virtual null device);
- *   test_audio_pulse stalls the server waits on the real server (by
- *   hand: it is not in ctest). The
- *   four Linux device tests pass; wst-01 to wst-06 and pulse-17 to
- *   pulse-19 killed; the core test's other 95 killed but the
- *   Windows-only pa-01 and pa-03; pulse-01 to pulse-04, pulse-16,
- *   alsa-22 and pulse-12 killed. ASan, UBSan and ThreadSanitizer clean
- *   on the core test.
- *   STATUS: v0.9.0 (numbered v0.8.0 on its branch),
- *   2026-10-12 (docs/audio.md, "Linux: a position from
- *   PulseAudio", "Linux: ALSA exclusive", "AUTO on Linux"): the Linux
- *   desktop below (Debian 12, PulseAudio 16, Intel HDA analog output),
- *   gcc 12.2. ALSA exclusive on hw:0,0 with snd_pcm_status() positions
- *   (6 us sd from a line over 30 s): 64-frame periods with 0 underruns
- *   idle, a 3.6 to 5.8 ms shortest safe lead; under 20 spinning threads 0
- *   underruns in 2 runs of 30 s with the device thread at SCHED_FIFO 1.
- *   AUTO: ALSA exclusive at 32 bits, PulseAudio suspended while open and
- *   resumed after. PulseAudio's timing info: fit spread 2.7 to 3.9 us.
- *   test_audio_alsa and test_audio_pulse (not in ctest) passed, and
- *   alsa-00 to alsa-10, pulse-01 to pulse-04 and the callback feed (now
- *   web-02) were killed, on this work's first numbering (v0.5.0), and
- *   again after the merge with v0.5.0 (capture) and v0.5.1 (exclusive
- *   start), 2026-10-13. Tier 3: no loopback.
- *   STATUS: v0.9.0, 2026-10-13, capture on Linux (docs/audio.md, "Linux:
- *   capture"): the same desktop (i5-14500, PulseAudio 17.0, the HDA
- *   codec's input, nothing plugged in), gcc 12.2. hw:0,0 capture's status
- *   position: 3.0 to 9.4 us sd from a line over 30 s at 64, 128 and 480
- *   frames, idle and with 20 spinning threads (callback times 77 to 615
- *   us), the rate the output's. A 40 ms buffer rode out stalls to 36 ms
- *   at 64 frames; 45 and 60 ms stalls each lost 46.4 to 62.2 ms, counted
- *   from the trigger stamp with the first block after them, no frame
- *   misnumbered, later frames within 30 us of the fit from before; the
- *   watchdog said LOST 200.0 ms into a 300 ms stall. PulseAudio's record
- *   stream: 0.8 and 3.6 us sd on the analog source (duplex profile);
- *   the sink's monitor 120 to 150 us with the sink idle, a fit spread of
- *   6 to 19 us with it playing. DUPLEX on hw:0,0 with 6
- *   periods and 4 of silence: 0 xruns either side in 8 runs of 30 s at
- *   64 and 128 frames, idle and loaded (3 periods: up to 325 a run). The
- *   monitor's digital loopback (audio_loopback_latency, PULSE both
- *   sides): -1.839 to -1.843 ms, sd 2 to 5 us over 30 clicks, 3 runs; the
- *   monitor has the frames a sink latency before they play (no tier: one
- *   fit against another, no sound). The capture
- *   device thread ran SCHED_FIFO 1. test_audio_alsa_capture and
- *   test_audio_pulse_capture (not in ctest) pass. Mutants, all killed:
- *   the core test's 51 (cap-24 and cap-25 new), test_audio_alsa's 12
- *   (alsa-22 new), test_audio_alsa_capture's 9 (alsa-11 to alsa-16,
- *   alsa-19, alsa-21, alsa-23), test_audio_pulse's 4 and
- *   test_audio_pulse_capture's 8 (pulse-05 to pulse-12; pulse-06 in the
- *   duplex profile only). After the review fixes (split duplex reads at
- *   960 and 1024 frames: reports 10.5 to 31.2 us sd from their line, no
- *   loss; the suspension held by every hw: device on the card; the
- *   late-blocks rule left to devices with no reports), all again: the
- *   core test's 53, test_audio_alsa's 13, test_audio_alsa_capture's 15,
- *   test_audio_pulse's 4, test_audio_pulse_capture's 9 (pulse-13 new).
- *   Tier 3 on every Linux input: no line-in or
- *   photodiode run (the Teensy needs a TRRS breakout and a divider into
- *   the combo jack's microphone contact, which this machine lacks).
- *   STATUS: v0.9.0, 2026-11-05, after the merge with v0.7.3: the same
- *   desktop (PulseAudio 17.0, the source at 44100 Hz). test_audio_pulse,
- *   test_audio_alsa, test_audio_alsa_capture and test_audio_pulse_capture
- *   pass, in the output profile and in 6 of 6 runs in the duplex profile
- *   (the analog source's reports 7.1 to 9.3 us sd from a line, the fit's
- *   spread 5.2 to 8.7 us). The 46 Linux mutants give the expected result:
- *   test_audio_pulse_capture's 11 after this fix (pulse-14 and pulse-15
- *   new), the others on the merge before it, which changed no code of theirs.
- *   STATUS: v0.9.0, 2026-11-05, after the merge with v0.8.1 (CoreAudio):
- *   the same desktop and tests pass, in the output profile and in the
- *   duplex profile (both capture tests). Every mutant of audio.toml gives
- *   the expected result on Linux except the Windows-only pa-01 and pa-03,
- *   which survive there: 131 killed in the duplex profile, and alsa-23,
- *   which needs the output profile (there the server holds the output
- *   only, so the duplex init opens the input and then fails), killed in it.
- *   STATUS: v0.8.1, 2026-11-05 (docs/audio.md, "Timing runs"): HDMI
- *   timed on the same Mac, quiet, display awake, a Screen Sharing session
- *   active, ysp/rt.h 0.10.0: 0 XRUN records in 16 min at 480 and 128
- *   frames, idle and under load; the HAL moves its HDMI time line in steps
- *   (up to 15.7 us, about every 12288 frames), so the reports lie on 10 s
- *   lines to 6.3 to 7.7 us p99 (speakers: 0.2 to 0.5 us); a bend of 8 to
- *   15 us over minutes, as in three of the six speaker runs; +2.0 to +2.8
- *   ppm; residuals -10.9 to +9.9 us; shortest safe lead 30 ms at 480
- *   frames, 12 ms at 128. The HDMI claim ends at the link, not at the
- *   monitor's speakers: tier 3.
- *   STATUS: v0.8.0, 2026-11-05 (docs/audio.md, "CoreAudio"): an Apple
- *   M2 Mac mini, macOS 27.0.1, Apple clang 21, on HDMI (a GBT M27Q
- *   monitor) and the built-in speakers, 48 kHz float: every example that
- *   plays ran (audio_tone, audio_schedule, audio_clockstats with stalls,
- *   periods 480, 128, 32 and hog mode); every onset on its planned frame,
- *   confirmed, tier 3; a 30 ms stall one XRUN record of the skipped frames;
- *   a default change kept the stream; the HDMI device's going away made it
- *   LOST. Timed on the speakers, quiet machine, ysp/rt.h 0.10.0: 0 XRUN
- *   records in 22 min at IO buffers of 480, 128 and 32 frames, idle and
- *   under load; the HAL's reports on a line to 0.2 to 0.5 us p99 within
- *   10 s, the device +2.0 to +2.8 ppm against mach time; each 30 ms stall
- *   one XRUN record of 1468 to 1476 frames with the fit kept; residuals
- *   -7.6 to +10.2 us, shortest safe lead 20 to 25 ms at 480 frames and
- *   8 ms at 128; the time line 0.2 to 1.0 us a callback at the median;
- *   hog mode no different. HDMI not timed (its device was gone). The core test
- *   runs the time line's arithmetic and a scripted HAL; 9 of 9 new mutants
- *   killed; ASan, UBSan and ThreadSanitizer clean on the device. No input
- *   on that Mac: CoreAudio capture has not run. Every number there is from
- *   the HAL's stamps or the ysp_rt clock, none from sound.
- *   STATUS: v0.7.3, 2026-10-27 (docs/audio.md, "32-bit Windows" and
- *   "UTF-8 paths"): the compile check, tests/adapt/audio_test.c and the
- *   ysp-audio wheel's tests build and pass with MSVC for x86 (Win32) and
- *   32-bit CPython. test_wav_paths writes and probes a WAV file in a
- *   folder named with Omega, Zhe, a CJK ideograph and U+1F3AC (MSVC x64
- *   and x86, MinGW-w64, WSL2 gcc and clang); mutants pa-01 to pa-03.
- *   STATUS: v0.7.2, 2026-10-27 (docs/audio.md, "A wait without end"):
- *   tests/adapt/audio_test.c waits with INT64_MAX and INT64_MAX - 1 ms on
- *   a pending sound of the virtual null device; MSVC, MinGW-w64, WSL2 gcc
- *   with ASan and UBSan.
- *   STATUS: v0.7.1, 2026-10-26 (docs/audio.md, "Windows headers in one
- *   translation unit"): tests/compile/order_audio_screen.c builds the
- *   audio, screen and video implementations in one unit in both orders,
- *   C11 and C++17, warnings as errors, with MSVC 19.44 and MinGW-w64 gcc
- *   16.1; it failed before the fix on MSVC (audio first), not on MinGW.
- *   STATUS: v0.7.0, 2026-10-21 (docs/audio.md, "Enum values in the
- *   parameter table"): every row checked against its desc field and C
- *   enum, every default against a scripted device opened with a zero desc
- *   (MinGW-w64 gcc 16.1, MSVC 19.44, gcc 11.4 on WSL2, emcc); 4 of 4 new
- *   mutants killed. No timing changed.
- *   STATUS: v0.6.1, 2026-10-21 (docs/audio.md, "One context on the
- *   AudioWorklet path"): av.html with a reopen after setup on both builds,
- *   the test laptop, emsdk 6.0.12, Chrome 155 and Firefox 158 headless,
- *   30 opens a cell under the measurement lock: 0 silent; AudioContexts
- *   made a page 6 (v0.6.0) against 1 on the AudioWorklet path, 1 and 1 on
- *   the ScriptProcessorNode path; sound after the reopen 120 of 120,
- *   context=reused in all. Headed Firefox, AudioWorklet, 30 opens each:
- *   sound minus plan p5 to p95 -0.79 to +0.54 ms (v0.6.0), -0.75 to
- *   +0.54 ms (v0.6.1). Not run in Safari or on a phone.
- *   STATUS: v0.5.2, 2026-10-14 (docs/audio.md, "Web envelope"): av.html
- *   on the test laptop, emsdk 6.0.12, Firefox 157 and Chrome 155, each
- *   open a new browser and a trusted click, batches under the
- *   measurement lock. Opens with no sound, v0.5.1 against v0.5.2: Firefox
- *   ScriptProcessorNode 8 of 30 against 0 of 30 headless and 3 of 15
- *   against 0 of 15 headed; Firefox AudioWorklet, Chrome on both paths:
- *   none in either. Firefox's first open took 1.4 to 2.3 s (was 2.0 to
- *   3.0 s). With ONE CONTEXT and the WARM-UP limit, headless: 0 silent
- *   in 30, 31, 31 and 30 opens (Firefox and Chrome, ScriptProcessorNode
- *   and AudioWorklet); one AudioContext per ScriptProcessorNode page, and
- *   the reopen played in 61 of 61. Core test test_warm_end; mutants
- *   warm-01 and warm-02 killed. Not run on a phone or in Safari.
- *   STATUS: v0.5.1, 2026-10-13 (docs/audio.md, "Exclusive start"): WASAPI
- *   exclusive on the test laptop's speakers (Realtek behind Intel SST, 480
- *   frames), MinGW gcc 16.1, interleaved with v0.5.0 under the measurement
- *   lock (load 1 to 19 %): audio_clockstats 8 of 8 runs, 3 of 3 at 144
- *   frames, and audio_schedule 4 of 4 with 0 XRUN records (v0.5.0: 5 of 8,
- *   3 of 3 and 4 of 4 underran for the whole run); audio_schedule's
- *   shortest safe lead 125 ms in each, its 14 residuals -12.8 to +10.0 us.
- *   Shared mode unchanged: lead 40 ms, 0 XRUN records. MSVC 19.44: 2 of 2
- *   exclusive runs with 0 XRUN records. The core test's report-less start
- *   passes; mutant start-01 killed, 49 of 49 in the list.
- *   STATUS: v0.5.0, 2026-10-13, capture (docs/audio.md, "Capture"), on the
- *   test laptop's SST microphone array through WASAPI, MinGW gcc 16.1: in
- *   shared mode (float, 4 channels, 480-frame packets) 3 minutes idle and
- *   3 under load: 0 losses, 0 drops, the fit's spread 34 and 70 us, every
- *   new-stamp report within 1.2 ms of the final fit (p99 226 and 149 us),
- *   1.5 and 2.2 us mean per block. Exclusive mode (16 bits, 2 channels)
- *   at 480 and 144 frames: 0 losses in 30 s, spread 14 to 40 us. Duplex
- *   with the speakers: both fits within 0.2 ppm, 0 underruns, the output
- *   ungated (lead 33.6 ms). Injected stalls of the capture thread: 10 ms
- *   lost nothing; 20 to 300 ms each lost the stall less about 12 ms, and
- *   every one was found (halts in shared mode, the backlog in exclusive
- *   mode), one record each. Acoustic, the laptop's speakers to its
- *   microphones (distance not measured, one chassis): 36.6 ms p50, sd 0.18
- *   ms, 10 bursts, shared output and exclusive input; the shared input
- *   does not pass the speakers' sound. Every capture time is tier 3: no
- *   input was checked against a reference (no cable, no TTL). The core
- *   test's capture cases (scripted input, virtual clock) pass on MinGW,
- *   MSVC and gcc 11.4 (C99 -O3, ASan, UBSan, ThreadSanitizer: 0 reports in
- *   3 runs); 22 capture mutants killed, 45 of 45 in the list.
- *   STATUS: v0.4.1, 2026-10-13 (WEB; docs/web.md, "Audio"): emsdk 6.0.12,
- *   Chrome 154 headed on the laptop below, examples/web/av_sync.c, 3 runs
- *   of 20 flash-and-click trials a path: sound minus light (both the
- *   browser's estimates) -0.26 to +0.25 ms on the AudioWorklet path and
- *   -0.25 to +0.28 ms on the ScriptProcessorNode path at 2048 frames; the
- *   fit of the reports 32 to 323 us RMS; the browser's render-to-onset
- *   figure 52 to 55 and 111 to 127 ms. Firefox 157, one AudioWorklet run:
- *   -1.27 to +0.03 ms. Sound at the speaker not measured. test_web_tier
- *   passes (MSVC 19.44, MinGW-w64 gcc); web-01 and web-02 killed.
- *   v0.4.0, 2026-10-10: tests/adapt/audio_test.c passes on the
- *   scripted device with new checks of close and the messages (MinGW-w64
- *   gcc 16.1, MSVC 19.44); the USAGE blocks compile as C99 (C, { 0 });
- *   3 of 3 new mutants caught (docs/audio.md, "Units, open and close").
- *   v0.3.1. Halts, measured on the same laptop (docs/audio.md,
- *   "Halts"): injected callback stalls of 5, 10, 15, 20 and 30 ms, 21 of
- *   each at queue 1 and at queue 2. Every stall that halted the position
- *   was found (126 of 126), 49 to 70 ms after the stall, the halt in the
- *   record within -0.19 to +0.36 ms of the position's shift; no record
- *   for the 84 stalls the queue rode out. False records in the long runs
- *   of v0.3.0, run again (10 minutes idle and 3 under load at queue 2 and
- *   at queue 1, 156,325 callbacks) and in 60 s of exclusive mode: 0. No
- *   report there was more than 0.72 ms late against its own line; the
- *   rule's threshold is 5 ms. With a sound each frame through 21 halts at
- *   queue 1, every flagged onset's time was within -150 to +161 us (p1 to
- *   p99) of the reports after the halt; at queue 2, 80 of 105 were, and
- *   25 that an early report passed kept the old time, 10.1 ms before
- *   (which is right is not known: no loopback). Shortest safe lead and
- *   tier 2 residuals as in v0.3.0. Queue 1 stays opt-in: its margin is 8
- *   to 10 ms of callback lateness, at the 8 ms measured with MMCSS.
- *   v0.3.0. Periods and buffers, measured on the same laptop
- *   (docs/audio.md, "Periods and buffers"): the endpoint's shared-mode
- *   engine period is 480 frames only (IAudioClient3 minimum = maximum =
- *   default), so no shared stream runs under 10 ms here; the shared buffer
- *   is 1056 frames. Frames written minus the device position, 10 minutes
- *   idle: 1898 (39.5 ms) before, 1418 at the default queue, 938 at queue 1.
- *   0 underruns at each queue in 10 minutes idle and 3 minutes under load;
- *   callback interval p99 10.17 to 10.34 ms, max 11.6 to 12.5 ms. Shortest
- *   safe lead (audio_schedule, 2 runs each): 50, 40 and 30 ms. A callback
- *   stall the queue rides out: 25 but not 35 ms before, 15 but not 25 ms at
- *   the default, 8 but not 15 ms at queue 1. Onset residuals within -32 to
- *   +21 us, tier 2, at every queue. An underrun that a stall of that size
- *   causes halts the position for about a period and was not detected
- *   (xruns 0; the position never reaches the frames written): v0.3.1
- *   finds it.
- *   Exclusive mode: 0 underruns in 60 s at 480 and 144 frames, onsets on
- *   the plan, but the driver queues 30 to 110 ms and the shortest safe lead
- *   is 125 ms; raw WASAPI shows the same, so it is the driver.
- *   v0.2.0. Streams, measured on the same laptop and device (AC,
- *   MSVC /O2, rows interleaved; docs/audio.md "Streams"): render cost
- *   per callback with 32 voices 10.35 us mean (v0.1.0 in the same session
- *   11.38), with 1 stream 10.48, with 4 streams 12.07 (p99 34.7); 0 gaps
- *   and 0 underruns in every row. A WAV stream on a yrt_pump under load
- *   (8 spinning threads, a 60 Hz frame loop) had 0 gaps for 3 minutes with
- *   rings of 0.25, 0.5 and 1 s; the default stays 1 s for the margin it
- *   leaves a producer that stalls (480 ms). 0 heap calls while 4 streams
- *   play. A WAV feed of 4096 frames costs the producer 5 to 24 us mean.
- *   Placement through a stream was checked on the scripted device only
- *   (every sample on frame origin + s, 2880 ring wraps, gaps, late starts,
- *   drift +-100 ppm); no loopback run with a stream yet (--line --stream
- *   is built). The buffer path is byte for byte v0.1.0's. The rest of
- *   this block is v0.1.0's, unchanged. Software timestamps only, on one Windows 11 25H2 laptop
- *   (i7-1360P), "Speakers (Realtek(R) Audio)" in WASAPI shared mode at 48000
- *   Hz, float, 2 channels, through miniaudio 0.11.25. No loopback cable was
- *   available: the delay to sound is UNMEASURED, desc.onset_offset_ns stays
- *   0 until tests/loopback/audio_loopback.c --line runs, and the OS's
- *   claim (0 ms on WASAPI) is not checked. docs/audio.md has the tables.
- *   Shared mode ran a 10 ms period whatever was asked; 10 minutes idle and
- *   3 minutes under load (8 spinning threads and a 60 Hz frame loop) gave 0
- *   underruns, callback interval p99 10.29 to 10.35 ms. The device ran +3.9
- *   ppm against QPC. Placement, through WASAPI's own loopback capture of the
- *   same endpoint (after the endpoint volume and an effect, so not bit-exact
- *   there): every burst at its planned frame distance from the one before in
- *   runs whose capture had no gap (700 of 700 idle, 500 of 500 under load).
- *   Time, capture against the onset record: deviation from the median 21.8
- *   us p50 and 67.3 us p99 idle (bar: 20.8 us, one frame; missed), 6.2 and
- *   19.8 us under load; the median, 33 ms, is the tap's offset, not a
- *   latency. The shortest lead with no LATE record was 43.5 to 54.5 ms.
- *   A WASAPI position is the engine's last pass stamped at the call (a
- *   report can be hundreds of us late); the reports are fitted by least
- *   squares on the least late report of each 200 ms, which predicted the
- *   next second within 110 us p99 over 10 minutes against 357 us for the
- *   lower envelope; callback times by the envelope (207 against 359 us). In
- *   a 60 ms stall the position halted at the frames written and later
- *   frames played 40 ms later; the fit restarts. Under load the position
- *   once jumped up to 45 ms ahead for tens of seconds; such reports are now
- *   kept out of the fit and flag the sounds in flight. Tiers: an onset's
- *   time is always the fit's, never observed, so no path is tier 1; WASAPI
- *   shared onsets confirmed by position reports are tier 2 on the
- *   conditions above (67 us p99 from the median idle, 20 us under load in
- *   one run, against a one-frame bar of 20.8 us). Exclusive mode (3
- *   runs of 30 s) delivered callbacks in bursts with 2 underruns a run: not
- *   usable on this machine. Cost per callback with 32 voices: 18.7 us mean,
- *   56.7 us p99; GetPosition() 2 to 4 us p50; one refit 5.5 us p50; the
- *   frame thread 1.5 us mean, 2.6 us p99 per play. No heap call from the
- *   header after open, none in open with a caller's arena (MSVC debug, the
- *   C runtime's hook; miniaudio's 10 at open are its own). A core test with
- *   a scripted device on a virtual clock (no miniaudio, no sound hardware)
- *   on MSVC, MinGW gcc 16.1, gcc 11.4 (C99 -O3, ASan and UBSan,
- *   ThreadSanitizer) and emcc (node); fourteen mutations of the header each
- *   make it fail. ALSA and PulseAudio (2026-10-12, Debian 12, PulseAudio
- *   16 on an Intel HDA codec, docs/audio.md "Linux: first runs"): both
- *   refuse PulseAudio's default sink format (s16) for a float project, as
- *   STRICT OPEN says; with a 16-bit project both ran 10 s idle and 30 s
- *   beside 20 spinning threads with 0 xruns and 0 gaps. ALSA reads no
- *   position, so its fit uses callback times (spread 0.45 to 0.61 ms).
- *   PulseAudio from v0.9.0 reads its stream timing info: fit spread 2.7 to
- *   3.9 us, 0 xruns, idle and with 20 spinning threads, 30 s each; the
- *   reports lie within 2.1 us sd (0.9 us loaded) of a straight line over
- *   60 s (tests/probe/audio_pulse). tests/adapt/audio_pulse_test.c checks
- *   it on a running server (not in ctest). Every Linux onset is still
- *   tier 3: no loopback has run there. Compiled, never run: CoreAudio (with its
- *   latency claims; run in v0.8.0), Web Audio (emcc as gnu11).
- *   Outside this STATUS block and docs/audio.md, a number in this header
- *   is a measurement only where the text says "measured".
  *
  */
 #ifndef YSP_AUDIO_H_INCLUDED
@@ -1848,7 +1290,7 @@ extern "C" {
 #define YAU_EV_CLAIM 6u   /* the OS LATENCY CLAIMS, at open           */
 #define YAU_EV_STREAM 7u  /* a stream's start: its origin              */
 #define YAU_EV_GAP   8u   /* a stream's run of missing samples         */
-#define YAU_EV_NAME  13u  /* v0.10.0, at open: the device's name and id,
+#define YAU_EV_NAME  13u  /* at open: the device's name and id,
                            * 35 bytes a record (THE RING)              */
 #define YAU_EV_NAME_BYTES 35
 #define YAU_EV_TIER_OF(w)   ((unsigned)(w) & 0x7u)
@@ -1906,12 +1348,12 @@ typedef enum yau_backend {
 typedef enum yau_tier {
     YAU_TIER_UNKNOWN = 0,
     YAU_TIER_1       = 1,  /* an OS observation of the frame at the output,
-                              * verified: no v0.1 path                      */
+                              * verified: no path is tier 1               */
     YAU_TIER_2       = 2,  /* fit time, confirmed played, on a loopback-
                               * checked path, under stated conditions       */
     YAU_TIER_3       = 3,  /* unconfirmed, or an unchecked path           */
     YAU_TIER_SIM     = 4,  /* no hardware                                  */
-    YAU_TIER_WEB     = 5   /* a browser's estimate (v0.4.1; BACKENDS,
+    YAU_TIER_WEB     = 5   /* a browser's estimate (BACKENDS,
                               * WEB): the lowest, below SIM, as
                               * ysp/screen.h's YSCR_TIER_WEB              */
 } yau_tier;
@@ -1988,7 +1430,7 @@ typedef struct yau_device_open {
     bool        exclusive;
     const char* device;         /* desc.device                               */
     int32_t     queue;          /* desc.queue                                */
-    int32_t     capture;        /* v0.5.0: 1 = an input, whose start() gets
+    int32_t     capture;        /* 1 = an input, whose start() gets
                                  * yau_capture_block; 2 = DUPLEX, an output
                                  * that also hands its input to
                                  * yau_capture_block(capture_host, ...)     */
@@ -2016,7 +1458,7 @@ typedef struct yau_device_caps {
     char     os_latency_src[32];   /* the API the claim comes from            */
     int32_t  queue;             /* periods kept ahead of the device; 0 = the
                                  * backend's own                             */
-    char     id[256];           /* v0.10.0: the device's id as desc.device
+    char     id[256];           /* the device's id as desc.device
                                  * takes it (DEVICES); "" = not known         */
 } yau_device_caps;
 
@@ -2064,7 +1506,7 @@ typedef struct yau_desc {
     int64_t              onset_offset_ns;  /* from a line-in test; 0         */
     void*                arena;         /* synthesis memory; NULL = malloc   */
     size_t               arena_bytes;   /* 0 = 8 MB                          */
-    yau_capture*         capture;       /* v0.5.0: DUPLEX, with capture_desc:
+    yau_capture*         capture;       /* DUPLEX, with capture_desc:
                                          * one device plays and records     */
     const yau_capture_desc* capture_desc;
     const yau_source*  source;
@@ -2103,7 +1545,7 @@ typedef struct yau_caps {
     uint32_t   gaps;            /* stream GAPS since open, every stream      */
     int32_t    queue;           /* periods queued ahead of the device; 0 = the
                                  * backend's own (QUEUE)                     */
-    char       id[256];         /* v0.10.0: the device's id (DEVICES); names
+    char       id[256];         /* the device's id (DEVICES); names
                                  * repeat, ids do not; "" = not known        */
 } yau_caps;
 
@@ -2115,7 +1557,7 @@ typedef struct yau_param {
     double      def;            /* the value a zero field means              */
     const char* unit;
     const char* doc;
-    const char* values;         /* v0.7, "enum": "name=value" pairs joined by
+    const char* values;         /* "enum": "name=value" pairs joined by
                                  * ',', in value order; NULL otherwise      */
 } yau_param;
 
@@ -2273,7 +1715,7 @@ typedef struct yau_wav {
 
 typedef struct yau_wav_msg { int64_t seek; } yau_wav_msg;   /* -1 = wake only */
 
-/* --- capture (CAPTURE, v0.5.0) ---------------------------------------------- */
+/* --- capture (CAPTURE) ------------------------------------------------------ */
 
 #define YAU_CAP_READERS 2       /* readers of one capture ring               */
 
@@ -2290,7 +1732,7 @@ typedef struct yau_wav_msg { int64_t seek; } yau_wav_msg;   /* -1 = wake only */
                                  * before the loss was found (LOSS)           */
 #define YAU_EV_CAP_DROP 12u     /* the ring had no room: i64[0] the first
                                  * frame dropped, [1] frames dropped          */
-#define YAU_EV_CAP_NAME 14u     /* v0.10.0: as YAU_EV_NAME, the input's      */
+#define YAU_EV_CAP_NAME 14u     /* as YAU_EV_NAME, the input's               */
 
 /* What a gap in the capture frames is (yau_capture_acquire's *gap). */
 #define YAU_GAP_DROP 1          /* a reader fell behind; the ring was full   */
@@ -2343,10 +1785,10 @@ typedef struct yau_capture_info {
     int64_t  os_stream_latency_ns;
     char     os_latency_src[32];
     char     name[64];
-    char     id[256];           /* v0.10.0: the input's id (DEVICES); "" = not known */
+    char     id[256];           /* the input's id (DEVICES); "" = not known */
 } yau_capture_info;
 
-/* --- detectors (DETECTORS, v0.5.0): pure, no handle, no allocation ------------ */
+/* --- detectors (DETECTORS): pure, no handle, no allocation ------------------ */
 
 #define YAU_VKEY_ON  1
 #define YAU_VKEY_OFF 2
@@ -2402,7 +1844,7 @@ typedef struct yau_edge {
     uint32_t missed_;
 } yau_edge;
 
-/* --- WAV writer (CAPTURE, v0.5.0) ------------------------------------------- */
+/* --- WAV writer (CAPTURE) --------------------------------------------------- */
 
 typedef struct yau_wavw_desc {
     const char* path;           /* required, UTF-8                           */
@@ -2694,7 +2136,7 @@ YAU_API void        yau_get_caps(const yau_audio* au, yau_caps* out);
  * Returns snprintf's count. */
 YAU_API int         yau_describe(const yau_audio* au, char* buf, size_t cap);
 
-/* One playback device of a backend (DEVICES, v0.9.0). desc.device takes
+/* One playback device of a backend (DEVICES). desc.device takes
  * the id exactly, or a part of the name that only one device has. */
 typedef struct yau_device_entry {
     char name[256];     /* the backend's name for it (miniaudio's length) */
@@ -2708,7 +2150,7 @@ typedef struct yau_device_entry {
  * YAU_ERR_ARG for CUSTOM or a build with YAU_NO_MINIAUDIO. */
 YAU_API int         yau_list_devices(yau_backend backend, yau_device_entry* out, int cap);
 
-/* The capture devices of a backend, the same way (DEVICES, v0.9.0). A
+/* The capture devices of a backend, the same way (DEVICES). A
  * capture desc.device takes an input's id or a part of its name that only
  * one input has. On PulseAudio the list holds the sinks' monitors too. */
 YAU_API int         yau_list_inputs(yau_backend backend, yau_device_entry* out, int cap);
@@ -2733,14 +2175,14 @@ YAU_API int  yau_result(yau_audio* au, yau_id id, yau_onset* out);
  * (YAU_ERR_TIMEOUT); INT64_MAX waits without end. Sleeps on the ysp_rt
  * clock in 1 ms steps. TIMEOUT comes from the clock read before the last
  * look, so a caller preempted after a look still gets an onset that came
- * meanwhile (v0.10.1). */
+ * meanwhile. */
 YAU_API int  yau_wait(yau_audio* au, yau_id id, int64_t timeout_ns, yau_onset* out);
 
 /* The shortest lead a sound handed over now can still meet (LEAD); 0 before
  * the first callback. It is negative while the next callback is more than a
  * period late on the fit, and above two periods while a callback the fit
  * does not hold yet came before the fit's line (LEAD). A caller preempted
- * inside the call gets a lead long by the stall, not short (v0.10.1). */
+ * inside the call gets a lead long by the stall, not short. */
 YAU_API int64_t yau_lead_ns(const yau_audio* au);
 
 /* The fit (THE FIT): the stream frame on which time t_ns falls (the
@@ -2828,14 +2270,14 @@ YAU_API bool      yau_wav_step(void* w);
 YAU_API void      yau_wav_on_msg(void* w, const void* msg, uint32_t seq);
 YAU_API const char* yau_wav_error(const yau_wav* w);
 YAU_API yau_buf yau_wav_load(yau_audio* au, const yau_wav_desc* d);
-/* v0.2.1: the WAV file's form without a device (the pack tool): the same
+/* The WAV file's form without a device (the pack tool): the same
  * parse and refusals as yau_wav_open(), except the rate, the channel count
  * and the speaker map, which info gives for the caller to compare. 0 or a
  * negative code with the message in err. No allocation; a path is opened
  * and closed. */
 YAU_API int       yau_wav_probe(const yau_wav_desc* d, yau_wav_info* info, char* err, size_t cap);
 
-/* Capture (CAPTURE, v0.5.0). open, close, update, the times, get_info and
+/* Capture (CAPTURE). open, close, update, the times, get_info and
  * describe: the frame thread, which is also reader 0. open starts the
  * input and waits until the fit spans 0.5 s (not for a CUSTOM device);
  * false with the message in yau_capture_error(c). close stops it and frees
@@ -3060,10 +2502,10 @@ static void yau__web_sleep_until(int64_t t) {
 #define YAU__BUCKET_POS_NS 200000000LL /* and per 200 ms of reports         */
 #define YAU__REFIT_NS 1000000000LL    /* refit once a second                */
 #define YAU__WARM_NS   500000000LL    /* open() waits for this much fit     */
-/* WARM-UP (v0.5.2): open() gives the fit 3 s from the device's first
- * callback, and waits at most 5 s from its start. A browser's context ran
- * 0.23 to 0.79 s after it was made (Chrome 155, Firefox 157, docs/audio.md,
- * "Web envelope"), and a 3 s limit from the start left Firefox's
+/* WARM-UP: open() gives the fit 3 s from the device's first callback, and
+ * waits at most 5 s from its start. A browser's context ran 0.23 to 0.79 s
+ * after it was made (Chrome 155, Firefox 157, docs/audio.md, "Web
+ * envelope"), so a 3 s limit from the start would leave Firefox's
  * ScriptProcessorNode fit 2.2 s. The cap lets the first callback come 2 s
  * late, 2.5 times the latest measured, with the full 3 s after it. */
 #define YAU__WARM_LIMIT_NS 3000000000LL
@@ -4859,13 +4301,13 @@ EM_JS(void, yau__web_detach, (int idx), {
     if (d && d.webaudio && d.webaudio.yauKept) d.webaudio.yauBusy = 0;
 })
 
-/* ONE CONTEXT (v0.5.2; AudioWorklet path v0.6.1): around miniaudio's
+/* ONE CONTEXT: around miniaudio's
  * device init (playback only), the first AudioContext made is the
  * device's: the page's kept context when it is free, open, at that rate
  * and (AudioWorklet) at that channel count, else a new one, which is kept
  * when the kept one is free. Later ones in the same init are miniaudio's
- * sample-rate queries (3 contexts an open before, call sites traced in
- * docs/audio.md); they get the device's context, or a stand-in with its
+ * sample-rate queries (without this, 3 contexts an open; call sites traced
+ * in docs/audio.md); they get the device's context, or a stand-in with its
  * sampleRate when it is not kept. A kept context's close() does nothing:
  * yau_close() suspends it and the next yau_open() resumes it. So only the
  * first open makes a context, inside the user's tap; a new context made
@@ -5259,8 +4701,8 @@ static void yau__pac_close(yau__pac* p) {
 /* Runs the main loop until it has nothing more to do. One call runs one
  * kind of event (PulseAudio's mainloop runs the deferred events alone when
  * there are any), so a connect took 20 calls 1 ms apart, 20 ms; run to
- * the end, 3 rounds and 2.1 ms (v0.10.1, docs/audio.md, "The clock before
- * the look"). The bound keeps a server that never stops sending from
+ * the end, 3 rounds and 2.1 ms (docs/audio.md, "The clock before the
+ * look"). The bound keeps a server that never stops sending from
  * holding the caller here. */
 static void yau__pac_run(yau__pac* p) {
     int k;
@@ -5269,8 +4711,8 @@ static void yau__pac_run(yau__pac* p) {
 
 /* A connection to a running server (never one started for it); 0 when
  * there is none within 2 s. The loops here read the clock before they run
- * the main loop and look (v0.10.1): a caller stalled between a look and a
- * clock read after it gave up on a reply that had come in the stall. */
+ * the main loop and look: a caller stalled between a look and a clock
+ * read after it would give up on a reply that had come in the stall. */
 static int yau__pac_open(yau__pac* p) {
     yau__pa_v_fn ml_new;
     yau__pa_vp_fn ml_api;
@@ -6249,7 +5691,7 @@ static int yau__ma_open(void* ctx, const yau_device_open* in, yau_device_caps* c
                 m->freq = freq;
                 caps->pos_source = YAU_POS_DEVICE;
                 /* shared mode: tier 2 on the conditions the digital
-                 * loopback test checked (STATUS); exclusive mode cannot be
+                 * loopback test checked (TIERS); exclusive mode cannot be
                  * loopback-captured */
                 caps->tier = caps->exclusive ? YAU_TIER_3 : YAU_TIER_2;
                 caps->os_latency_ns = 0;
@@ -7455,8 +6897,8 @@ YAU_API void yau_stream_close(yau_audio* au, yau_stream* st) {
             wait_ns = ((int64_t)au->dcaps.buffer + 2 * (int64_t)au->dcaps.period) * 1000000000 / rate;
         if (wait_ns < 20000000) wait_ns = 20000000;
         if (wait_ns > 1000000000) wait_ns = 1000000000;
-        /* the clock before each look (v0.10.1): a caller stalled after a
-         * look detached a stream the device had let go of in the stall */
+        /* the clock before each look: a caller stalled after a look
+         * would detach a stream the device had let go of in the stall */
         t = YAU__NOW();
         end = t + wait_ns;
         for (;;) {
@@ -7626,8 +7068,8 @@ static int64_t yau__deadline(int64_t now, int64_t timeout_ns) {
     return now + timeout_ns;
 }
 
-/* The timeout comes from the clock read before each look (v0.10.1): a
- * caller stalled between a look and a clock read after it got TIMEOUT for
+/* The timeout comes from the clock read before each look: a caller
+ * stalled between a look and a clock read after it would get TIMEOUT for
  * an onset that came in the stall. */
 static int yau__wait_rc(yau_audio* au, yau_id id, int64_t timeout_ns, yau_onset* out) {
     int64_t t = YAU__NOW(), end = yau__deadline(t, timeout_ns);
@@ -7653,9 +7095,10 @@ YAU_API int64_t yau_time_of(const yau_audio* au, int64_t frame) {
 YAU_API int64_t yau_lead_ns(const yau_audio* au) {
     int64_t w, now;
     if (!au || !au->open || au->fit_ft.k <= 0) return 0;
-    /* the clock before the frames written (v0.10.1): a caller stalled
-     * between the two got a lead short by the frames written in the stall,
-     * and a sound planned from it came late. This order errs long */
+    /* the clock before the frames written: in the other order a caller
+     * stalled between the two gets a lead short by the frames written in
+     * the stall, and a sound planned from it comes late. This order errs
+     * long */
     now = YAU__NOW();
     w = yau__ld64(&au->w_pub);
     return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;
@@ -8038,9 +7481,9 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
     au->started = 1;
     if (d.capture) d.capture->started = 1;
     if (d.backend != YAU_BACKEND_CUSTOM) {
-        /* the end is judged by the clock before each look (v0.10.1): a
-         * caller stalled after a look failed a fit that warmed in the
-         * stall. t_first, read after the look, only moves the end later */
+        /* the end is judged by the clock before each look: a caller
+         * stalled after a look would fail a fit that warmed in the stall.
+         * t_first, read after the look, only moves the end later */
         int64_t t = YAU__NOW(), t_start = t, t_first = -1;
         for (;;) {
             (void)yau__update_rc(au);
@@ -8293,13 +7736,13 @@ static int yau__arena_reset_rc(yau_audio* au) {
 /* --- WAV files ---------------------------------------------------------------- */
 
 /* WAV paths are UTF-8 on every platform, as ysp/dataset.h and ysp/pack.h
- * take them. Until v0.7.3 fopen() on Windows read them in the ANSI code
- * page, so a folder named with a character outside it (U+03A9, omega, on
- * Windows-1252) could not be opened. A read denies no one and a write
- * denies other writers, as ysp/dataset.h opens its files. 0, YAU_ERR_ARG
- * (not UTF-8, or longer than YAU__PATH_MAX - 1 UTF-16 units) or
- * YAU_ERR_IO (no such file, or it could not be opened: the code a missing
- * file always had); *why says which, for a message. */
+ * take them. fopen() on Windows reads a path in the ANSI code page, which
+ * cannot name a folder with a character outside it (U+03A9, omega, on
+ * Windows-1252), so a path goes to _wfsopen() as UTF-16. A read denies no
+ * one and a write denies other writers, as ysp/dataset.h opens its files.
+ * 0, YAU_ERR_ARG (not UTF-8, or longer than YAU__PATH_MAX - 1 UTF-16
+ * units) or YAU_ERR_IO (no such file, or it could not be opened); *why
+ * says which, for a message. */
 #define YAU__PATH_MAX 1024
 static int yau__fopen(FILE** out, const char* path, const char* mode, const char** why) {
     FILE* f;
@@ -9141,7 +8584,7 @@ YAU_API void yau_capture_block(void* host, void* in, int32_t frames, const yau_t
             c->last_clock_t = tk->pos_t;
         }
     } else if (c->dcaps.pos_source != YAU_POS_DEVICE) {
-        /* REPORTS ONLY, as v0.5.1 made the output's fit: on a device with
+        /* REPORTS ONLY, as for the output's fit: on a device with
          * reports a block without one (PulseAudio's reports come every 50
          * ms, a split duplex read's held callbacks, a WASAPI GetPosition
          * that failed) adds no callback point. Its entry is a pipeline
@@ -9188,9 +8631,9 @@ static int yau__cap_update_rc(yau_capture* c) {
      * the rules count (LOSS). Not before the first block: a server can
      * take that long to resume a source. */
     if (c->started) {
-        /* the clock before the last block's time (v0.10.1): a caller
-         * stalled between the two called an input LOST that gave blocks
-         * all through the stall */
+        /* the clock before the last block's time: in the other order a
+         * caller stalled between the two would call an input LOST that gave
+         * blocks all through the stall */
         int64_t now = YAU__NOW(), last, lim = YAU__CAP_WATCH_NS;
         last = yau__ld64(&c->last_entry);
         if (c->dcaps.rate && c->dcaps.buffer > 0) {
@@ -9498,8 +8941,8 @@ static int yau__cap_setup(yau_capture* c) {
 }
 
 /* The fit spans 0.5 s, or 3 s passed; false with the message. 3 s by the
- * clock before each look (v0.10.1): a caller stalled after a look failed
- * an input whose fit warmed in the stall. */
+ * clock before each look: a caller stalled after a look would fail an
+ * input whose fit warmed in the stall. */
 static bool yau__cap_warm(yau_capture* c) {
     int64_t t = YAU__NOW(), end = t + 3000000000LL;
     for (;;) {

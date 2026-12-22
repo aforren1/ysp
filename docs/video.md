@@ -13,6 +13,36 @@ the shared measurement lock. No photodiode was used, so no number here is
 a measurement of light. "AVFoundation (v0.7.0)" is the exception: an Apple
 M2 Mac mini, and no timing in it yet.
 
+## Decisions
+
+Options measured and kept or reversed, each with the section that has
+the prose. Rows are not deleted. The scheduler's per-frame decisions are
+in [Frame decisions](#frame-decisions).
+
+| Option | Measured | Decision |
+|---|---|---|
+| Never early: the due frame only once its time has passed (`YVID_LEAD_NONE`) | Under 2 us of onset noise, 30 fps on 60 Hz: 26 to 39 of 700 display frames misplaced; lead 0.5 placed every frame (core test, [The due rule and frame times](#the-due-rule-and-frame-times)) | Lead 0.5, the timeline's rule |
+| A slip as a change in the offset between the due and the nominal frame, without a restart | After the first slip the offset alternates 0, 1, 0, 1, so every frame looked like a slip; with a restart at each slip, 4 slips in 9000 display frames at 487.3 ppm, as the exact model predicts ([Cadence and slips](#cadence-and-slips)) | Restart the nominal schedule at each slip |
+| CRC-32 for the frame sequence and the index | XXH64 at 4.3 to 5.3 GB/s, 0.6 to 0.7 ms a 1080p I420 frame; with `memcpy` loads on MSVC 11.87 to 14.11 GB/s against 5.93 to 6.32 for byte loads (MSVC 19.44 /O2, the Windows laptop, [Frame sequence and the index](#frame-sequence-and-the-index)) | XXH64, `memcpy` loads |
+| RGBA8 converted on the decode thread (one upload of 4 bytes a pixel) | `yvid_update()` 0.9 to 1.07 ms mean against 0.39 to 0.47 for planar NV12 or I420; RGBA8 with DXVA fell behind at 1080p60 (DECODE_LATE). 1080p, the Windows laptop, a 640 x 360 composed window ([Round 2: the frame thread (M2) and the decisions](#round-2-the-frame-thread-m2-and-the-decisions)) | Planar upload. `yvid_yuv_to_rgba()` stays as a tool |
+| The CPU conversion in one pass a row | MSVC 19.44 /O2 6.80 ms against 7.03 ms for two passes; gcc 11 -O3 (WSL2) 11.2 against 6.7 ms ([Upload and conversion](#upload-and-conversion)) | Two passes |
+| Media Foundation's hardware decoder MFT that writes system memory | The same process CPU as the software decoder and the same frame-thread cost (same section as M2) | Deleted |
+| Windows AUTO decoder: software | Software 29 to 33 ms of process CPU a 1080p frame against 11 to 13 for DXVA; DXVA seeks 4 to 5 times faster, opens about 100 ms slower (same section as M2) | AUTO is DXVA, else the software decoder |
+| `MF_LOW_LATENCY` | Frame 1 got frame 0's time, then 100 ns roundings accumulated ([Findings that changed the code](#findings-that-changed-the-code)) | Not set |
+| GPU path: hold the decoder's own surfaces for decode-ahead | With ahead 6 (8 surfaces held), ReadSample never returned ([GPU path](#gpu-path)) | One GPU copy a frame into the movie's own textures |
+| GPU path as the default | 20 to 50 % less process CPU at 1080p, but draw and flip p99 1.5 to 8 ms against 0.9 to 2 ms for UPLOAD; drops did not separate them ([Round 2: the GPU path (M7)](#round-2-the-gpu-path-m7)) | UPLOAD stays the default; `gpu_path` is the knob |
+| A second device and a shared texture (`YVID_PATH_SHARED`) | Not measured: the GPU path covers the case | Not built |
+| Shared soundtrack start at now + audio lead + one period | Picture and sound off by a constant of up to half a display period, another each run; with the start on the next predicted display onset, flips -0.42 to +0.08 ms (p1 to p99) of the audio clock (WASAPI shared, the Windows laptop, [Soundtrack](#soundtrack)) | The start is the first predicted display onset at or after that time |
+| A decode thread on real time under ysp/rt.h's virtual clock | `video_play --sim` showed 6 of 60 frames and dropped 54, a different count each run ([Inline on the virtual clock](#inline-on-the-virtual-clock-v040)) | Inline decode on the virtual clock |
+| macOS: AVAssetReader decodes (NV12 output settings) | It does not report which decoder it took or whether it converted ([AVFoundation decisions](#decisions-1)) | AVAssetReader demuxes; VideoToolbox decodes, and reports the decoder |
+| macOS: link the frameworks and include Apple's headers | CoreVideo's headers bring CarbonCore's global `pi`, `Rect` and `Point`; the core test failed `-Wshadow` (same table) | Load at run time; copies of the types, checked against the SDK |
+| macOS: answer the resource loader's first request whole | A 280 MB clip through a reader: 44 MB read at open in 1 MB answers, against the whole file (same table) | 1 MB a request, cancellation checked between chunks |
+| macOS: a resource-loader URL per open | Not needed: a damaged copy opened after the intact one under the same URL decoded its own bytes ([AVFoundation findings](#findings-that-changed-the-code-1)) | One URL; the per-open URL was removed |
+| macOS AUTO decoder: software | Software 20 to 24 ms mean, 38 to 52 ms p99 a 1080p frame, against 3.6 / 6.7 ms for hardware (the M2 Mac mini on AC, [Measurements on macOS](#measurements-decode-thread-open-seek-m1-m3-m4-on-macos)) | AUTO is the hardware decoder, else software |
+| Linux: link FFmpeg | Start to exit 15.04 to 15.08 ms linked against 0.19 ms with no FFmpeg; `dlopen()` adds 24.5 MB to the RSS (i5-14500, Debian 12, [FFmpeg](#ffmpeg)) | Load at run time, at the first MP4 open |
+| Linux: I420 frames as the software decoder gives them | The interleave to NV12 costs 0.26 to 0.38 ms at 1080p on the decode thread; one NV12 index then serves every backend (same section) | Always NV12 |
+| Linux AUTO decoder: software | VAAPI 0.9 to 1.6 ms of process CPU a 1080p frame against 16 to 18 ms for software at 40 Mb/s; seeks 27 to 56 ms against 67 to 117 ms with 4 threads (RX 6600 and UHD 770, same section) | AUTO is VAAPI, else software. Software uses 4 frame threads by default |
+
 ## Running status
 
 This section is the running record. Update it when an item changes, so
@@ -114,7 +144,7 @@ exact grid makes ties periodic (24000/1001 on exactly 60 Hz: every 1001
 display frames; 500 ppm at 30 fps on 60 Hz: at every slip). The tests
 avoid such grids by 10 ppb; a real display is never that exact.
 
-## Decisions
+## Frame decisions
 
 j is the frame on screen, i the due frame, e the nominal due frame.
 

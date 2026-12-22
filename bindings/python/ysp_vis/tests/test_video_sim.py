@@ -588,8 +588,8 @@ def sim_run(clip, out, index=False):
 
 def check_rule(rows, num, den, frames):
     """Each display frame's frame, decision and reason against the due rule,
-    the cadence and the shows (docs/video.md, "Decisions"); no drops on the
-    virtual clock."""
+    the cadence and the shows (docs/video.md, "Frame decisions"); no drops on
+    the virtual clock."""
     anchor = rows[0][2]
     period = rows[1][2] - rows[0][2]
     per = (10**9 * den) / (period * num)            # display frames per video frame

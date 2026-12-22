@@ -17,6 +17,49 @@ the loopback tap unmuted it at volume 0 for the run and restored the mute.
 Every timing run held the shared measurement lock, released between runs. The
 Linux sections ("Linux: first runs" and after) name their own machine.
 
+## Decisions
+
+Options that a measurement chose, kept or rejected. "Windows laptop" is
+the i7-1360P laptop above, WASAPI shared mode on its Realtek speakers
+unless the row says otherwise; "Linux desktop" is the i5-14500 desktop
+with an Intel HDA codec ([Linux: first runs](#linux-first-runs-2026-10-12)).
+The prose and the full tables are in the linked sections.
+
+| Option | Measured | Decision |
+|---|---|---|
+| An onset's time from the two position reports around its frame | Windows laptop, 10 min: a report is late by up to hundreds of microseconds, sd 87 us from a line ([What a WASAPI position is](#what-a-wasapi-position-is-on-this-machine)) | Rejected. The time is the fit's; a report only confirms the frame played |
+| Fit the reports by their lower envelope | Windows laptop, the 10-min run replayed, prediction 1 s ahead, 15 s to 10 min: envelope 40.5 / 357.5 us p50 / p99; least squares on the least late report of each 200 ms, 1024 points, 10.5 / 109.8 us ([The fit](#the-fit)) | Least squares for reports. Callback times keep the lower envelope (33.9 / 206.7 us against 61.7 / 359.1 us for least squares) |
+| A 4096-point fit window | Same replay: 98.8 us p99 against 109.8 us at 1024; one refit 58 us p50 under load, over the 50 us bar ([The fit](#the-fit)) | Rejected. 1024 points |
+| A slope from 2 s of points | Same replay, first 15 s: 80.8 us p99 from 2 s, 22.1 us from 5 s, 20.3 us from 10 s ([The fit](#the-fit)) | The slope is fitted from 5 s on |
+| Fit every report, also an early one | Windows laptop, 3 min under load: the position jumped up to 45 ms ahead for tens of seconds and the fit claimed -100 ppm ([Reports early under load](#reports-early-under-load)) | A report more than half a period early stays out of the fit and flags the sounds in flight XRUN |
+| Device-thread priority: miniaudio's default, `yrt_thread_elevate()`, or both with MMCSS | Windows laptop, 3 min under load each: 0 underruns in all; p99 interval error 0.26 ms with MMCSS against 0.28, 0.39 and 0.30 ms ([Callbacks](#callbacks-m2-m3-and-cost-m6-m8)) | MMCSS "Pro Audio"; the others deleted |
+| A channel-mask test per sample in the mixer | Windows laptop, 32 voices: 55.6 us mean, 158.4 us p99 against a bar of 20 and 100 us; a channel list built once per run: 18.7 and 56.7 us ([Callbacks](#callbacks-m2-m3-and-cost-m6-m8)) | The channel list |
+| An int16 stream ring, widened and mixed in the callback | Windows laptop, MSVC /O2, 32 voices and 4 streams: 12.14 us mean against 12.07 us for float; the bar was 1 us faster ([Streams](#streams-v020)) | Rejected. The ring holds float |
+| A stream ring shorter than 1 s | Windows laptop, a WAV stream under load: 0 gaps at 0.25, 0.5 and 1 s ([Streams](#streams-v020)) | The default stays 1 s, for the margin it leaves a producer that stalls |
+| Queue 0 (miniaudio renders one period before it waits for room) | Windows laptop: shortest safe lead 50 ms, no fewer underruns than queue 2 in any run ([Queue depth](#queue-depth-lead-against-margin)) | Rejected |
+| Queue 1 as the default | Windows laptop: safe lead 30 ms against 40 ms at queue 2; it rode out an 8 ms stall but not 15 ms, queue 2 15 ms but not 25 ms; the latest callback with MMCSS was 8 ms late ([Queue 1 stays opt-in](#queue-1-stays-opt-in)) | Queue 2 is the default; queue 1 is opt-in |
+| WASAPI exclusive with miniaudio's three periods per buffer | Windows laptop, 60 s: underruns, onsets up to 62 ms off the plan; with one period: 0 underruns, every onset on its plan ([Exclusive mode](#exclusive-mode)) | One period per buffer |
+| Start WASAPI exclusive on an empty buffer | Windows laptop, Intel SST endpoint: 19 of 35 opens underran for the whole run; with one silent buffer before Start, 0 of 22 ([Exclusive start](#exclusive-start-v051)) | One silent buffer before Start |
+| Callback-time points from the blocks without a report, on a device that reports | Windows laptop exclusive: a false halt record in 7 of 7 runs; PulseAudio: a halt record every 0.92 s; a capture with a report each 300 ms: 26.4 us worst time error ([Exclusive start](#exclusive-start-v051), [PulseAudio position](#linux-a-position-from-pulseaudio-v090), [Duplex](#duplex)) | A device with reports feeds the fit with reports only, output and input |
+| cave-audio's exclusive setup, and a timer-driven WASAPI exclusive path | Windows laptop: event-driven, the same groups of wakes and 106 ms lead as the raw loop; timer-driven int24, raw lead 23.5 to 26.5 ms with a small margin ([Exclusive mode compared with cave-audio](#exclusive-mode-compared-with-cave-audio)) | Not built. Shared mode is AUTO on Windows; exclusive is opt-in, tier 3 |
+| A shorter halt rule than three late reports past half a period | Windows laptop: no report without a halt was more than 0.72 ms late; every halt was found 49 to 70 ms after its stall ([The rule](#the-rule)) | Three reports, half a period (5 ms) |
+| Two periods per buffer on ALSA exclusive | Linux desktop, 64-frame periods: reports read as halts 25 times in 20 s; with three, none ([Linux: ALSA exclusive](#linux-alsa-exclusive-v090)) | Three periods |
+| The ALSA device thread at SCHED_OTHER | Linux desktop, 64 frames, 20 spinning threads, 30 s runs: 1 and 0 underruns, longest gap 4.1 and 5.0 ms; SCHED_FIFO 1: 0 and 0, 2.9 and 3.2 ms ([Linux: ALSA exclusive](#linux-alsa-exclusive-v090)) | The device thread takes ysp/rt.h's ladder |
+| A silent buffer before the start on ALSA exclusive | Linux desktop: 0 underruns at 64 to 480 frames without it; the position counts only the frames handed over ([Linux: ALSA exclusive](#linux-alsa-exclusive-v090)) | Not written on ALSA |
+| AUTO on Linux: ALSA's "default", PulseAudio or ALSA exclusive | Linux desktop: shortest safe lead 4 to 6 ms at 64 frames on ALSA exclusive, 15 to 17 ms on PulseAudio; "default" has no position ([AUTO on Linux](#auto-on-linux-v090)) | ALSA exclusive. On Windows AUTO is WASAPI shared, which measured faster than exclusive there |
+| An ALSA capture buffer of 3 periods | Linux desktop, 64 frames: a 6 ms stall made 21 restarts in 6 stalls; 40 ms rode out 36 ms ([Restarts](#restarts)) | 40 ms, 3 to 32 periods |
+| ALSA duplex buffer and silence before the start | Linux desktop, 30 s at 64 frames: 3 periods and no silence 236 output xruns; 6 periods and 4 of silence 0 in 8 runs idle and loaded ([Duplex](#duplex)) | 6 periods, 4 of silence |
+| PulseAudio source replies with a latency of 0 | Linux desktop, analog source: with them 69 to 104 us sd from a line; without them 2.6 to 5.2 us ([Clamped latencies](#clamped-latencies)) | Dropped, on a source of an ALSA card that is not a monitor |
+| The callback times as PulseAudio's position | Linux desktop, a miniaudio PulseAudio device (16-bit, 48 kHz, 480 frames), one straight line over 60 s: residual p99 1561 us idle and 1064 us with 20 spinning threads from the callback times; 7.9 and 2.8 us from `read_index` minus `sink_usec` at the timing info's timestamp ([Linux: a position from PulseAudio](#linux-a-position-from-pulseaudio-v090)) | The position is PulseAudio's timing info, asked for at most every 50 ms |
+| Close the open devices in the exit() handler | Linux desktop, PulseAudio 17: the sink and the source were left IDLE with and without it ([The sound server](#the-sound-server)) | Not done; the handler resumes the cards only |
+| One `pa_mainloop_iterate()` call per look | Linux desktop, 40 calls: connect 21.2 ms median; the main loop run until it has nothing to do: 2.1 ms ([The clock before the look](#the-clock-before-the-look-v0101)) | The main loop runs until idle in each look |
+| miniaudio's null device for simulated runs | CI runners: callback-time fits spread by milliseconds (3.8 ms on macOS), the `--sim` checks allowed 1 to 10 ms ([The null device on a virtual clock](#the-null-device-on-a-virtual-clock-v060)) | On ysp/rt.h's virtual clock BACKEND_NULL is the header's own device: every onset within half a sample |
+| The Web Audio envelope over the pairs the blocks see | Windows laptop, Firefox 157, ScriptProcessorNode: 8 of 30 opens had no sound; over every read: 0 of 30 ([Web envelope](#web-envelope-v052)) | The main-thread reader keeps the envelope |
+| An AudioContext for each AudioWorklet open | Windows laptop, Chrome 155 and Firefox 158, `av_sync.c` with its reopen, 30 opens a cell: 6 contexts made a page (2 used); with one kept context, 1, and sound after the reopen 30 of 30 ([One context on the AudioWorklet path](#one-context-on-the-audioworklet-path-v061)) | One context a page, reused at the same rate: iOS Safari starts audio only in a context made or resumed in a user gesture |
+| The open's 3 s warm-up from the device's start | Windows laptop: a browser's context runs 0.23 to 0.79 s after it is made ([The warm-up limit](#the-warm-up-limit)) | 3 s from the first callback, at most 5 s from the start |
+| A capture report whose stamp did not change | Windows laptop microphone: such a report pairs a new position with an old stamp, 10 ms off; new-stamp reports 79 us sd from a line ([Design: the fit of an input](#design-the-fit-of-an-input)) | A report is used only when its stamp is new |
+| The CoreAudio claim as device latency plus the safety offset | M2 Mac mini: it left out the stream latency, 408 frames on the built-in speakers ([CoreAudio](#coreaudio-v080)) | Device plus stream latency from the IO point |
+
 ## What miniaudio does that the plan did not expect
 
 Read in the miniaudio 0.11.25 source:
