@@ -1,4 +1,4 @@
-# ysp/input.h mutants: the SDL adapter's OS stamps (v0.5.0). The test is
+# ysp/input.h mutants: the SDL adapter's OS stamps. The test is
 # tests/adapt/input_test.c with its SDL part (YIN_TEST_SDL: SDL3's headers,
 # no SDL call); in-03 is macOS code and runs on a Mac.
 header = "ysp/input.h"
@@ -35,7 +35,7 @@ why = "The measured bounds belong to NSEvent stamps; SDL's own Cocoa stamps are 
 find = '    if ((kind == YIN_KIND_KEYBOARD || kind == YIN_KIND_MOUSE) && ctx && ctx->os_stamps) {'
 replace = '    if ((kind == YIN_KIND_KEYBOARD || kind == YIN_KIND_MOUSE) && ctx && !ctx->os_stamps) {'
 
-# input.h 0.5.1: the raw mouse note by platform (in-04 runs on a Mac).
+# The raw mouse note by platform (in-04 runs on a Mac).
 [[mutant]]
 id = "in-04"
 name = "macOS gets Windows' raw mouse note"
@@ -46,8 +46,8 @@ find = '''#if defined(__APPLE__)
 replace = '''#if 0
     s.note = "ysp_screen raw mice (macOS)'''
 
-# input.h 0.6.0, from the task examples: pen_state and the eraser on every
-# pen event, the Linux source entries (in-07 and in-08 run on Linux; in-09
+# From the task examples: pen_state and the eraser on every pen event,
+# the Linux source entries (in-07 and in-08 run on Linux; in-09
 # needs SDL 3.4.16's headers or later).
 [[mutant]]
 id = "in-05"
@@ -97,8 +97,8 @@ why = "SDL 3.4.16 gives proximity events the pen's state, the eraser among it."
 find = "        in.code = (uint32_t)ev->pproximity.pen_state;"
 replace = ""
 
-# input.h 0.7.0: Linux keys by their stamp (B7; in-10 and in-11 run on
-# Linux).
+# Linux keys by their stamp (docs/input.md, "Linux sources"; in-10 and
+# in-11 run on Linux).
 [[mutant]]
 id = "in-10"
 name = "Linux keys with the kernel's time get tier 3"
