@@ -338,7 +338,7 @@ even N are the robust choice. The frame budget is 16.7 ms.
   frequency. None of these is in a flip record. A photodiode at the
   brightness used is the only check.
 - **Budget.** At 500 Hz a frame has 2 ms. ysp/gfx.h on the RX 6600
-  (gfx.md, v0.23.0, Cost; 1920 x 1080, n = 1): 100 gabors 0.61 to 0.64
+  (gfx.md, "Sub-frames: cost"; 1920 x 1080, n = 1): 100 gabors 0.61 to 0.64
   ms GPU p99 and 30 to 41 us CPU; 1000 gabors 3.5 to 3.6 ms, which
   misses 2 ms. A tag adds one evaluate per channel.
 
@@ -354,7 +354,7 @@ frame on the device's own clock.
 #### PROPixx sub-frames
 
 ysp/gfx.h 0.23 and ysp/screen.h 0.21 implement the QUAD layouts (exists;
-[gfx.md](gfx.md#v0230-sub-frames-propixx-quad4x-and-quad12x),
+[gfx.md](gfx.md#sub-frames),
 [dpx.md](dpx.md#sub-frames-in-yspgfxh)):
 
 | Mode | n | What a sub-frame is | R from 120 Hz | Slot |
@@ -379,7 +379,7 @@ Limits:
   its value into the sub-frame's channel. Color tags need QUAD4X (480
   Hz) or the 120 Hz RGB mode.
 - **Budget.** The input frame is still 8.33 ms for all n sub-frames,
-  and every draw is made n times (gfx.md, v0.23.0, Cost, RX 6600, GPU
+  and every draw is made n times (gfx.md, "Sub-frames: cost", RX 6600, GPU
   p99): 10 gabors a sub-frame at QUAD12X 0.42 to 0.44 ms; 100 gabors
   1.47 to 1.50 ms (CPU 128 to 208 us); 1000 gabors 8.5 to 8.7 ms,
   which misses. Static content in a target costs 0.79 to 0.83 ms at
@@ -731,7 +731,7 @@ The maxima were 3 to 41 us (preemption on a shared machine). With GL
 (the window runs above, not pinned, load 1.37 to 1.49) the same span
 took 33, 65 and 81 us mean and 89, 113 and 165 us p99 for plain, QUAD4X
 and QUAD12X. Against a 2 ms frame the tags cost nothing that matters;
-the draws do (gfx.md, v0.23.0, Cost).
+the draws do (gfx.md, "Sub-frames: cost").
 
 Not measured: GPU time at 500 Hz and at QUAD12X (1.9 asked for both on
 the RX 6600; no display above 60 Hz is attached, and `--sim` has no
@@ -1034,7 +1034,7 @@ whose profile sets `"sequencer": "quad4x"` on its dpx role:
 
 The sizes are for `display.units` `"px"` and a 1920 x 1080 input: at
 QUAD4X a sub-frame is 960 x 540 px, PX units do not scale with a layout,
-and `place` and `anchor` are the sub-frame's (gfx.md, v0.23.0). In
+and `place` and `anchor` are the sub-frame's (gfx.md, "Sub-frames"). In
 degrees the size does not depend on the layout. At QUAD4X 60 Hz is N =
 8: exact. On a 144 Hz rig the same definition loads (a sine is
 accepted) with a warning (N = 2.4, below 6). A 60 Hz square there is

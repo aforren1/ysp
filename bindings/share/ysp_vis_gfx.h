@@ -291,7 +291,7 @@ static void yv_gfx_defaults(yv_gfx* g) {
     g->prime = 1;
     g->cache_dir[0] = 0;
     /* The per-user program cache unless cache=False: a warm cache opens in
-     * 11 to 35 ms, a cold one compiles for 2.3 to 5.3 s (docs/gfx.md, v0.4). */
+     * 11 to 35 ms, a cold one compiles for 2.3 to 5.3 s (docs/gfx.md, "Open time"). */
     if (ygfx_default_cache_dir(g->cache_dir, sizeof g->cache_dir) != YGFX_OK) g->cache_dir[0] = 0;
 }
 

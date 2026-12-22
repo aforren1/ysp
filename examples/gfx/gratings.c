@@ -32,7 +32,7 @@
  *      made here: an oval with darker eyes and mouth): the image is the
  *      USER shader's ysp_tex0.
  * Tiles 5 and 6 need ysp/gfx.h v0.10.4: before it a USER draw bound no
- * texture (docs/gfx.md, v0.10.4).
+ * texture (docs/gfx.md, "A user shader's texture").
  *
  * No calibration: scene values are device values, and nothing here is a
  * measurement of light. Contrast is at most 0.5 on tile 1.

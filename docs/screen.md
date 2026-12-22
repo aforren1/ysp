@@ -5559,7 +5559,7 @@ A PROPixx in QUAD4X or QUAD12X shows each 120 Hz input frame as 4 or 12
 sub-frames ([dpx.md](dpx.md#sub-frames)). A flip record's onset is then
 the input frame's, not each image's light. The design is
 [dpx.md](dpx.md#what-screenh-must-report), approved 2026-12-13; ysp/gfx.h
-0.23.0 draws the sub-frames ([gfx.md](gfx.md#v0230-sub-frames-propixx-quad4x-and-quad12x)).
+0.23.0 draws the sub-frames ([gfx.md](gfx.md#sub-frames)).
 
 | Change | Why |
 |---|---|

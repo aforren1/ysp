@@ -1,5 +1,5 @@
 /* emoji_bench.c - what color glyphs cost, and what text and images cost
- * before and after them (docs/gfx.md, "v0.22.0"; docs/pack.md 18).
+ * before and after them (docs/gfx.md, "Paint records"; docs/pack.md 18).
  *
  * Usage:
  *   emoji_bench --info FONT...
@@ -13,7 +13,7 @@
  *       (default 600): host time from ygfx_begin() to ygfx_end()'s return,
  *       and GPU time from a GL_EXT_disjoint_timer_query around them, read
  *       4 frames later (both per frame; median and p99). Scenes:
- *         images     12 full-size RGBA8 images, nearest (gfx.md v0.21.0)
+ *         images     12 full-size RGBA8 images, nearest (gfx.md, "Images with rows bottom first")
  *         page       a page of monochrome text, 16 px (2,000 glyphs)
  *         mono100    100 monochrome glyphs at 48 px
  *         mono600    one monochrome glyph at 600 px

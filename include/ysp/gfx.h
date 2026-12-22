@@ -10312,8 +10312,8 @@ YGFX_API int ygfx_cset_winding(const ygfx_cset_desc* d, uint32_t glyph, double x
 
 /* Test seams, not API: 0 takes the rays where the exact area applies (to
  * measure the rays on resolved glyphs); the cap (px) of the half-plane
- * coverage along a ray; the rays' mix's e (docs/gfx.md, "Curve runs:
- * measured, then deleted or not built"). */
+ * coverage along a ray; the rays' mix's e (docs/gfx.md, "Decisions").
+ */
 static int   ygfx__text_v3 = 1;
 /* Test seam: 0 keeps turned and aliased runs on the exact-area program */
 static int   ygfx__text_auto = 1;

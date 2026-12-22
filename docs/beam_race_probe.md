@@ -28,7 +28,7 @@ A motor task with real-time feedback (a cursor, a hand position, a
 target that follows a tracker) wants the shortest time from the input
 sample to light. With vsync, a frame shows at a vblank and the scanout
 then takes most of a refresh to reach the bottom row. The late frame
-start of [gfx.md](gfx.md) (Next, item 12) moves the input sample close to
+start of [gfx.md](gfx.md) ("Open items", item 8) moves the input sample close to
 the vblank, but a row near the bottom still shows about 16 ms after it.
 
 Beam racing presents N slices per refresh, each with tearing. A slice's
