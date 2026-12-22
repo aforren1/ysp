@@ -26,7 +26,8 @@ Three runs:
 
 A selection that differs is classed as a TIE when the reference expected
 entropies of the two stimuli differ by less than TIE_BITS; the float table
-moves a score by up to about 5e-8 bits (ysp/quest.h, STATUS), so a closer
+moves a score by up to about 5e-8 bits (5.3e-8 measured against the decomposed
+score in double: the rounding of the cell entropy to float), so a closer
 pair is not separable. Exits 1 on a non-tie disagreement, an outcome mismatch,
 or a posterior difference above POST_TOL.
 """

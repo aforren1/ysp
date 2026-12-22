@@ -296,7 +296,7 @@ Options measured and kept or reversed. Each row links to its reasons.
 | A rule on the balanced factor, by rejection | P(a uniform balanced order meets max run 2) is 0.000 at 65 trials of 2 levels | Refused; `ytr_balance_no_repeat()` covers no-repeat exactly ([balance](#v02-balance-by-euler-circuit)) |
 | A lead-in field in `ytr_trial_info` | A positional initializer in the examples broke under `-Wmissing-field-initializers` | Left out: the history flag and rep -1 tell the lead-in ([balance](#v02-balance-by-euler-circuit)) |
 | Jitter maps through libm (`log1p`, `expm1`) | Over 1,000,000 draws the doubles' bits differed between glibc 2.35, mingw-w64 and the UCRT | Reversed: integer arithmetic on the variate's 53 bits, a Q58 logarithm within 0.71 x 2^-58 of mpmath ([jitter](#v021-jitter-in-the-trial-handler)) |
-| Jitters' cost to a session without them | open() medians within 0.01 ms, v0.2.0 bench, two interleaved runs under the lock (Iris Xe laptop) | Kept: jitter slots in the handle ([cost](#verification-and-cost-v021)) |
+| Jitters' cost to a session without them | open() medians within 0.01 ms, the trials bench, two interleaved runs under the lock (Iris Xe laptop) | Kept: jitter slots in the handle ([cost](#verification-and-cost-v021)) |
 | A buffered data file that writes at session end | It would save about 11 us a row: 15 us a row with the write to the OS, 4 us to format (gcc, Iris Xe laptop) | Not added: one OS write per row ([data writer](#v04-the-data-writer)) |
 | `fsync()` for `YTR_FLUSH_SYNC` on macOS | 26 to 29 us a row, because it does not reach the drive's cache; `F_FULLFSYNC` 2.99 ms median (Apple M2 Mac mini, APFS) | Reversed: `fcntl(F_FULLFSYNC)`, `fsync()` only on a volume that refuses it ([F_FULLFSYNC](#v061-f_fullfsync-on-macos)) |
 | 64 data columns, names in the per-column struct | A row's pass read 112 bytes a column | 256 columns; a row reads 40 bytes a column ([256 columns](#256-columns-g10)) |
@@ -1257,8 +1257,7 @@ and gains walk seeds and a self-driven mode for gcc (`-DYSP_FUZZ_SELF`).
 All on Windows 11 with MinGW-w64 gcc 16.1 (C11, C99, C++17, warnings as
 errors) and MSVC 19.44 (/W4 /WX, C and C++17), and on Linux (WSL2) with
 gcc 11.4 as C11 and C++17 under AddressSanitizer and
-UndefinedBehaviorSanitizer, with no report. The header's STATUS block
-lists every check; in summary:
+UndefinedBehaviorSanitizer, with no report. In summary:
 
 - v0.1 behavior: the hashes of 600 v0.1.1 sessions (30 designs x 20
   seeds; schedule, history, tallies, records, format lines and snapshot
@@ -1554,7 +1553,7 @@ under Octave 10.1 (MATLAB not run).
 
 ## Verification (v0.1)
 
-The header's STATUS block has the numbers. In summary:
+In summary:
 
 - Compile checks as C99, C11 and C++17 with warnings as errors, and MSVC
   /W4 /WX in its default C dialect and as C++17.

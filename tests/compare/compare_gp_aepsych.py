@@ -54,7 +54,7 @@ each other, with MAE(p) split into the transition band (true p in 0.05..0.95)
 and outside it, and the fitted hyperparameters of both.
 
 Not a CI test: AEPsych pulls PyTorch. The output table is what goes into
-ysp/aep.h's STATUS block.
+docs/adapt.md, "Measurements behind the ysp/aep.h defaults".
 """
 import argparse
 import math
