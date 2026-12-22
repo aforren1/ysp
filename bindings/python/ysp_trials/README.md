@@ -4,12 +4,12 @@ A CPython extension for the [ysp/trials.h](../../../include/ysp/trials.h)
 single-header library: the layer above the adaptive methods. It decides which
 trial comes next (conditions and repetitions, sequential, random and
 constrained orders, interleaved adaptive tracks, blocks, practice, warmup and
-re-queued trials) and records what happened. From version 0.2 it also reads
-conditions files and trial lists from CSV, samples with or without
-replacement, orders groups by Latin square, keeps units together ("b always
-follows a"), balances transitions, and takes the header's rules text. From
-0.2.1 it draws a random duration per trial (a foreperiod, an ITI, an SOA),
-logs it and replays it. It uses the plain CPython C API
+re-queued trials) and records what happened. It also reads conditions
+files and trial lists from CSV, samples with or without replacement, orders
+groups by Latin square, keeps units together ("b always follows a"),
+balances transitions, and takes the header's rules text. It draws a random
+duration per trial (a foreperiod, an ITI, an SOA), logs it and replays it.
+It uses the plain CPython C API
 and has no dependencies. It is built against the **Limited API / stable ABI**
 (`Py_LIMITED_API = 0x030B0000`), so one `ysp/trials.abi3.so` works on CPython
 3.11 and later.
@@ -124,7 +124,7 @@ To snap a jitter to the rig's refresh, give `rate="display"` (rules text:
 `display_rate` the session refuses to open. `format_rules()` keeps
 `rate=display`; `format_meta()` gives the rate the draws used.
 
-## How to draw a category per trial (v0.6)
+## How to draw a category per trial
 
 ```python
 t = ytr.Trials(tracks=[stair], rng=20261021, seed=20261021,
@@ -215,17 +215,17 @@ default.
 | `requeue_gap` | a re-queued trial goes at least this many slots later; 0 = at the end |
 | `rng` | a callable that returns a float in [0, 1), or an int seed for the header's splitmix64 |
 | `record_size` | bytes of caller data per trial; the binding owns the buffer |
-| `table` | a `Table`; its rows are the conditions (v0.2) |
-| `order_list` | condition rows in play order, for `Order.LIST` (v0.2) |
-| `draws`, `weights` | draws and per-row weights for `Order.WITH_REPLACEMENT` (v0.2) |
-| `subset` | keep this many rows, chosen uniformly, before any order (v0.2) |
-| `groups` | from `groups()`: blocked or alternating groups of one factor (v0.2) |
-| `rules` | rules text, applied after the other arguments (v0.2) |
-| `participant` | the participant number for `@participant` and the Latin orders (v0.2) |
-| `jitters` | from `uniform()`, `choice()` and `exponential()`: a duration drawn per trial (v0.2.1) |
-| `seed` | an int in [0, 2^64): the seed of the trial streams that `vars` and `trial_seed()` use (v0.6) |
-| `vars` | from `var_choice()`: a category drawn per trial from the trial's stream (v0.6) |
-| `display_rate` | an int or `(num, den)` Hz: the rate a jitter with `rate="display"` snaps to (v0.6) |
+| `table` | a `Table`; its rows are the conditions |
+| `order_list` | condition rows in play order, for `Order.LIST` |
+| `draws`, `weights` | draws and per-row weights for `Order.WITH_REPLACEMENT` |
+| `subset` | keep this many rows, chosen uniformly, before any order |
+| `groups` | from `groups()`: blocked or alternating groups of one factor |
+| `rules` | rules text, applied after the other arguments |
+| `participant` | the participant number for `@participant` and the Latin orders |
+| `jitters` | from `uniform()`, `choice()` and `exponential()`: a duration drawn per trial |
+| `seed` | an int in [0, 2^64): the seed of the trial streams that `vars` and `trial_seed()` use |
+| `vars` | from `var_choice()`: a category drawn per trial from the trial's stream |
+| `display_rate` | an int or `(num, den)` Hz: the rate a jitter with `rate="display"` snaps to |
 
 | Method or property | Returns |
 |---|---|
@@ -240,11 +240,11 @@ default.
 | `history()` | a list of `Trial` named tuples: `index, condition, track, rep, block, outcome`, and one bool per flag of the header (`practice, warmup, requeued, after_break, first_in_block, violation, done, leadin`) |
 | `record(i)` | trial `i`'s record as bytes |
 | `format_header()`, `format_row(i)`, `format_meta()` | CSV lines and a `key=value` line, as str with the newline |
-| `format_rules()` | the session's settings as rules text (v0.2) |
-| `values(c)`, `table` | condition `c`'s table row as a dict; the `Table` or None (v0.2) |
-| `jitter(i, j)`, `jitters` | trial `i`'s draw of jitter `j` (index or name) as `Jitter(s, ns, frames)`; the names (v0.2.1) |
-| `var(i, j)`, `var_index(i, j)`, `vars` | trial `i`'s value of variable `j` (index or name) as str, and its index in the values; the names (v0.6) |
-| `trial_seed(i)` | trial `i`'s 64-bit seed, a function of `seed` and `i` only (v0.6). The data line's `trial_seed` column writes it as `x` and 16 hex digits; `int(s[1:], 16)` gives it back |
+| `format_rules()` | the session's settings as rules text |
+| `values(c)`, `table` | condition `c`'s table row as a dict; the `Table` or None |
+| `jitter(i, j)`, `jitters` | trial `i`'s draw of jitter `j` (index or name) as `Jitter(s, ns, frames)`; the names |
+| `var(i, j)`, `var_index(i, j)`, `vars` | trial `i`'s value of variable `j` (index or name) as str, and its index in the values; the names |
+| `trial_seed(i)` | trial `i`'s 64-bit seed, a function of `seed` and `i` only. The data line's `trial_seed` column writes it as `x` and 16 hex digits; `int(s[1:], 16)` gives it back |
 | `save()`, `Trials.load(data, **desc)`, `restore(outcomes, records=None)` | snapshot, resume, replay. `records` is one bytes object or a list of records. |
 | `rng_state` | the splitmix state for an int seed (read and write); None for a callable |
 | `n_conditions`, `n_factors`, `n_run`, `n_done`, `swaps`, `is_open`, `record_size` | counts and state |
@@ -262,10 +262,10 @@ and `track` is -1 on a condition trial.
 | `min_gap(factor, level, gap)` | at least `gap` other trials between two |
 | `no_transition(factor, from_level, to_level)` | `from_level` never directly followed by `to_level` |
 | `first_not(factor, level)` | the first main trial does not have that level |
-| `followed_by(factor, level, next_level)` | every trial with `level` is directly followed by one with `next_level` (v0.2) |
-| `preceded_by(factor, level, prev_level)` | every trial with `level` is directly preceded by one with `prev_level` (v0.2) |
-| `chunk(factor)` | each run of rows with one value of `factor` runs as a unit (v0.2) |
-| `balance(factor, *, no_repeat=False, no_leadin=False)` | every ordered pair of levels adjacent equally often (v0.2) |
+| `followed_by(factor, level, next_level)` | every trial with `level` is directly followed by one with `next_level` |
+| `preceded_by(factor, level, prev_level)` | every trial with `level` is directly preceded by one with `prev_level` |
+| `chunk(factor)` | each run of rows with one value of `factor` runs as a unit |
+| `balance(factor, *, no_repeat=False, no_leadin=False)` | every ordered pair of levels adjacent equally often |
 
 `groups(factor, mode=GroupMode.BLOCKED, order=GroupOrder.SEQUENTIAL, *,
 participant=0, list=None)` makes the `groups` argument: `mode` is a
@@ -278,16 +278,16 @@ odd n).
 
 `uniform(name, lo, hi, *, rate=None)`, `choice(name, values, *, rate=None)` and
 `exponential(name, lo, hi, scale, *, rate=None)` make the `jitters` entries
-(v0.2.1): seconds, or a table column's name for `lo`, `hi` or `scale`; `rate`
+(seconds, or a table column's name for `lo`, `hi` or `scale`); `rate`
 is an int or `(num, den)` Hz that snaps the draws to whole frames, or
-`"display"` for the session's `display_rate` (v0.6). `frames` is -1 for a
+`"display"` for the session's `display_rate`. `frames` is -1 for a
 jitter that does not snap. An entry is a dict whose `dist` is a
 `JitterDist` member. `jitter_map(spec, u)` maps a variate in [0, 1) with no
 session.
 
 A constraint is the dict a helper returns; its `rule` is a `Rule` member.
 
-`var_choice(name, values)` makes a `vars` entry (v0.6): 1 to 32 str values of
+`var_choice(name, values)` makes a `vars` entry: 1 to 32 str values of
 1 to 63 bytes each.
 
 `Table(csv, *, types=None, delimiter=',', allow_empty=False)` parses CSV text
@@ -309,11 +309,9 @@ Each closed set is a standard-library `IntEnum` of the module: `Order`,
 (`order: expected ysp.trials.Order, got str`). A result (`Table.types`, the
 dicts of the helpers) is the member. To get the default, leave the argument
 out. One spelling for each value ([docs/bindings.md](../../../docs/bindings.md),
-"One way: enums"); since 0.8.1.1 the flat aliases (`ORDER_*`,
-`INTERLEAVE_*`, `RULE_*`, `GROUPS_*`, `GROUP_ORDER_*`), the string forms,
-`FLAG_*` with `Trial.flags` (the bools are the flags), `BALANCE_*` (the
-keywords of `balance()`), `DONE`, `ERR_*` and `strerror()` (no call returns
-a code: an error raises) are gone.
+"One way: enums"). The module has no flat aliases (`ORDER_*` and the
+like), no string forms, no `Trial.flags` (the bools are the flags), and no
+`DONE`, `ERR_*` or `strerror()`: no call returns a code, an error raises.
 
 Constants: `INVALID` (-1) and `REQUEUE` (-2) are outcomes, `CONDITION` a
 factor and `ANY_LEVEL` a level: sentinels in an int, not sets. The bounds
@@ -369,16 +367,16 @@ sequential orders differ by design: PsychoPy runs a row's copies back to
 back, and this header cycles the rows. The script reports that difference
 and does not fail on it.
 
-The v0.2 tests in [tests/test_trials.py](tests/test_trials.py) check the
+The tests in [tests/test_trials.py](tests/test_trials.py) check the
 table parser against two oracles that other people wrote: 40 random CSV
 files written by Python's `csv` module and read back by both, and 5000
 random decimals parsed by both `Table` and `float()`, bit for bit. They also
-run every v0.2 order, groups, units and balance, and check that rules text
+run every order, groups, units and balance, and check that rules text
 gives the same schedule as the equivalent arguments and survives a round
-trip through `format_rules()`. The 0.2.1 tests draw jitters in a session and
+trip through `format_rules()`. Other tests draw jitters in a session and
 replay them, read per-condition intervals from a table, and check
 `jitter_map()` against the inverse CDFs written from their definitions.
-The 0.6 tests check each variable's value and each trial seed against the
+Further tests check each variable's value and each trial seed against the
 stream written in Python from the manual, the data line, replay by
 `restore()`, a snapshot refused under another seed, the `var` statement's
 round trip, `weight` times `reps`, and `rate="display"` against the same

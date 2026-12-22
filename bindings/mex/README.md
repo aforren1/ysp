@@ -53,7 +53,7 @@ of an echo board (`firmware/ysp_echo`), it also runs the async reader on a
 [test_mex_color.m](test_mex_color.m) does
 the same for `ysp_color` (compiles nothing but ysp/color.h, its enum
 tables and `ysp_mex_util.h`); `tests/compare/color_ptb.m` compares it with
-Psychtoolbox's colorimetric code. `ysp_color` 2.0.0 takes and gives enums
+Psychtoolbox's colorimetric code. `ysp_color` takes and gives enums
 as names only (a space `'display_p3'`, not `'display-p3'` or 12), and
 `max_scale` and `ring` take a logical `symmetric` in place of `'one'` and
 `'symmetric'` (docs/color.md, "Enums").
@@ -95,8 +95,8 @@ build('parallel')      % builds one
   YSP_MEX_OPTS=/tmp/clang_maca64_clt.xml matlab -batch "run('bindings/mex/build.m')"
   ```
 
-  Used on 2026-11-05 with MATLAB R2026b and Apple clang 21 (Command Line
-  Tools), macOS 27.0.1, for `ysp_serial`.
+  This works with MATLAB R2026b, Apple clang 21 (Command Line Tools) and
+  macOS 27.0.1 (checked on `ysp_serial`).
 
 The build adds `-I` for include/ under the repository root, where the headers live. That
 one path covers the transport header and the `ysp/rt.h` it includes. A
@@ -144,19 +144,17 @@ ysp_parallel('control',    h, {'init', 'select'});  % set these, clear the rest
 ysp_parallel('close',      h);
 ```
 
-ppdev takes a device path; direct and inpout take a base address. Since
-ysp/parallel.h v0.5.0, the other form raises `ysp_parallel:open` and the
-message names the form to use: `'open', 'ppdev', 888` and `'open',
-'inpout', 'LPT2'` are refused. Before, the open dropped it and opened the
-default port. A Windows `'list'` name is for display only: give its
+ppdev takes a device path; direct and inpout take a base address. The
+other form raises `ysp_parallel:open` and the message names the form to
+use: `'open', 'ppdev', 888` and `'open', 'inpout', 'LPT2'` are refused. A
+Windows `'list'` name is for display only: give its
 `base_addr`.
 
-`'open'` with no device and no base opens the only port the system lists
-(ysp/parallel.h v0.6.0): ppdev the devices of `'list'`, direct the bases
+`'open'` with no device and no base opens the only port the system lists:
+ppdev the devices of `'list'`, direct the bases
 in `/proc/sys/dev/parport`, inpout the LPT ports Windows lists with an I/O
 base. With none or several it raises `ysp_parallel:open`, and the message
-names each port found with its base. Before, it opened `/dev/parport0` or
-wrote to 0x378. `'info'` (binding 2.1.0) gives the opened port's
+names each port found with its base. `'info'` gives the opened port's
 `backend`, `name` (`''` when not known) and `base_addr`.
 
 The backend, the status lines and the control lines are names, matched
@@ -173,10 +171,8 @@ byte stays a number, because a trigger code is a number.
 the order of the table. The register bits without a name (status bits 0 to
 2, control bits 4, 6 and 7) are not in the cell. A control write takes a
 cell of names or one name; the lines not named are cleared, and the
-unnamed bits are written 0. Binding 2.0.0 (2026-12-14, the first with
-`'version'`) made this change. Before it, the registers were numbers in
-and out, `'list'` gave the backend as a number, and `'open'` took a bare
-device path as its first argument (now `'open', 'ppdev', path`).
+unnamed bits are written 0. `'list'` gives the backend as a name, and a
+device path follows its backend (`'open', 'ppdev', path`).
 
 Tune the async-pulse worker's real-time reservation (Linux
 [SCHED_DEADLINE](https://www.kernel.org/doc/html/latest/scheduler/sched-deadline.html))
@@ -192,7 +188,7 @@ cur = ysp_parallel('sched', h);                 % struct of effective params
 Any subset of fields is accepted. Missing fields are 0, and a 0 `period`
 means "same as `deadline`". Leave the struct off for the library defaults.
 Invalid combinations (the rule is `0 < runtime <= deadline <= period`) raise
-an error at `open`. A field of the old nanosecond form (`runtime_ns`,
+an error at `open`. A field in nanoseconds (`runtime_ns`,
 `deadline_ns`, `period_ns`) raises `ysp_parallel:arg`: read as seconds, its
 value would be days.
 
@@ -212,8 +208,7 @@ Every time is seconds: the pulse widths, the RT struct, `'sched'` and
 `'now'`. The MEX function converts each one to the `int64_t` nanoseconds of
 the C API, rounded to the nearest nanosecond. A width of 0 is allowed. A
 negative, NaN or infinite time raises `ysp_parallel:arg` before the library
-is called. Until 2026-10-11 the widths were microseconds, the RT struct
-nanoseconds and the clock command `'now_us'`.
+is called.
 
 ### Commands
 
@@ -230,7 +225,7 @@ nanoseconds and the clock command `'now_us'`.
 | `'control', h [, lines]` | cell / none | read the control lines that are set, or write a cell of names or one name |
 | `'sched', h` | struct | effective RT params `runtime`/`deadline`/`period` in seconds and `policy` (`'deadline'`, `'fifo'`, `'time_critical'`, `'normal'`, `'none'`), the policy the worker actually obtained |
 | `'now'` | `double` | monotonic seconds from the library clock, the same clock as `ysp_serial('now')`; opens nothing |
-| `'version'` | string [, string] | the binding version (`2.0.0`), and as a second output the version of ysp/parallel.h in this build; opens nothing |
+| `'version'` | string [, string] | the binding version, and as a second output the version of ysp/parallel.h in this build; opens nothing |
 | `'close', h` | none | release the port |
 
 Errors are raised through `error()` with id `ysp_parallel:*`. Every open port
@@ -270,10 +265,10 @@ the other bindings: timeouts, pulse widths, the break duration, the RT
 reservation, `now` and the async stamps. The C library under it counts
 `int64` nanoseconds; the binding converts at the call and rounds to the
 nearest nanosecond. A timeout is 0 (poll), a positive number, or `Inf`
-(forever). `NaN` and negative values raise `ysp_serial:arg`. Binding
-v2.0.0 made this change: v1 took milliseconds and microseconds and had
-`now_us`, which is gone. `open` refuses the v1 field names, so an old
-script fails at once instead of opening with a default.
+(forever). `NaN` and negative values raise `ysp_serial:arg`. `open`
+refuses a field it does not know (`write_timeout_ms` or `rt_runtime_ns`
+among them), so a misspelled field or a field in other units fails at once
+and does not open the port with a default.
 
 Bracket a trigger with the library's own clock so your timestamps and the
 library's deadlines share one base (see TIMING in the header):
@@ -315,8 +310,7 @@ modem lines (`'cts'`, `'dsr'`, `'ri'`, `'dcd'`) are names, matched without
 case. A number, a cell or an unknown name raises `ysp_serial:arg`, and the
 message lists the names. `info` gives `parity`, `flow` and `async_policy`
 as lower-case names, and `lines` gives a cell row of the lines that are
-set. Binding 3.0.0 (2026-12-14) made this change: 2.x gave `lines` as a
-struct of a `mask` and four logicals, and matched names with case.
+set.
 
 ### Commands
 
@@ -342,7 +336,7 @@ struct of a `mask` and four logicals, and matched names with case.
 | `'async_start', h [, terminator [, lines [, max_len]]]` | none | start the reader thread; defaults `10` (LF), `8192` lines, `256` bytes per line; see below |
 | `'async_read', h [, max_lines]` | `lines` [, `t`, `t_first`] | the complete lines since the last call: a cell column of `uint8` rows (terminator included) and two `double` columns of stamps in seconds |
 | `'async_stop', h` | struct (optional) | stop the reader thread; fields `pending` (lines not read, discarded), `dropped`, `overlong`, `bytes`, `reads`, `error` |
-| `'version'` | string [, string] | the binding version (`3.0.0`), and as a second output the version of ysp/serial.h in this build; opens nothing |
+| `'version'` | string [, string] | the binding version, and as a second output the version of ysp/serial.h in this build; opens nothing |
 | `'close', h` | none | release the port; stops a running reader first |
 
 `write`, `writebyte`, `pulse` and `pulseasync` return their count only when
@@ -584,7 +578,7 @@ normal end. A process that is killed leaves the same files.
 
 A column type is one of these seven names, matched without case: the
 names of Python's `ysp.dataset.ColType` members in lower case. A number
-or another name is refused with `ysp_dataset:arg` (2.0.0).
+or another name is refused with `ysp_dataset:arg`.
 
 A `session` value (and a `'session_set'` value) becomes JSON: a 1x1 struct
 an object, a struct array or a cell an array, a char row a string, a
@@ -595,7 +589,7 @@ an array of its rows, `[]` null. JSON has no NaN or Inf.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'version'` | binding version, and the header's as a second output | `'2.1.0'`, `'0.12.0'` |
+| `'version'` | binding version, and the header's as a second output | |
 | `'now'`, `'now_ns'` | seconds; `int64` ns | the ysp clock |
 | `'real_now'` | seconds | the real clock, also on the virtual clock |
 | `'sleep_until', t [, spin]` | lateness, seconds | `spin` defaults to `default_spin` |
@@ -607,7 +601,7 @@ an array of its rows, `[]` null. JSON has no NaN or Inf.
 | `'virtual_begin' [, t0]`, `'virtual_end'`, `'is_virtual'` | now; none; logical | `ysp_rt:state` when already virtual |
 | `'correlate', fn [, struct('edge', 'tries', 'timeout')]` | struct `t`, `other`, `width`, `tries`, `t_ns` | `ysp_rt:timeout` when an edge never came |
 | `'user_dir', 'cache' or 'config' [, subdir]` | char | `''` means "use no folder" |
-| `'fit_open', struct` | `uint64` handle | fields `mode` (`'late'`, `'bracket'`, `'unbiased'`), `tick` (seconds, required), `bits`, `bucket`, `slope_span`, `restart`, `restart_hold`, `max_width`, `quantum` (2.1.0: a `bracket` reply's resolution in seconds when coarser than the tick, 1e-3 for whole ms) |
+| `'fit_open', struct` | `uint64` handle | fields `mode` (`'late'`, `'bracket'`, `'unbiased'`), `tick` (seconds, required), `bits`, `bucket`, `slope_span`, `restart`, `restart_hold`, `max_width`, `quantum` (a `bracket` reply's resolution in seconds when coarser than the tick, 1e-3 for whole ms) |
 | `'fit_add', h, ticks, t [, width]` | flags, one number per pair | `width` is one value or one per pair; test a bit with `bitand(f, c.FitFlag.RESTART)` |
 | `'fit_map', h, ticks` | seconds, and `int64` ns | `ysp_rt:state` before the first pair |
 | `'fit_unwrap', h, ticks` | `uint64` | |
@@ -615,8 +609,7 @@ an array of its rows, `[]` null. JSON has no NaN or Inf.
 | `'fit_close', h` | none | |
 
 `mode` and the kind of `'user_dir'` are names, matched without case; a
-number is refused with `ysp_rt:arg` (2.0.0; 1.0.0 also took 0-based
-numbers). The flags of `'fit_add'` stay numbers, one per pair, as a numeric
+number is refused with `ysp_rt:arg`. The flags of `'fit_add'` stay numbers, one per pair, as a numeric
 array does under the convention (docs/bindings.md, "One way: enums"):
 `'constants'` gives their set as `FitFlag`, the members of Python's
 `ysp.rt.FitFlag`.
@@ -676,19 +669,19 @@ Without a profile, give the desc yourself:
 `struct('role', 'resp', 'family', 'xid', 'key', 'serial:0403:6001:FT4ABC12:')`.
 `ysp_device('list')` gives each serial port's match key. A key must match
 exactly one listed port; a port without a USB vid and pid has the key
-`port:<name>` (ysp/device.h 0.8.0).
+`port:<name>`.
 
 ### ysp_device commands
 
 | Command | Returns | Notes |
 |---|---|---|
 | `'open', desc` | handle | `desc`: `role`, `family` (a ysp/box.h family name: `'xid'`, `'line'`, `'photo'`, `'triggerbox'`, `'biosemi'`, `'mmbts'`, `'lines'`, `'parallel'`), `key` (required); `device`, `kind` (a ysp/input.h kind name, `'user+1'` to `'user+7'` for the caller's 9 to 15; leave it out for the family's kind; `'keyboard'` is refused), `baud`, `pulse`, `latched`, `min_hold`, `probe`, `retry`, `silent`, `max_width`, `no_identify`, `no_elevate`, `queue`, `rule`, `sim`. Times in seconds; `probe` and `silent` take `Inf` for none. An unknown field raises `ysp_device:arg`. `device` 0 takes the role's index from the module's role table |
-| `'wait_running', h, timeout` | logical | Call it before the first output. `Inf` waits without end (1.0.1). `ysp_device:failed` when the device ends FAILED |
+| `'wait_running', h, timeout` | logical | Call it before the first output. `Inf` waits without end. `ysp_device:failed` when the device ends FAILED |
 | `'poll', h [, max]`, `'wait', h, timeout [, max]` | struct array | Events, oldest first: `t` (s), `t_ns` (int64), `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc` (s), `x`, `y`, `value`, `aux`, `ticks`. A 1x0 struct with these fields when there is none |
 | `'pending', h`, `'clear', h` | double | The events queued; drop them |
 | `'set', h, code`, `'pulse', h, code, width`, `'mark', h, code [, text]` | none | The error id is the result's name: `ysp_device:state` before RUNNING, `:arg` for a code or width the family cannot give, `:family` without outputs, `:io`, `:timeout` |
 | `'last_out', h` | struct | `t_before`, `t_after`, `width`, `code`, `seq`, `flags` (a cell of names: `'device_timed'`, `'pulse'`, ...), `result` (a name: `'ok'`, `'arg'`, ...) |
-| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, name, struct, struct, string | The state is a name (`'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`), in `stats` too. `stats` gives the port that opened as listed (`port_key`, `serial_number`, `location`) and the identity a reopen must match (`pin`) (2.2.0). `source`: `kind` and `tier` are names, `partial` is logical. `info` has `role`, `family` (a name), `kind` (a name) and the rest of the opened desc |
+| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, name, struct, struct, string | The state is a name (`'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`), in `stats` too. `stats` gives the port that opened as listed (`port_key`, `serial_number`, `location`) and the identity a reopen must match (`pin`). `source`: `kind` and `tier` are names, `partial` is logical. `info` has `role`, `family` (a name), `kind` (a name) and the rest of the opened desc |
 | `'close', h` | none | `ysp_device:order` while an open rule writes to the device |
 | `'rule_open', out, choices [, opts]` | handle | `choices`: a struct array with `kind` (a name; default `'box'`), `device`, `control`, `code`. `opts`: `width` (s), `max_fires` (`Inf`: no limit; default 1) |
 | `'rule_arm', r, start [, until]`, `'rule_window', ...`, `'rule_disarm', r` | none | The window `[start, until)` in seconds on `'now'`; `until` defaults to `Inf` |
@@ -698,14 +691,12 @@ exactly one listed port; a port without a USB vid and pid has the key
 | `'sim_writes', s`, `'sim_lines', s`, `'sim_key', s`, `'sim_opens', s`, `'sim_close', s` | | What the host wrote; the board's key |
 | `'now'`, `'list'`, `'key_match', p, k`, `'roles'`, `'constants'`, `'version'` | | `constants` has the numbers of the event fields' sets, `c.Kind`, `c.EventType`, `c.EventFlag`, `c.Tier` (`ev(1).type == c.EventType.PRESS`), and `MAX_ROLES` |
 
-`ysp_device` 2.0.0 (2026-12-14) takes and gives each enum as its name. A
-number is refused with `ysp_device:arg`. The `family_name` field, the
-second output of `'state'`, `stats.state_name` and the `'family'` command
-are gone. The event fields stay numbers. 2.1.0 adds the caller's kinds
-9 to 15 as `'user+1'` to `'user+7'` (`'user'` is 8), in a desc's and a
+`ysp_device` takes and gives each enum as its name. A number is refused
+with `ysp_device:arg`. The event fields stay numbers. The caller's kinds
+9 to 15 are `'user+1'` to `'user+7'` (`'user'` is 8), in a desc's and a
 rule choice's `kind` and in `'info'`, `'source'` and `'rule_fires'`
 ([Caller-reserved ranges](../../docs/bindings.md#caller-reserved-ranges)).
-`ysp_rigfile` 2.2.0 takes and gives the same names.
+`ysp_rigfile` takes and gives the same names.
 
 Close in this order: the input that a rule watches, the rule, then the
 output. `clear ysp_device` and interpreter exit close the rest in that
@@ -720,20 +711,19 @@ and loop.
 | Command | Returns | Notes |
 |---|---|---|
 | `'load' [, name]`, `'load_file', path`, `'parse', text [, dir]`, `'new' [, rig]` | handle | `ysp_rigfile:missing` (no file), `:folder` (no rig folder, or one that another user can write), `:json`, `:format` (the message names the field) |
-| `'info', p` | struct | `rig`, `written`, `dir`, `notes` (cell), `hash`, `ppd`, `view`, `display` (`calibration_check` a check name), `roles` (a struct array: `name`, `family` (a name), `key`, ...; times in seconds, `[]` for none; `latency` and `bounds` with `check`, a name: `'none'`, `'ok'`, `'missing'`, `'changed'`, `'differs'`, `'not_run'`; 1.2.0: `eye` with `host`, `port`, `serial`, `clock` (`'bracket'` or `'sdk'`), `max_width`, `tcp` (2.2.0: and `camera`, `camera_size` `[w h]`, `threads`, `workers`, each `[]` when unset, `cpus` a row; 2.4.0: and `edf`, false when the profile has `"edf": false` on an EyeLink role (the program opens no data file on the Host PC), true on every other role; 2.5.0: and `commands` and `restore`, cell rows, `{}` when not stated), and `dpx` with `model` (ysp_dpx's name, `'viewpixx'`; `''` for any), `din` (`box`, `sync`, `active_low`, or `[]`), `debounce`, `pixel_mode` (`'off'`, `'rgb'`, `'gb'`, `'b'`), `rear`, `ceiling`, each `[]` off its families), `signals` (1.1.0: a struct array of `name`, `adapter`, `units`, `per_count` `[x y]`, `device`, `lo` and `hi` (`[]` for no bounds), `late` (seconds, `[]` for none)), `audio` (3.2.0: `device`, the sound device the program plays to) and `monitor` (3.2.0: `name`, `''` for none, and `bounds` `[x y w h]`, `[]` for none; `ysp_screen('find_display', m.name, m.bounds)` takes them), each `[]` when the profile does not say |
-| `'role', p, name`, `'desc', p, role` | struct | `desc` is the struct for `ysp_device('open', ...)` (`family` a name; `pulse` only when the rig fixes it); for an eye role the one for `ysp_eye('open', ...)` (`backend`, `port`, `role`, `clock`, `neon_tcp`, and `address`, `serial`, `max_width`, and 2.5.0's `commands` and 3.0.0's `eyelink_restore` (cell rows; ysp_eye 3.0.0 takes them) when the rig names them; a mouse role has no `address`); for a dpx role the one for `ysp_dpx('open', ...)` (`role`, `key`, `debounce`, and `box_bits`, `sync_bits`, `active_low` when the rig names its DIN wiring; the role's `pulse`, `pixel_mode`, `rear` and `ceiling` are for calls after the open). A `webcam` role (2.3.0) adds `cam`, a struct of what the rig names (`max_w`, `max_h`, `threads`, `workers`, `cpus`, `ppd`); add `cam.model_dir` before `ysp_eye('open', ...)`. It raises `:format` for an unbound or `lsl` role (ysp/net.h opens that) |
+| `'info', p` | struct | `rig`, `written`, `dir`, `notes` (cell), `hash`, `ppd`, `view`, `display` (`calibration_check` a check name), `roles` (a struct array: `name`, `family` (a name), `key`, ...; times in seconds, `[]` for none; `latency` and `bounds` with `check`, a name: `'none'`, `'ok'`, `'missing'`, `'changed'`, `'differs'`, `'not_run'`; `eye` with `host`, `port`, `serial`, `clock` (`'bracket'` or `'sdk'`), `max_width`, `tcp`, `camera`, `camera_size` `[w h]`, `threads`, `workers` (each `[]` when unset), `cpus` (a row), `edf` (false when the profile has `"edf": false` on an EyeLink role (the program opens no data file on the Host PC), true on every other role), and `commands` and `restore` (cell rows, `{}` when not stated); and `dpx` with `model` (ysp_dpx's name, `'viewpixx'`; `''` for any), `din` (`box`, `sync`, `active_low`, or `[]`), `debounce`, `pixel_mode` (`'off'`, `'rgb'`, `'gb'`, `'b'`), `rear`, `ceiling`, each `[]` off its families), `signals` (a struct array of `name`, `adapter`, `units`, `per_count` `[x y]`, `device`, `lo` and `hi` (`[]` for no bounds), `late` (seconds, `[]` for none)), `audio` (`device`, the sound device the program plays to) and `monitor` (`name`, `''` for none, and `bounds` `[x y w h]`, `[]` for none; `ysp_screen('find_display', m.name, m.bounds)` takes them), each `[]` when the profile does not say |
+| `'role', p, name`, `'desc', p, role` | struct | `desc` is the struct for `ysp_device('open', ...)` (`family` a name; `pulse` only when the rig fixes it); for an eye role the one for `ysp_eye('open', ...)` (`backend`, `port`, `role`, `clock`, `neon_tcp`, and `address`, `serial`, `max_width`, and `commands` and `eyelink_restore` (cell rows; ysp_eye 3.0.0 or later takes them) when the rig names them; a mouse role has no `address`); for a dpx role the one for `ysp_dpx('open', ...)` (`role`, `key`, `debounce`, and `box_bits`, `sync_bits`, `active_low` when the rig names its DIN wiring; the role's `pulse`, `pixel_mode`, `rear` and `ceiling` are for calls after the open). A `webcam` role adds `cam`, a struct of what the rig names (`max_w`, `max_h`, `threads`, `workers`, `cpus`, `ppd`); add `cam.model_dir` before `ysp_eye('open', ...)`. It raises `:format` for an unbound or `lsl` role (ysp/net.h opens that) |
 | `'source', p, role_or_info` | struct | The tier rule by role name, or for `ysp_device('info', h)`: `kind` and `tier` names, `partial` logical |
 | `'text', p`, `'hash', p` | string | The canonical JSON and its SHA-256 |
-| `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`, and 2.2.0 `mouse`, `webcam`); a number is refused (2.0.0). `'remove'` gives false when there is no such role, or (3.1.0) when an eye signal reads it; `'bind'` of such a role to a family that is not an eye tracker raises `:format` (3.1.0) |
-| `'set_audio', p, device`, `'clear_audio', p`, `'set_monitor', p, name, [x y w h]`, `'clear_monitor', p` | none | (3.2.0) The sound device: an id or a part of a name that only one device has (`ysp_audio`'s `device`). The display: its name as `ysp_screen('displays')` gives it, its desktop bounds, or both (`''` or `[]` leaves one out). A value the file refuses raises `:arg` with the reader's message and changes nothing; the hash changes with both |
-| `'set_option', p, role, name, value` | none | One option of the role (1.2.0). A char value is JSON text, a bare word a string (`'sdk'`, `'{"16": "blue"}'`); `[]` removes the option; a logical, a real scalar or a scalar struct of those (`struct('box', 255, 'sync', 256, 'active_low', 0)`) is converted; 2.5.0: a cell array of strings is a JSON list (`{'calibration_type = HV5'}` for `commands`). A value the file refuses raises `:format` with the reader's message and changes nothing; no such role `:missing` |
+| `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`, `mouse`, `webcam`); a number is refused. `'remove'` gives false when there is no such role, or when an eye signal reads it; `'bind'` of such a role to a family that is not an eye tracker raises `:format` |
+| `'set_audio', p, device`, `'clear_audio', p`, `'set_monitor', p, name, [x y w h]`, `'clear_monitor', p` | none | The sound device: an id or a part of a name that only one device has (`ysp_audio`'s `device`). The display: its name as `ysp_screen('displays')` gives it, its desktop bounds, or both (`''` or `[]` leaves one out). A value the file refuses raises `:arg` with the reader's message and changes nothing; the hash changes with both |
+| `'set_option', p, role, name, value` | none | One option of the role. A char value is JSON text, a bare word a string (`'sdk'`, `'{"16": "blue"}'`); `[]` removes the option; a logical, a real scalar or a scalar struct of those (`struct('box', 255, 'sync', 256, 'active_low', 0)`) is converted; a cell array of strings is a JSON list (`{'calibration_type = HV5'}` for `commands`). A value the file refuses raises `:format` with the reader's message and changes nothing; no such role `:missing` |
 | `'save', p [, name]`, `'save_file', p, path`, `'close', p` | none | |
-| `'dir'`, `'path' [, name]`, `'version'` | string | `'version'` is 3.2.0 (3.2.0: `info.audio`, `info.monitor` and their setters; 3.1.0: `info.signals`' `tracker` and `eye`; 3.0.0: `'desc'`'s `eyelink_restore`; 2.2.0: the mouse and webcam families; 2.1.0: a kind `'user+1'` to `'user+7'`; 2.0.0: enums as names; `'check_name'`, `family_id` and the `*_name` fields removed) |
+| `'dir'`, `'path' [, name]`, `'version'` | string | `'version'`: the binding's version |
 
 Under Octave, `clear` runs the exit hook of a MEX file but keeps the
-library loaded. Since 2026-10-25 `ysp_mex_util.h` hooks again after a
-clear. Before, the handles opened after a clear stayed open, and their
-threads crashed Octave at exit.
+library loaded. `ysp_mex_util.h` hooks again after a clear, so the
+handles opened after a clear close at exit too.
 | `'open', d` | `uint64` handle | makes the folder; `session.json` says `"closed": false` |
 | `'write_trial', h, row` | none | one row of `trials.csv`; `row` is a struct or name-value pairs |
 | `'write_frame', h, row` | none | one row of `frames.csv` (`'columns', 'frames'`) |
@@ -751,7 +741,7 @@ threads crashed Octave at exit.
 | `'abandon', h` | none | an abnormal end: closes the files, leaves `session.json` `"closed": false`, frees the handle |
 | `'columns', 'frames' \| 'events' \| 'clock'` | cell of names | the fixed tables' columns |
 | `'seed_text', seed` | char | a `uint64` seed as `x` and 16 hex digits |
-| `'version'` | char | the MEX function's version (2.0.0; 1.1.0 also took `'float'`, `'logical'`, `'str'` and `'char'` as column types); the second output is ysp/dataset.h's |
+| `'version'` | char | the MEX function's version; the second output is ysp/dataset.h's |
 
 Error ids: `ysp_dataset:arg`, `:exists` (the folder is there), `:io` (a
 file could not be made, written or renamed), `:closed`, `:order` (`'zip'`
@@ -895,7 +885,7 @@ bound: use `lib_path`.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'pupil_neon'`, `'pupil_core'`, `'mouse'`, `'webcam'`; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core), `serial` (Neon only: the module serial to accept; another unit makes the tracker FAILED before a sample; on EyeLink, Core or the mouse emulation, `ysp_eye:open`), `mouse` (backend `'mouse'`: a struct of knobs, `rate_hz`, `eyes` (`'both'`, `'left'`, `'right'`), `ppd`, `noise_px`, `offset_x`, `offset_y`, `dropout`, `latency`, `clock_offset`, `drift_ppm`, `sacc_deg_s`, `vel_window`, `seed`), `cam` (backend `'webcam'`: a struct of settings, above), `eyelink_restore` (3.0.0, backend `'eyelink'`; `'mouse'` takes it and saves nothing: a cell of up to 16 tracker variable names that the first connect reads before any command and the close writes back), `commands` (2.4.0, backends `'eyelink'` and `'pupil_core'`; `'mouse'` logs and ignores them: a cell of up to 16 commands sent at each connect after the header's own; a refusal is counted in `stats.commands_failed`). Times in seconds. An unknown field raises `ysp_eye:arg` |
+| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'pupil_neon'`, `'pupil_core'`, `'mouse'`, `'webcam'`; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core), `serial` (Neon only: the module serial to accept; another unit makes the tracker FAILED before a sample; on EyeLink, Core or the mouse emulation, `ysp_eye:open`), `mouse` (backend `'mouse'`: a struct of knobs, `rate_hz`, `eyes` (`'both'`, `'left'`, `'right'`), `ppd`, `noise_px`, `offset_x`, `offset_y`, `dropout`, `latency`, `clock_offset`, `drift_ppm`, `sacc_deg_s`, `vel_window`, `seed`), `cam` (backend `'webcam'`: a struct of settings, above), `eyelink_restore` (backend `'eyelink'`; `'mouse'` takes it and saves nothing: a cell of up to 16 tracker variable names that the first connect reads before any command and the close writes back), `commands` (backends `'eyelink'` and `'pupil_core'`; `'mouse'` logs and ignores them: a cell of up to 16 commands sent at each connect after the header's own; a refusal is counted in `stats.commands_failed`). Times in seconds. An unknown field raises `ysp_eye:arg` |
 | `'wait_running', h, timeout` | logical | `Inf` waits without end. `ysp_eye:failed` when the tracker ends FAILED |
 | `'newest_row', h` | 1x14 double, or `[]` | `[t x_l y_l x_r y_r pupil_l pupil_r q_l q_r ppd_x ppd_y seq flags unc]`, `flags` of `c.SampleFlag`. The frame loop's form |
 | `'newest', h` | struct, or `[]` | `t`, `t_ns` and `dev_ns` (int64), `x`, `y`, `pupil`, `q` (1x2, `[left right]`), `ppd` (`[x y]`), `seq`, `flags`, `unc` |
@@ -904,22 +894,22 @@ bound: use `lib_path`.
 | `'pending', h`, `'clear', h` | double | The events queued; drop them |
 | `'mark', h, text [, t]` | double | Queues a mark stamped at `t` (default now); returns its number. `:full` with 32 queued |
 | `'command', h, text [, timeout]` | string, or `[]` | The reply; `[]` with timeout 0 (queued). `:tracker` when the tracker refuses |
-| `'eyelink_read', h, name [, timeout]` | string, or `[]` | 3.0.0, EyeLink: a tracker variable's value as text (`'sample_rate'`); `[]` with timeout 0. `:tracker` for a name the tracker does not know, `:na` on other backends and the simulation |
-| `'pupil_core_notify', h, subject [, payload [, timeout]]` | none | 3.0.0, Pupil Core: a notification through Pupil Remote, topic `notify.<subject>`. `payload`: the other keys as one msgpack map, a `uint8` row (at most 1024 bytes; `[]` for none); eye.h writes `subject`. `:arg` for a subject or payload refused, `:na` on EyeLink, Neon and the webcam; the mouse emulation logs it and ignores it |
-| `[values, names] = ysp_eye('eyelink_saved', h)` | 1xn cell, 1xn cell | 3.0.0, EyeLink: what the first connect read for each name of `eyelink_restore`; `[]` for a name the tracker refused, did not answer, or whose value is too long to write back. `:state` before the first connect has read them |
+| `'eyelink_read', h, name [, timeout]` | string, or `[]` | EyeLink: a tracker variable's value as text (`'sample_rate'`); `[]` with timeout 0. `:tracker` for a name the tracker does not know, `:na` on other backends and the simulation |
+| `'pupil_core_notify', h, subject [, payload [, timeout]]` | none | Pupil Core: a notification through Pupil Remote, topic `notify.<subject>`. `payload`: the other keys as one msgpack map, a `uint8` row (at most 1024 bytes; `[]` for none); eye.h writes `subject`. `:arg` for a subject or payload refused, `:na` on EyeLink, Neon and the webcam; the mouse emulation logs it and ignores it |
+| `[values, names] = ysp_eye('eyelink_saved', h)` | 1xn cell, 1xn cell | EyeLink: what the first connect read for each name of `eyelink_restore`; `[]` for a name the tracker refused, did not answer, or whose value is too long to write back. `:state` before the first connect has read them |
 | `'record_start', h [, timeout]`, `'record_stop', h [, timeout]`, `'record_state', h` | none, name | Default timeout 2 s. `'off'`, `'starting'`, `'on'`, `'stopping'` |
 | `'file_open', h, name [, timeout]`, `'file_close', h [, timeout]`, `'file_receive', h, src, dest [, timeout]` | none, double | The tracker's data file; `file_receive` returns the bytes written (default timeout 120 s, > 0) |
 | `'cal_start', h, what [, x, y]`, `'cal_poll', h`, `'cal_accept', h`, `'cal_key', h, key`, `'cal_stop', h` | none, struct | `what`: `'calibrate'`, `'validate'`, `'drift'`. `cal_poll`: `state` (`'idle'`, `'starting'`, `'setup'`, `'target'`, `'result'`, `'done'`, `'failed'`, `'aborted'`), `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
-| `'cal_shown', h, target_seq, onset` | logical | 2.3.0. The flip onset (seconds on `'now'`) of the first frame that drew target `target_seq`. The webcam starts the target's capture its settle time after the onset; EyeLink and the mouse emulation record it. False when `'cal_poll'` no longer shows that target; `ysp_eye:na` on Core and Neon |
+| `'cal_shown', h, target_seq, onset` | logical | The flip onset (seconds on `'now'`) of the first frame that drew target `target_seq`. The webcam starts the target's capture its settle time after the onset; EyeLink and the mouse emulation record it. False when `'cal_poll'` no longer shows that target; `ysp_eye:na` on Core and Neon |
 | `'mouse_feed', h, x, y [, t [, state]]` | none | Backend `'mouse'`: the position in display pixels at `t` (`[]` or omitted: now). `state` `'blink'` (the eyes are closed) or `'lost'` (out of view); `x`, `y` may then be `NaN`. `:na` on another backend, `:full` when 1024 feeds wait |
 | `'cam_feed', h, img [, t]` | none | Backend `'webcam'`: one H x W x 3 `uint8` frame captured at `t` (`[]` or omitted: now). `:arg` for another class or shape; a frame larger than `cam.max_w` x `cam.max_h` raises `:arg` and counts in `refused`. `:na` on another backend, `:state` after `'cam_lost'` or FAILED |
 | `'cam_lost', h [, why]` | none | Backend `'webcam'`: the camera stopped; the tracker goes FAILED with `why` as its error |
 | `'cam_stats', h` | struct | Backend `'webcam'`: `fed`, `refused`, `dropped`, `processed`, `faces`, `lost`, `stalls`, `rows`, `calibrated` (logical), `latency` and `stalled_since` (seconds; `NaN` when no stall), `stages`: a struct per stage (`wait`, `detector`, `landmarks`, `strip`, `embedding`, `total`, `queue`) of `n`, `mean`, `p50`, `p99`, `max` in seconds |
 | `'map_time', h, dev_ns` | double, or `[]` | A device time on the ysp_rt clock; `[]` before the fit |
-| `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, name, string | `state`: `'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`. `stats.state`, `stats.record`, `stats.last_result` (`'ok'` or an error id's name), `info.backend`, `info.eyes`, `info.units`, `info.pupil_unit`, `source.kind`, `source.tier` are names; `source.partial` is logical. `info.serial` (1.1.0): Neon's module serial, `''` for EyeLink and Core, which report none |
+| `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, name, string | `state`: `'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`. `stats.state`, `stats.record`, `stats.last_result` (`'ok'` or an error id's name), `info.backend`, `info.eyes`, `info.units`, `info.pupil_unit`, `source.kind`, `source.tier` are names; `source.partial` is logical. `info.serial`: Neon's module serial, `''` for EyeLink and Core, which report none |
 | `'close', h` | none | Stops a recording, closes the file and the link, ends the reader |
 | `'fake_reset' [, knobs]`, `'fake_set', knobs`, `'fake_state'`, `'fake_messages'` | none, struct | The fake's controls, for tests. `fake_reset` raises `:busy` while a tracker is open on the fake |
-| `'now'`, `'constants'`, `'version'` | | `constants`: the numbers of the numeric arrays only (above). `version`: the MEX function's (2.3.0); the second output is ysp/eye.h's |
+| `'now'`, `'constants'`, `'version'` | | `constants`: the numbers of the numeric arrays only (above). `version`: the MEX function's; the second output is ysp/eye.h's |
 
 Error ids: `ysp_eye:arg`, `:state`, `:tracker`, `:timeout`, `:na` (not on
 this backend), `:full`, `:busy`, `:open`, `:failed`, `:handle`, `:usage`.
@@ -1011,7 +1001,7 @@ schedule), `step_down_scale`, `target_p`, `min`, `max`, `use_limits`,
 `stop_at_limit`, `est_reversals`, `est_trials`. The manual of
 [ysp/stair.h](../../include/ysp/stair.h) gives the semantics.
 
-Enums go in and come out as names only (version 2.0.0). A number for
+Enums go in and come out as names only. A number for
 `rule`, `step_type` or `how` raises `ysp_stair:arg`. The binding has no
 error-code command: no command returns a code, and each failure raises its
 own identifier.
@@ -1035,7 +1025,7 @@ own identifier.
 | `'weighted_scale', p` | double | `(1 - p) / p` |
 | `'convergence_p', n_up, n_down [, scale]` | double | NaN when both counts are above 1 |
 | `'simulate_response', p, u` | 0 or 1 | 1 when `u < p` |
-| `'version'` | string [, string] | the binding's version (2.0.0), and as a second output ysp/stair.h's |
+| `'version'` | string [, string] | the binding's version, and as a second output ysp/stair.h's |
 
 ## ysp_quest
 
@@ -1069,7 +1059,7 @@ returns), `pf` (`'gumbel'`, `'weibull'`, `'logistic'`, `'normal'`,
 `stop_entropy`, `stop_sd`, `stop_sd_param` (1-based), `no_table`. The
 binding does not expose `desc.memory`.
 
-Enums go in and come out as names only (version 2.0.0). A number for `pf`,
+Enums go in and come out as names only. A number for `pf`,
 `select`, `tiebreak`, `estimator`, `how` or a `strerror` code raises
 `ysp_quest:arg`.
 
@@ -1139,7 +1129,7 @@ defaults to 2. The binding does not expose the per-cell `pf_fn`.
 | `'close', h` | none | stops a running async session first |
 | `'memory_size', desc` | double | arena bytes; 0 for a desc that `open` refuses; calls no callback |
 | `'prior_normal', axis, mean, sd` | row | Gaussian weights over the points of an axis |
-| `'version'` | string [, string] | the binding's version (2.0.0), and as a second output ysp/quest.h's |
+| `'version'` | string [, string] | the binding's version, and as a second output ysp/quest.h's |
 | `'strerror', code` | string | `code` is a name: `'ok'`, `'arg'`, `'closed'`, `'full'`, `'memory'`, `'busy'`, `'timeout'` |
 
 Async commands (see
@@ -1172,8 +1162,7 @@ end
 ysp_aep('close', h);
 ```
 
-Version 2.0.0 (2026-12-14): an enum is its lower-case name only, in and
-out, matched without case; a number is refused with `ysp_aep:arg` and the
+An enum is its lower-case name only, in and out, matched without case; a number is refused with `ysp_aep:arg` and the
 names listed ([One way: enums](../../docs/bindings.md#one-way-enums)). The
 names come from the table that the Python classes come from
 (`bindings/python/ysp_aep/ysp_aep_bind.h`). `[v, header] =
@@ -1277,25 +1266,24 @@ or an n x 2 cell), `reps`, `cond_reps`, `order` (`'sequential'`,
 `tracks`, `track_weights`, `interleave` (`'random'`, `'round_robin'`),
 `track_rate`, `block_size`, `constraints_span_blocks`, `n_practice`,
 `n_warmup`, `warmup_conditions` (1-based), `requeue_gap`, `rng`,
-`record_size`, and from v0.2: `table`, `order_list` (1-based), `draws`,
-`weights`, `subset`, `groups`, `rules` and `participant`; from v0.2.1,
-`jitters`; from v0.6, `seed`, `vars` and `display_rate`. `order` also
+`record_size`, `table`, `order_list` (1-based), `draws`, `weights`,
+`subset`, `groups`, `rules`, `participant`, `jitters`, `seed`, `vars` and
+`display_rate`. `order` also
 takes `'list'` and `'with_replacement'`.
 
-**Enums (2.0.0).** An enum value is its lower-case name, matched without
+**Enums.** An enum value is its lower-case name, matched without
 case: `order`, `interleave`, `groups.mode`, `groups.order`, a column type
 in `table.types`, and the `rule` and `dist` fields of the structs that the
 constraint and jitter commands make. A number is refused with
 `ysp_trials:arg`, and the message lists the names. A result is the name:
 a constraint's `rule`, a jitter's `dist`, the `types` of `'table'` and
-`'table_info'`. The `history` flags are its logical columns only; the
-numeric `flags` column and `'strerror'` are gone (an error carries its
-identifier). Python's `ysp.trials` has the same names in the same tables
+`'table_info'`. The `history` flags are its logical columns only, and an
+error carries its identifier (there is no `'strerror'`). Python's `ysp.trials` has the same names in the same tables
 (`bindings/python/ysp_trials/ysp_trials_bind.h`; docs/bindings.md, "One
 way: enums"). `functionSignatures.json` completes the commands and the
 `'balance'` options; MATLAB does not complete a struct field's value.
 
-**Tables and rules (v0.2).** `desc.table` is CSV text, or
+**Tables and rules.** `desc.table` is CSV text, or
 `struct('csv', text, 'types', struct('n', 'integer'), 'delimiter', ';',
 'allow_empty', true)`. Its rows are the conditions and its columns the
 factors, so a constraint names a column and a level by its value:
@@ -1320,7 +1308,7 @@ after the other fields. `desc.participant` is the participant number for
 binding converts it to UTF-8 before the parse; Octave's text is UTF-8
 already.
 
-**Jitter (v0.2.1).** `desc.jitters` is a struct array from
+**Jitter.** `desc.jitters` is a struct array from
 `ysp_trials('uniform', name, lo, hi [, rate])`,
 `ysp_trials('choice', name, values [, rate])` and
 `ysp_trials('exponential', name, lo, hi, scale [, rate])`: a duration in
@@ -1334,7 +1322,7 @@ To snap a jitter to the rig's refresh, give `rate` as `'display'` (rules
 text: `rate=display`), and set `desc.display_rate` to the rate that the
 screen reports, `NUM` or `[NUM DEN]` Hz, for example `[60000 1001]`. Without
 `display_rate` the session does not open. `format_rules` keeps
-`rate=display`; `format_meta` gives the rate of the draws (v0.6).
+`rate=display`; `format_meta` gives the rate of the draws.
 
 ```matlab
 d.jitters = [ysp_trials('exponential', 'fp_s', 0.5, 2.0, 0.4, [60000 1001]), ...
@@ -1344,7 +1332,7 @@ ti = ysp_trials('next', h);
 fp = ysp_trials('jitter', h, ti.index, 'fp_s'); % fp.s, fp.ns (int64), fp.frames
 ```
 
-**Variables (v0.6).** A variable is a category drawn per trial, for
+**Variables.** A variable is a category drawn per trial, for
 example the side of a 2AFC target:
 
 ```matlab
@@ -1371,7 +1359,7 @@ below 2^53.
 The binding converts the values and the rules text to UTF-8, as it does a
 table. Text that is not ASCII (values, table levels, rules, error messages)
 comes back intact in Octave 10.1 and in MATLAB R2023a, also with MATLAB's
-`DefaultCharacterSet` set to windows-1252 (2026-10-22, Windows).
+`DefaultCharacterSet` set to windows-1252 (on Windows).
 
 **Constraints** come from module commands. Put them in `desc.constraints`
 as a struct array (`[c1 c2]`) or as a cell. A factor is a 1-based index, a
@@ -1385,10 +1373,10 @@ factor name, or `'condition'` for the condition row. A level is 1-based, or
 | `'min_gap', factor, level, gap` | at least `gap` other trials between two |
 | `'no_transition', factor, from, to` | `from` is never directly followed by `to` |
 | `'first_not', factor, level` | the first main trial does not have that level |
-| `'followed_by', factor, level, next_level` | every trial with `level` is directly followed by one with `next_level` (v0.2) |
-| `'preceded_by', factor, level, prev_level` | every trial with `level` is directly preceded by one with `prev_level` (v0.2) |
-| `'chunk', factor` | each run of rows with one value of `factor` runs as a unit (v0.2) |
-| `'balance', factor [, 'no_repeat'] [, 'no_leadin']` | every ordered pair of levels adjacent equally often (v0.2) |
+| `'followed_by', factor, level, next_level` | every trial with `level` is directly followed by one with `next_level` |
+| `'preceded_by', factor, level, prev_level` | every trial with `level` is directly preceded by one with `prev_level` |
+| `'chunk', factor` | each run of rows with one value of `factor` runs as a unit |
+| `'balance', factor [, 'no_repeat'] [, 'no_leadin']` | every ordered pair of levels adjacent equally often |
 
 **Tracks.** A track is `{'stair', h}`, `{'quest', h}` or `{'aep', h}`, a
 handle of one of the other modules, or a function handle that returns true
@@ -1435,18 +1423,18 @@ level = typecast(ysp_trials('record', h, i), 'double');
 | `'rng_state', h [, state]` | `uint64` | seed generators only |
 | `'n_conditions'`, `'n_factors'`, `'n_run'`, `'n_done'`, `'swaps'`, `'record_size'` (each with `h`) | double | |
 | `'close', h` | none | |
-| `'format_rules', h` | string | the session's settings as rules text (v0.2) |
-| `'jitter', h, i, j`, `'jitter_names', h` | struct, cell | trial `i`'s draw of jitter `j` (1-based, or a name): `s`, `ns` (int64), `frames` (-1 unless snapped); the names (v0.2.1) |
-| `'uniform'`, `'choice'`, `'exponential'`, `'jitter_map', j, u` | struct | a jitter for `desc.jitters`; a variate mapped with no session (v0.2.1). `rate` may be `'display'` (v0.6); `jitter_map` refuses it, because only a session has a display rate |
-| `'var', h, i, j`, `'var_index', h, i, j`, `'var_names', h` | string, double, cell | trial `i`'s value of variable `j` (1-based, or a name); the 1-based index of that value in the variable's values; the names (v0.6) |
-| `'trial_seed', h, i` | `uint64` | trial `i`'s 64-bit seed, a function of `desc.seed` and `i` only, for a stimulus generator of the trial's own (v0.6) |
-| `'var_choice', name, values` | struct | a variable for `desc.vars`; `values` is a cell of strings (v0.6) |
-| `'limits'` | struct | the build's bounds: `max_trials`, `max_conditions`, `max_factors`, `max_constraints`, `max_tracks`, `max_jitters`, `max_jitter_values`, `max_vars`, `max_var_values`, `max_var_text`, `max_columns` (256 from v0.6) |
-| `'values', h, c` | struct | condition `c`'s table row, one field per column (v0.2) |
-| `'table_info', h`, `'table', csv` | struct | `columns`, `types`, `n_rows`, `n_skipped`, `levels`, `values` (a cell), `hash` (v0.2). At most 256 columns (64 before v0.6) |
-| `'latin', n, row [, balanced]` | `[items, rows]` | row `row` (0-based, taken modulo `rows`) of a cyclic or Williams square, 1-based items (v0.2) |
+| `'format_rules', h` | string | the session's settings as rules text |
+| `'jitter', h, i, j`, `'jitter_names', h` | struct, cell | trial `i`'s draw of jitter `j` (1-based, or a name): `s`, `ns` (int64), `frames` (-1 unless snapped); the names |
+| `'uniform'`, `'choice'`, `'exponential'`, `'jitter_map', j, u` | struct | a jitter for `desc.jitters`; a variate mapped with no session. `rate` may be `'display'`; `jitter_map` refuses it, because only a session has a display rate |
+| `'var', h, i, j`, `'var_index', h, i, j`, `'var_names', h` | string, double, cell | trial `i`'s value of variable `j` (1-based, or a name); the 1-based index of that value in the variable's values; the names |
+| `'trial_seed', h, i` | `uint64` | trial `i`'s 64-bit seed, a function of `desc.seed` and `i` only, for a stimulus generator of the trial's own |
+| `'var_choice', name, values` | struct | a variable for `desc.vars`; `values` is a cell of strings |
+| `'limits'` | struct | the build's bounds: `max_trials`, `max_conditions`, `max_factors`, `max_constraints`, `max_tracks`, `max_jitters`, `max_jitter_values`, `max_vars`, `max_var_values`, `max_var_text`, `max_columns` |
+| `'values', h, c` | struct | condition `c`'s table row, one field per column |
+| `'table_info', h`, `'table', csv` | struct | `columns`, `types`, `n_rows`, `n_skipped`, `levels`, `values` (a cell), `hash`. At most 256 columns |
+| `'latin', n, row [, balanced]` | `[items, rows]` | row `row` (0-based, taken modulo `rows`) of a cyclic or Williams square, 1-based items |
 | `'splitmix', state` | `[u, state]` | one step of the seed generator |
-| `'version'` | `[v, header]` | the binding's version (2.0.0) and ysp/trials.h's |
+| `'version'` | `[v, header]` | the binding's version and ysp/trials.h's |
 
 ## ysp_timeline
 
@@ -1458,14 +1446,13 @@ is seconds; a landing record also gives the exact ns as `int64`.
 [example_timeline.m](example_timeline.m) runs a trial and a rewind;
 [test_mex_timeline.m](test_mex_timeline.m) prints `PASS` with the number
 of checks. [docs/timeline.md](../../docs/timeline.md#bindings) has the
-per-frame cost. Version 2.0.0 (2026-12-14): an ease, an interp, an op and
-a header event kind are names only
-([One way: enums](../../docs/bindings.md#one-way-enums)). Version 3.0.0
-(2026-12-14): a user kind is a name too, `'user'` (16) or `'user+1'` to
-`'user+239'` (17 to 255); a number is refused
+per-frame cost. An ease, an interp, an op and a header event kind are
+names only ([One way: enums](../../docs/bindings.md#one-way-enums)). A user
+kind is a name too, `'user'` (16) or `'user+1'` to `'user+239'` (17 to
+255); a number is refused
 ([Caller-reserved ranges](../../docs/bindings.md#caller-reserved-ranges)).
-Version 3.1.0 (2026-12-15, header 0.9.0): periodic segments (`'periodic'`
-and the op), `'value_at'` and `'periodic_info'`.
+Periodic segments (`'periodic'` and the op), `'value_at'` and
+`'periodic_info'` are bound.
 
 ```matlab
 h = ysp_timeline('open', struct('channels', 3));        % FIX, GRATING, CONTRAST
@@ -1512,11 +1499,11 @@ of its own; `close` of the timeline also closes its sequences.
 | `'tween_to', q, f, to, dur [, ease]`, `'tween_from'`, `'tween_from_to', q, f, from, to, dur [, ease]`, `'tween_set', q, f, v` | tween id | GSAP's `to()`, `from()`, `fromTo()`, `set()` (one form each: `animate` takes its options as name-value pairs) |
 | `'animate', q, f, name, value, ...` | tween id | `to`, `from`, `to_current`, `duration`, `delay`, `stagger`, `ease`, `cycles`, `yoyo`, `keep_velocity`, `immediate`, `overwrite` (logical), `on_start`, `on_complete` (logical: the event goes in the report), `user` |
 | `'kill', h, f`, `'kill_tween', h, id`, `'tween_count', h` | count | |
-| `'error', h`, `'version'`, `'constants'` | string, struct | `version`: the binding's (3.1.0), and the header's as a second output. `constants`: the numbers of the numeric arrays' sets, `c.Ease`, `c.Kind`, `c.EventFlag` (`ev(1).kind == c.Kind.TRIGGER`) |
+| `'error', h`, `'version'`, `'constants'` | string, struct | `version`: the binding's, and the header's as a second output. `constants`: the numbers of the numeric arrays' sets, `c.Ease`, `c.Kind`, `c.EventFlag` (`ev(1).kind == c.Kind.TRIGGER`) |
 | `'pins', h` | count | objects of other MEX files that hold the timeline (SHARING) |
 | `'close', h` | none | `ysp_timeline:busy` while another MEX file holds it |
 
-Since 1.1.0 the MEX file exports `ysp_timeline_api_table()` (see SHARING
+The MEX file exports `ysp_timeline_api_table()` (see SHARING
 in the `ysp_audio` section), and a timeline handle is a number from
 `0x544C * 2^32 + 1` up.
 
@@ -1531,10 +1518,9 @@ is `'cosine'`). An event's `kind` and `flags` stay numbers, as a numeric
 array holds them; `'constants'` names the members (`c.Kind.USER` is 16, and
 `'user+n'` is 16 + n).
 
-2.0.0 removed: numbers for an ease, an interp and an op; `'bezier'` alone
-and the `'curve'` option (the curve is the ease); `'forever'` (`cycles`
-takes `Inf`); `lead` `'none'` (-1); `'overwrite'` strings; the op `'set'`
-(now `'set_value'`, the member's name); the `kind_name` field.
+A Bezier curve is given as the ease itself (there is no `'bezier'` or
+`'curve'` option). `cycles` takes `Inf` for no end. The op that sets a
+value is `'set_value'`, the member's name.
 
 `functionSignatures.json`, in this folder, gives MATLAB R2018a and later
 tab completion of the commands and of the ease names. MATLAB cannot
@@ -1641,9 +1627,9 @@ a table is permitted, because the table is built before the thread starts.
 Decode a response box's, a trigger box's or a line board's captured bytes
 into events and clock pairs, without a port or a thread; and get the bytes
 of queries and trigger codes. It compiles `ysp/box.h` and `ysp/input.h`.
-Version 2.0.0 (2026-12-14): a family, an op and a kind are names only, in
-and out ([One way: enums](../../docs/bindings.md#one-way-enums)). Version
-2.1.0: the caller's kinds 9 to 15 are `'user+1'` to `'user+7'`.
+A family, an op and a kind are names only, in and out
+([One way: enums](../../docs/bindings.md#one-way-enums)); the caller's
+kinds 9 to 15 are `'user+1'` to `'user+7'`.
 
 ```matlab
 c = ysp_box('constants');                         % c.Kind.BOX, c.EventType.PRESS, c.EventFlag.DEVTICKS, ...
@@ -1705,7 +1691,7 @@ takes its lower-case name, in any case: `algorithm` `'custom'`, `'wn'`,
 `'same'`, `'different'`, `'least_recent'`; `select` `'exact'`,
 `'bernoulli'`; `noise` `'direction'`, `'position'`, `'walk'`; `edge`
 `'wrap'`, `'replot'`; `clock` `'onset'`, `'frames'`. A number is
-`ysp_rdk:arg` (since 2.0.0). `'constants'` gives `Event`, the bits of the
+`ysp_rdk:arg`. `'constants'` gives `Event`, the bits of the
 `'events'` array (`c.Event.PLACED`). `seed` is a uint64 (a double only below 2^53).
 `steps` is a K x 4 double matrix `[t coherence direction speed]`, or a
 struct array such as the `last` of `'get'` after each update; a row with
@@ -1749,7 +1735,7 @@ ysp_pack('close', h);
 | `'definition', h` | char | the EXPERIMENT entry (a definition's canonical bytes), or `''` |
 | `'xxh64', bytes [, seed]` | `uint64` | opens nothing |
 | `'entry_hash', bytes` | `uint64` | the pack's entry hash, the manifest's `"xxh64"`; opens nothing |
-| `'version'` | char, char | this MEX function's version (2.0.0; 1.1.0 also took `verify` as a 0-based number and gave an entry's `flags`; 1.0.0 refused `'verify'` of one entry under `'none'`) and ysp/pack.h's |
+| `'version'` | char, char | this MEX function's version and ysp/pack.h's |
 
 Error ids: `ysp_pack:arg`, `:io` (the file cannot be opened or mapped),
 `:format`, `:corrupt`, `:version` (another pack format), `:not_found`,
@@ -1794,17 +1780,17 @@ a choice `struct('name', 'left', 'control', KbName('f'))` and events whose
 the header's choice fields `key`, `name`, `kind`, `match`, `cross`,
 `device`, `control`, `code`, `level`, `hysteresis`), `mode` (`'all'`,
 `'list'`, `'none'`), `kinds` (a cell of kind names, `'user+1'` to `'user+7'` among them, or `'all'`: every
-kind but SYNC; left out, the keyboard), `min_rt` (v0.8: negative makes
+kind but SYNC; left out, the keyboard), `min_rt` (negative makes
 presses before the onset responses, with a negative `rt`), `duration`
 (`Inf`: no deadline), `persist`, `max_responses`, `allow_held_key`,
 `wait_for_key_release`, `max_hold`, `sources` (a struct array: `kind`,
 `device`, `tier`, `partial`, `lo`, `hi`, `note`), `trace_cap`,
 `trace_kinds` (as `kinds`; left out, every kind). An enum is its
 lower-case name, in any case: a choice's `kind` (`'keyboard'` to
-`'user'`, then `'user+1'` to `'user+7'` for the caller's 9 to 15; 2.1.0), `match` (`'scancode'`, `'keycode'`), `cross` (`'none'`,
+`'user'`, then `'user+1'` to `'user+7'` for the caller's 9 to 15), `match` (`'scancode'`, `'keycode'`), `cross` (`'none'`,
 `'rising'`, `'falling'`, `'distance'`), a source's `kind` and `tier`
 (`'unknown'`, `'t1'`, `'t2'`, `'t3'`, `'sim'`). A number is refused with
-`ysp_response:arg`, and the message lists the names (2.0.0). An unknown
+`ysp_response:arg`, and the message lists the names. An unknown
 field raises `ysp_response:arg`.
 
 **Events** are struct arrays with the fields of `yin_event`: `t`
@@ -1829,8 +1815,8 @@ axis base plus the SDL axis (`K.AXIS_GAMEPAD + 5`).
 | `st = ysp_response('set_onset', h, t, [opts])` | `opts`: `final` (default true), `src` (`'flip'`, `'audio'`, `'plan'`, `'other'`), `tier` (`'t1'` and the others), `residual`, `uncertainty`, `frame`. `t` may be an int64 ns |
 | `st = ysp_response('feed', h, events)` | Input events, in order |
 | `st = ysp_response('key', h, t, key, [down], [device])` | One keyboard event; `key` is a name or a scancode |
-| `st = ysp_response('set_window', h, min_rt, duration)` | This window's `min_rt` and `duration` (`Inf`: none), after `arm`; the next `arm` goes back to the desc's (1.1.0) |
-| `st = ysp_response('update', h, now)` | The deadline; `'idle'`, `'open'` or `'ended'`, as every `st`. The flag `'timeout'` only when the deadline ended the window (ysp/response.h v0.8) |
+| `st = ysp_response('set_window', h, min_rt, duration)` | This window's `min_rt` and `duration` (`Inf`: none), after `arm`; the next `arm` goes back to the desc's |
+| `st = ysp_response('update', h, now)` | The deadline; `'idle'`, `'open'` or `'ended'`, as every `st`. The flag `'timeout'` only when the deadline ended the window |
 | `[r, row] = ysp_response('finish', h)` | The result and its data columns (`YRSP_DATA_COLS`, NaN or `''` for an empty field) |
 | `[r, row] = ysp_response('score', h, events, onset, [opts])` | Offline: one logged trial. `opts` also takes `arm` (default: the onset) and `end`. Events stamped before `arm` at the start are fed before the arm |
 | `e = ysp_response('entries', h)` | Every press of the window |
@@ -1842,7 +1828,7 @@ axis base plus the SDL axis (`K.AXIS_GAMEPAD + 5`).
 | `ev = ysp_response('event', s)` | A full event struct from some of its fields (type PRESS by default) |
 | `ysp_response('scancode', name)`, `ysp_response('key_name', sc)` | Key names |
 | `K = ysp_response('constants')` | The numbers of the sets in numeric arrays: `K.Kind`, `K.EventType`, `K.EventFlag`, `K.Tier` (an event's fields), `K.OnsetSource`, `K.ResultFlag` (the data row's `onset_src` and `rsp_flags`); the axis bases `AXIS_*`; the sizes `UNC_MAX_US`, `MAX_CHOICES`, `MAX_SOURCES`, `LOG_CAP`, `LOG_RESERVE`, `MAX_SENT` |
-| `[v, vh] = ysp_response('version')` | the MEX function's version (2.1.0) and ysp/response.h's |
+| `[v, vh] = ysp_response('version')` | the MEX function's version and ysp/response.h's |
 
 A result gives its `kind`, `stamp_tier`, `onset_src` and `onset_tier`
 as names (a caller's kind is `'user+n'`) and its `flags` as a cell of
@@ -1891,10 +1877,9 @@ way: enums"). The names are `ysp.audio`'s members in lower case:
 | state | `'idle'`, `'queued'`, `'waiting'`, `'playing'`, `'ended'` | `stream_info`'s `state` |
 | format | `'s16'`, `'s24'`, `'s24_32'`, `'f32'` | `wav_info`'s `format` |
 
-2.0.0 changed the results from numbers to names (a record's `tier` and
-`flags`, `caps.worst_tier`, `capture_info`'s `tier`, `wav_info`'s
-`format`) and removed the number form of the arguments and the `'none'`
-of `preroll` (0 starts at once).
+The results are names too (a record's `tier` and `flags`,
+`caps.worst_tier`, `capture_info`'s `tier`, `wav_info`'s `format`), and an
+argument from a set takes no number. `preroll` 0 starts at once.
 
 Every time is seconds; a record gives the exact ns as `int64` beside each
 time (`onset_ns`, `target_ns`, `residual_ns`, `rendered_at_ns`). Samples
@@ -1906,11 +1891,11 @@ To put Screen's flips on this clock, use `ysp_rt('correlate', @GetSecs)`.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'version'`, `'now'`, `'db', x` | string, seconds (and `int64` ns), gain | `version`: the binding's (2.1.0) and the header's |
+| `'version'`, `'now'`, `'db', x` | string, seconds (and `int64` ns), gain | `version`: the binding's and the header's |
 | `'devices' [, backend [, capture]]` | struct row (`name`, `default`, `backend`) | the names `'open'` matches |
 | `'wav_info', path` | struct | `rate`, `channels`, `format`, `frames`, `duration`, `rf64`, without a device |
 | `'open' [, opts]` | `uint64` handle | `device` (a part of a name), `backend` (a name; `'null'` for tests), `rate` (48000), `channels` (2), `sample`, `exclusive`, `period` (s), `voices`, `queue`, `min_tier` (`'t1'` to `'t3'`), `onset_offset` (s), `arena_bytes`, `device_index`. Refuses any format or rate conversion |
-| `'caps', h`, `'describe', h`, `'lead', h`, `'is_open', h`, `'error', h`, `'pins', h` | struct, string, seconds, ... | `caps.id` (2.1.0): the device's id, which `'open'`'s `device` takes on the next run (names repeat, ids do not); `''` when not known, as on `'null'` |
+| `'caps', h`, `'describe', h`, `'lead', h`, `'is_open', h`, `'error', h`, `'pins', h` | struct, string, seconds, ... | `caps.id`: the device's id, which `'open'`'s `device` takes on the next run (names repeat, ids do not); `''` when not known, as on `'null'` |
 | `'frame_at', h, t`, `'time_of', h, frame` | frame, `[s, ns]` | from the fit; `[]` before it |
 | `'tone', h, s` | buffer handle | `hz`, `duration`, `peak`, `ramp`, `phase`, `channels`, `id` |
 | `'noise', h, s`, `'click', h, s` | buffer handle | `duration`, `rms`, `ramp`, `seed`, `dist` (`'gauss'`, `'uniform'`), `channels`, `id`; `peak`, `duration`, `id` |
@@ -1928,7 +1913,7 @@ To put Screen's flips on this clock, use `ysp_rt('correlate', @GetSecs)`.
 | `'wav_feed', w [, max]`, `'wav_seek', w, sample`, `'wav_wants', w`, `'wav_close', w` | frames, ... | |
 | `'capture_open' [, opts]` | capture handle | `device`, `backend`, `rate`, `channels` (0: the device's), `sample`, `exclusive`, `period`, `ring` (s), `offset` (s), `device_index` |
 | `'capture_read', c [, max]` | `[samples, first]` | single frames x channels, and the capture frame of row 1 |
-| `'capture_time_of', c, frame`, `'capture_frame_at', c, t`, `'capture_info', c`, `'capture_describe', c`, `'capture_close', c` | | `capture_info`'s `id` (2.1.0): the input's id, `''` when not known |
+| `'capture_time_of', c, frame`, `'capture_frame_at', c, t`, `'capture_info', c`, `'capture_describe', c`, `'capture_close', c` | | `capture_info`'s `id`: the input's id, `''` when not known |
 | `'close', h` | none | `ysp_audio:busy` while another MEX file holds it |
 
 Errors are `ysp_audio:arg`, `:closed`, `:full`, `:format`, `:not_found`,
@@ -1974,14 +1959,14 @@ rgb = ysp_dpx('m16_encode', uint16(img));            % h x w x 3 uint8 for video
 ysp_dpx('close', h);
 ```
 
-Since 2.0.0, an enum is its name only, in and out: `'pixel_mode'` takes
+An enum is its name only, in and out: `'pixel_mode'` takes
 `'off'`, `'rgb'`, `'gb'` or `'b'`, `'vid_mode'` a video mode name,
 `'seq_set'` and `'subframes'` a program name, `'cap'` a feature name, in
 any case. A number gives `ysp_dpx:arg`, and the message lists the names.
 A result is the name (`''` for "not known"); a set of flags is a cell of
 names. `'constants'` has only `Kind`, `EventType`, `EventFlag` and `Tier`
 (the numbers in an event's fields) and `MAX_SUBFRAMES`. `'strerror'`,
-`'seq_name'`, the `*_name` fields and `video.orient` are gone.
+`'seq_name'`, the `*_name` fields and `video.orient` are not bound.
 `'subframes'` takes `rear` and `ceiling` (true or false) in place of an
 orient bit mask.
 
@@ -2000,12 +1985,11 @@ interpreter exit close every handle.
 The display, its frame loop and the record of every flip
 ([ysp/screen.h](../../include/ysp/screen.h)), and the stimuli, draw
 lists, groups, instances and timeline bindings of
-[ysp/gfx.h](../../include/ysp/gfx.h) (phase B, 2026-10-27), and text laid
-out by pack/layout (phase C, MEX 1.2.0; Text in ysp_gfx, below). `ysp_video` plays
-movies (Movies: ysp_video, below; [example_video.m](example_video.m)). Windows (MATLAB, Octave) and, since
-1.3.0, MATLAB on macOS 14 or later on arm64 (the METAL backend; every
-call runs on the process's main thread: below), and, since 1.4.0, MATLAB
-and Octave on Linux X11 (the GLX_OML backend; no ANGLE, no window
+[ysp/gfx.h](../../include/ysp/gfx.h), and text laid out by pack/layout
+(Text in ysp_gfx, below). `ysp_video` plays movies (Movies: ysp_video,
+below; [example_video.m](example_video.m)). Windows (MATLAB, Octave),
+MATLAB on macOS 14 or later on arm64 (the METAL backend; every call runs
+on the process's main thread: below), and MATLAB and Octave on Linux X11 (the GLX_OML backend; no ANGLE, no window
 thread). Not Wayland, not Octave on macOS. [example_screen.m](example_screen.m) runs a
 3 s frame loop in a window; [example_gfx_2afc.m](example_gfx_2afc.m) a
 two-alternative grating trial; [example_gfx_rsvp.m](example_gfx_rsvp.m)
@@ -2061,9 +2045,8 @@ gcc --layout gcc` (no `--angle`: GLX_OML uses the system's libGL; SDL3
 3.4.18; the X11 development packages, docs/bindings.md, "Linux X11").
 `build.m` adds MP4 through FFmpeg (`YVID_FFMPEG`) when `pkg-config` finds
 FFmpeg's development files (`YSP_VIS_FFMPEG=0` leaves it out, `=1`
-requires it), and copies the license notices only. Checked on 2026-11-06
-with MATLAB R2024a and Octave 7.3 on Debian 12: the four simulated-display
-tests and `test_mex_vis_window.m` pass in both.
+requires it), and copies the license notices only. This works with MATLAB
+R2024a and Octave 7.3 on Debian 12.
 
 **The main thread on macOS.** MATLAB runs MEX functions on a thread of
 its own, never on the main thread (R2026b: the desktop, `-nodesktop`,
@@ -2088,16 +2071,16 @@ directory ANGLE is loaded from and the SDL version. Handles start at
 
 | Command | Returns | Notes |
 |---|---|---|
-| `ysp_screen('version')` | `'2.1.0'`, and the header's | the same for `ysp_gfx`, `ysp_video`, `ysp_vis`; 2.1.0 added `'find_display'`, `'display'` and a display row's `x_display`; 1.1.0 added `ysp_gfx`'s stimuli and `ysp_video`'s movies, 1.2.0 the text, 1.2.1 `ysp_video`'s UTF-8 paths and error ids, 1.3.0 macOS arm64, the caps `os_input_stamps` and `margin`, the options `backend` `'metal'` and `color_depth`, and a fix of `ysp_gfx('free')`; 2.0.0 names only (Names, below) |
-| `'displays'`, `'modes' [, display]`, `'mode_multiple', num, den, [w h], tol_ppm, display` | struct rows; `[k, mode, err_ppm]` | `'open'` takes a display's `id` and a mode struct. A display keeps its `id` for the process (ysp/screen.h 0.24.0), except after it is moved, resized or renamed between lists, plugged in again at other bounds, or replaced, and after 32 other displays: then `'open'` and `'modes'` refuse the old id, with a message that says to find the display by name (`'find_display'`) or list again. With two displays of one name (two monitors of one model), an id follows the position, not the monitor: after you swap them or change the primary in the OS, list them again and choose by position. A display row has `id`, `name`, `x`, `y`, `w`, `h`, `primary`, `desktop` and (2.1.0) `x_display` (Linux X11: the X screen, `':0.1'`; `''` elsewhere) |
-| `'find_display', name, [x y w h] [, displays]` | display row | (2.1.0) The one display with this name (exact) and these desktop bounds; `''` or `[]` leaves one out (the rig profile's `monitor`: `ysp_rigfile('info', p).monitor`). None or several raise `:arg`, and the message lists the displays. On X11, several matches with one on `$DISPLAY`'s X screen give that one. With `displays` (rows as `'displays'` gives; `struct([])` is an empty list, `[]` is no list), the match is in that list, with no SDL call and no X screen step, and the result is its row. Bounds are 1x4; a name with `char(0)` and a row's `id` that is not a whole number raise `:arg` |
-| `'display', h` | display row | (2.1.0) The display the window is on, read after the window was made (a window can be on another; `'describe'` says so); a 1 x 0 struct on `'sim'`, and when SDL (or, on GLX_OML, the X lookup) does not say which display the window is on |
+| `ysp_screen('version')` | the binding's version, and the header's | the same for `ysp_gfx`, `ysp_video`, `ysp_vis` |
+| `'displays'`, `'modes' [, display]`, `'mode_multiple', num, den, [w h], tol_ppm, display` | struct rows; `[k, mode, err_ppm]` | `'open'` takes a display's `id` and a mode struct. A display keeps its `id` for the process, except after it is moved, resized or renamed between lists, plugged in again at other bounds, or replaced, and after 32 other displays: then `'open'` and `'modes'` refuse the old id, with a message that says to find the display by name (`'find_display'`) or list again. With two displays of one name (two monitors of one model), an id follows the position, not the monitor: after you swap them or change the primary in the OS, list them again and choose by position. A display row has `id`, `name`, `x`, `y`, `w`, `h`, `primary`, `desktop` and `x_display` (Linux X11: the X screen, `':0.1'`; `''` elsewhere) |
+| `'find_display', name, [x y w h] [, displays]` | display row | The one display with this name (exact) and these desktop bounds; `''` or `[]` leaves one out (the rig profile's `monitor`: `ysp_rigfile('info', p).monitor`). None or several raise `:arg`, and the message lists the displays. On X11, several matches with one on `$DISPLAY`'s X screen give that one. With `displays` (rows as `'displays'` gives; `struct([])` is an empty list, `[]` is no list), the match is in that list, with no SDL call and no X screen step, and the result is its row. Bounds are 1x4; a name with `char(0)` and a row's `id` that is not a whole number raise `:arg` |
+| `'display', h` | display row | The display the window is on, read after the window was made (a window can be on another; `'describe'` says so); a 1 x 0 struct on `'sim'`, and when SDL (or, on GLX_OML, the X lookup) does not say which display the window is on |
 | `'options'`, `'constants'` | struct | the options with a line each; the sets of the numeric records and events, one struct per set named as the Python classes (`c.Tier.SIM`, `c.Path.SIMULATED`, `c.FlipFlag.LATE_TARGET`, `c.CodeRisk`, `c.Phase.DRAW` (a column of `phases`, from 0), `c.Kind.KEYBOARD`, `c.EventType.PRESS`, `c.EventFlag`), and `PANIC_EXIT_CODE` |
 | `'open' [, opts]` | `uint64` handle | a struct or name-value pairs: `windowed`, `size`, `display`, `mode`, `backend` (`'auto'`, `'dxgi_flip'`, `'composition'`, `'glx_oml'` (Linux X11), `'metal'` (macOS), `'sim'`), `color_depth` (8, or 10 on `'metal'`), `window_thread`, `lead`, `onset_offset` (s), `depth`, `depth_learn`, `settle`, `settle_flips`, `settle_min`, `settle_max` (s), `foreground`, `panic`, `panic_presses`, `panic_window`, `panic_grace` (s), `patch`, `patch_size`, `patch_corner`, `show_cursor`, `keep_os_gamma`, `key_dedup` (s), `gamepads`, `min_tier` (`'t1'`, `'t2'`, `'t3'`), `sim_period` (s). Settles: 0.5 to 0.8 s fullscreen, 2.5 s in a window. Two options of the binding: `gfx` (`true` or a struct of `ysp_gfx('open')` options: the gfx starts while the screen settles, and `ysp_gfx('open', h)` finishes it) and `frame` (`'struct'`, the default, or `'row'`: see `'begin'`) |
 | `[f, quit, done] = ('begin', h)` | frame | `f`: `onset`, `onset_ns`, `period`, `period_ns`, `index`, `vblank`, `n_done`, `done_lost` (`_ns` as `int64`); `done`: the records completed since the last begin, only when asked for (a third output). With `'frame', 'row'`: `f = [onset period index vblank n_done done_lost]` and `done` an n x 16 matrix (below). An abort raises `ysp_screen:abort`; `[f, quit] = ...` returns it in `quit` (`reasons`, a cell of names such as `{'key'}`; `presses`, `t`, `t_ns`, `panic`) with `f` empty |
 | `'flip', h`, `'flip_at', h, t` | none | at the predicted onset, or at the vblank `t` snaps to |
-| `'wait_flip', h`, `'records', h` | record, record row | `records`: every record since the last call (4096 kept; the second output counts the overflow); an n x 16 matrix on a `'frame', 'row'` screen: `index target planned onset residual dropped path tier flags` and the seven phases (seconds; `NaN` unknown; the seventh, the extension phase, since 1.5.0) |
-| `'mark', h, phase` | none | `'evaluate'`, `'script'`, `'draw'`, `'upload'`, `'extension'` (1.5.0: a renderer extension's CPU time) |
+| `'wait_flip', h`, `'records', h` | record, record row | `records`: every record since the last call (4096 kept; the second output counts the overflow); an n x 16 matrix on a `'frame', 'row'` screen: `index target planned onset residual dropped path tier flags` and the seven phases (seconds; `NaN` unknown; the seventh is the extension phase) |
+| `'mark', h, phase` | none | `'evaluate'`, `'script'`, `'draw'`, `'upload'`, `'extension'` (a renderer extension's CPU time) |
 | `'poll', h [, max]` | event row | the shared event layout of `ysp_device` and `ysp_response` |
 | `'title', h, text`, `'cursor', h, show`, `'grab', h, on` | none | through the window thread; `:not_implemented` on `'sim'` |
 | `'describe', h`, `'caps', h`, `'settle', h`, `'sync', h`, `'set_patch', h, v` | | names for the sets' values (`settle`: `result`, `mode`, `source`, `condition`, `foreground`; `sync`: `rule`, `''` when none fired); `caps`: `kind` (`'fixed_grid'` ...), `backend`, `period`, `mode`, `native_target`, `hw_onset`, `vrr_capable`, `max_in_flight`, `worst_tier` (`'t1'` ...), `raw_keyboard`, `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp), `margin` (s; 0 = the core's, 2 ms on METAL), with `period_ns` and `margin_ns` |
@@ -2110,7 +2093,7 @@ directory ANGLE is loaded from and the SDL version. Handles start at
 A record has `index`, `target`, `planned`, `onset`, `residual` (each with
 `_ns`, `int64`), `dropped`, `missed`, `late` (`FlipFlag.LATE_TARGET`), `path`,
 `tier`, `flags` (numbers: `'constants'` gives the sets), `phases` (1 x 7 seconds: evaluate, script, draw, upload,
-swap, GPU and, since 1.5.0, extension; `NaN` for the GPU phase) and
+swap, GPU and extension; `NaN` for the GPU phase) and
 `code_risk`. A frame number starts at 0, as the header's. Errors are
 `ysp_screen:arg`, `:closed`, `:order`, `:timeout`, `:lost`, `:refused`,
 `:not_implemented`, `:abort`, `:open`, `:handle` and `:usage` (and the same
@@ -2146,7 +2129,7 @@ are 1-based.
 | `'capture_start', g, ...`, `'capture_mark'`, `'capture_pump'`, `'capture_stop'`, `'capture_stats'` | stats | chosen frames to PPM files off the frame thread |
 | `'prime', g`, `'read_scene', g, [x y w h]`, `'read_output', ...`, `'describe'`, `'info'`, `'params' [, kind]` | | the reads wait for the GPU: tests |
 
-**Names (2.0.0).** Every argument from a set takes its name, in any
+**Names.** Every argument from a set takes its name, in any
 case (`'circle'`, `'DKL'`), and nothing else: a number is refused
 (`:arg`), and the message lists the names. A result from a set is a name
 (`'get'` of `shape`, `aperture`, `blend`, ...; `kind`; `'params'`'s
@@ -2189,7 +2172,7 @@ ysp_gfx('set', t, 'text', 'GREEN', 'color', [0.05 0.45 0.05]);   % a new layout:
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'font', g, src, 'face', k, 'name', s` | handle | `src` a path, the uint8 bytes of a font file, or a cell of them: a fallback list, tried in order for each run of one script. `'face'`: one, or one per file (a .ttc's face). 1.6.0: a COLR color font in the list draws emoji in color (its emoji, VS16 and ZWJ sequences take it first; layers of solids and gradients in linear light; docs/layout.md, Color glyphs); a glyph the layers cannot draw exactly fails the text by name; CBDT, sbix and SVG fonts with no COLR are refused |
+| `'font', g, src, 'face', k, 'name', s` | handle | `src` a path, the uint8 bytes of a font file, or a cell of them: a fallback list, tried in order for each run of one script. `'face'`: one, or one per file (a .ttc's face). A COLR color font in the list draws emoji in color (its emoji, VS16 and ZWJ sequences take it first; layers of solids and gradients in linear light; docs/layout.md, Color glyphs); a glyph the layers cannot draw exactly fails the text by name; CBDT, sbix and SVG fonts with no COLR are refused |
 | `'font_info', f` | struct row | per file `name`, `face`, `sha256`, `units_per_em`, `glyphs`, `ascender`, `descender`, `line_gap` (em), `built` (glyphs in its curve set), `build_time` (s) |
 | `'text', g, str, name, value, ...` | handle | `font` (a font handle, a path or a cell of paths, made once per gfx; none: Segoe UI, else Arial; on macOS Arial, else Helvetica), `size` (units per em; 32 px or 1 deg), `width` (wrap width; 0 none), `align` (`'start'`, `'center'` (the default), `'end'`), `line_height` (times the fonts' line; 0 = 1), `dir` (`'auto'`, `'ltr'`, `'rtl'`), `lang` (BCP 47; `'ja'`, `'zh-Hans'`, `'zh-Hant'`, `'th'` break at BudouX phrases), `spans` (k x 6 `[first last r g b size]`, char indices, last included; `NaN` color: the text's, size 0: the text's; at most 15 colors), and any stimulus parameter: `place`, `anchor`, `x`, `y`, `ori`, `color`, `space`, `opacity`, `visible`, `gate`, `group`, `blend`, `rays`, `aliased` |
 | `'set', t, name, value, ...` | none | the text's own parameters (one layout; between frames, else `ysp_gfx:order`; a refused change leaves the text as it was) and the stimulus's |
@@ -2211,7 +2194,7 @@ there an index is a byte index; `strfind` gives the same numbers in both.
 Paths and `lang` go through the same conversion. A text takes one of
 the gfx's `max_draws` blocks a frame per run (per font and size in it),
 three with a colored span: the default 1024 holds 1024 plain texts a
-frame (ysp/gfx.h 0.17.2; 3 blocks a run before). Texts drawn one after
+frame. Texts drawn one after
 another share a draw, up to 16, so 500 one-word texts cost about as much
 as one text of the same words (docs/gfx.md, "Text runs batched"). Not bound: OpenType
 feature switches, a language per span, vertical text, justification,
@@ -2264,14 +2247,13 @@ due`: with the audio clock the frame's A/V error), `movie_t` (each with
 `_ns`, `int64`), `decision` (`c.Decision.SHOWN`, `REPEATED`), `why`
 (`c.Why.DUE`, `CADENCE`, `DISPLAY_LATE`, `DECODE_LATE`, `DRIFT`, `SEEK`,
 `LOOP`, `MANUAL`), `tier`, `path`, `flags` (`c.FrameFlag`), `ahead` and
-`shows`, all numbers (2.0.0: `decision` and `why` were names before), with
+`shows`, all numbers, with
 `c = ysp_video('constants')`. A
 dropped frame has a `drop` event. Errors are `ysp_video:arg`, `:format`,
 `:closed`, `:order`, `:refused`, `:io`, `:not_found`, `:decoder`,
 `:not_implemented`, `:handle`, `:shared` and `:usage`, by the header's
-code: since 1.2.1 (ysp/video.h 0.6.0) `'open'` raises the code of its
-failure (`:not_found` for a file that is not there, `:format` for one not
-in the canonical form), not `:open`. Paths are UTF-8 for the header:
+code: `'open'` raises the code of its failure (`:not_found` for a file
+that is not there, `:format` for one not in the canonical form). Paths are UTF-8 for the header:
 MATLAB's char (UTF-16) is converted, Octave's char bytes go as they are,
 so any folder name works. The `ysp_audio` handle of a soundtrack
 and a `ysp_timeline` handle are pinned through their owners' tables until

@@ -12,7 +12,7 @@ The extension uses the **Limited API / stable ABI**
 CPython 3.11 and later. It needs `ysp-input`, which owns the input sets
 (`Kind`, `EventType`, `EventFlag`, `Tier`) that ysp/box.h shares with the
 other input headers. Its version is the header's, with a fourth number for
-a binding change on the same header (0.3.1.2).
+a binding change on the same header.
 
 The distribution is `ysp-box` and the module is `ysp.box`. `ysp` is a
 [PEP 420](https://peps.python.org/pep-0420/) implicit namespace package (no

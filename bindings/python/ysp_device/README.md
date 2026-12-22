@@ -61,7 +61,7 @@ trig.close()
 
 Find a device's match key with `yd.list_ports()` (the `key` of each port).
 A key must match exactly one listed port; a port without a USB vid and pid
-has the key `port:<name>` (ysp/device.h 0.8.0).
+has the key `port:<name>`.
 
 ## How-to: send the button's code at the press
 
@@ -89,7 +89,7 @@ box.close(); rule.close(); trig.close()  # this order: the input, the rule, the 
 | `Device.clear()`, `Device.pending` | Drop the queued events; the count queued |
 | `Device.set(code)`, `.pulse(code, width)`, `.mark(code, text=None)` | Outputs; raise `Error` with `args == (message, ErrorCode member)` when nothing was written |
 | `Device.last_out()` | The last output call of any thread: `t_before`, `t_after`, `width`, `code`, `seq`, `flags` (an `OutFlag`), `result` (an `ErrorCode`) |
-| `Device.stats()` | The reader's counters (`state` is a `State`), the clock fit (`fit`), `found`, `ident`, the port that opened as listed (`port_key`, `serial_number`, `location`; 0.8.0) and the identity a reopen must match (`pin`), and the queue's counters (`queue_dropped` and others) |
+| `Device.stats()` | The reader's counters (`state` is a `State`), the clock fit (`fit`), `found`, `ident`, the port that opened as listed (`port_key`, `serial_number`, `location`) and the identity a reopen must match (`pin`), and the queue's counters (`queue_dropped` and others) |
 | `Device.source()` | The events' source entry: `kind` and `tier` are `ysp.input` members; `tier` is `Tier.UNKNOWN` (no loopback checked this layer); `ysp.rigfile.Profile.source(device)` gives the rig's tier |
 | `Device.state`, `.error`, `.role`, `.key`, `.family`, `.device`, `.kind`, `.baud`, `.min_hold`, `.latched` | Status and the opened desc. `state` is a `State`, `family` a `ysp.box.Family`, `kind` a `ysp.input.Kind` |
 | `Rule(out, choices, width=None, max_fires=1)` | A response rule. Each choice is a dict: `kind` (a `ysp.input.Kind`, `BOX` when left out), `device`, `control`, `code`. Methods: `arm(start, until=math.inf)`, `window()`, `disarm()`, `info()`, `fires()`, `close()`. `result` in `info()` and `fires()` is an `ErrorCode` |

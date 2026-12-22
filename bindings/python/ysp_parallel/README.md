@@ -80,21 +80,20 @@ ypar.Port(backend=ypar.Backend.INPOUT, base_addr=0x378)       # Windows inpout
 ```
 
 Each backend takes one way to name the port: PPDEV takes `device` (a
-path), DIRECT and INPOUT take `base_addr` (an I/O base). Since 0.5.0,
+path), DIRECT and INPOUT take `base_addr` (an I/O base).
 `Port()` raises `ypar.Error` for a field the backend does not read, and
-for `exclusive` on a backend other than PPDEV. Before, it dropped the field
-and opened the default port. So on Linux, `Port(base_addr=0x378)` raises:
+for `exclusive` on a backend other than PPDEV. So on Linux, `Port(base_addr=0x378)` raises:
 give `backend=ypar.Backend.DIRECT` too. On Windows, a `list_ports()` name
 such as `"LPT2"` is for display only: give its `base_addr`.
 
 `Port()` with no `device` and no `base_addr` opens the only port that the
-system lists (0.6.0): PPDEV the devices of `list_ports()`, DIRECT the
+system lists: PPDEV the devices of `list_ports()`, DIRECT the
 bases in `/proc/sys/dev/parport`, INPOUT the LPT ports Windows lists with
 an I/O base. With none or several, it raises `ypar.Error`, and the message
-names each port found with its base. Before 0.6.0 it opened
-`/dev/parport0` or wrote to 0x378. `port.name` and `port.base_addr` say
+names each port found with its base. `port.name` and `port.base_addr` say
 what was opened (`""` and 0 when not known); a PPDEV port's `base_addr` is
-the one `/proc/sys/dev/parport` gives its device.
+the one `/proc/sys/dev/parport` gives its device. The Windows lookup of a
+base has not run on a machine with a port.
 
 ## Enums
 
@@ -199,36 +198,9 @@ context manager (`with ypar.Port() as port:`).
 
 ## Version
 
-`ysp-parallel` 0.6.0 is `ysp/parallel.h` v0.6.0. `Port()` with no device
-and no base opens the only port listed and raises with none or several
-(0.5.0 opened `/dev/parport0` or 0x378), so a call that opened before can
-now raise. New `port.name`; `list_ports()` gives the bases it can find.
-The Windows lookup of a base has not run on a machine with a port.
-
-0.5.0 was `ysp/parallel.h` v0.5.0, without a fourth number.
-`Port()` raises `ypar.Error` for a field the backend does not read:
-`base_addr` with PPDEV, `device` or `exclusive` with DIRECT or INPOUT.
-0.4.1.3 dropped the field and opened the default port, so a call that
-opened before can now raise. A PPDEV port's `base_addr` is 0, not 0x378.
-
-0.4.1.3 was `ysp/parallel.h` v0.4.1 with binding change 3:
-the CPython 3.11 floor. 0.4.1.2 was binding change 2:
-one spelling per enum value ([Enums](#enums)). It broke the API of
-0.4.1.1: `BACKEND_*`, `STATUS_*` and `CONTROL_*` are the members of
-`Backend`, `Status` and `Control`; `read_status()`, `read_control()`,
-`port.backend` and `list_ports()`'s `backend` give members; the masks of
-`get_status_bit()`, `write_control()` and `set_control_bit()` take members
-only; `async_policy` is a `ysp.rt.Policy` member (`ASYNC_*` are gone). It
-needs `ysp-rt` 0.10.3.1. 0.4.1.1 was v0.4.1 with the CPython 3.10 floor.
-
-`ysp-parallel` 0.4.0.1 is `ysp/parallel.h` v0.4.0 with binding revision 1,
-the change to seconds. The first three numbers are the header's version; a
-fourth counts changes to the binding alone (docs/bindings.md, "Versions"). `ypar.__version__` gives the same string.
-
-0.4.0.1 breaks the API of 0.4.0. Replace `now_us()` with `now()` (seconds),
-`usec` with `width`, and the `rt_*_ns` arguments with `rt_*`, all in
-seconds. The `sched` keys and the `DEFAULT_RT_*` constants lost their `_ns`
-and hold seconds.
+The first three numbers are `ysp/parallel.h`'s version; a fourth counts
+changes to the binding alone (docs/bindings.md, "Versions").
+`ypar.__version__` gives the same string.
 
 ## Tests
 
@@ -236,7 +208,7 @@ The tests need no port:
 
 ```sh
 uv build --wheel -o dist
-uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_parallel-0.4.1.3-cp311-abi3-<platform>.whl pytest tests
+uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_parallel-*-cp311-abi3-<platform>.whl pytest tests
 ```
 
 Platform setup (ppdev permissions, the Windows inpout DLL) is documented in
