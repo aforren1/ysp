@@ -2621,7 +2621,7 @@ idle): p50 183 us, p99 215 us, max 270 us; no frame over the period.
 ## Explanation: gaze roles on a rig
 
 signal_spec.md 15.5 (a gaze-contingent window) on the player, gap G18's
-eye part. The profile's side is docs/device.md, "The eye adapter".
+eye part. The profile's side is docs/device.md, "The signal adapters".
 
 | Question | Decision | Why |
 |---|---|---|

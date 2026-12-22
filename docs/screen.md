@@ -4316,7 +4316,7 @@ NSEvent.timestamp. Times in us.
 | `CGEventPost(kCGHIDEventTap)`, left button up | 200 | 0 | 0 | 64.2 / 122.5 / 3194 / 3725 | 580.9 / 639.1 / 3711 / 4242 |
 
 Every pair was exact (1600 of 1600). The details are in
-[input.md](input.md#macos-nsevent-stamps-v050). With the test's
+[input.md](input.md#macos-key-and-button-stamps). With the test's
 default of 20 events per kind it is one of the Metal test's checks, and
 it runs only where posting is allowed (`CGPreflightPostEventAccess`) and
 the session is unlocked.

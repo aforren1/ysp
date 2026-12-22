@@ -1,7 +1,7 @@
 # ysp/net.h mutants: the clock maps, the lifecycle, identify, keys, the
 # stream ring, edges, the loader's bookkeeping. The test runs a fake liblsl
-# on a virtual clock (about 2 s with a 1 s thread part). docs/net.md lists
-# the results.
+# on a virtual clock (about 2 s with a 1 s thread part). docs/net.md,
+# "Decisions", has the rules they guard.
 header = "ysp/net.h"
 
 [test.net]
@@ -192,7 +192,7 @@ why = "The offset and the round trip are rounded to the nearest ns at the liblsl
 find = 'static int64_t ynet__ns(double s) { return (int64_t)llround(s * 1e9); }'
 replace = 'static int64_t ynet__ns(double s) { return (int64_t)(s * 1e9); }'
 
-# v0.3.1: times near INT64_MAX (docs/net.md, "Times without end").
+# Times near INT64_MAX (docs/net.md, "Times without end").
 
 [[mutant]]
 id = "ovf-01"
@@ -242,7 +242,7 @@ why = "A caller's clock near its end: the reader's correction there must be the 
 find = '''            in->next_corr = ynet__after(t, in->d.correct_ns);'''
 replace = '''            in->next_corr = t + in->d.correct_ns;'''
 
-# v0.3.2: TEXT records step by what they wrote.
+# TEXT records step by what they wrote (docs/net.md, "TEXT records").
 
 [[mutant]]
 id = "txt-01"
@@ -262,7 +262,8 @@ why = "The text past the payload's 39 characters is cut off and the step goes pa
 find = '''    room = (size_t)CAP - 2 - w;'''
 replace = '''    room = 34;'''
 
-# v0.4.0: match key escapes (ysp/device.h's rule) and the predicate's quotes.
+# Match key escapes (ysp/device.h's rule) and the predicate's quotes
+# (docs/net.md, "Match key escapes").
 
 [[mutant]]
 id = "key-01"
@@ -389,9 +390,9 @@ find = '''    size_t n = ynet__esc(b, 0, sizeof b - 1, s, 63, true);'''
 replace = '''    size_t n = strlen(s) < sizeof b ? strlen(s) : sizeof b - 1;
     memcpy(b, s, n);'''
 
-# v0.4.1, the waits read the clock before they look (net_test.c,
-# test_wait_stall): each mutant puts a deadline's clock read back after
-# the look or the pull, as v0.4.0 had it
+# The waits read the clock before they look (net_test.c,
+# test_wait_stall; docs/net.md, "The clock before the look"): each mutant
+# puts a deadline's clock read back after the look or the pull
 [[mutant]]
 id = "wst-01"
 name = "ynet_inlet_wait_running() reads the clock after the state"
@@ -408,9 +409,9 @@ why = "A reader stalled after an empty pull for longer than silent_ns made a str
 find = '''    if (judge && t0 - in->st.last_rx_ns > in->d.silent_ns) ynet__lose(in, YNET_WHY_SILENT);'''
 replace = '''    if (judge && ynet__inow(in) - in->st.last_rx_ns > in->d.silent_ns) ynet__lose(in, YNET_WHY_SILENT);'''
 
-# v0.4.2, a FAILED inlet's message (net_test.c, test_fail_message): each
-# mutant puts back v0.4.1's side of the race between the reader's message
-# and a wait's TIMEOUT message
+# A FAILED inlet's message (net_test.c, test_fail_message; docs/net.md,
+# "A FAILED inlet"): each mutant puts back one side of the race between
+# the reader's message and a wait's TIMEOUT message
 [[mutant]]
 id = "fmg-01"
 name = "the reader's message before its FAILED is published"
@@ -436,7 +437,7 @@ find = '''    if (in->snap.state == YNET_FAILED)
 replace = '''    if (state == YNET_FAILED && in->err[0])
         rc = YNET_ERR_STATE;'''
 
-# v0.4.3: the FAILED snapshot's stats, and the edge check at the open.
+# The FAILED snapshot's stats, and the edge check at the open.
 [[mutant]]
 id = "fsn-01"
 name = "FAILED published without the try's stats"

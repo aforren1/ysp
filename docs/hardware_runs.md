@@ -13,7 +13,7 @@ result, and which tools are missing.
 The design notes are not in this guide. Each header's top comment is the
 reference, and `docs/<name>.md` has the design notes. This guide cites a
 header by its manual section (ysp/device.h, LIMITS), a doc by its section
-(docs/device.md, "Results"), a program by its file, and docs/status.md by
+(docs/device.md, "Measurements"), a program by its file, and docs/status.md by
 row. To find a quoted text, search for it.
 
 ## Order of the runs
@@ -1266,7 +1266,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 3 | "No vendor box (Cedrus XID, Brain Products TriggerBox, BioSemi, MMBT-S), no line or photodiode board, no FTDI bridge and no parallel port has been opened." | ysp/device.h, LIMITS |
 | 3 | "Not measured: a real TriggerBox, BioSemi, MMBT-S, XID box or line board ... the parallel port ... an FTDI or other bridge" | docs/device.md, "Host-timed pulses on a Teensy 4.0" and "What needs the user's hardware" |
 | 3 | "none of these paths has sent a code to a trigger box or a recorder" | docs/triggers.md, "How-to: choose a trigger path" |
-| 3 | "Windows (UNTESTED - compiled in CI but not run on real hardware"; "No port was opened" | ysp/parallel.h, BACKENDS; docs/parallel.md, its Status line |
+| 3 | "Windows (UNTESTED - compiled in CI but not run on real hardware"; "No port was opened" | ysp/parallel.h, BACKENDS; docs/parallel.md, its intro |
 | 3 | "Not measured: FTDI and other bridges, RS-232" | ysp/serial.h, MODEL |
 | 4 | The input calls of parallel.h never ran on a port | ysp/parallel.h, `ypar_read_status()` and `ypar_read_control()` |
 | 5 | XID: "No box" | docs/devices_spec.md, "10.1 Input families" |
@@ -1295,14 +1295,14 @@ on DOUT then records stray codes. Do step 8 after the run.
 
 | Run | Rig profile | Docs |
 |---|---|---|
-| 1 | `roles.<role>.bounds` | docs/device.md "Results" (a new subsection), "What needs the user's hardware", "Not done"; docs/box.md "Verification"; box.h and device.h LIMITS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
+| 1 | `roles.<role>.bounds` | docs/device.md "Measurements" (a new subsection), "What needs the user's hardware", "Not done"; docs/box.md "Verification"; box.h and device.h LIMITS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
 | 1b | none | docs/hid_design.md 6.2 (the descriptor values replace the assumption of section 4.3); the header comment of ysp_hid_echo.ino |
 | 2 | `display.onset_offset_s`, `display.latency` | docs/screen.md "Tiers" and "Not measured"; screen.h LIMITS; docs/rig_spec.md, "Next, in order"; docs/status.md screen row and the machine paragraph |
 | 2b | none (the profile has no audio field) | docs/audio.md "Tiers" and the Linux sections; audio.h LIMITS; docs/status.md audio row |
-| 3 | `roles.trig.latency` | docs/device.md "Results" (a subsection for each box) and "What needs the user's hardware"; docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its Status line); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
+| 3 | `roles.trig.latency` | docs/device.md "Measurements" (a subsection for each box) and "What needs the user's hardware"; docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its intro); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
 | 4 | none | docs/parallel.md (a new section); docs/status.md parallel row |
-| 5 | `roles.resp.bounds` | docs/box.md "Verification"; docs/device.md "Results"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
-| 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Results" (a new table beside "Real liblsl: Windows and WSL2") and "Not done"; net.h LIMITS; docs/status.md net row; README status word for net |
+| 5 | `roles.resp.bounds` | docs/box.md "Verification"; docs/device.md "Measurements"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
+| 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Measurements" (a new table beside "Real liblsl: Windows and WSL2") and "Not done"; net.h LIMITS; docs/status.md net row; README status word for net |
 | 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table, "What a loopback must measure", "Not done"; eye.h LIMITS; docs/player.md "Results" and "Not verified"; docs/status.md eye row; README status word for eye |
 | 8 | `signals.<role>.late_s`; the `tcp` option | docs/eye.md "What a device run must verify" (answer each item), "Measurements", "Not done"; the width limits in eye.h if the run changes them; docs/status.md eye row |
 | 9 | none | docs/eye.md "Webcam: results" and "Not done" |
