@@ -67,7 +67,7 @@
  *              spread at this time, a bracket's width, a stamp's known
  *              quantizer; 0 = the source entry's bounds; 65535 = 65.5 ms
  *              or more. The one time in ysp that is not int64_t ns: a
- *              uint16_t in the 2 bytes that were free, because an int64_t
+ *              uint16_t in the event's 2 spare bytes, because an int64_t
  *              would make the event 56 bytes and ysp/screen.h's input
  *              slot (16 bytes of state and the event) 72, past one cache
  *              line. Its name says the unit
@@ -112,10 +112,10 @@
  *   ysp/response.h's result copies the responding source's tier, bounds
  *   and partial flag next to the onset's tier; it computes no combined
  *   uncertainty, because the two rest on different evidence.
- *   Measured on the one Windows 11 machine of ysp/screen.h's STATUS
- *   (docs/response.md and docs/screen.md have the tables): SDL
- *   3.4's raw keyboard path stamped keys sent with SendInput 0.16 to 0.67
- *   ms after the call; the message path 6.2 ms before to 12.1 ms after. Mouse, touch and pen
+ *   Measured on one Windows 11 machine (docs/response.md and
+ *   docs/screen.md have the tables): SDL 3.4's raw keyboard path stamped
+ *   keys sent with SendInput 0.16 to 0.67 ms after the call; the message
+ *   path 6.2 ms before to 12.1 ms after. Mouse, touch and pen
  *   events are stamped with the message time (read in SDL 3.4's source),
  *   not measured. yin_sdl_source() returns these as entries.
  *   macOS (one Apple M2 Mac mini, macOS 27.0.1; docs/input.md): SDL 3.4
@@ -126,15 +126,15 @@
  *   NSEvent.timestamp itself (ctx.os_stamps, ctx.t_os); with that,
  *   keys posted with CGEventPost or CGEventPostToPid were stamped after
  *   the post as yin_sdl_source() states (host part only).
- *   Linux X11 (the Linux desktop of ysp/screen.h's STATUS, SDL 3.4.18):
+ *   Linux X11 (one Debian 12 desktop, SDL 3.4.18):
  *   SDL stamps a mouse button, motion, touch or pen event with
  *   SDL_GetTicksNS() when its pump reads the X event, not with the X
  *   server's time (X11_GetEventTimestamp(), read in its source): a poll,
  *   tier 3. Left clicks through XTEST, one poll per 60 Hz frame, were
- *   stamped 1.50 to 16.65 ms after the injection (ysp/screen.h v0.18.0).
+ *   stamped 1.50 to 16.65 ms after the injection.
  *   Keys through ysp/screen.h carry the kernel's evdev time, the X
  *   server's ms time, or SDL's pump time (its INPUT, "X11 key times").
- *   The tier follows the stamp (v0.7.0): with ctx.os_stamps (ysp/screen.h's
+ *   The tier follows the stamp: with ctx.os_stamps (ysp/screen.h's
  *   caps.os_input_stamps, set while it reads a keyboard's evdev node) a key
  *   with the kernel's time in ctx.t_os takes the source entry: no tier,
  *   host part 0.10 to 18.2 us after the write() to uinput (100 keys). A
@@ -168,9 +168,9 @@
  *   the source's stamp being SDL's own. Zero the ctx ({ 0 } or memset)
  *   before setting fields. Gamepad axes become -1..1 (triggers 0..1).
  *   Mouse and pen positions are SDL's window coordinates; touch positions
- *   are 0..1. A pen event carries SDL's pen_state in code (v0.6.0; on a
- *   proximity event from SDL 3.4.16) and YIN_ERASER while the pen's last
- *   touch was with its eraser end: SDL learns the end at a touch, so
+ *   are 0..1. A pen event carries SDL's pen_state in code (on a
+ *   proximity event, with SDL 3.4.16 or later) and YIN_ERASER while the
+ *   pen's last touch was with its eraser end: SDL learns the end at a touch, so
  *   hover before the first touch is not flagged. ysp/screen.h starts
  *   SDL's video subsystem only: for gamepads set its desc.gamepads, or
  *   call SDL_InitSubSystem(SDL_INIT_GAMEPAD) and open each gamepad
@@ -181,9 +181,8 @@
  *   ---------------------------------------------------------------------
  *   ysp/screen.h's desc.raw_mice reads each mouse's reports on a thread
  *   into yin_mouse_reports: Raw Input on Windows, IOHIDManager on
- *   macOS from ysp/screen.h v0.16.0 (METAL), and evdev on Linux X11 from
- *   v0.17.0 (GLX_OML). yin_from_mouse() turns one report
- *   into up to 12 events of YIN_KIND_MOUSE with the
+ *   macOS (METAL), and evdev on Linux X11 (GLX_OML). yin_from_mouse()
+ *   turns one report into up to 12 events of YIN_KIND_MOUSE with the
  *   mouse's device id, in this order: presses, releases (buttons numbered
  *   as SDL's: 1 left, 2 middle, 3 right, 4 and 5 the side buttons), a
  *   YIN_AXIS_DELTA sample (x, y in counts, unaccelerated) or a
@@ -196,110 +195,29 @@
  *   mouse SDL does not list has YIN_UNLISTED. yin_raw_mouse_source() is
  *   its source entry: on Windows stamped at read (host part measured
  *   with injected input only); on macOS the HID driver's stamp
- *   (IOHIDValueGetTimeStamp), earlier than the read, which ysp/screen.h
- *   v0.16.1 measured 55 us after it at the least, 122 us at the median,
+ *   (IOHIDValueGetTimeStamp), earlier than the read, which came
+ *   55 us after it at the least, 122 us at the median,
  *   266 us at p99 and 486 us at most, on one mouse at 125 Hz
  *   (docs/screen.md, "Raw mice"); on Linux the kernel's evdev time of the
  *   report's SYN_REPORT, which for clicks injected through uinput fell
- *   inside the write() in 20 of 20 (ysp/screen.h v0.17.0).
+ *   inside the write() in 20 of 20.
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.7.0 - Linux X11 keys by their stamp (docs/examples_findings.md,
- *          B7): yin_sdl_source() for keys with ctx.os_stamps is the
- *          kernel's evdev time through ysp/screen.h v0.19.0 (tier UNKNOWN,
- *          host part 101 to 18183 ns after the write() to uinput); without
- *          it, the X server's time (tier 3, -1.99 to -0.96 ms from the
- *          kernel's). Was tier 3 for every key, also with the kernel's
- *          time. ctx.os_stamps and t_os now apply on Linux too (keys only).
- *   v0.6.0 - From the task examples (docs/examples_findings.md). Pen events
- *          carry SDL's pen_state in code (a proximity event from SDL
- *          3.4.16), and YIN_ERASER on every event while the eraser end
- *          touched last (was on PRESS and RELEASE only). Linux has source
- *          entries: yin_raw_mouse_source() the kernel's evdev stamp (it
- *          gave Windows' note); yin_sdl_source() tier 3 for mouse, touch
- *          and pen (SDL's pump time on X11, measured for buttons with
- *          XTEST) and for keys (it gave UNKNOWN, "not measured"). The
- *          comments: pen tilt is an axis sample's value, not x and y; a
- *          raw mouse report's press comes before its movement. code on a
- *          pen event is no longer zero.
- *   v0.5.1 - Raw mice come from ysp/screen.h on macOS too (IOHIDManager,
- *          its v0.16.0), with the HID driver's stamp and the IORegistry
- *          id as the device: the comments said Windows only.
- *          yin_raw_mouse_source()'s note on macOS gives macOS's numbers
- *          (55 us minimum, 122 us median, 266 us p99, 486 us maximum
- *          from the stamp to the read, one Dell MS116 at 125 Hz);
- *          elsewhere Windows' as before.
- *   v0.5.0 - yin_sdl_ctx gains os_stamps and t_os (16 bytes, was 2):
- *          t_os, when not 0, is the event's own OS time and replaces t_rt;
- *          with os_stamps, a key or mouse button without one gets tier 3.
- *          ysp/screen.h v0.15.0 fills them on macOS from NSEvent.timestamp,
- *          because SDL 3.4's Cocoa stamps carry a per-process offset.
- *          yin_sdl_source() has macOS entries: keys and mouse buttons with
- *          os_stamps (host part, measured with CGEventPost), and SDL's own
- *          stamps (tier 3, the offset measured). A ctx that was not zeroed
- *          now reads garbage in the new fields: zero it ({ 0 }).
- *   v0.4.0 - the repository conventions (README.md). Breaks the API:
- *          yin_source's bounds are int64_t ns, lo_ns and hi_ns (were
- *          int32_t us, lo_us and hi_us). yin_event.unc_us stays a uint16_t
- *          in us, the one exception to "every time is int64_t ns": an
- *          int64_t would make the event 56 bytes and ysp/screen.h's input
- *          slot 72, past one cache line (THE EVENT). USAGE builds as C99
- *          (C, { 0 }); the CHANGELOG moved to the end of this comment.
- *   v0.3.0 - For specialized devices (docs/devices_spec.md): YIN_KIND_SYNC
- *          (7) for timing events that are not a participant's response
- *          (scanner pulses, TTL inputs, photodiode and sound-key edges);
- *          unc_us, the event's own uncertainty, in the 2 bytes that were
- *          reserved_ (offset 26); ticks, the device clock's raw count, in
- *          the 4 bytes of tail padding (offset 44), valid with the new flag
- *          YIN_DEVTICKS; the eye controls YIN_EYE_* and eye codes. The
- *          size (48) and every existing offset and value are unchanged.
- *   v0.2.0 - The raw mouse report (yin_mouse_report, YIN_MOUSE_*) moved
- *          here from ysp/screen.h, so yin_from_mouse() needs no other
- *          header; ysp/screen.h's yscr_mouse_event and YSCR_MOUSE_*
- *          are its aliases. The SDL3 adapter is defined when this header
- *          is included again after SDL3, so ysp/screen.h's implementation
- *          uses it for yscr_event_input().
- *   v0.1.0 - split out of ysp/response.h v0.1.2: the event, its kinds,
- *          types, flags, controls and axes, the source entry and tiers,
- *          the SDL3 adapter and the raw mouse adapter, renamed from
- *          yrsp_ to yin_ (ysp/response.h keeps its names as aliases).
- *
- *   STATUS: v0.7.0, 2026-11-06: tests/adapt/input_test.c checks the two
- *   Linux key entries and the per-event tier with and without t_os;
- *   ysp/screen.h's tests/adapt/screen_glx_test.c part 11 gives 20 uinput
- *   keys the kernel's time and stamp 0 through yscr_event_input(), part 4
- *   20 XTEST keys tier 3 (GCC 12.2, SDL 3.4.18, the Linux desktop). Not
- *   built here: Windows, macOS.
- *   STATUS: v0.6.0, 2026-11-06: tests/adapt/input_test.c converts every
- *   pen event (motion, axis with tilt, down, up, a barrel button,
- *   proximity in and out) with pen_state and the eraser, and checks the
- *   Linux entries; the C and C++ compile checks (GCC 12.2, SDL 3.4.18's
- *   headers). The SDL button stamps on X11: ysp/screen.h v0.18.0's
- *   tests/adapt/screen_glx_test.c. Not built here: Windows, macOS.
- *   STATUS: v0.5.1, 2026-11-05: v0.5.0's checks again, and the raw mouse
- *   note by platform (tests/adapt/input_test.c, the C and C++ compile
- *   checks, Apple clang 21; the Windows note's branch not built here).
- *   STATUS: v0.5.0, 2026-11-05: v0.4.0's checks, and the new ctx fields
- *   on SDL events filled by hand (t_os replaces the time; os_stamps without
- *   t_os gives tier 3); the macOS source entries' bounds come from
- *   ysp/screen.h's measurement on one Apple M2 Mac mini (docs/input.md,
- *   "macOS: NSEvent stamps"). Built as C99, C11 and C++17 with Apple clang
- *   21.
- *   v0.4.0, 2026-10-10: v0.3.0's checks, and yin_source's new
- *   layout (int64_t bounds at 8 and 16, 32 bytes); the event is still 48
- *   bytes. Measured with MinGW-w64 gcc 16.1 (x64): an int64_t unc_ns at
- *   the end would make the event 56 bytes and a ysp/screen.h input slot
- *   72 (64 now). The USAGE block builds as C99 (C, { 0 }).
- *   v0.3.0, 2026-10-08 (v0.2.0's checks, and the new fields' offsets
- *   and constants). Built with MinGW-w64 gcc 16.1 as C11, C99
- *   and C++17 under -Wall -Wextra -Wpedantic -Wshadow -Werror and with
- *   MSVC 19.44 under /W4 /WX as C11 and C++17. tests/adapt/input_test.c
- *   checks the layout (48 bytes, the field offsets producers write), the
- *   constants' values (they are in data files), and both adapters on
- *   events filled by hand; ysp/response.h's test runs every adapter case
- *   again through its aliases.
+ *   - Every measured bound is the host part, from injected input
+ *     (SendInput, CGEventPost, uinput, XTEST): no run from a key or button
+ *     press to the stamp (photodiode or line-in) was made, so no entry is
+ *     tier 1 or 2.
+ *   - Mouse, touch and pen stamps on Windows, and touch and pen stamps on
+ *     macOS and Linux, come from SDL's source, not from a measurement.
+ *   - No drawing tablet or touch screen was tested: pen positions,
+ *     pressure, tilt, the eraser and their stamps (docs/input.md, "Not
+ *     verified").
+ *   - The raw mouse entries rest on one mouse on one machine per platform,
+ *     so they state no bounds.
+ *   - Linux Wayland and other platforms: yin_sdl_source() gives UNKNOWN
+ *     with no bounds.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -508,13 +426,13 @@ static inline int yin_from_mouse(const yin_mouse_report* m, yin_event* out, int 
 /* The source table entry for raw mice; bounds not stated (one machine
  * each). Windows: stamped like SDL's raw keyboard, when the reader read
  * the report (measured means of 0.15 to 0.40 ms after SendInput,
- * injected input only). macOS (v0.5.1): the HID driver's stamp,
+ * injected input only). macOS: the HID driver's stamp,
  * IOHIDValueGetTimeStamp; the reader's callback came 55 us after it at
  * the least, 122 us at the median, 266 us at p99 and 486 us at most (one
- * Dell MS116 moved by hand, 125 Hz, 1159 values; ysp/screen.h v0.16.1).
- * Linux (v0.6.0): the kernel's evdev time of the report's SYN_REPORT, so
+ * Dell MS116 moved by hand, 125 Hz, 1159 values; docs/screen.md).
+ * Linux: the kernel's evdev time of the report's SYN_REPORT, so
  * the reader's scheduling is in no stamp; uinput clicks came back with a
- * time inside the write() in 20 of 20 (ysp/screen.h v0.17.0). Host part
+ * time inside the write() in 20 of 20. Host part
  * only: the USB poll comes before the stamp. Tier UNKNOWN on each: no
  * chain from the button to the stamp was measured. */
 static inline yin_source yin_raw_mouse_source(void) {
@@ -745,17 +663,17 @@ static inline int yin_from_sdl(const SDL_Event* ev, int64_t t_rt, const yin_sdl_
 /* Linux X11, SDL 3.4.18: SDL's stamp of a left click minus its XTEST
  * injection, min and max over 100 clicks in five runs of
  * tests/adapt/screen_glx_test.c, one poll per 60 Hz frame (ysp/screen.h
- * v0.18.0, INPUT, "X11 key times") */
+ * INPUT, "X11 key times") */
 #define YIN__X11_BUTTON_LO_NS 1498000
 #define YIN__X11_BUTTON_HI_NS 16646000
 
-/* Linux X11 through ysp/screen.h (v0.7.0). A key with the kernel's evdev
+/* Linux X11 through ysp/screen.h. A key with the kernel's evdev
  * time: the stamp minus the start of the write() to uinput, min and max
- * over 100 keys in five runs of tests/adapt/screen_glx_test.c part 11
- * (ysp/screen.h v0.19.0). A key with
+ * over 100 keys in five runs of tests/adapt/screen_glx_test.c part 11.
+ * A key with
  * the X server's time: that time minus the kernel's, min and max over a
  * uinput keyboard and 300 keys of a wireless keyboard pressed by hand
- * (ysp/screen.h v0.17.0, INPUT, "Kernel key times"): the server's clock
+ * (ysp/screen.h INPUT, "Kernel key times"): the server's clock
  * runs about 1 ms behind and its ms truncates. */
 #define YIN__X11_KERNEL_LO_NS 101
 #define YIN__X11_KERNEL_HI_NS 18183
@@ -813,8 +731,8 @@ static inline yin_source yin_sdl_source(const yin_sdl_ctx* ctx, int kind) {
 #elif defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
     /* SDL 3.4.18's X11 backend stamps these with SDL_GetTicksNS() at its
      * pump (X11_GetEventTimestamp()); Wayland is not built (ysp/screen.h).
-     * Keys through ysp/screen.h carry the kernel's evdev time (os_stamps,
-     * v0.7.0) or the X server's ms time; a key with neither, SDL's. */
+     * Keys through ysp/screen.h carry the kernel's evdev time (os_stamps)
+     * or the X server's ms time; a key with neither, SDL's. */
     if (kind == YIN_KIND_KEYBOARD && ctx && ctx->os_stamps) {
         s.tier = (uint8_t)YIN_TIER_UNKNOWN;
         s.partial = 1;
