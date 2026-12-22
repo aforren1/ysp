@@ -73,28 +73,26 @@
  *   port instead, which a replug can change. ydev_port_key() writes the
  *   key of a listed port; ydev_key_match() is the rule. A port without a
  *   USB vid and pid (a motherboard UART such as /dev/ttyS0 or COM1, and
- *   every port on macOS) has the key "port:<name>" (v0.8.0; it was
- *   "serial:0000:0000::", one key for all of them). On macOS ysp/serial.h
+ *   every port on macOS) has the key "port:<name>": its name is all that
+ *   tells such ports apart. On macOS ysp/serial.h
  *   lists names only, with no USB fields, so a "serial:" key matches no
  *   port there: give "port:/dev/cu.usbmodem<N>".
  *   The parallel port's keys ("parallel:" for the only port listed, a
  *   ppdev device on Linux, an I/O base on Windows) are at
  *   ydev_parallel_transport().
- *   ESCAPES (v0.6.0). A field holds '%', a space, a control byte and a
+ *   ESCAPES. A field holds '%', a space, a control byte and a
  *   byte above 0x7E as '%' and two hex digits ("%25", "%20"); vid, pid
  *   and serial also hold ':' as "%3A", so a serial number "AB:12" is
  *   "serial:0403:6001:AB%3A12:". The location is the last field and runs
  *   to the end of the key, so its ':' stays as it is: a Linux key
- *   "serial:16C0:0483:123:1-1.4:1.0" is the same as before v0.6.0, and
- *   so is every key with none of these bytes. ydev_key_match() decodes
+ *   "serial:16C0:0483:123:1-1.4:1.0" has no escape, nor has any key
+ *   with none of these bytes. ydev_key_match() decodes
  *   both keys before it compares (hex digits in either case, and "%3a"
  *   matches ':'); a '%' without two hex digits is itself. A location
  *   that holds no ':' names the USB port: it matches every interface on
  *   it ("1-1.4" matches "1-1.4:1.0" and "1-1.4:1.1"); with the ':' it
- *   names one interface, which tells apart the ports of an FT2232. Before
- *   v0.6.0 every field ended at a ':', so a serial number with ':'
- *   matched the wrong device or none, and a Linux key matched every
- *   interface of its port. Escapes make a key longer: ydev_port_key()
+ *   names one interface, which tells apart the ports of an FT2232.
+ *   Escapes make a key longer: ydev_port_key()
  *   writes at most YDEV_PORT_KEY_MAX - 1 (300) characters, and refuses
  *   (returns -1, writes "") a key that does not fit its buffer, because
  *   a cut key names another device. A key above 159 characters cannot be
@@ -106,15 +104,15 @@
  *   "port:" with a yser_port_info name; a role at most YDEV_ROLE_MAX - 1
  *   (31, the length of a name in the role table). A longer one fails
  *   ydev_open() with a message. No allocation.
- *   WHICH PORT (v0.8.0). Each open of the serial transport lists the
+ *   WHICH PORT. Each open of the serial transport lists the
  *   ports (yser_list_ports(), all of them: 32 on the reader's stack, a
  *   longer list allocated) and takes the one port the key matches:
  *     - a key that matches two or more is refused: no port opens, and the
  *       reason lists each one's full key and name, as many as fit whole
  *       ("the key matches 2 listed ports, give one of their keys:
- *       serial:16C0:0483:1234560:1-1.4:1.0 (/dev/ttyACM0), ..."). Before,
- *       the first in name order opened, so the OS's numbering chose the
- *       board. A key with empty fields that matches one port opens it.
+ *       serial:16C0:0483:1234560:1-1.4:1.0 (/dev/ttyACM0), ..."): the
+ *       OS's numbering must not choose the board. A key with empty fields
+ *       that matches one port opens it.
  *     - the first open that reaches RUNNING pins the instance (stats.pin):
  *       later opens (a replug, LOST) take only a port that matches both
  *       the key and the pin. The pin is "serial:<vid>:<pid>:<serial>:"
@@ -176,17 +174,17 @@
  *   YDEV_ERR_STATE when the instance ends FAILED (a wrong device) or is
  *   CLOSED, with the reason in ydev_error(). A wait that ends after the
  *   instance became FAILED gives YDEV_ERR_STATE and the reader's reason,
- *   also when its deadline passed first (v0.9.2). In manual mode it calls
+ *   also when its deadline passed first. In manual mode it calls
  *   ydev_poll() itself. The timeout comes from the clock read before each
  *   look at the state, so a caller preempted after a look still sees a
- *   device that ran meanwhile (v0.9.1). So the wait can end one look past
+ *   device that ran meanwhile. So the wait can end one look past
  *   its deadline: in manual mode that look is a ydev_poll(), which can be
  *   a whole open with identify when retry_ns has passed, about 1.5 s
  *   (three 500 ms tries; an XID box adds up to 1.5 s for its three detail
  *   queries); with the reader thread it is a ydev_state(). A failed open
  *   is not an end: the instance tries again every retry_ns, because the
  *   device can be plugged in later. So the wait times out, and its
- *   message gives the last open's reason (v0.7.0): "... did not run in
+ *   message gives the last open's reason: "... did not run in
  *   time (state opening): open(/dev/ttyACM0): No such file or
  *   directory".
  *   Each open starts a new fit: a device's clock can reset on power-up.
@@ -239,8 +237,8 @@
  *   with 36 minus the word's length characters of text ("key" and "pin"
  *   33, "port" and "role" 32, "ident" 31, "refused" 29, "xid mode" 28);
  *   a full record continues the text and a shorter one, empty if need
- *   be, ends it. The string and its NUL are in u.text[0] to [37]; since
- *   v0.9.0 u.bytes[YDEV_TEXT_NO] is the text's number (the instance's
+ *   be, ends it. The string and its NUL are in u.text[0] to [37];
+ *   u.bytes[YDEV_TEXT_NO] is the text's number (the instance's
  *   count of texts, mod 256, from 0) and u.bytes[YDEV_TEXT_PIECE] the
  *   record's index in its text, from 0. So a reader joins only a text's
  *   consecutive records and sees what a full ring refused: a text whose
@@ -292,10 +290,10 @@
  *   device during that write, not after it. On a Teensy 4.0 under Windows'
  *   usbser.sys a byte write took 423 us median and its byte arrived 179 us
  *   after the call started; a DTR call took 385 us and DTR arrived at
- *   83 us (docs/serial.md, Pulses). Timed from the return, as until v0.3.0,
+ *   83 us (docs/serial.md, Pulses). Timed from the return,
  *   a pulse was +0.34 to +0.42 ms long at the device (median) and the
  *   spread of the write's return (about 0.4 ms, p5 to p95) became the
- *   width's; ysp/serial.h's pulses, timed from the start since its v0.6.0,
+ *   width's; ysp/serial.h's pulses, timed from the start,
  *   were -57 to -22 us off (median). docs/device.md has this header's own
  *   numbers. desc.min_hold_ns (default 0.25 ms, YSER_DEFAULT_MIN_HOLD_NS;
  *   none on the parallel port, whose write does not wait in a USB queue)
@@ -353,7 +351,7 @@
  *   No second scheduler: the screen's worker is the clock.
  *
  *   ---------------------------------------------------------------------
- *   RESPONSE RULES (v0.5)
+ *   RESPONSE RULES
  *   ---------------------------------------------------------------------
  *   A response trigger (an EEG code for the button pressed) sent from the
  *   frame loop waits for the loop to see the press: up to a frame. A rule
@@ -449,228 +447,20 @@
  *   family.
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.9.3 - A FAILED device's snapshot is the reader's whole stats.
- *          v0.9.2 published only the state with the message: until the
- *          step's end, ydev_get_stats() gave FAILED with the stats of the
- *          last publish (an empty port_key, found and uid from before),
- *          while ydev_error() named the port. No API or layout change.
- *   v0.9.2 - A FAILED device's reason is what the wait reports. The
- *          reader wrote its message ("did not answer as a line device"),
- *          then published FAILED; a ydev_wait_running() that looked
- *          between the two (OPENING) and timed out wrote its TIMEOUT
- *          message over the reason, and the next wait found FAILED and
- *          kept that message. A caller that waits in slices (the Python
- *          binding's 50 ms) got "did not run in time (state opening)"
- *          for a wrong device. Now the reader writes the message and the
- *          published state in one hold of the lock, and a wait's message
- *          goes by the published state: a wait that ends after FAILED
- *          returns YDEV_ERR_STATE with the reader's reason, also on its
- *          TIMEOUT path. From v0.3.0. No API or layout change.
- *   v0.9.1 - The waits read the clock before they look (ysp/eye.h
- *          0.10.0's rule). ydev_wait_running() read the state, then the
- *          clock: a caller stalled between the two (preempted) got
- *          YDEV_ERR_TIMEOUT for a device that became RUNNING in the
- *          stall. Now the timeout comes from the clock read before the
- *          look, so the wait can end one look after its deadline (in
- *          manual mode a ydev_poll(): up to an open with identify, about
- *          1.5 s). The same in the reader: identify's reads, and the
- *          try's end, take the clock before the read, and a read that
- *          began past the end is the last, so a reader stalled after an
- *          empty read looks once more for the answer (it asked again
- *          before, and after three such stalls the device was FAILED as
- *          a wrong one). A read now stops at the try's end (the last 10 ms
- *          read ran up to 11 ms past it), so an answer that comes in that
- *          margin costs one more query. A device is SILENT when no byte
- *          came for silent_ns before the start of an empty read (was:
- *          before a clock read after it), so LOST comes up to one read
- *          timeout later. No API change.
- *   v0.9.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
- *          text's number and the record's index in it (YDEV_TEXT_NO,
- *          YDEV_TEXT_PIECE), so a reader can see a record that a full
- *          ring refused, and a text lost whole (a skipped number): the
- *          LOSS record's place in a drain does not say where the gap is.
- *          A record holds 36 minus the word's length characters of text
- *          (two fewer than v0.8.0's; "mark" records are unchanged).
- *          ydev_device grows by text_no (64,776 bytes, GCC 12 x86-64).
- *   v0.8.0 - WHICH PORT. The serial transport lists every port: with more
- *          than 32 it read past its 32-entry list (yser_list_ports()
- *          returns the count). A key that matches more than one listed
- *          port is refused with each one's key in the reason; the first
- *          RUNNING pins the instance to that device (stats.pin), so a
- *          replug or a loss does not attach the role to another board;
- *          the port opens exclusive, and a second instance on a port held
- *          in this process is refused with the holder's role. A port
- *          without a USB vid and pid has the key "port:<name>", not
- *          "serial:0000:0000::". ydev_stats.found is 128 bytes, and
- *          port_key, serial_number, location and pin are new; TEXT records
- *          "key", "pin" and "refused". A TEXT longer than one record takes
- *          more of one word: a full record (38 minus the word's length
- *          characters of text, at most 34) continues the text, and a
- *          shorter or empty one ends it. Up to v0.7 each TEXT stood alone
- *          and a longer text was cut, so a v0.7 record that is full was
- *          cut, not continued. The data carries no ysp/device.h version: a
- *          reader cannot tell the two from the records alone, except that
- *          v0.8.0 writes a "key" record after each serial "port" record
- *          and v0.7 never did. Take the version from the session's own
- *          metadata (ydev_version()). The parallel transport: the key
- *          "parallel:" opens the only port ysp/parallel.h v0.6.0 lists
- *          (now required), and stats.found and the "port" record give the
- *          port that opened, its name or "0x<BASE>", not "parallel
- *          (default)". open_err 512 bytes, err 640. Minor: the struct's
- *          layout, and keys that opened before are refused (an ambiguous
- *          key, a second instance on one port, "serial:0000:0000::").
- *   v0.7.0 - The parallel key by platform: on Linux ydev_open() refuses
- *          "parallel:0x<BASE>" and names "parallel:/dev/parport<N>"; on
- *          Windows it refuses a device path and names "parallel:0x<BASE>".
- *          ppdev ignored the base and opened /dev/parport0, and InpOut
- *          ignored the path and wrote to 0x378: both drove the default
- *          port in silence, maybe another card. A base is 1 to 4 hex
- *          digits, 0x1 to 0xFFFC (strtoul() took "0x378x" as 0x378 and
- *          the cast wrapped 0x10378 to 0x378). On Linux a device is an
- *          absolute path: "parallel:LPT1" opened LPT1 in the working
- *          folder. A failed open's reason:
- *          a transport may write it into found when its open returns NULL;
- *          the serial and parallel transports write the error of
- *          yser_open() or ypar_open(), or that no listed port matched.
- *          ydev_wait_running()'s timeout message ends with the last one
- *          while the instance is OPENING or LOST. ydev_device.err is 256
- *          bytes, open_err new (minor: the struct's layout and a key that
- *          opened before is refused).
- *   v0.6.1 - Documentation only: the instance is about 61 KB with ysp/rt.h
- *          0.12.0, whose yrt_fit keeps the BRACKET lower bounds (16 KB
- *          more). The fit's BRACKET slope comes from ysp/rt.h; no code
- *          change here.
- *   v0.6.0 - MATCH KEYS, ESCAPES: ydev_port_key() writes '%', ':' (not in
- *          the location), a space, control bytes and bytes above 0x7E as
- *          %XX, and ydev_key_match() decodes them. A serial number with
- *          ':' split into the wrong fields and matched the wrong device
- *          or none. The location is the rest of the key: a location with
- *          ':' (Linux "1-1.4:1.0") matches only that interface; one
- *          without matches every interface of the port, as before. New
- *          YDEV_PORT_KEY_MAX (301): ydev_port_key() refuses a key that
- *          does not fit, as before. Keys with none of these bytes are
- *          unchanged; a rig profile key of a device that has them is
- *          written again (minor: the key of some devices changes).
- *   v0.5.2 - POSIX: the reader thread starts SCHED_OTHER, not with its
- *          creator's policy, so a no_elevate reader opened by an elevated
- *          frame thread is not SCHED_FIFO (ysp/rt.h v0.10.2, the same
- *          change). STATUS: the first Linux runs. No other change.
- *   v0.5.1 - Times near INT64_MAX. ydev_wait_running() with INT64_MAX
- *          ("forever", the bindings' inf) waits, and a desc.retry_ns or
- *          desc.probe_ns near INT64_MAX is "never": now plus the time
- *          saturates at INT64_MAX. The plain sum overflowed (undefined
- *          behavior) and in practice gave a time in the past: the wait
- *          timed out at once, and a reopen or a query came at every poll.
- *          A host-timed pulse near INT64_MAX wide holds its code until the
- *          next output (ysp/serial.h v0.6.2). XID's width is capped at
- *          4294967 ms before it is rounded, and a device-timed width that
- *          the wire refuses is not rounded: both sums overflowed. Needs
- *          ysp/serial.h v0.6.2. No API change.
- *   v0.5.0 - RESPONSE RULES: ydev_rule, ydev_rule_open() and the others,
- *          ydev_rule_fires() and ydev_rule_fire, desc.rule, YDEV_OUT_RULE: a response's code written on the
- *          input's reader thread, not a frame later from the frame loop
- *          (docs/experiment_format.md, gap G8).
- *   v0.4.0 - PARAMETERS: ydev_params() and ydev_param, a table per family
- *          of the desc fields it reads, with that family's defaults.
- *          ydev_open() writes the family's baud into the handle's desc
- *          for a desc.baud of 0 (the rate opened is unchanged).
- *   v0.3.1 - A host-timed pulse's width runs from the START of the leading
- *          write, not from its return: the trailing 0 is written at
- *          yser_pulse_off_at_ns() (ysp/serial.h v0.6.1), at least the new
- *          desc.min_hold_ns after the leading write returned. OUTPUTS says
- *          why. Needs ysp/serial.h v0.6.1.
- *   v0.3.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          ydev_start() and ydev_stop() are ydev_open() and ydev_close().
- *          Times are int64_t ns: ydev_poll(dev, timeout_ns),
- *          desc.read_timeout_ns (was read_timeout_ms) and
- *          ydev_transport.read(conn, buf, cap, timeout_ns). New
- *          ydev_wait_running() and YDEV_ERR_TIMEOUT: the USAGE of v0.2
- *          pulsed while the device was still OPENING, so its first
- *          trigger failed with YDEV_ERR_STATE unchecked. New
- *          ydev_strerror(). ydev_open() copies desc.key and desc.role
- *          into the handle (YDEV_KEY_MAX, YDEV_ROLE_MAX; longer fails the
- *          open): the reader thread reread the caller's key at every
- *          reconnect. The output calls say that they return codes only.
- *   v0.2.1 - Builds with YRT_NO_THREADS again (v0.2.0 refused it): no
- *          trailing-edge worker there, so a host-timed pulse ends in
- *          ydev_poll(), as on a device with desc.now.
- *   v0.2.0 - Outputs: ydev_out_set(), ydev_out_pulse(), ydev_out_mark(),
- *          ydev_out_trigger() and the YDEV_REC_OUT record; the output
- *          families of ysp/box.h v0.2.0 (TriggerBox, BioSemi, MMBT-S, DTR
- *          and RTS, the parallel port, XID and line-protocol outputs);
- *          host-timed trailing edges on a ysp/rt.h worker; the
- *          ysp/screen.h trigger channel (ydev_trigger_fn); roles
- *          (ydev_roles, desc.roles); transport.lines; a transport without
- *          read. Inputs unchanged.
- *   v0.1.0 - first version: XID, ysp line protocol and photodiode frame
- *          devices on the serial transport (or the caller's), a reader
- *          thread or manual polling, BRACKET fits with timer queries,
- *          match keys, identify, reconnect, records in a ysp/rt.h ring.
- *
- *   STATUS: v0.9.3, 2026-12-21 (docs/device.md, "A FAILED device's
- *   snapshot"): tests/adapt/device_test.c reads the snapshot right after
- *   the reader's FAILED, in manual mode; Linux, GCC 12.2.
- *   STATUS: v0.9.2, 2026-12-21 (docs/device.md, "A FAILED device's
- *   reason"): tests/adapt/device_test.c holds the reader between its
- *   FAILED state and its message, and a caller between its look and its
- *   message, on the reader thread; Linux, GCC 12.2.
- *   STATUS: v0.9.1, 2026-12-21 (docs/device.md, "The clock before the
- *   look"): tests/adapt/device_test.c stalls a caller inside the wait on
- *   the reader thread, and the reader's own clock after a read on the
- *   virtual clock; Linux, GCC 12.2. No real serial device was opened.
- *   STATUS: v0.8.0, 2026-12-18 (docs/device.md, "Which port"):
- *   tests/adapt/device_test.c lists ports through a test seam (41 ports;
- *   two boards of one kind; a board gone and back under another name; an
- *   FT2232's two ports) and opens pseudo-terminals for them: the refusals,
- *   the pin, a second instance and a second handle refused, port: keys,
- *   the stats and the TEXT records; Linux, GCC 12.2, also under ASan and
- *   UBSan. The Windows branches (the held list's SRWLOCK, the case of COM
- *   names) did not build here. No real serial device was opened.
- *   STATUS: v0.7.0, 2026-12-18 (docs/device.md, "Parallel keys and open
- *   reasons"): tests/adapt/device_parallel_test.c checks the keys on
- *   Linux (the refused base, a missing device's reason) and
- *   tests/adapt/device_test.c the serial transport's reasons; Linux, GCC
- *   12.2, also under ASan and UBSan. The Windows branch did not build
- *   here. No parallel port was opened.
- *   STATUS: v0.6.0, 2026-12-16 (docs/device.md, "Match key escapes"):
- *   tests/adapt/device_test.c checks the escapes, the unchanged keys and
- *   the limits; tests/fuzz/device_key_fuzz.c, 20,000,000 inputs under
- *   ASan and UBSan; Linux, GCC 12.2. No device with such a serial number.
- *   STATUS: v0.5.1, 2026-10-27 (docs/device.md, "Times without end"):
- *   tests/adapt/device_test.c waits with INT64_MAX and INT64_MAX - 1 ms,
- *   and runs retry_ns, probe_ns and pulse widths of INT64_MAX; MSVC,
- *   MinGW-w64, WSL2 gcc with ASan and UBSan.
- *   STATUS: v0.5.0, 2026-10-21: the response rule checked on a virtual
- *   clock (window bounds, fire counts, choices, repeats, a re-arm during a
- *   write, the reader's hook, the response.h glue) and on the real clock
- *   with 4 producer threads against arms, window moves and the frame
- *   loop's own pulses, also under ThreadSanitizer on WSL2; 18 new mutants
- *   caught. Lag measured on in-process devices only (RESPONSE RULES).
- *   STATUS: v0.2.0, 2026-10-08. Built with MSVC 19.44 (/W4 /WX, C11 and
- *   C++17), MinGW-w64 gcc 16.1 and gcc 11.4 on WSL2 (C99, C11, C++17,
- *   -Werror). tests/adapt/device_test.c runs simulated devices through a
- *   fake transport on a virtual clock (manual mode) and on a real thread:
- *   identify, events mapped through the fit, timer queries and their
- *   widths, an unplug with a clock reset (LOST, the gap record, the fit
- *   restarted, RUNNING again), silence, a wrong device, the match keys;
- *   and the outputs: the bytes and lines of each family, the OUT records,
- *   trailing edges on the worker (timed on the real clock), the trigger
- *   channel with a fake flip, roles. tests/loopback/device_loopback.c runs
- *   the serial transport against a socat pty pair on WSL2;
- *   examples/device/out_latency.c measures write to edge on a simulated
- *   adapter and board. v0.3.1, 2026-10-12: the host-timed outputs (the
- *   TriggerBox byte path, DTR, RTS) into a Teensy 4.0 echo board on
- *   Windows' usbser.sys (tests/compare/serial_pulse/device_pulse.c), width
- *   error -65 to -16 us median, 0 of 2400 missed. v0.5.2, 2026-10-12, Linux
- *   (Debian 12, kernel 6.11 liquorix, i5-14500): the same outputs into the
- *   same board on cdc_acm, width error -1.0 to +0.1 us median, p99 within
- *   +39 us, 0 of 2400 missed, the worker on SCHED_FIFO 1; and
- *   tests/loopback/device_loopback.c on a pty pair (pty_pair.py, as
- *   socat), plain and under ThreadSanitizer. No vendor box, line board,
- *   parallel port or FTDI bridge has been opened. docs/device.md has the
- *   numbers.
+ *   - No vendor box (Cedrus XID, Brain Products TriggerBox, BioSemi,
+ *     MMBT-S), no line or photodiode board, no FTDI bridge and no
+ *     parallel port has been opened. The only device runs are the
+ *     host-timed outputs (bytes, DTR, RTS) into a Teensy 4.0 echo board on
+ *     Windows (usbser.sys), Linux (cdc_acm) and macOS.
+ *   - ydev_source() is tier UNKNOWN: no loopback has checked an input. The
+ *     response rule's lag was measured with in-process devices only.
+ *   - macOS: a "serial:" key matches no port (ysp/serial.h lists names
+ *     only); use "port:". Root on Linux passes TIOCEXCL.
+ *   - Boards that share a serial number cannot be told apart by the pin.
+ *   - No HID, network or vendor transport; ydev_out_mark() text goes to
+ *     the log only.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -688,7 +478,7 @@
 #include "ysp/box.h"
 #include "ysp/serial.h"
 
-/* yser_pulse_off_at_ns() came with v0.6.1 and saturates since v0.6.2 */
+/* yser_pulse_off_at_ns() and its saturation: ysp/serial.h 0.6.2 or later */
 #if YSER_VERSION_MAJOR == 0 && (YSER_VERSION_MINOR < 6 || (YSER_VERSION_MINOR == 6 && YSER_VERSION_PATCH < 2))
 #error "ysp/device.h v0.5.1 needs ysp/serial.h v0.6.2 or later"
 #endif
@@ -731,7 +521,7 @@ typedef enum ydev_lifecycle {
 #define YDEV_REC_GARBAGE 4u
 #define YDEV_REC_OUT     5u   /* each output write (OUTPUTS)                */
 
-/* A TEXT record's text number and index in its text (v0.9.0): bytes of
+/* A TEXT record's text number and index in its text: bytes of
  * u.bytes, after the string's NUL ("mark" records have none). */
 #define YDEV_TEXT_NO     38
 #define YDEV_TEXT_PIECE  39
@@ -772,7 +562,7 @@ typedef enum ydev_lifecycle {
 typedef struct ydev_transport {
     /* Find and open the device at key; NULL when it is not there (the
      * instance tries again later). found: a name for the log. On NULL,
-     * found may hold the reason (v0.7.0): ydev_wait_running() gives the
+     * found may hold the reason: ydev_wait_running() gives the
      * last one in its timeout message, because the open itself is
      * retried and never fails the instance. */
     void* (*open)(void* user, const char* key, char* found, size_t found_cap);
@@ -855,7 +645,7 @@ typedef struct ydev_desc {
                                      * leading write returned; 0 = 0.25 ms
                                      * (YSER_DEFAULT_MIN_HOLD_NS), none for
                                      * YBOX_PARALLEL; < 0 fails ydev_open()   */
-    struct ydev_rule* rule;         /* v0.5: tried on the reader thread with
+    struct ydev_rule* rule;         /* tried on the reader thread with
                                      * each event, before the sink (RESPONSE
                                      * RULES); NULL = none                     */
 } ydev_desc;
@@ -874,7 +664,7 @@ typedef struct ydev_stats {
     yrt_fit_info  fit;
     char          found[128];       /* the port that opened: its OS name       */
     char          ident[96];        /* what the device said it is              */
-    /* v0.8.0, the serial transport (else ""): the port that opened, as
+    /* the serial transport (else ""): the port that opened, as
      * yser_list_ports() listed it (MATCH KEYS, WHICH PORT) */
     char          port_key[YDEV_PORT_KEY_MAX]; /* its full ydev_port_key()     */
     char          serial_number[64];
@@ -925,10 +715,10 @@ typedef struct ydev_device {
     char           key_buf[YDEV_KEY_MAX];   /* d.key points here               */
     char           role_buf[YDEV_ROLE_MAX]; /* d.role points here              */
     char           err[640];
-    char           open_err[512];   /* the last failed open's reason (v0.7.0);
-                                     * under the lock. 512 since v0.8.0: an
+    char           open_err[512];   /* the last failed open's reason;
+                                     * under the lock. 512: an
                                      * ambiguous key's reason lists ports    */
-    /* v0.8.0, the serial transport's (reader thread): what its last good
+    /* the serial transport's (reader thread): what its last good
      * open found, copied into st by the step; the open's own pin
      * candidate; the port it holds in this process's list of held ports
      * (under that list's lock) */
@@ -940,7 +730,7 @@ typedef struct ydev_device {
     struct ydev_device* held_next;
     int            ser_note;        /* the failed open's reason goes to the log */
     uint32_t       noted;           /* the hash of the last failed open's reason */
-    uint8_t        text_no;         /* the next TEXT's number (v0.9.0); one
+    uint8_t        text_no;         /* the next TEXT's number; one
                                      * thread writes texts at a time: the
                                      * opener before the reader starts,
                                      * then the reader thread, or in
@@ -985,8 +775,8 @@ YDEV_API const char* ydev_state_name(int state);
 YDEV_API yin_source ydev_source(const ydev_device* dev);
 
 /* The key of a listed port: "serial:<VID>:<PID>:<serial>:<location>",
- * escaped (MATCH KEYS); "port:<name>" for a port without a USB vid and pid
- * (v0.8.0). Its length, or -1 and "" when it does not fit cap (never cut)
+ * escaped (MATCH KEYS); "port:<name>" for a port without a USB vid and
+ * pid. Its length, or -1 and "" when it does not fit cap (never cut)
  * or the port has neither a vid and pid nor a name. */
 YDEV_API int  ydev_port_key(const yser_port_info* p, char* out, size_t cap);
 
@@ -1010,7 +800,7 @@ YDEV_API int  ydev_out_trigger(ydev_device* dev, uint32_t code, int64_t deadline
 /* The last output call of any thread on dev. */
 YDEV_API void ydev_out_last(ydev_device* dev, ydev_out_info* out);
 
-/* --- response rules (RESPONSE RULES, v0.5) ----------------------------------- */
+/* --- response rules (RESPONSE RULES) ------------------------------------- */
 
 #define YDEV_RULE_CHOICES 32
 /* A window bound that no press reaches: from = YDEV_RULE_NEVER closes the
@@ -1114,7 +904,7 @@ YDEV_API const char*  ydev_role_name(const ydev_roles* r, int index);
 
 /* --- parameters (PARAMETERS) --------------------------------------------------- */
 
-/* v0.4: one desc field a family reads. The shape of every ysp parameter
+/* One desc field a family reads. The shape of every ysp parameter
  * table. */
 typedef struct ydev_param {
     const char* name;     /* the desc field                                 */
@@ -1160,7 +950,8 @@ static inline yscr_trigger_desc ydev_trigger_channel(ydev_device* dev, int64_t o
 #endif
 #if defined(YSP_PARALLEL_H_INCLUDED) && !defined(YDEV__PARALLEL_GLUE)
 #define YDEV__PARALLEL_GLUE
-/* ypar_port.name and the empty desc's only listed port came with v0.6.0 */
+/* ypar_port.name and the empty desc's only listed port: ysp/parallel.h
+ * 0.6.0 or later */
 #if YPAR_VERSION_MAJOR == 0 && YPAR_VERSION_MINOR < 6
 #error "ysp/device.h v0.8.0 needs ysp/parallel.h v0.6.0 or later"
 #endif
@@ -1173,10 +964,10 @@ extern "C" {
  * port found, is ydev_wait_running()'s error), "parallel:/dev/parport1"
  * (Linux: a ppdev device, an absolute path) or
  * "parallel:0xD010" (Windows: an I/O base, 1 to 4 hex digits, 0x1 to
- * 0xFFFC). Since v0.7.0 ydev_open() refuses the other platform's form: a
- * base on Linux opened /dev/parport0 and a path on Windows opened 0x378,
- * both in silence. The caller owns port, zeroed. Built where the
- * implementation sees ysp/parallel.h first. */
+ * 0xFFFC). ydev_open() refuses the other platform's form: ppdev would
+ * drop a base and open /dev/parport0, and InpOut would drop a path and
+ * write to 0x378, both in silence. The caller owns port, zeroed. Built
+ * where the implementation sees ysp/parallel.h first. */
 YDEV_API ydev_transport ydev_parallel_transport(ypar_port* port);
 #ifdef __cplusplus
 }
@@ -1384,7 +1175,7 @@ static bool ydev__field_match(const char* p, size_t* i, const char* k, size_t* j
         return true;
     }
     /* a location without ':' names the USB port, so any interface on it
-     * matches (the key's location up to its ':'), as before v0.6.0 */
+     * matches (the key's location up to its ':') */
     if (last)
         for (t = *i; (a = ydev__key_byte(p, &t, true)) >= 0;)
             if (a == ':') whole = true;
@@ -1547,8 +1338,8 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
     if (by_name && !key[5]) { snprintf(found, found_cap, "the key port: names no port"); return NULL; }
     n = YDEV__LIST_PORTS(stack, YDEV__PORTS_STACK);
     if (n > YDEV__PORTS_STACK) {
-        /* the return is the count, not what was written: v0.7.0 read
-         * past its 32 entries */
+        /* the return is the count, not what was written: reading n
+         * entries would read past the 32 on the stack */
         info = (yser_port_info*)malloc((size_t)n * sizeof *info);
         if (!info) { snprintf(found, found_cap, "no memory to list %d serial ports", n); return NULL; }
         i = YDEV__LIST_PORTS(info, n);
@@ -1571,8 +1362,8 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
             hit = &info[i];
         }
         if (cands > 1) {
-            /* the first in name order was taken before v0.8.0: which board
-             * a role got depended on the OS's numbering */
+            /* refused, not the first in name order: which board a role
+             * got would depend on the OS's numbering */
             dev->ser_note = 1;
             if (pin)
                 /* mid-session a new key is no remedy: boards that share a
@@ -1808,13 +1599,13 @@ static void ydev__rec(ydev_device* dev, uint16_t kind, const yrt_payload* u) {
     if (dev->d.ring) ydev__rec_at(dev, kind, ydev__now(dev), u);
 }
 
-/* TEXT records "<what> <text>", as many as the text needs (v0.8.0), 36
+/* TEXT records "<what> <text>", as many as the text needs, 36
  * minus the word's length characters of text in each ("refused" 29,
  * "ident" 31, "port" and "role" 32, "key" and "pin" 33). A full record
  * continues the text and a shorter one ends it, so a text whose length is
  * a multiple of that gets an empty last record; two texts of one word in a
- * row are not joined. One record cut a key to its first 34 characters,
- * which named another device or none. The last two bytes (v0.9.0) number
+ * row are not joined. One record would cut a key to its first 34
+ * characters, which names another device or none. The last two bytes number
  * the text and the record in it: a full ring refuses records, and
  * without them a reader cannot tell a text with a refused record from a
  * whole one (the LOSS record's place in a drain does not say where the
@@ -1896,7 +1687,7 @@ static int ydev__write(ydev_device* dev, const uint8_t* b, int n, int64_t* t_las
  * false when the device is gone. The clock is read before each read, and a
  * read that began at or after end is the last: a reader stalled after an
  * empty read, past end, looks once more for the answer that came in the
- * stall (v0.9.1). */
+ * stall. */
 static bool ydev__gather(ydev_device* dev, char* acc, size_t cap, size_t* len, int64_t end) {
     for (;;) {
         uint8_t b[128];
@@ -1961,7 +1752,7 @@ static int ydev__identify(ydev_device* dev) {
         if (ydev__write(dev, q, nq, NULL) < 0) return -2;
         end = ydev__now(dev) + 500000000;
         for (;;) {
-            /* the clock before the gather, as in it (v0.9.1) */
+            /* the clock before the gather, as in it */
             int64_t t = ydev__now(dev);
             size_t had = len;
             if (!ydev__gather(dev, acc, sizeof acc, &len, end)) return -2;
@@ -2583,10 +2374,10 @@ static void ydev__try_open(ydev_device* dev) {
         ydev__close_conn(dev);
         ydev__set_state(dev, YDEV_FAILED, YDEV_WHY_WRONG_DEVICE);
         /* the message and the state a wait sees, in one hold of the lock:
-         * a wait between the two wrote its TIMEOUT message over this one,
-         * and the next wait found FAILED and kept that (v0.9.2). The whole
-         * stats with them: a snapshot of FAILED had the stats of the last
-         * publish, without the port the message names (v0.9.3) */
+         * else a wait between the two would write its TIMEOUT message over
+         * this one, and the next wait would find FAILED and keep that. The
+         * whole stats with them, so a snapshot of FAILED names the port
+         * the message names */
         yrt_fit_get(&dev->fit, &dev->st.fit);
         ydev__lock(ydev__mx(dev));
         snprintf(dev->err, sizeof dev->err, "ysp_device: %s at %s did not answer as a %s device", dev->d.role,
@@ -2655,9 +2446,9 @@ static void ydev__read(ydev_device* dev, int64_t timeout_ns) {
         if (timeout_ns > 0 && !dev->d.now) (void)yrt_sleep_ns(timeout_ns);
         return;
     }
-    /* silence is judged by the clock before the read: a reader stalled
-     * between an empty read and a clock read after it called a device
-     * that sent in the stall SILENT (v0.9.1). The read itself then adds
+    /* silence is judged by the clock before the read: with a clock read
+     * after an empty read, a reader stalled between the two would call a
+     * device that sent in the stall SILENT. The read itself then adds
      * up to its timeout to silent_ns */
     t0 = dev->d.silent_ns > 0 ? ydev__now(dev) : 0;
     n = dev->tr.read(dev->conn, dev->rx, (int)sizeof dev->rx, timeout_ns);
@@ -2955,8 +2746,8 @@ YDEV_API int ydev_poll(ydev_device* dev, int64_t timeout_ns) {
 static int ydev__wait_fail(ydev_device* dev, int rc, int state) {
     ydev__lock(ydev__mx(dev));
     /* the published state, not the look's: a reader that failed after the
-     * look has written its message, and the TIMEOUT one went over it
-     * (v0.9.2). The reader writes both in this lock's hold. */
+     * look has written its message, and a TIMEOUT message must not go over
+     * it. The reader writes both in this lock's hold. */
     if (dev->snap.state == YDEV_FAILED) {
         rc = YDEV_ERR_STATE;
     } else {
@@ -2977,9 +2768,9 @@ YDEV_API int ydev_wait_running(ydev_device* dev, int64_t timeout_ns) {
     }
     end = ydev__after(ydev__now(dev), timeout_ns > 0 ? timeout_ns : 0);
     for (;;) {
-        /* the clock before the look: a caller stalled between the look and
-         * a clock read after it gave up on a device that ran in the stall
-         * (v0.9.1) */
+        /* the clock before the look: with a clock read after it, a caller
+         * stalled between the two would give up on a device that ran in the
+         * stall */
         int64_t before = ydev__now(dev);
         /* a poll (manual mode) steps the instance; its timeout only bounds
          * a read, which happens only when RUNNING */
