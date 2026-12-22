@@ -126,97 +126,20 @@
  *   ysp/video.h for video and its index.
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   The hashes find corruption, not forgery: a pack carries no signature.
+ *   A player signed after its pack was appended does not open (the end
+ *   record must end the file). A big-endian host refuses to open. A mapped
+ *   pack that another process truncates raises SIGBUS on POSIX at the
+ *   first read of a lost page; no test covers it.
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Nothing to link. Define YPAK_API to override `extern`, YPAK_MALLOC and
  *   YPAK_FREE to replace malloc and free (used at open and close only). A
  *   big-endian host refuses to open: the format is little-endian.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.5.0 - Pack format 2 (docs/pack.md 2.6): color glyphs. The reader
- *          opens formats 1 and 2 (YPAK_FORMAT_MIN, YPAK_FORMAT) and
- *          refuses others; the tool writes format 2 only for a pack that
- *          holds color glyphs, so other packs keep format 1 and their IDs.
- *          A CURVESET may set flag bit 1, YPAK_CSET_COLOR: its first
- *          texels are paint records and its glyph table holds layer glyphs
- *          past the font's (ysp/gfx.h PAINT RECORDS). GLYPHRUNS version 2:
- *          a run's font index is 16 bits and the 16 above it are flags,
- *          YPAK_RUN_PAINT for a run of color glyph layers (draw it with
- *          YGFX_I_PAINT); ypak_runs_run is { uint16_t font, flags; ... },
- *          the same bytes as v0.4's uint32_t font for a version 1 entry,
- *          whose flags must be 0. Breaking: ypak_runs_run's fields.
- *   v0.4.0 - ypak_verify_entry(): hashes and checks one entry whatever the
- *          policy. Under YPAK_VERIFY_NONE, ypak_data() skips the hash and
- *          ypak_check() returns 0 after the header, so before this no call
- *          verified a single entry (only ypak_verify_all(), every entry).
- *          An entry already hashed in this open pack is not hashed again,
- *          as in ypak_verify_all(). No format change; every other call is
- *          unchanged.
- *   v0.3.0 - ypak_runs_key() and ypak_text_style: the key of a glyph-run
- *          block the pack tool derives from a text stimulus, built here so
- *          the tool and the player agree byte for byte (docs/pack.md 4.5;
- *          gap G9 of docs/experiment_format.md). Its numbers come from
- *          ysp/json.h's yjs_format_double(), so this header now requires
- *          ysp/json.h, and its implementation implements ysp/json.h unless
- *          the translation unit already does. No format change; every
- *          other call is unchanged.
- *   v0.2.0 - the repository conventions (README.md, Conventions). Breaks
- *          the API: ypak_open() returns bool (true also for an incremental
- *          open that wants bytes: pk.need_len > 0 then; ypak_feed() still
- *          returns YPAK_NEED, 0 or a negative code), and pk.error_code
- *          holds the YPAK_ERR_* of the last failure beside its message;
- *          ypak_strerror() names a code.
- *          Concurrent failures write the message under an atomic claim, so
- *          two never interleave (THREADS AND COST). ypak_close() is safe on
- *          a zeroed handle, after a failed open and twice, as before. The
- *          USAGE block builds as C99 and C++17 and comes before the
- *          CHANGELOG. No format change.
- *   v0.1.0 - first version: the container of docs/pack.md format 1, the
- *          index and lookup, the four sources, the three verification
- *          policies, cursors, the views of the pack's own forms (curve
- *          set, artwork, glyph runs, shader, texture, QOI), XXH64,
- *          SHA-256 and CRC-32.
- *
- *   STATUS: v0.4.0 on 2026-10-26: tests/adapt/pack_test.c checks
- *   ypak_verify_entry() under each policy and source and on two threads
- *   (515 checks with MSVC 19.44, MinGW gcc 16.1 and Linux gcc 11.4 under
- *   ASan and UBSan); 4 of 4 new mutations caught; the Python and MEX
- *   bindings verify one entry with it (docs/pack.md section 17).
- *   v0.3.0 on 2026-10-21: tests/adapt/pack_test.c checks
- *   ypak_runs_key() (468 checks with MSVC 19.44 and MinGW gcc 16.1; quick
- *   mode under Linux gcc ASan and UBSan); 8 of 8 new mutations caught;
- *   the pack tool's test builds every derived key with it on MSVC and
- *   Linux gcc, with the same pack bytes.
- *   v0.2.0 on 2026-10-10: tests/adapt/pack_test.c, the pack tool's
- *   test and the fuzz target build and pass with MSVC 19.44 /W4 /WX and
- *   MinGW-w64 gcc -Werror, with a test of the claim (two threads failing
- *   lookups at once, every message whole). The rest is v0.1.0's:
- *   v0.1.0, 2026-10-08. Built and run with MSVC 19.44 (/W4 /WX),
- *   MinGW-w64 gcc 16.1 (-Wall -Wextra -Wpedantic -Wshadow -Werror; also
- *   C99), emcc 6.0.10 under node, and Linux gcc 11.4 (WSL2) as C11 and
- *   C++17 under ASan and UBSan with no report. tests/adapt/pack_test.c
- *   (its own writer, independent of the tool's): every one of 135,240
- *   single-bit flips and 16,905 truncations of a small pack refused; 29
- *   rule faults each refused with its own error; the four sources;
- *   cursors over a damaged chunk; a virtual 4.3 GB entry and 65,537
- *   entries (zip64 by size, offset and count); the views. Fuzzed
- *   (tests/fuzz/pack_fuzz.c, MSVC libFuzzer with ASan): 28,706,212 inputs
- *   in 3601 s, no finding; the 750 corpus files replayed on Linux under
- *   ASan and UBSan with no report. Mutations: 36 in
- *   tests/mutate/pack.toml, 36 killed. Costs (Iris Xe laptop, AC,
- *   measurement lock, examples/pack/bench.c, gcc 16.1 -O2 / MSVC 19.44
- *   /O2): open of a mapped pack 0.23 / 0.25 ms at 100 entries and
- *   14.7 / 15.6 ms at 10,000 (most of it the manifest's SHA-256); lookup
- *   0.06 to 0.14 us; entry hash 11.6 to 17.1 GB/s; verify_all of a 1 GiB
- *   pack at mapped first touch 3.45 / 3.65 GB/s, of 10,000 small entries
- *   1.51 / 1.20 GB/s; one 1 MiB chunk through a cursor over fread 0.28 ms;
- *   0 allocations after open. Six zip readers read the packs the tool
- *   writes (docs/pack.md 9.1).
- *   What is NOT done: no run on macOS or ARM; a player signed after its
- *   pack was appended (the end record must end the file); big-endian
- *   hosts are refused.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -249,7 +172,7 @@ extern "C" {
 #endif
 
 #define YPAK_FORMAT       2                      /* the newest pack format this reader reads */
-#define YPAK_FORMAT_MIN   1                      /* v0.5: and the oldest; 2 adds color glyphs */
+#define YPAK_FORMAT_MIN   1                      /* and the oldest; 2 adds color glyphs */
 #define YPAK_ALIGN        4096
 #define YPAK_CHUNK_LOG2   20
 #define YPAK_CHUNK        ((int64_t)1 << YPAK_CHUNK_LOG2)
@@ -483,7 +406,7 @@ typedef struct ypak_cset {
 #define YPAK_CSET_UNITS_EM   0u
 #define YPAK_CSET_UNITS_USER 1u
 #define YPAK_CSET_ALL        0x1u
-#define YPAK_CSET_COLOR      0x2u   /* v0.5: paint records first, layer glyphs past the font's */
+#define YPAK_CSET_COLOR      0x2u   /* paint records first, layer glyphs past the font's */
 YPAK_API int ypak_cset_view(const void* data, int64_t size, ypak_cset* out, char* err, size_t cap);
 
 typedef struct ypak_art_layer { uint32_t glyph, rgba; int32_t source, element; } ypak_art_layer;
@@ -534,7 +457,8 @@ typedef struct ypak_runs_block_rec {
     uint32_t run_first, n_runs, item_first, n_items, line_first, n_lines;
     uint32_t reserved_[2];
 } ypak_runs_block_rec;
-/* v0.5: font and flags were one uint32_t font; a version 1 entry has flags 0 */
+/* GLYPHRUNS version 2: font and flags share the bytes of version 1's
+ * uint32_t font, so a version 1 entry reads with flags 0 */
 typedef struct ypak_runs_run { uint16_t font, flags; float size; uint32_t first, n; } ypak_runs_run;
 #define YPAK_RUN_PAINT 0x1u      /* the run's items are color glyph layers: glyph a set
                                   * glyph, color a paint record's texel (YGFX_I_PAINT) */
