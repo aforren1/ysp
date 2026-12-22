@@ -11,6 +11,40 @@ WSL2 Ubuntu 22.04 with gcc 11.4 on the same machine (8 vCPUs), and emcc
 6.0.10 under node in the `emscripten/emsdk` Docker image. Run the bench on
 your rig before you trust any of them.
 
+## Decisions
+
+Options that a measurement chose, kept or reversed. The prose and the
+full tables are in the linked sections.
+
+| Option | Measured | Decision |
+|---|---|---|
+| The ring's `used` and `head` counters on one cache line | Mean ns a push, 8 producers and one drainer, 3 runs: one line 427 to 573 (MSVC) and 689 to 821 (gcc, WSL2); two lines 405 to 476 and 588 to 627. Windows 11 laptop, 16 logical CPUs ([`used` and `head` on separate cache lines](#used-and-head-on-separate-cache-lines)) | Deleted. The counters are on separate lines |
+| A mutex around the ring | An elevated producer at 1 kHz beside 7 others, p99.9 a push: 116 to 553 us with the mutex, 1.5 to 2.2 us wait-free (MSVC and MinGW, same laptop) ([Measured costs](#measured-costs)) | Rejected. The push is wait-free: fetch-add on two counters ([The push is wait-free](#the-push-is-wait-free-and-that-takes-two-counters)) |
+| One lane per producer thread (Tracy's design) | Not built: the shared counters met every bar ([Against the bars](#against-the-bars)) | The fallback only |
+| The Tracy frame mark as a message with the ysp_rt time | 69 to 264 ns a mark, against 19 to 60 ns for a plot point (Tracy v0.14.1, MSVC and gcc in WSL2, on demand and buffering) ([Instrumentation](#instrumentation-one-record-per-zone-a-plot-for-tracys-clock)) | Deleted. The frame mark plots `yrt_ns` |
+| The QPC frequency cached in `yrt_now_ns()` | 5 runs, cached against not: 27/27, 32/34, 31/29, 36/37, 32/43 ns, no consistent gain (same laptop; same section) | Not kept. The clock asks for the frequency on each call |
+| 16 edges in edge-mode correlation | 4 edges of GetTickCount64 took 62 ms a call; 16 spin 250 ms at the default 15.6 ms tick ([Correlation](#correlation-the-width-is-never-0-and-edge-mode-is-short)) | 4 edges by default |
+| Least squares for device stamps that are late, never early | `ysp/audio.h`'s callback times: 207 us with the lower envelope, 359 us with least squares ([The device clock fit, Decisions](#decisions-1)) | LATE uses the lower envelope |
+| A device-clock slope from a span shorter than 5 s | `ysp/audio.h` measured it worse than the drift it corrects (same table) | The nominal slope until the points span `slope_span_ns` (5 s) |
+| A refit for every pair under the line, UNBIASED too | 95,576 refits instead of 950 in the fit benchmark (same table) | A refit for a LATE or BRACKET pair under the line only |
+| BRACKET as LATE's hull edge over the bracket ends | Simulated EyeLink-style replies (whole ms, a query every 20 to 30 ms, 30 s, 10 seeds): slope after 10 s within 29 ppm, against 13 with the middle of the range; the map early by at most 201 us, against 61 ([Quantized replies](#quantized-replies-v0120)) | Replaced: the middle of the range of slopes between the bracket ends and the starts minus the quantum. The hull edge only when the range is empty |
+| Seven other BRACKET estimators: the stored pair's lower bound, the most room, the offset from the last second (twice), the highest feasible line, a half-width limit, a clamped slope; and a refit at a pair above the line | The same simulator: each worse, or moved by 0.6 us or less ([Options measured and dropped](#options-measured-and-dropped)) | Dropped |
+| A virtual-clock flag tested in `yrt_now_ns()` and the waits | `yrt_now_ns()` 24.3 to 26.3 ns with it, 23.5 to 26.1 without; wait lateness and `screen_flipstats` header cost inside the run-to-run spread (Windows 11 laptop, MinGW gcc 16.1 -O2, pinned) ([Cost on the real clock](#cost-on-the-real-clock)) | Kept: one process-wide virtual clock behind one flag |
+| `gfx_capture` on the virtual clock | The frame loop outran the writer thread: 6 of 21 chosen frames read, against 21 of 21 on the real clock ([Virtual clock](#virtual-clock-v090)) | The example stays on the real clock |
+| A separate wait for `yrt_real_sleep_until()` | A past deadline 12.17 to 12.19 ns a call, against 12.10 to 12.34 for `yrt_sleep_until()`; waits inside the spread (Linux desktop, i5-14500, gcc 12.2 -O2, pinned, not elevated) ([A wait on the real counter](#a-wait-on-the-real-counter-v0110)) | It calls the real-clock wait of `yrt_sleep_until()` |
+| `CLOCK_MONOTONIC` as the macOS clock | Whole microseconds (`clock_getres()` 1000 ns, a correlation width of 1000 ns), frequency adjustments, 14.3 ns a call against 12.3 ns for `mach_absolute_time()` and the timebase (M2 Mac mini, Apple clang 21) ([The clock is mach_absolute_time()](#the-clock-is-mach_absolute_time), [Measured on the Mac](#measured-on-the-mac)) | Replaced by `mach_absolute_time()` |
+| On an unprivileged macOS thread: `nanosleep()`, latency QoS tier 0, a kevent timer with `NOTE_LEEWAY` 0 | Coalesced: 5 ms waits 2517, 1268 and 2530 us late at the median; a `NOTE_CRITICAL` kevent timer 38.6 us (M2 Mac mini, quiet) ([The wait on macOS](#the-wait-on-macos-v0101)) | Rejected. Such a thread waits on a `NOTE_CRITICAL` timer |
+| The `NOTE_CRITICAL` timer on a TIME_CONSTRAINT thread | 42 to 45 us late at the median, against 14 to 16 us for `nanosleep()` (same Mac; same section) | TIME_CONSTRAINT threads keep `nanosleep()` |
+| FIFO 1, 49 or 50 under an `rtprio` grant of 50 | `flipstats`, 3600 frames, 20 spinning load threads: NORMAL 1 drop, `yscr_begin()` max 2159 us; FIFO 1, 49 and 50 no drop, max 67 to 85 us, alike (Linux desktop, i5-14500, liquorix PDS kernel) ([RLIMIT_RTPRIO](#rlimit_rtprio)) | The grant when it is above 50, else FIFO 1 |
+| Worker and pump threads that inherit their creator's policy | 20 inherited FIFO 50 spin threads on 20 CPUs froze the Linux desktop (PDS kernel, no RT throttling) ([Inherited policy](#inherited-policy)) | They start SCHED_OTHER with explicit attributes and elevate only when asked |
+| `yrt_pump_wait()` looks at `done_seq`, then reads the clock, both under the ring lock | An injected stall between the look and the clock read returned TIMEOUT for a seq that the pump finished in the stall, and the pump could not publish (`test_wait_stall`, Linux desktop; a test, not a measured preemption) ([The pump wait's clock before the look](#the-pump-waits-clock-before-the-look-v0121)) | The clock first, outside the lock, then the look |
+| No Windows timer-resolution opt-out | Minimized, `timeBeginPeriod(1)` 1 ms waits 14.0 ms late at p50 without it, 0.54 to 0.65 ms with `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION` (Windows 11 laptop, i7-1360P, AC) ([Timer resolution](#timer-resolution)) | `yrt_timer_resolution_begin()` sets the opt-out |
+| The process EcoQoS opt-out | Minimized, a fixed computation 1.15 to 1.21 ms with the process opt-out, 1.12 to 1.22 ms with the thread opt-out, 1.42 to 1.60 ms with neither (99 to 100% on E-cores; same laptop) ([EcoQoS](#ecoqos)) | The thread opt-out, on elevated threads and the pump only |
+| The EcoQoS opt-out alone for elevated threads | With 8 busy threads: elevated threads on E-cores 55 to 90% of the time; steered to the P-cores, 0%, and the work 9 to 25% faster at p50 (same laptop) ([What the numbers say](#what-the-numbers-say)) | `yrt_thread_elevate()` also prefers the P-cores on a hybrid CPU |
+| The P-cores split by physical core between two elevated threads | The same as both steered to every P-core (same section) | Not in the header |
+| The pump steered to the P-cores | Work 8 to 20% faster, but a wake p99 of 14.5 ms in 1 run of 4, against 0.14 ms (same section) | The pump is not steered |
+| Core types from `/sys/devices/cpu_core` and `cpu_atom` on Linux | WSL2 on the i7-1360P showed 8 identical vCPUs and neither file, so a parser could not be checked ([Core type of a pinned CPU](#core-type-of-a-pinned-cpu)) | Not read: `YRT_CORE_UNKNOWN` on Linux |
+
 ## The push is wait-free, and that takes two counters
 
 The spec asks for a ring that any thread pushes into without a lock. An

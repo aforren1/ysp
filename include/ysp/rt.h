@@ -3,8 +3,9 @@
  *   The clock, the waits, the scheduling ladder, the one-shot deadline
  *   worker, the background-compute pump, the event ring, the clock
  *   correlation, the device clock fit, the per-user folders and the
- *   instrumentation macros that a psychophysics rig needs, factored out of the transport headers so experiment code and
- *   future transports share one clock base and one set of timing claims.
+ *   instrumentation macros that a psychophysics rig needs, in one header,
+ *   so that experiment code and the transport headers share one clock base
+ *   and one set of timing claims.
  *
  *   Written in the single-header style of the stb / sokol libraries. It is
  *   the base the other ysp headers stand on: ysp/parallel.h and ysp/serial.h
@@ -165,12 +166,10 @@
  *   The spin and the OS wait combine the same way everywhere: the OS wait
  *   runs to deadline - spin_ns, then the clock is spun to the deadline. A
  *   wait that wakes later than the window ends late by the difference, so
- *   the window must cover the OS wait's lateness. On macOS before v0.10.1
- *   it did not: a coalesced 10 ms wait woke 2 to 5 ms late, far beyond
- *   200 us.
+ *   the window must cover the OS wait's lateness.
  *
  *   ---------------------------------------------------------------------
- *   VIRTUAL CLOCK (v0.9.0)
+ *   VIRTUAL CLOCK
  *   ---------------------------------------------------------------------
  *   yrt_virtual_begin(t0_ns) puts the whole process on a virtual clock, so
  *   a simulated run gives the same records and output on any host, loaded
@@ -220,7 +219,7 @@
  *   on either clock. The headers do so: ysp/screen.h's phases, ysp/gfx.h's
  *   program and glyph build times, ysp/video.h's decode and upload times.
  *
- *   PACING (v0.11.0). A thread that paces itself (a reader that polls a
+ *   PACING. A thread that paces itself (a reader that polls a
  *   device, a worker that waits for work) and records nothing at the wake
  *   waits with yrt_real_sleep_until(yrt_real_ns() + d, spin). It waits on
  *   the real counter: off the driver it does not wait for the driver to
@@ -341,10 +340,10 @@
  *                                     winmm at runtime so the header keeps
  *                                     its "no libraries" promise. It lowers
  *                                     the system tick so ordinary waits get
- *                                     finer. Since Windows 10 2004 the effect
- *                                     is per-process, not global, so it no
- *                                     longer slows the whole machine down and
- *                                     no longer helps another process. The
+ *                                     finer. On Windows 10 2004 and later
+ *                                     the effect is per process: it does not
+ *                                     slow the whole machine down and does
+ *                                     not help another process. The
  *                                     high-resolution waitable timer that
  *                                     yrt_sleep_until() uses makes it
  *                                     largely unnecessary; it still matters
@@ -357,7 +356,7 @@
  *   POWER THROTTLING (Windows 11). When every window of a process is
  *   minimized or hidden, Windows may do two things to it:
  *
- *     Timer resolution  It no longer honors timeBeginPeriod(). Sleep() and
+ *     Timer resolution  It stops honoring timeBeginPeriod(). Sleep() and
  *                       a waitable timer without the high-resolution flag
  *                       wake on the 15.6 ms tick again. Measured on this
  *                       repository's test laptop, minimized: 13 ms late
@@ -561,9 +560,8 @@
  *   still gets the seq the pump passed meanwhile; the wait can end one look
  *   after its deadline, and on Windows and macOS also the time between that
  *   clock read and the park (the lock's wait, sub-microsecond, against 1 ms
- *   Windows park granularity). No clock read is under the ring lock
- *   (v0.12.1). Poll in a frame loop; wait in an interval you are willing to
- *   lengthen.
+ *   Windows park granularity). No clock read is under the ring lock. Poll
+ *   in a frame loop; wait in an interval you are willing to lengthen.
  *
  *   THE LOCK. yrt_pump_lock() / yrt_pump_unlock() guard a struct the
  *   callbacks write and the caller reads: the proposal, a posterior summary,
@@ -850,10 +848,10 @@
  *   slope is fitted, and info.ppm says how far the device's crystal is
  *   from nominal. BRACKET fits a slope earlier when the range of slopes
  *   leaves the nominal out: the range's end nearest the nominal, which is
- *   never farther from the truth than the nominal. A refit happens at every new bucket, at every pair
- *   while the window has 16 points or fewer, and when a LATE or BRACKET
- *   pair lies under the current line; otherwise a pair costs about 0.1 us
- *   (STATUS).
+ *   never farther from the truth than the nominal. A refit happens at every
+ *   new bucket, at every pair while the window has 16 points or fewer, and
+ *   when a LATE or BRACKET pair lies under the current line; otherwise a
+ *   pair costs about 0.1 us (docs/rt.md, "Measured on synthetic devices").
  *   WRAP. desc.tick_bits = 32 for a uint32 counter: XID's ms timer wraps
  *   after 49.7 days, micros() after 71.6 minutes. yrt_fit_add() unwraps
  *   a counter by the time the map expects at the pair's host time;
@@ -872,10 +870,11 @@
  *   and mapped after it maps wrong. The nominal tick must be right to
  *   restart_ns over the longest gap between pairs in the first
  *   slope_span_ns, or the first pairs look like a new clock.
- *   ERROR. Synthetic devices in STATUS: a map within tens of us of the
- *   truth for dense LATE pairs, within 2 ns of the estimator's exact
- *   value. BRACKET pairs from a reply in whole ms: a slope within 13 ppm
- *   after 10 s with desc.quantum_ns set (docs/rt.md). Few pairs behind a
+ *   ERROR. On synthetic devices (docs/rt.md, "Measured on synthetic
+ *   devices"): a map within tens of us of the truth for dense LATE pairs,
+ *   within 2 ns of the estimator's exact value. BRACKET pairs from a reply
+ *   in whole ms: a slope within 13 ppm after 10 s with desc.quantum_ns set
+ *   (docs/rt.md, "Quantized replies"). Few pairs behind a
  *   coarse timer (a press every few seconds behind a 16 ms FTDI latency
  *   timer) give ms errors for minutes; such a device needs BRACKET probes
  *   or a lower latency timer. info.spread_ns is
@@ -1081,6 +1080,24 @@
  *              measured clock step, taken once per process (up to 5 ms).
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   The top of the ladder is not verified: DEADLINE ran only as root under
+ *   WSL2. On Linux, FIFO ran only under an rtprio grant (FIFO 1); FIFO 80
+ *   with CAP_SYS_NICE never ran. Treat the real-time rungs as written, and
+ *   log what yrt_describe() reports on your rig.
+ *   No real device has fed the device clock fit. Its numbers come from
+ *   synthetic devices.
+ *   No browser has run the WebAssembly path, only node. The WEBASSEMBLY
+ *   notes on the main thread, isolation and coarse clocks are the
+ *   platform's documented rules, not measurements.
+ *   Windows 10 is not measured (POWER THROTTLING, CORE TYPES).
+ *   On macOS, a process run as a background task (taskpolicy -b) wakes its
+ *   TIME_CONSTRAINT threads tens of ms late; the header does not detect it
+ *   and still reports TIME_CONSTRAINT.
+ *   The timing tier of each platform: docs/status.md.
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   POSIX builds link -pthread: the worker needs it, and so does the
@@ -1121,432 +1138,6 @@
  *       cl /O2 /Iinclude examples\rt\jitter.c
  *       emcc -O2 -pthread -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -Iinclude \
  *            -o rt_jitter.js examples/rt/jitter.c     # then: node rt_jitter.js
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.12.1 - yrt_pump_wait() reads the clock before it looks (ysp/eye.h
- *          0.10.0's rule), and not under the ring lock. It looked at
- *          done_seq, then read the clock, both under the ring lock: a
- *          caller preempted between the two returned YRT_ERR_TIMEOUT
- *          although its look came before the deadline. Now the clock comes
- *          first and the timeout is decided from that read; the wait can
- *          end one look after its deadline. The clock read also moved out
- *          of the ring lock, which the pump takes to publish done_seq: it
- *          was one more place where a stalled caller held the pump off. A
- *          caller preempted anywhere under the lock still does; this
- *          narrows the window, it does not close it. On Windows and macOS
- *          the park length comes from the clock read before the lock, so a
- *          timeout can end that lock's wait past the deadline. yaep_async_wait() and yqst_async_wait() wait through
- *          it. No API change.
- *   v0.12.0 - The device clock fit's BRACKET mode uses the bracket's start
- *          too: the true line lies under each bracket end and over each
- *          start minus the device's quantum (desc.quantum_ns, new: 0 = one
- *          tick), and the slope is the middle of the range of slopes that
- *          fits between the two, instead of the hull edge's. Before
- *          slope_span_ns the slope is the range's end nearest the nominal
- *          once the range leaves the nominal out. An empty range falls back
- *          to the old estimator. Simulated EyeLink-style replies (whole ms,
- *          a query every 20 to 30 ms, 30 s): the slope after 10 s within 13
- *          ppm instead of 29, and with a crystal within 50 ppm the map early
- *          by at most 61 us instead of 201 (docs/rt.md, "Quantized
- *          replies"). yrt_fit grows by 16 KB (the
- *          lower bounds) to about 54 KB; a BRACKET CLOCK record carries the
- *          bucket's lower bound in u.u64[3] and u.i64[4]. LATE and UNBIASED
- *          are unchanged to the bit. A BRACKET refit costs about 20 us with
- *          a full window instead of 13.
- *   v0.11.0 - yrt_real_sleep_until(), a wait on the real counter
- *          (yrt_real_ns()) also while the clock is virtual: a header's own
- *          thread paces itself with it and does not wait for the driver.
- *          On the real clock it is the wait yrt_sleep_until() makes.
- *          ysp/eye.h called the implementation's internal wait for this.
- *          No other change.
- *   v0.10.3 - YRT_SRC_EYE (13), the source of ysp/eye.h's records. No
- *          code change.
- *   v0.10.2 - Linux, numbered v0.9.2 on its branch and merged over v0.10.0
- *          and v0.10.1: yrt_thread_elevate() takes SCHED_FIFO under
- *          RLIMIT_RTPRIO when FIFO 80 is refused (limits.conf "rtprio",
- *          as Psychtoolbox's setup grants): the grant when it is above
- *          50, else FIFO 1. POSIX: the worker and pump threads start
- *          SCHED_OTHER instead of inheriting their creator's policy, so a
- *          no_elevate worker or the pump opened by an elevated thread no
- *          longer runs SCHED_FIFO while it reports NORMAL (INHERITED
- *          POLICY). Before this, no test host granted any FIFO, so neither
- *          path had run.
- *   v0.10.1 - macOS: the waits of a thread without the TIME_CONSTRAINT rung
- *          are no longer coalesced. yrt_sleep_until() and yrt_sleep_ns()
- *          on such a thread wait on a one-shot kevent timer flagged
- *          NOTE_CRITICAL (absolute, mach time) in a kqueue the thread owns;
- *          a worker without the rung waits on its own kqueue, which a
- *          submit, a cancel and a close wake. Before, the nanosleep() and
- *          the timed condition wait woke a quarter to a half of the wait
- *          late (a 10 ms wait 2 to 5 ms), far beyond the 200 us spin: a
- *          caller-timed pulse width of ysp/serial.h was that much too long
- *          (docs/serial.md). A thread elevated to TIME_CONSTRAINT keeps
- *          nanosleep(). yrt_thread_cleanup() closes the thread's kqueue.
- *          All: the printf format attributes are spelled __format__ and
- *          __printf__, so a `#define printf mexPrintf` (MATLAB's mex.h)
- *          no longer drops the format check. No API or layout change.
- *   v0.10.0 - macOS: yrt_now_ns() reads mach_absolute_time(), converted by
- *          the timebase, and yrt_ticks_to_ns() converts mach units the
- *          same way (it returned its argument). CLOCK_MONOTONIC counted
- *          in whole microseconds there (correlation widths of 1000 ns)
- *          and takes frequency adjustments, and no OS
- *          timestamp is in its units. yrt_get_clock_info() reports the
- *          mach clock's resolution (42 ns on Apple silicon). Other
- *          platforms unchanged.
- *   v0.9.1 - yrt_sleep_ns() near INT64_MAX ("forever") on the virtual
- *          clock waits to the clock's end: the deadline saturates at
- *          INT64_MAX. The plain sum overflowed (undefined behavior) and
- *          the wait returned at once. On the real clock the sum is
- *          unsigned and cannot overflow. No API change.
- *   v0.9.0 - VIRTUAL CLOCK: yrt_virtual_begin(), yrt_virtual_end(),
- *          yrt_is_virtual(), yrt_virtual_timer(), yrt_virtual_cancel(),
- *          YRT_VIRTUAL_T0_NS, YRT_VIRTUAL_TIMERS and YRT_ERR_STATE;
- *          yrt_real_ns(), the real clock for costs on either clock. The
- *          examples' --sim runs compared against the real clock and failed
- *          on loaded CI runners (a dropped frame moved an onset); on the
- *          virtual clock they give the same output on every run. The real
- *          clock: yrt_now_ns() and the waits test one flag first.
- *   v0.8.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          Every time is int64_t ns: yrt_now_ns(), yrt_sleep_until(),
- *          yrt_sleep_ns(), yrt_spin_until(), yrt_worker_submit(),
- *          yrt_pump_wait(), yrt_event.t_ns, the zone's dur_ns, yrt_corr,
- *          yrt_job_info, yrt_sched_deadline, yrt_clock_info and
- *          yrt_report. yrt_now_us() is gone. Unit macros YRT_NS(),
- *          YRT_US(), YRT_MS(), YRT_S(), YRT_TO_MS() and YRT_TO_S().
- *          Open and close: yrt_worker_start/stop() and
- *          yrt_pump_start/stop() are yrt_worker_open/close() and
- *          yrt_pump_open/close(); yrt_fit_init() is yrt_fit_open(), which
- *          returns bool with the reason in yrt_fit_error(), and
- *          yrt_fit_close() is new; yrt_ring_close() is new.
- *          yrt_sched_normalize(), yrt_thread_set_timer_slack(),
- *          yrt_thread_pin(), yrt_process_lock_memory() and
- *          yrt_timer_resolution_begin() return 0 or a negative code
- *          (YRT_ERR_UNSUPPORTED, YRT_ERR_REFUSED, YRT_ERR_ARG) instead of
- *          bool.
- *   v0.7.0 - Per-user folders: yrt_user_dir(YRT_DIR_CACHE or
- *          YRT_DIR_CONFIG, subdir, out, cap) gives <base>/ysp/<subdir>,
- *          the base from the platform's per-user cache or config location,
- *          checked as ysp/gfx.h's ygfx_default_cache_dir() checked its
- *          folder (that function is now a wrapper of this one). See
- *          PER-USER FOLDERS. Nothing else changed.
- *   v0.6.0 - The device clock fit: yrt_fit maps a device's own counter
- *          (a response box's ms timer, a board's micros(), a tracker's
- *          clock) to the ysp_rt clock from (ticks, host time) pairs. Three
- *          estimators: LATE (the lower envelope, for stamps that are late
- *          and never early), BRACKET (the least late of bracketed reads,
- *          wide brackets refused) and UNBIASED (least squares). Counter
- *          unwrap, a restart on a clock reset, a fixed window of 1024
- *          points, no allocation. With a ring it logs the thinned pairs
- *          (YRT_KIND_CLOCK) and each fit (YRT_KIND_FIT, new) for an
- *          offline refit. YRT_SRC_DEVICE (12) reserved for ysp/device.h.
- *          See DEVICE CLOCK FIT. Nothing else changed.
- *   v0.5.0 - The event ring: yrt_ring, a wait-free ring of 64-byte
- *          yrt_event records in memory the caller supplies, pushed from
- *          any number of threads (an audio callback included) and drained
- *          by one. A full ring refuses the new record, counts it, and the
- *          next drain reports the count in band as a YRT_KIND_LOSS
- *          record. See EVENT RING.
- *          yrt_correlate(): the ysp_rt clock against another clock read
- *          between two of its own reads, the tightest of N tries, with the
- *          bracket's width; an edge mode for coarse clocks.
- *          yrt_interrupt_time_100ns(), the Windows interrupt-time clock,
- *          and yrt_ticks_to_ns(), the exact conversion yrt_now_ns()
- *          applies to a QPC value. yrt_thread_id(). See CLOCK
- *          CORRELATION.
- *          The instrumentation macros (YRT_ZONE, YRT_FRAME_MARK,
- *          YRT_PLOT, YRT_MESSAGE and the rest): nothing by default, the
- *          Tracy C API with YRT_TRACY, records in a trace ring with
- *          YRT_TRACE_RING. The worker, the pump and yrt_sleep_until()
- *          are instrumented. See INSTRUMENTATION.
- *          YRT_OK, the YRT_ERR_* codes and yrt_strerror() are now
- *          outside the YRT_NO_THREADS guard, because the ring and the
- *          correlation use them; a no-threads build gains them and loses
- *          nothing. YRT_ERR_FULL's text is "ring full, not taken", for
- *          the pump and the event ring alike.
- *          Windows 11 power throttling: yrt_timer_resolution_begin() also
- *          opts the process out of the timer throttling a minimized process
- *          gets, and yrt_thread_elevate() and the pump thread opt their
- *          thread out of EcoQoS. yrt_report gains timer_throttle_off,
- *          ecoqos_off and throttle_known, and the yrt_describe() line ends
- *          in timer_throttle= and ecoqos= on every platform. See POWER
- *          THROTTLING under SCHEDULING.
- *          yrt_cpu_core_type() and yrt_core_type_name(): P-core or
- *          E-core, from Windows' EfficiencyClass. yrt_thread_elevate()
- *          prefers the P-cores on a hybrid CPU (Windows), and
- *          yrt_thread_pin() records what it pinned. yrt_report gains
- *          pinned_cpu, pinned_core and pcores_preferred, and the line
- *          gains pin= and cores=. A 256-byte buffer now always holds the
- *          line. See CORE TYPES under SCHEDULING.
- *   v0.4.1 - MinGW: the worker and pump threads start with the x87 control
- *          word of the thread that started them, not Windows' default, so
- *          x87 libm code (mingw-w64's msvcrt exp and pow) gives the same bits
- *          on the pump as on the main thread.
- *   v0.4.0 - An Emscripten branch, so the pump, the worker and the adaptive
- *          headers' async layers run in node and in a browser worker. It is
- *          the POSIX path with the Linux- and Mach-only calls taken out: the
- *          scheduling ladder collapses to YRT_POLICY_NORMAL, pinning,
- *          timer slack, memory locking and timer resolution report false,
- *          sleeps are the relative nanosleep loop, and
- *          yrt_get_clock_info() measures the clock's step instead of
- *          trusting Emscripten's clock_getres(). yrt_describe() adds
- *          "platform=wasm ladder=none" there and nowhere else. A worker or
- *          pump started in a module built without -pthread fails with a
- *          message naming the flag. No other platform changes behavior. See
- *          WEBASSEMBLY.
- *   v0.3.1 - yrt_pump_wait() is safe against a concurrent yrt_pump_stop()
- *          or yrt_pump_start() at ANY point, not only once it has parked.
- *          v0.3 checked for a live pump and then took its mutex, and a stop
- *          landing between the two destroyed the mutex under it; a binding
- *          had to slice its waits and defer its stop to cover that. A wait now
- *          registers in an atomic counter before it looks, a stop closes the
- *          door, releases every registered waiter and destroys nothing until
- *          the counter reads zero, and a restart never plain-writes the
- *          fields a racing wait reads. A wait racing a DRAINING stop now also
- *          waits for the drain, so a seq already in the queue returns 0
- *          instead of YRT_ERR_STOPPED. See STOP under PUMP.
- *          YRT_VERSION_MAJOR / _MINOR / _PATCH / _STRING and
- *          yrt_version(), so a binding reads its version from the header.
- *   v0.3 - yrt_pump, a background-compute worker: one thread, a fixed-size
- *          message ring, a callback per message in submit order, an idle
- *          callback for spare work, a "done through seq" the frame loop polls
- *          or waits on, and a lock the caller shares with the callbacks. It is
- *          the opposite end of yrt_worker: that one runs a short job AT a
- *          deadline at the top of the scheduling ladder, this one runs a long
- *          job BETWEEN deadlines at or below normal priority. See PUMP.
- *          Two new return codes, YRT_ERR_FULL and YRT_ERR_TIMEOUT, and a
- *          new bottom rung YRT_POLICY_BELOW_NORMAL, appended to
- *          yrt_policy so every existing value keeps its number. Only the
- *          pump ever returns it; yrt_thread_elevate() never lowers.
- *          yrt_strerror() names both new codes, and the YRT_ERR_STOPPED
- *          text now says "worker or pump" because both use it.
- *          The worker is unchanged.
- *   v0.2 - yrt_worker_desc.on_start, a hook that runs ON THE WORKER THREAD
- *          after elevation and before yrt_worker_start() publishes
- *          readiness, and fails the start when it returns false. The
- *          parallel port's DIRECT backend needs exactly that: Linux grants
- *          port I/O permission per THREAD, so the grant has to happen on the
- *          worker and a refusal has to fail ypar_open() rather than surface
- *          one trial later.
- *          yrt_job_info.seq and yrt_worker_pending(). Every submit
- *          stamps the job with a sequence number and RETURNS it, so a job
- *          can tell whether it is still the one a caller is waiting for.
- *          yrt_worker_submit() therefore returns a positive seq on success
- *          instead of YRT_OK; failures are still negative YRT_ERR_*, so
- *          the test is `rc < 0`, not `rc != YRT_OK`.
- *          The Linux feature-test macro is now _DEFAULT_SOURCE, and it is
- *          set on the FIRST include of this header rather than only in an
- *          implementation translation unit. Including ysp/rt.h before a
- *          transport header no longer hides what that transport needs
- *          (CRTSCTS, realpath) behind strict POSIX.
- *          The compile-time assertions fall back to a negative-array-size
- *          typedef, and _Alignof to a struct offset, before C11. MSVC's
- *          default C dialect, which is what setuptools and mex compile with,
- *          now builds this header without /std:c11.
- *   v0.1 - first release.
- *
- *   STATUS: v0.12.1, 2026-12-21. tests/adapt/rt_test.c stalls a caller at
- *   a clock read inside yrt_pump_wait() (a test-only clock macro) while the
- *   pump finishes the message; the wait returns 0 and the pump publishes in
- *   the stall. Linux desktop, GCC 12.2, also under ThreadSanitizer
- *   (docs/rt.md, "The pump wait's clock before the look").
- *
- *   STATUS: v0.11.0, 2026-12-16. yrt_real_sleep_until() against
- *   yrt_sleep_until() on the real clock, Linux desktop (i5-14500, gcc 12.2
- *   -O2, pinned, not elevated, 3 rounds): a past deadline 12.17 to 12.19
- *   ns a call against 12.10 to 12.34; 1.0 to 2.8 ms waits without a spin
- *   6.31 to 6.44 us late at the median against 6.31 to 6.45. On the
- *   virtual clock tests/adapt/rt_test_virtual.h checks that it neither
- *   waits for the driver nor moves the clock (docs/rt.md, "A wait on the
- *   real counter").
- *
- *   STATUS: v0.7.0. yrt_user_dir() (v0.7.0) is built with warnings as errors
- *   by MSVC, MinGW gcc and gcc on WSL2, and by emcc in CI's wasm job;
- *   tests/adapt/rt_test.c checks both kinds against environments it sets
- *   (Windows: non-ASCII, UNC, relative, missing, a trailing slash, the exact
- *   fit; POSIX: XDG absolute and relative, HOME, /tmp refused; the web:
- *   always refused) and the subfolder rules, and ysp/gfx.h's test of
- *   ygfx_default_cache_dir() passes unchanged. Its mutants are in
- *   tests/mutate/rt.toml.
- *   The device clock fit (v0.6.0) is built with warnings
- *   as errors by MSVC 19.44 (/W4 /WX, C11 and C++17), MinGW-w64 gcc 16.1
- *   (C99, C11, C++17) and gcc 11.4 on WSL2 (C99, C++17), and its tests in
- *   tests/adapt/rt_test_fit.h pass on all three, also under ASan and
- *   UBSan on WSL2. They run seeded synthetic devices against the true line
- *   (computed in long double) and against a brute-force envelope and the
- *   closed form of least squares (both within 2 ns). Map minus truth at
- *   each new pair's tick, over four seed sets, from 10 s on and (in
- *   brackets) from 205 s on, when the window is full: LATE, a ms timer at
- *   100 pairs a second behind a 1 ms USB frame, an exponential tail, 16 ms
- *   bursts and 60 to 200 ms stalls, -75 to +240 us (-47 to +91); LATE, a
- *   us counter that wraps, -12 to +46 us (-5 to +18); BRACKET, 0.4 to 3 ms
- *   brackets every 100 ms, -327 to +628 us (-42 to +110); UNBIASED, SD
- *   115 us, -23 to +22 us (-5 to +7); LATE, a press every 2 to 4 s behind a
- *   16 ms latency timer, up to +8.7 ms at 2 min and -1.4 to +3.2 ms from
- *   205 s. Before the slope (the first 5 s), a 500 ppm clock: -541 to +160
- *   us at the pair, -641 to +60 us 200 ms ahead. Rates within 0.9 ppm of
- *   the truth at the end of each run. A counter reset gives
- *   one restart 1.0 to 1.3 s later; a 300 ms stall gives none. With a full
- *   window a pair costs 0.1 us at p99 without a refit, and a refit 9 to 23
- *   us at p50 (up to 50 us max; one per 200 ms bucket), measured with gcc
- *   and MSVC on the laptop below. 17 of 17 mutants are caught
- *   (tests/mutate/rt.toml). No device has fed it: every number here is
- *   synthetic. v0.12.0's BRACKET slope (gcc 12.2 on the Linux desktop,
- *   i5-14500): the same BRACKET case gives -375 to +263 us (-27 to +92);
- *   a brute force over every pair of brackets checks the range, its middle
- *   and the line under it (within 2 ns); 1 ms replies give a map early by
- *   at most 25 us from 10 s with the quantum set, 62 without; a BRACKET
- *   refit costs 20 to 21 us at p50 with a full window (13 to 14 before).
- *   v0.5.0's event ring, the correlation and the macros (v0.5.0)
- *   are built with warnings as errors by MSVC 19.44 (/W4 /WX, its default C
- *   dialect, /std:c11 and /std:c++17), by MinGW-w64 gcc 16.1 (C99, C11,
- *   C++17) on Windows 11, and by gcc 11.4 on WSL2 (C99, C11, C++17), in all
- *   three macro modes; also by MSVC for 32-bit x86, and by emcc 6.0.10 (C11
- *   and C++17, with and without -pthread, with YRT_NO_THREADS and with
- *   YRT_TRACE_RING). YRT_TRACY is built and run against Tracy v0.14.1
- *   by MSVC and gcc. tests/adapt/rt_test.c, which runs in
- *   YRT_TRACE_RING mode, passes on all of them (under node with -pthread)
- *   and is clean under ThreadSanitizer and ASan+UBSan on Linux. It checks open and sizing, order, seq, the stamps,
- *   a full ring and its LOSS record, and a stress run of 2, 4 and 8
- *   producers pushing 20,000 records each into 256 slots against one
- *   drainer, where every record carries words derived from (producer,
- *   index): no torn record, no duplicate, per-producer order, no seq gap,
- *   and drained + refused equal to pushed exactly, with the LOSS records
- *   adding up to the refusals. Three deliberately broken copies of the
- *   header are caught by it: publishing before the copy (every run, and
- *   by TSan), no admission check (every run), and freeing the slots before
- *   copying them out (2 runs of 3). The trace test checks every macro and
- *   the zone and thread name the worker emits; the correlation test checks
- *   a known offset, a 1 ms clock's edge within half the width, the
- *   timeout, and on Windows that interrupt time runs at the QPC rate and
- *   that yrt_ticks_to_ns() brackets yrt_now_ns() and matches a 128-bit
- *   reference. examples/rt/ring_bench.c measured, on a 16-thread Windows 11
- *   machine (MSVC and MinGW) and in WSL2 on the same machine (8 vCPUs),
- *   per push: 11 to 16 ns from one thread with the stamps set (14 to 37 ns
- *   in WSL2) and 37 to 43 ns with t_ns and tid stamped by the ring; 0.4 to
- *   0.6 us mean with 8 threads pushing back-to-back on Windows (1.5 us in
- *   WSL2, where 9 threads share 8 vCPUs). A TIME_CRITICAL producer pushing
- *   once a millisecond while 7 others hammered took 1.5 to 2.2 us at the
- *   99.9th percentile, clock reads included, against 115 to 553 us for the
- *   same records behind a lock. Drain: 1.5 to 6 ns per record. A zone in
- *   YRT_TRACE_RING mode costs 52 to 95 ns with a ring attached and under
- *   1 ns over an empty loop without one (471 ns attached under node, where
- *   one clock read costs 190 ns); the default mode is the empty
- *   loop; Tracy v0.14.1 costs 2 to 10 ns per zone on demand and not
- *   connected, 65 to 90 ns buffering. Correlation: a 100 ns width (one QPC
- *   tick, the floor) against QPC and interrupt time on Windows and 41 to
- *   46 ns against CLOCK_MONOTONIC_RAW in WSL2, 1 to 2 us per call; an edge
- *   of GetTickCount64 to 100 to 200 ns, in 62 ms for 4 edges. The
- *   head-of-line stall in EVENT RING is real: with producers at 1.1 million
- *   records a second, drains waited up to 5 ms on a producer descheduled
- *   inside its push, and the elevated producer's pushes were refused (up
- *   to 684 of 5000); with a stall injected at 6000 records a second the
- *   refusals began between 0.6 and 0.8 s, as 4096 / 6000 predicts. As root
- *   under WSL2 the bench's worker obtained YRT_POLICY_DEADLINE. The
- *   tables are in docs/rt.md.
- *   POWER THROTTLING was measured on an i7-1360P laptop (4 P-cores, 8
- *   E-cores) under Windows 11 25H2 build 26200, on AC power, by a probe
- *   that owns a window, visible, minimized and covered by a second
- *   process's window, with 12 s to settle. Minimized, timeBeginPeriod(1)
- *   waits of 1 and 2 ms woke 13 to 14 ms late (3 of 3 runs); with the
- *   IGNORE_TIMER_RESOLUTION opt-out, 0.44 to 0.76 ms. The high-resolution
- *   timer that yrt_sleep_until(), the worker and the pump use woke 0.26 to
- *   0.46 ms late (p50) in every state, with or without either opt-out.
- *   Minimized, 99 to 100% of the threads ran on E-cores; one computation
- *   alternated on one thread took 1.12 to 1.22 ms opted out of EcoQoS
- *   against 1.42 to 1.60 ms not (2 runs), and 7 to 12% less while visible.
- *   SetProcessInformation and SetThreadInformation returned success for
- *   every mask, also in a 32-bit process, where GetThreadInformation cannot
- *   read the state back (ERROR_INVALID_PARAMETER) and the report uses what
- *   this header set. CORE TYPES was measured on the same laptop with 8
- *   spinning threads of a second process loading all cores, alternating
- *   the setting every 200 ms on the same threads for 30 s, two runs each
- *   visible and minimized. With the EcoQoS opt-out alone, the elevated
- *   frame thread and the worker ran on E-cores 55 to 90% of the time;
- *   steered to every P-core CPU set, 0%, their fixed computation was 9 to
- *   25% faster at p50, and their wake p99 was lower in 7 of 8 pairs (by 3
- *   to 15%, and 9% higher in the eighth). Splitting the P-cores so the two
- *   elevated threads never share a physical core measured the same as
- *   steering both to all of them. The pump, steered, was 8 to 20% faster
- *   but its wake p99 was 14.5 ms in 1 run of 4 against 0.14 ms. Without
- *   the load every thread already ran on P-cores 92 to 100% of the time.
- *   Covering the window throttled the timer in 1 of 19 runs
- *   only, and battery power was not available to test.
- *   The Windows path is built and measured on Windows 11 by
- *   examples/rt/jitter.c, and also builds in MSVC's default (pre-C11) C mode,
- *   which is what the Python and MEX bindings compile with. The Linux path is
- *   built as C11, as C++17 and with YRT_NO_THREADS (warnings as errors) and
- *   run under a WSL2 kernel, including a ThreadSanitizer run of the worker's
- *   submit, replace, cancel, flush, seq and on_start paths. The macOS path
- *   has not been compiled or run at all; CI compiles it.
- *   The pump is built and run on Windows 11 (MSVC /W4 /WX) and on the same
- *   WSL2 kernel as C11, C99 and C++17, clean under ThreadSanitizer and under
- *   AddressSanitizer with UndefinedBehaviorSanitizer, by
- *   tests/adapt/rt_test.c (order, seq, done_seq, wait, ERR_FULL,
- *   on_idle, drain, drop, the publish lock over a few thousand messages, the
- *   inline and the caller-supplied ring, on_start refusal, a stop releasing a
- *   blocked wait, a zeroed handle, a double stop, a submit after stop) and by
- *   examples/rt/pump.c. The v0.3.1 wait-versus-stop guarantee is checked by a
- *   hammer in the same test (two threads in a loop of 0.3 ms waits while the
- *   main thread stops and restarts the pump 300 times, idle, draining and
- *   dropping), clean under ThreadSanitizer on Linux and run on Windows; a
- *   copy of the header whose stop skips the waiter drain is caught by the
- *   same TSan run, so the clean result is not an instrumentation accident.
- *   Both platforms returned YRT_POLICY_BELOW_NORMAL, and on Linux the nice
- *   value moved on the pump thread only (+5) with the calling thread's left
- *   alone, which is what the per-thread claim in PUMP rests on.
- *   The Emscripten path is built with emcc 6.0.10 as C11 and C++17 with
- *   warnings as errors, with -pthread, without it and with YRT_NO_THREADS,
- *   and run under node 24 with -pthread -sPROXY_TO_PTHREAD=1: the whole of
- *   tests/adapt/rt_test.c passes there, wait-versus-stop hammer
- *   included, as do examples/rt/jitter.c, examples/rt/pump.c, and the
- *   QUEST+ and GP test suites with their async layers on. Under node the
- *   clock claims 1 ns and shows a smallest step of 0.26 us on a pthread and
- *   0.48 us on the main thread, where one read costs 0.6 us and 3.4 us. Over
- *   five rt_jitter runs of 2 ms waits on a pthread, on a loaded development
- *   machine running node inside Docker, the median wake was 118 to 251 us
- *   late with no spin window, 0.1 to 47 us with the default 200 us, and
- *   0.1 us with 1 ms; the p99 ranged from 0.1 ms to 20 ms and belongs to the
- *   host, not to wasm. Measure on the machine you will use.
- *   No browser has run any of it: the WEBASSEMBLY notes on the main thread,
- *   cross-origin isolation and coarsened clocks are the platform's
- *   documented rules, not measurements.
- *   macOS (v0.10.0, 2026-11-04): an Apple M2 Mac mini, macOS 27.0.1, Apple
- *   clang 21, built with warnings as errors; tests/adapt/rt_test.c passes,
- *   also under ASan and UBSan: the clock (resolution 42 ns, the mach
- *   timebase 125/3), ticks to ns against a 128-bit reference, waits,
- *   worker, pump (its relative condition wait and its
- *   THREAD_PRECEDENCE_POLICY rung gave BELOW_NORMAL), ring, correlation
- *   and the per-user folders (~/Library/Caches, ~/Library/Application
- *   Support; /tmp, a symbolic link to /private/tmp, refused). An
- *   unprivileged thread obtained YRT_POLICY_TIME_CONSTRAINT (the Mach
- *   policy read back as asked, in mach units), and YRT_POLICY_FIFO when
- *   Mach refused a 100 ms computation. Measured 2026-11-05 (AC power, no
- *   other load, elevated, one or two runs; docs/rt.md, "Measured on the
- *   Mac"): yrt_now_ns() 12.3 ns a call (mach_absolute_time() 5.2,
- *   CLOCK_MONOTONIC 14.3); 2 ms waits at TIME_CONSTRAINT 10 to 16 us late
- *   at the median and at most 43 us without a spin, 0.0 us (p99 0.0, max
- *   0.1) with the default spin; a ring push 13 ns, a zone pair 30 ns
- *   attached; correlation 42 ns wide.
- *   macOS (v0.10.1, 2026-11-05, the same Mac, quiet; docs/rt.md, "The wait
- *   on macOS"): waits of 1 to 10 ms without a spin on an UNPRIVILEGED thread
- *   (a new pthread, and the main thread of an SDL window) 30 to 41 us late
- *   at the median, at most 128 us in 1600; v0.10.0's nanosleep() was a
- *   quarter to a half of the wait late there (1.27 to 2.52 ms at 5 ms).
- *   With the default spin 0.1 to 0.2 us at the median on every thread.
- *   TIME_CONSTRAINT threads unchanged (14 to 16 us without a spin).
- *   tests/adapt/rt_test.c passes, also under ASan with UBSan and under
- *   ThreadSanitizer; MEX builds with MATLAB R2026b give no warning.
- *   The top of the ladder is barely exercised: the Windows and Linux test
- *   hosts run without CAP_SYS_NICE, so the tests see
- *   YRT_POLICY_TIME_CRITICAL (Windows) and YRT_POLICY_NORMAL.
- *   YRT_POLICY_DEADLINE was obtained once, by rt_ring_bench run as root
- *   under WSL2 (v0.5.0), and nothing timed there is a claim about a real
- *   kernel. Treat the real-time rungs as written, not as tested, and check
- *   what yrt_describe() reports on your rig.
- *   Outside this STATUS block, no number in this header is a measurement.
- *   Every latency statement is a bound or a pointer at rt_jitter.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -1757,7 +1348,7 @@ YRT_API int64_t yrt_spin_until(int64_t deadline_ns);
  * on the same thread opens a new one. No-op on Linux and Emscripten. */
 YRT_API void yrt_thread_cleanup(void);
 
-/* --- virtual clock (v0.9.0) --------------------------------------------- */
+/* --- virtual clock ------------------------------------------------------ */
 
 /* The time a virtual clock starts at when yrt_virtual_begin() gets 0:
  * 1000 s, far from 0, which several headers read as "no time". */
@@ -1852,7 +1443,7 @@ typedef enum yrt_policy {
                                   * this, and nothing else in this header ever
                                   * moves a thread DOWN. Appended rather than
                                   * placed in ladder order so every value
-                                  * above keeps the number it had in v0.2.  */
+                                  * above keeps its number.                   */
 } yrt_policy;
 
 /* Short static name of a policy ("DEADLINE", "FIFO", ...), for log lines. */
@@ -2018,9 +1609,9 @@ YRT_API int yrt_describe(const yrt_report* r, char* buf, size_t cap);
 /* Return codes of every call that returns int: a count, a job seq, or 0 when
  * >= 0; one of these when negative. yrt_strerror() names them. YRT_OK is
  * what "no error, nothing to report" means; do not compare against it,
- * compare against 0. Outside the YRT_NO_THREADS guard since v0.5.0, because
- * the event ring and the clock correlation use them and neither is a
- * threading feature. */
+ * compare against 0. Outside the YRT_NO_THREADS guard, because the event
+ * ring and the clock correlation use them and neither is a threading
+ * feature. */
 #define YRT_OK           0
 #define YRT_ERR_ARG    (-1)  /* null handle, null callback, null message  */
 #define YRT_ERR_STOPPED (-2) /* the worker or pump is not running         */
@@ -2030,7 +1621,7 @@ YRT_API int yrt_describe(const yrt_report* r, char* buf, size_t cap);
                                 * yrt_correlate: the clock never ticked   */
 #define YRT_ERR_UNSUPPORTED (-5) /* this platform has no such facility    */
 #define YRT_ERR_REFUSED (-6) /* the OS refused the request               */
-#define YRT_ERR_STATE   (-7) /* v0.9.0: the clock is real, or the caller is
+#define YRT_ERR_STATE   (-7) /* the clock is real, or the caller is
                                 * not the virtual clock's driver thread    */
 
 /* Static description of a YRT_ERR_* code ("ok" for values >= 0). */
@@ -6059,7 +5650,7 @@ static void yrt__pump_done_wake(yrt_pump* p) {
 /* Lock held on entry and on return; the caller re-evaluates from the top, so a
  * spurious wake costs one clock read. `now` is the caller's clock read from
  * before it took the lock: a clock read under the ring lock is one more place
- * where a stalled waiter keeps the pump from publishing (v0.12.1). */
+ * where a stalled waiter keeps the pump from publishing. */
 static void yrt__pump_done_wait(yrt_pump* p, uint64_t now, uint64_t until_ns) {
     yrt__pstate* s = yrt__p(p);
 #if defined(YRT__DARWIN)
@@ -6254,7 +5845,7 @@ int yrt_pump_wait(yrt_pump* p, uint32_t seq, int64_t timeout_ns) {
         (void)yrt__sc_add(&p->waiters, -1);
         return rc;
     }
-    /* The clock before the look, and outside the ring lock (v0.12.1). The
+    /* The clock before the look, and outside the ring lock. The
      * timeout is decided by a clock read taken BEFORE the look it goes with:
      * a caller stalled between a look and a clock read after it returned
      * TIMEOUT for a seq the pump finished in the stall. The read stays out
