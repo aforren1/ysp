@@ -27,7 +27,7 @@ replace = '#define YTR__REPAIR_TRIES 63'
 id = "core-02"
 name = "a repair's partner search starts at k + s"
 test = "trials"
-why = "The repair's partner search starts one slot later than the draw says."
+why = "The search starts at k + 1 + s; a start one slot earlier gives other orders than the pinned ones."
 find = 'j = (k + 1 + (s + step) % (n - 1)) % n;'
 replace = 'j = (k + (s + step) % (n - 1)) % n;'
 

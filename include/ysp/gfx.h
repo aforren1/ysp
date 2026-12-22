@@ -7865,7 +7865,7 @@ static uint32_t ygfx__pack(ygfx_gfx* g, const ygfx_stim* s, float* b, ygfx__cmd*
         return g->builtin[YGFX__B_VECTOR];
     }
     if (s->shape > YGFX_MASK_TEX)
-        return ygfx__refuse(g, why, YGFX_ERR_ARG, "a shape after MASK_TEX (RRECT to COMPOUND) is for the SHAPE kind, not an aperture");
+        return ygfx__refuse(g, why, YGFX_ERR_ARG, "an aperture is a shape from RECT to MASK_TEX; the later shapes are for the SHAPE kind");
     shape = ygfx__geom(g, s, &hx, &hy, sp);
     switch (s->kind) {
     case YGFX_SHAPE:

@@ -18,7 +18,7 @@ function test_mex_serial()
     YSP_SERIAL_CHECKS = 0;
 
     [v, hv] = ysp_serial('version');
-    check(strcmp(v, '3.0.0') && ischar(hv) && ~isempty(hv), 'ysp_serial version %s', v);
+    check(strcmp(v, '3.0.1') && ischar(hv) && ~isempty(hv), 'ysp_serial version %s', v);
     lst = ysp_serial('list');
     check(isempty(lst) || isfield(lst, 'driver'), 'list has driver');
     % Seconds: 'now' advances by about the pause, not by 1e3 or 1e6 of it.

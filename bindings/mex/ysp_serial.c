@@ -78,7 +78,7 @@
 
 /* The MEX function's own version (docs/bindings.md, "Versions"); the
  * second output of 'version' is the header's. */
-#define PS_BINDING_VERSION "3.0.0"
+#define PS_BINDING_VERSION "3.0.1"
 
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
@@ -470,7 +470,7 @@ static void ps_read_desc(const mxArray* s, yser_desc* d) {
             if (strcmp(name, ps_desc_fields[k]) == 0) known = 1;
         if (!known)
             mexErrMsgIdAndTxt("ysp_serial:arg",
-                "open: unknown setting '%s' (times are seconds since binding v2: "
+                "open: unknown setting '%s' (times are in seconds: "
                 "write_timeout, rt_runtime, rt_deadline, rt_period, min_hold)", name);
     }
     if ((f = mxGetField(s, 0, "baud")))             d->baud = ps_u32(f, "baud");
