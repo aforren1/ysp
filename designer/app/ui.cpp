@@ -666,7 +666,7 @@ void ui_frame() {
 
     // The check runs in the frame of the change, after the views, so the
     // issues below show this text's result. pl_check() takes 0.2 to 7 ms on
-    // the example packs (player.md, Measured): inside a frame.
+    // the example packs (player.md, "pl_check()'s time"): inside a frame.
     if (S->open && dsg_doc_revision(S->doc) != S->checked) S->check_due = true;
     if (S->check_due) run_check();
 
