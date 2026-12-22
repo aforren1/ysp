@@ -3,7 +3,7 @@
 StairHandler and report the first trial at which their proposals differ.
 
 Not part of CI: PsychoPy is a heavy install. This is the acceptance test for
-ysp/stair.h that docs/adapt.md ("Verification") reports.
+ysp/stair.h that docs/adapt.md ("Comparisons") reports.
 
     uv pip install ./bindings/python/ysp_stair numpy psychopy
     python tests/compare/compare_stair_psychopy.py

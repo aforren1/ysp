@@ -1,17 +1,27 @@
 # Adaptive psychophysical methods: ysp/stair.h, ysp/quest.h, ysp/aep.h
 
-Status: **implemented and compared.** ysp/stair.h 0.1.2, ysp/quest.h
-0.5.2, ysp/aep.h 0.14.0, and the pump in ysp/rt.h 0.4.0 that their async
-layers use. Each header has a Python package under `bindings/python/` and a
-MEX function under `bindings/mex/`. All are registered in `CMakeLists.txt`,
-with self-checking tests under `tests/adapt/` that ctest runs, and CI runs
-them under sanitizers. Each header's LIMITS section says what is not
-done or not verified. The comparisons with PsychoPy, questplus, AEPsych, mQUESTPlus,
-Palamedes and Watson's own QUEST+ notebook are done, and
-[Verification](#verification) records them. This page records why the APIs
-look the way they do, what each header takes from the existing toolboxes,
-what it leaves out, and what the measurements decided. The headers
-themselves say what they do.
+This note explains why the three adaptive-method headers have their
+current form, what each takes from the existing toolboxes, what each
+leaves out, and what the measurements decided. The headers' manuals say
+what they do. The design comes first by topic, then the limits, the
+Decisions table and the Measurements. Each header has a Python package
+under `bindings/python/` and a MEX function under `bindings/mex/`; the
+async layers use the pump in ysp/rt.h.
+
+The numbers come from these machines:
+
+- **The laptop**: an Intel i7-1360P, Windows 11. The compilers are MSVC
+  19.44, MinGW-w64 gcc 16.1, and gcc under WSL2; MATLAB R2023a runs the
+  MEX comparisons. The ysp/quest.h timings and the frame-budget timings
+  of ysp/aep.h are one core of the laptop under WSL2, gcc 11.4 -O2.
+- **Unnamed x86-64 machines**: ysp/aep.h gives its other timings on "one
+  x86-64 desktop core under WSL2" or "an idle x86-64 core", gcc -O2,
+  with no CPU named. The rows that use them say so.
+- **The Linux desktop**: an Intel i5-14500 with Debian 12 and gcc 12.2.
+
+A row or section that does not name its machine has none recorded. The
+accuracy studies run simulated observers, so their numbers do not depend
+on the machine.
 
 ## Goals
 
@@ -102,53 +112,7 @@ wrote it alongside the paper and it ships the paper's examples as tests.
 AEPsych is the reference for the GP methods; its `tests/` directory has the
 synthetic observers and the expected accuracy curves.
 
-## Decisions
-
-The table lists the options that a measurement decided: kept, reversed
-or never taken. The sections after it give the reasoning.
-
-| Option | Measured | Decision |
-|---|---|---|
-| ysp/stair.h: reset the opposite-direction counter on every response. Palamedes' `PAL_AMUD` keeps it across a response that causes no step | Replay against `PAL_AMUD` (MATLAB R2023a, fixed 80-trial sequences): identical tracks whenever `n_up` or `n_down` is 1 ([Results](#results)) | Reset on every response. The manual states the difference |
-| ysp/stair.h: the trial that causes a reversal steps by the new size (PsychoPy's order). Palamedes applies a step that the caller changes one trial later | Replay against PsychoPy's `StairHandler`, seven configurations: no proposal differs ([Results](#results)) | The new size, as in PsychoPy |
-| ysp/quest.h: one logarithm per table cell (the expected entropy as written) | 8 ns per cell, against about 1 ns for the decomposition with a tabulated cell-entropy row; a Psi-marginal selection 6.3 ms against 0.95 ms (i7-1360P, WSL2, gcc -O2; [section](#no-per-cell-logarithm-and-no-intrinsics)) | The decomposition. The row costs S x P floats, 50% more table at K = 2 |
-| ysp/quest.h: the table as `L[s][k][theta]`, nuisance axes slowest | Part of the same change: every sweep is a contiguous dot product ([section](#no-per-cell-logarithm-and-no-intrinsics)) | Kept. The public index order does not change |
-| ysp/quest.h: SIMD intrinsics | A sweep of the same bytes with no arithmetic runs at the same speed; `-mavx2 -mfma` changes nothing (same laptop) | No intrinsics |
-| ysp/quest.h: a float posterior and float accumulators | 1.06 to 1.17x faster at `-O2`, 1.34 to 1.48x at `-O3`, 0.87 to 0.89x under `no_table` (same laptop, one core, Psi-marginal grid); no selection changed in 90 simulated trials | Removed: double. The header's PRECISION section has the numbers |
-| ysp/quest.h: an IEEE half (binary16) table | Arena 4.89 MB to 2.73 MB, and 2 to 8x slower (a selection 1.3 ms to 11 to 14 ms); with F16C about 2.2x slower | Removed: the float table stays |
-| ysp/quest.h: a float table, double everything else | Posteriors within 4.3e-7 of mQUESTPlus and 6.8e-8 of questplus on the paper's examples ([section](#float-table-double-everything-else)) | Kept |
-| ysp/quest.h: a batch model callback, `pf_batch`, beside the per-cell `pf_fn` | `examples/quest/qcsf.c`: 140 calls instead of 156,800; the two tables are equal bit for bit ([section](#custom-models-a-batch-callback-in-quest-none-in-the-gp-header)) | Both. A binding uses `pf_batch` |
-| ysp/quest.h: ties go to the lowest index within `desc.tie_tolerance`. mQUESTPlus takes the strict argmin | Against mQUESTPlus, 32 of 424 selections tie within 6.9e-10 bits, and the two pick the same stimulus in all 32 ([section](#ties-are-a-desc-field)) | Lowest index is the default |
-| ysp/quest.h: a snapshot holds the posterior, not the table | Psi-marginal grid after 100 trials: 149 KB. A resume rebuilds the table, 24 to 38 ms, as an open does | The posterior. Under `no_table` a load takes about 1 ms |
-| ysp/aep.h: weak priors on the hyperparameters (a MAP fit), not type-II maximum likelihood | Metabolic phenotype, beta 2, LSE: threshold error 3.14 against 1.98 dB, output scale at its bound in 20 of 20 runs against 0 ([section](#a-posterior-for-the-hyperparameters-not-a-likelihood), [numbers](#the-weak-priors)) | Priors on. `desc.no_hyper_prior` turns them off |
-| ysp/aep.h: a prior on the GP model's mean, sd 0.7 | sd none, 2, 1, 0.7, 0.5 on novel discrimination, EAVC, 100 replications: 21.9, 19.7, 5.9, 2.7, 2.9 columns of 30 with no crossing ([numbers](#the-weak-priors)) | sd 0.7 on the discrete likelihoods |
-| ysp/aep.h: a normal prior on the psychometric model's mean log-slope, sd 1 | Without it `mean_g` runs to its ceiling at trial 5; sd 1.5 still runs away in 2 LSE runs of 5; sd 1 and 0.5 in none ([numbers](#the-weak-priors)) | Required in practice; sd 1 |
-| ysp/aep.h: the log-slope output-scale prior's center, 1, 0.5 or 0.3 | Sensory, beta 2, BALV: worst replication 11.6, 26.4 and 2.6 dB ([numbers](#the-weak-priors)) | 0.3 |
-| ysp/aep.h: a looser `mean_g` prior, to recover the true slope | Every setting that lifts the fitted slope above 0.6 of the truth reopens the LSE tail (worst replications 7 to 18 dB); the band error does not move ([numbers](#the-weak-priors)) | The prior stays; the fitted slope is about half the true one |
-| ysp/aep.h: the output-scale prior's center, 1, 3 or AEPsych's box on [1, 4] | 3 and the box cut the trial-25 field error by a third; 3 ends on the ceiling in 39 of 40 runs, and the box is worse late on the audiogram (0.088 against 0.077, LSE) ([numbers](#the-weak-priors)) | Centered at 1. Fix the scale at 4 for a better early field |
-| ysp/aep.h: exact Newton steps in the psychometric model's mode search | Half the steps, but about 10 preconditioned CG iterations each; the session 1.7 times slower at N of 50 to 150 ([section](#gauss-newton-not-exact-newton-in-the-psychometric-model)) | Reverted: Gauss-Newton |
-| ysp/aep.h: the psychometric model's hyperparameter gradient, analytic (one CG adjoint solve) or central differences | Fits cost 2.7 to 5.7 ms a trial against 16 to 20 (audiometric benchmark, fits every 20 trials) | Analytic; differences only when the adjoint solve breaks down |
-| ysp/aep.h: inexact Newton in `fit_pcg` (solve to 1e-3 of the last step) | A third fewer CG iterations, but on ten audiogram sessions the psychometric fits stopped 0.38 nats lower ([section](#conjugate-gradients-in-a-fit)) | Dropped |
-| ysp/aep.h: an estimate of log\|B\| (stochastic Lanczos, Hutchinson) in place of a factorization | 54% (GP) and 70% (psychometric) of the line-search decisions are within 1e-3 nats ([section](#conjugate-gradients-in-a-fit)) | Not taken: one factorization ends every evaluation |
-| ysp/aep.h: `fit_pcg` on by default | GP fit 6.9 against 3.4 s, psychometric fit 168 against 43 s (6-D data, 500 trials), but a psychometric fit can end at another point of its lengthscale ridge (log marginal -68.503 against -68.500) | Off by default |
-| ysp/aep.h: the explicit B^-1 of the gradient walks rows, not columns | 44 against 118 ms at N = 500, the same bits ([section](#conjugate-gradients-in-a-fit)) | Rows |
-| ysp/aep.h: conjugate-gradient Newton steps in an update (`pcg_threshold`) | 15, 130 and 1170 ms at N = 512, 1024 and 2048 against 34, 340 and 3860 factored; the crossover is near N = 100 ([section](#the-linear-algebra-in-yspaeph)) | On above 512 trials, so never at the default `YAEP_MAX_TRIALS` |
-| ysp/aep.h: EAVC's normal cdf as a rational approximation, and a sum over the change in volume | Scoring loop at M = 256: 3.5 to 3.9 ms against 6 to 16 ms with erfc; a whole EAVC `yaep_next()` 9 against 15 ms at N = 100 ([section](#the-linear-algebra-in-yspaeph)) | Kept. Predictions and thresholds still use erfc |
-| ysp/aep.h: a float build (`YAEP_REAL`) as the default | Halves the matrices; 6000 updates 41.0 s against 42.3 s in double ([section](#the-linear-algebra-in-yspaeph)) | Double stays the default |
-| ysp/aep.h: EAVC's volume as the expected count of candidates above the level, not the count of candidates whose mean is above it | The count is integer-valued and pins the acquisition to one stimulus as soon as no candidate can flip | The expected count |
-| ysp/aep.h: a Halton fallback when the scores are flat or one candidate wins 3 trials running | SEMIP with LSE: without it the threshold error froze at 23.4 dB, identical across 20 seeds; with it and the priors, 8.1 dB ([section](#the-semiparametric-kernel-has-a-domain)) | Kept |
-| ysp/aep.h: a fallback to the best candidate not yet visited | SEMIP with LSE 13.9 to 9.8 dB, but SEMIP with BALV 2.7 to 5.3 and RBF with LSE 1.7 to 2.3 ([section](#the-acquisition-guards)) | Not taken |
-| ysp/aep.h: EAVC falls back to the LSE straddle when its expected level set is empty or full | Novel discrimination: columns with no crossing 21.9 to 12.2 of 30 | Kept |
-| ysp/aep.h: undo a scheduled fit that reclassifies more than 5% of the candidates after one that reclassified under 2% | 1440 scheduled fits: undoes 8 of the 9 fits that cost more than 3 dB, and none that gained more than 1 dB ([section](#the-acquisition-guards)) | Kept, for the GP model |
-| ysp/aep.h: the same guard for the psychometric model | At the fit behind one of its tails, 4.8% of the candidates flip, under the 5% trigger ([section](#the-acquisition-guards)) | Not extended |
-| ysp/aep.h: a coarser candidate set as a regularizer | With the priors the finer set wins: 1.46 dB on 15 x 25 against 1.98 dB on 11 x 21 ([section](#a-posterior-for-the-hyperparameters-not-a-likelihood)) | The candidate count is a cost knob only |
-| ysp/aep.h: `refine_steps` on by default | 2 rounds take the threshold error down by a quarter to a third and the field error up by about as much ([Results](#results)) | Off (0) by default; set 2 for a threshold |
-| ysp/aep.h: the monotonic projection on by default | Helps LSE by 13%, but on the 2-D CSF it makes MAE(p) 0.086 to 0.092 and five replications worse ([section](#monotonic-projection)) | Opt-in |
-| ysp/aep.h: integer and categorical dimension kinds | Threshold RMSE 0.024 against 0.047 for CONTINUOUS coding at 80 trials ([section](#dimension-kinds)) | Kept |
-| ysp/aep.h: a steep observer through the SEMIP kernel | 6.1 to 9.0 dB against 1.98 dB for the RBF kernel on the audiogram ([section](#the-semiparametric-kernel-has-a-domain)) | SEMIP does not change; `YAEP_MODEL_PSYCHOMETRIC` is the model for it ([section](#the-transition-band-needs-keeleys-model-not-a-kernel-trick)) |
-| ysp/aep.h: Laplace, not variational inference | Fitted to the same trials as AEPsych, the fields differ by 0.016 and the threshold curves by 0.14 dB ([section](#laplace-not-variational-in-yspaeph)) | Laplace |
-
-### Three headers, not one
+## Three headers, not one
 
 A staircase is two hundred lines with no heap. QUEST+ is a table and a
 posterior. The GP header is dense linear algebra with a Cholesky in the
@@ -162,7 +126,7 @@ The cost is three prefixes to remember (`yst_`, `yqst_`, `yaep_`) and
 three copies of the `next`/`update`/`done` convention in three manuals. The
 convention is stated once, here, and each manual points at the others.
 
-### No ysp/rt.h dependency
+## No ysp/rt.h dependency
 
 These headers do no I/O and take no timestamps. A caller who wants to know
 how long `yaep_update` took brackets it with `yrt_now_ns` in their own
@@ -172,7 +136,7 @@ opt-in async layer of `ysp/quest.h` and `ysp/aep.h`, which includes
 `ysp/rt.h`; `YSP_ASYNC_<name>` builds their compile check and test a second
 time with it on.
 
-### `next` and `update` are separate, and `update` takes the stimulus shown
+## `next` and `update` are separate, and `update` takes the stimulus shown
 
 Every toolbox gets this partly wrong. PsychoPy's `StairHandler` records the
 intensity it proposed, not the one shown, so a display that quantized it
@@ -184,7 +148,7 @@ or updates from the shown value (QUEST+, GP; off-grid values evaluate the
 model rather than reading the table). The history holds both, so an
 analysis can see the quantization.
 
-### Stimuli by index in ysp/quest.h
+## Stimuli by index in ysp/quest.h
 
 `yqst_next` returns a grid index, not a value, because the likelihood table
 is indexed and an index is what `yqst_update` needs to read one row of it.
@@ -193,7 +157,7 @@ off-grid case at a cost of P callback evaluations. A stimulus struct with
 both would have forced every caller to carry `YQST_MAX_STIM_DIMS` doubles
 per trial.
 
-### Multi-outcome in both Bayesian headers
+## Multi-outcome in both Bayesian headers
 
 Binary outcomes are the psychophysics of 1983. A rating scale gives
 several times the information of a yes/no per trial (Klein 2001), a
@@ -216,15 +180,15 @@ quantity, which each likelihood defines: `P(y = 1)`, `P(y >= k*)`,
 one approximation is under categorical, where BALV, BALD and the
 look-aheads score each class latent one-against-the-rest and sum, because
 the exact expectation over K coupled latents is a K-dimensional integral.
-That approximation is not checked yet. The check is a Monte Carlo score
+That approximation is not checked. The check is a Monte Carlo score
 through `desc.rng`; if the disagreement matters, the Monte Carlo score
-becomes an option. See [Open items](#open-items).
+becomes an option. See [Limits and open items](#limits-and-open-items).
 
 Ordinal cutpoints are hyperparameters. With a free mean they are not
 identifiable, so the first cutpoint is pinned to zero when fitting. That
 keeps `hyperparams.mean` meaningful across likelihoods.
 
-### Ties are a desc field
+## Ties are a desc field
 
 Expected-entropy ties are real: stimuli far from the posterior mass have
 expected entropies equal to more digits than a tolerance can separate, so
@@ -242,7 +206,7 @@ for entropy selection sitting on one stimulus. The header never seeds
 anything: the posterior is a function of the history alone, and the
 proposals are a function of the history and the caller's seed.
 
-### One allocation, sized in advance
+## One allocation, sized in advance
 
 `yqst_memory_size` and `yaep_memory_size` return the bytes a desc needs,
 and `desc.memory` lets the caller provide them. Otherwise `open` calls
@@ -250,7 +214,7 @@ and `desc.memory` lets the caller provide them. Otherwise `open` calls
 inline (`YST_MAX_TRIALS`). This follows `yrt_worker`, which owns no
 heap, as far as a variable-size table allows.
 
-### Custom models: a batch callback in QUEST+, none in the GP header
+## Custom models: a batch callback in QUEST+, none in the GP header
 
 A QUEST+ model is evaluated once per cell at open, S x P times, and never
 again while the table stands. In C a per-cell callback is fine. Through a
@@ -274,11 +238,11 @@ ceiling on a 2AFC, is two desc fields (`guess`, `lapse`) on the built-in
 Bernoulli and ordinal links. A batch kernel callback (`K(X, X')` in one
 call) is the extension point worth adding. It is not implemented.
 
-### No per-cell logarithm, and no intrinsics
+## No per-cell logarithm, and no intrinsics
 
-The v0.1 implementation took a logarithm per table cell and ran at 8 ns
-per cell. Two changes brought the joint path to about 1 ns per cell,
-measured, and the marginal path to the same:
+A logarithm per table cell runs at 8 ns per cell. Two changes bring the
+joint path to about 1 ns per cell, measured, and the marginal path to the
+same:
 
 - The expected posterior entropy decomposes as
   `H(theta) - H(y | s) + sum_theta post(theta) h[s][theta]`, where
@@ -291,17 +255,16 @@ measured, and the marginal path to the same:
   parameter axes are permuted internally so the nuisance axes are slowest.
   Every accumulation is then a contiguous dot product written with four
   independent accumulators, which gcc at -O3 and MSVC at /O2 vectorize
-  without fast-math. The public index order is unchanged; the posterior is
+  without fast-math. The public index order is the documented one; the posterior is
   permuted back at the boundary.
 
-Explicit SIMD intrinsics were then measured to be worthless: a probe that
+Explicit SIMD intrinsics measure as worthless: a probe that
 sweeps the same bytes with no arithmetic runs at the same speed, and
 building with `-mavx2 -mfma` changes nothing. The header has no intrinsics
 and says why.
 
-Two precision experiments followed, both measured against the double
-build and both removed (the header's PRECISION section keeps the numbers,
-since the code is gone). A float posterior with float accumulators buys
+Two precision options were measured against the double build and are
+not in the header (its PRECISION section keeps the numbers). A float posterior with float accumulators buys
 1.1x at the documented `-O2` build and 1.3 to 1.5x at `-O3`, on
 selections that already fit the frame budget more than ten times over,
 and it was slower on the one configuration that misses the budget
@@ -312,7 +275,7 @@ between bytes moved and work per byte, so neither lever moves it far.
 The QUEST+ header stays double throughout, with the float table, and
 `subset_size` remains the knob that divides the cost.
 
-### Float table, double everything else
+## Float table, double everything else
 
 The QUEST+ likelihood table is the only large object and it is read once
 per trial, front to back. Storing it as `float` halves the bytes moved per
@@ -323,7 +286,7 @@ mQUESTPlus and questplus use double throughout. On the paper's examples
 the largest difference in posterior mass is 4.3e-7 against mQUESTPlus and
 6.8e-8 against questplus, which is the float table.
 
-### The linear algebra in ysp/aep.h
+## The linear algebra in ysp/aep.h
 
 Four places where the naive cost is not the right cost.
 
@@ -343,8 +306,8 @@ Four places where the naive cost is not the right cost.
   the implicit dependence through the mode (Rasmussen & Williams sec.
   5.5.1, eqs. 5.22 to 5.24). One evaluation is one Laplace refit plus
   O(N^2) per hyperparameter, and gradient ascent with a backtracking line
-  search converges in 10 to 30 evaluations. The v0.0 spec's coordinate
-  grid search would have been hundreds. The kernel derivatives for RBF-ARD
+  search converges in 10 to 30 evaluations. A coordinate grid search
+  would take hundreds. The kernel derivatives for RBF-ARD
   and for the semiparametric composite are a few lines each.
 - **The kernel Cholesky grows; the Laplace factor does not.** Under the
   Gaussian likelihood the posterior needs only the Cholesky of K + noise,
@@ -361,10 +324,9 @@ Four places where the naive cost is not the right cost.
   O(N^2) times a small constant and moves the ceiling to a few thousand
   trials, bounded by the N^2 memory of K. It is the technique GPyTorch is
   built on (Gardner et al. 2018) and the one Cunningham et al. 2008 used
-  for Laplace point-process GPs. It came after the semantics were
-  verified: `desc.pcg_threshold` (v0.11.0) for updates, measured at 15,
-  130 and 1170 ms at N = 512, 1024 and 2048 against 34, 340 and 3860 ms
-  factored, and `desc.fit_pcg` (v0.14.0, opt-in) for the fits. See
+  for Laplace point-process GPs. `desc.pcg_threshold` turns it on for updates, measured at 15, 130 and
+  1170 ms at N = 512, 1024 and 2048 against 34, 340 and 3860 ms factored,
+  and `desc.fit_pcg` (opt-in) for the fits. See
   [What AEPsych covers](#what-aepsych-covers-and-what-this-collection-did-about-it),
   item 6.
 
@@ -385,7 +347,7 @@ level either way. Double stays the default; float is documented as the
 memory-bound build, and the exact Gaussian path refuses it because it
 factors the raw kernel matrix.
 
-### A posterior for the hyperparameters, not a likelihood
+## A posterior for the hyperparameters, not a likelihood
 
 Type-II maximum likelihood, the fit the spec asked for, interpolates its
 own trials. The audiometric benchmark showed it as the default behavior,
@@ -407,12 +369,12 @@ Two consequences were measured too. A coarser candidate set had looked
 like a regularizer before the prior (halving LSE's error); after the prior
 the finer set wins, so the candidate count is a cost knob and nothing
 else. And a lengthscale at its UPPER bound is normal for a dimension with
-no structure (a flat audiogram), so the manual no longer calls every bound
+no structure (a flat audiogram), so the manual does not call every bound
 hit a warning.
 
-### The semiparametric kernel has a domain
+## The semiparametric kernel has a domain
 
-`yaep_next` now falls back to a Halton point when the acquisition
+`yaep_next` falls back to a Halton point when the acquisition
 landscape is flat or the same candidate has won three trials running, which
 un-freezes the failure the benchmark found (one identical result across 20
 seeds). What it cannot fix is the model: with 140 dB of intensity and a
@@ -423,7 +385,7 @@ where the RBF kernel reaches 2. The manual says so with the numbers and
 names the way out, rescaling the intensity axis so the rise is of order
 one. Keeley's positive-slope constraint would not have changed this.
 
-### The transition band needs Keeley's model, not a kernel trick
+## The transition band needs Keeley's model, not a kernel trick
 
 Both libraries leave a mean absolute error of about 0.22 in the transition
 band (true p between 0.05 and 0.95) of the audiogram: a stationary RBF
@@ -440,8 +402,8 @@ monotone in intensity by construction, the threshold curve a latent with
 its own posterior sd, and no intercept-scale defect because m has the
 box's units. It is Laplace over 2N latents with a 2 x 2 Hessian block per
 trial, which is the categorical machinery with a different likelihood.
-Added as `YAEP_MODEL_PSYCHOMETRIC` beside the existing kernels (v0.3.0),
-so every earlier number reproduces. Two implementation facts: the exact
+It is `YAEP_MODEL_PSYCHOMETRIC`, beside the kernels, which it does not
+change. Two implementation facts: the exact
 Hessian is indefinite wherever a residual is nonzero, so the Newton step
 uses the Gauss-Newton W, which is rank one per trial and collapses the 2N
 system to one N x N Cholesky; and a normal prior on the mean log-slope is
@@ -456,13 +418,12 @@ both the RBF and the staircase that was told the slope (1.4 to 1.9 dB
 against 2.0 to 2.6). On the sensory phenotype the medians are competitive
 but a few replications reach 7 to 12 dB: the threshold GP fits a
 3.8-octave lengthscale across a 27 dB climb and the log-slope GP absorbs
-the curvature by flattening the rise. The fix (v0.4.0) is the log-slope
+the curvature by flattening the rise. The fix is the log-slope
 output-scale prior centered at 0.3 rather than 1, since psychometric
 slopes vary across context by tens of percent, not by factors of four:
 the worst sensory replication falls from 11.6 to 5.6 dB and the metabolic
-cells stay inside their intervals. (The first diagnosis, a long threshold
-lengthscale, was wrong; it came from one dumped replication and the
-manual says so.) The hyperparameter gradient is analytic, through one
+cells stay inside their intervals. (A long threshold lengthscale is not the cause; that diagnosis came
+from one dumped replication.) The hyperparameter gradient is analytic, through one
 adjoint solve by preconditioned CG on the true Hessian, and the fit costs
 2.7 to 5.7 ms per trial against the GP model's 1.2; the Gauss-Newton mode
 search's linear convergence is what remains, and an exact-Newton attempt
@@ -488,10 +449,10 @@ level-set acquisition places its trials where the slope is unidentified
 and a fit with room to steepen does so into the flat tail. BALV, which
 samples the field, recovers the slope under any prior. The band error
 tracks the threshold error, not the slope (a model with the exact slope
-and our threshold error scores the same band error), so the default stays
-(v0.4.1, prior parameters as compile-time knobs).
+and our threshold error scores the same band error), so the default
+stays.
 
-### Laplace, not variational, in ysp/aep.h
+## Laplace, not variational, in ysp/aep.h
 
 AEPsych's model is a variational GP classifier fit by gradient descent on
 the ELBO with inducing points. That is the right tool at ten thousand
@@ -505,9 +466,9 @@ MCMC well inside the trial-to-trial noise of the experiment (Nickisch &
 Rasmussen 2008, Table 1 and Fig. 4). Measured against AEPsych on the
 audiometric observer, with both models fitted from scratch to the same
 trials and AEPsych's output scale fitted, the fields differ by 0.016 and
-the threshold curves by 0.14 dB (see [Verification](#verification)).
+the threshold curves by 0.14 dB (see [Comparisons](#comparisons)).
 
-### The semiparametric model is a kernel
+## The semiparametric model is a kernel
 
 Keeley et al. 2023 write the latent as `f(x, c) = k(c) (x - m(c))` with GP
 priors on `k` and `m` and constrain `k > 0`. Expanding, `f = a(c) + b(c) x`
@@ -517,11 +478,11 @@ plain GP with a composite kernel, so the Laplace machinery is unchanged
 and the model costs one enum value. What is lost is the positivity of the
 slope: `b(c)` is a GP and can go negative where data are thin. The manual
 says how to detect that (`yaep_threshold_multi_cross`, a slope hyperparameter at
-its bound). The positive-slope form is `YAEP_MODEL_PSYCHOMETRIC` (v0.3.0),
+its bound). The positive-slope form is `YAEP_MODEL_PSYCHOMETRIC`,
 Laplace on the joint of a threshold GP and a log-slope GP; see
 [The transition band needs Keeley's model](#the-transition-band-needs-keeleys-model-not-a-kernel-trick).
 
-### Candidate set, not an optimizer
+## Candidate set, not an optimizer
 
 AEPsych optimizes the acquisition function with L-BFGS from a set of
 starting points. The header scores a candidate set (a caller's list, a
@@ -533,14 +494,14 @@ involved. The candidate set is also the search set for `yaep_threshold`
 and the set the look-ahead volume is measured over, which is why the
 look-ahead scores are defined on candidate indices rather than points.
 
-### Halton, not Sobol
+## Halton, not Sobol
 
 The init phase and the random acquisition need a low-discrepancy sequence.
 Scrambled Sobol needs direction-number tables; Halton in eight dimensions
 needs the first eight primes and a radical-inverse loop. The difference in
 discrepancy is invisible at ten to twenty init trials.
 
-### Gauss-Hermite, not Monte Carlo
+## Gauss-Hermite, not Monte Carlo
 
 AEPsych's `MCPosteriorVariance` and `BernoulliMCMutualInformation` draw
 posterior samples. The expectations they need are one-dimensional integrals
@@ -550,33 +511,484 @@ run to run. The names `YAEP_ACQ_BALV` and `YAEP_ACQ_BALD` follow Houlsby
 et al. 2011, which is what AEPsych's classes implement. The categorical
 likelihood is the exception; see the multi-outcome decision above.
 
-### What `ysp/aep.h` leaves out of AEPsych, and why
+## What `ysp/aep.h` leaves out of AEPsych, and why
 
 | AEPsych feature | Status | Reason |
 |---|---|---|
 | Variational inference, inducing points | not taken | needs an optimizer and autodiff; Laplace with conjugate-gradient Newton steps covers N to 2048 |
 | `MonotonicRejectionGP` | not taken | rejection sampling needs a random source; the psychometric model is monotone by construction |
-| Monotonic projection of the posterior mean | taken | `desc.monotone_dims` (v0.10.0), opt-in |
+| Monotonic projection of the posterior mean | taken | `desc.monotone_dims`, opt-in |
 | `EAVC`, `LocalMI` (look-ahead) | taken | rank-one look-ahead on the candidate set, O(M^2) per trial after an O(M^2 N) build |
 | `GlobalMI` | not taken | needs the look-ahead at every candidate for every candidate's level-set membership, O(M^3); EAVC covers the use |
 | Ordinal, Gaussian likelihoods | taken | see the multi-outcome decision |
 | Categorical (softmax) likelihood | added | not in AEPsych; R&W sec. 3.5 |
-| Pairwise / preference models | taken | `YAEP_LIK_PAIRWISE` (v0.8.0), a probit on the latent difference |
-| Optimization acquisitions (UCB, EI, Thompson) | taken | `YAEP_ACQ_UCB`, `_EI`, `_THOMPSON` (v0.7.0) |
+| Pairwise / preference models | taken | `YAEP_LIK_PAIRWISE`, a probit on the latent difference |
+| Optimization acquisitions (UCB, EI, Thompson) | taken | `YAEP_ACQ_UCB`, `_EI`, `_THOMPSON` |
 | Server, config files, strategies | not taken | the caller's experiment code is the strategy |
 | Gamma priors on lengthscales, autodiff ELBO | replaced | weak log-normal priors, set at run time through `desc.priors`, and analytic marginal-likelihood gradients with bounds; a bound hit is reported |
 | Sobol init | replaced | Halton |
 
-## Measurements behind the ysp/aep.h defaults
+## Frame budget
+
+The number that matters to experiment code is not flops per trial but
+whether the two calls between trials fit in the 16 ms a 60 Hz display gives
+between one frame and the next. When they do, the trial loop is a straight
+line. When they do not, the caller has to move the work to a thread, pace
+it across frames, or accept a variable inter-trial interval, and each of
+those is a source of bugs the header cannot see. So every bench prints its
+times against the 16 ms line, the manuals say which configurations fit on
+the bench machine, and where a configuration does not fit the header
+offers a knob rather than a shrug. The measured column quotes the header
+manuals: one core of the laptop under WSL2, gcc 11.4 -O2 (date not
+recorded).
+
+| Header | What costs | Measured `next` + `update` | Knobs that bring it under the line |
+|---|---|---|---|
+| ysp/stair.h | nothing; O(1) per call | 1 to 4 us through the Python binding ([adapt_comparison.md](adapt_comparison.md)) | none needed |
+| ysp/quest.h | one pass over the S x P x K table per `next` | Psi-marginal 0.91 ms; with `no_table` 17.9 ms, which does not fit | `subset_size` (Watson's random subset, divides the pass), a coarser grid, `no_table` is the slow direction, the async layer |
+| ysp/aep.h | a Cholesky per Newton step per `update` (N^3 / 3), M N^2 per `next`, and the hyperparameter fit (10 to 40 refits) | M = 256 in 2-D: fits to N = 347 with LSE and N = 285 with EAVC, both with an exact refit every trial; past 400 with no refit inside the loop | `refit_every` (rank-one update between full refits), fewer candidates, `yaep_fit_step` (one gradient step per interval), `fit_every`, the async layer |
+
+The QUEST+ path is memory-bound without a per-cell logarithm (the
+entropy decomposition in the header's LAYOUT section) and the loops are
+contiguous dot products; the memory floor is set by the table size, which
+is a design choice. The GP path is compute-bound and grows with the trial
+count, so the manual states the largest N that fits for the configurations
+its bench runs, measured, and the caller picks a `max_trials` or a
+`refit_every` from that. The GP hyperparameter fit never fits: it is
+resumable one step at a time (`yaep_fit_step`) so it can be spread across
+intervals, or run in a block break.
+
+None of this is a timing claim about a rig. The benches measure one
+machine; the manuals report what they measured; a rig runs the bench
+before it trusts the number.
+
+## Inference on a thread
+
+Cutting the runtime has a floor: a QUEST+ selection is bound by the table's
+bytes, and a GP refit grows with the trial count, so a 400-trial session or
+a hyperparameter fit will never fit a frame. The other half of the answer
+is to not do the work on the frame loop's thread at all: submit the
+response, let a background thread run `update`, `next` and any fitting,
+and read the proposal out when the inter-trial interval ends. That turns
+the frame budget from a hard constraint into a contract the code can check
+("is the next stimulus ready?"), and it makes background fitting free: the
+thread runs `yaep_fit_step` whenever nothing is queued.
+
+Three pieces, in order of dependency:
+
+- **`yrt_pump` in ysp/rt.h.** A worker thread with a fixed-size message
+  ring (caller-provided or inline; no heap), an `on_msg` callback the
+  thread calls for each message in order, an `on_idle` callback it calls
+  repeatedly while the ring is empty and the callback says there is more
+  to do, a lock the caller takes to read what the callbacks published, a
+  sequence number per submit and a "done through seq" the caller polls or
+  waits on with a timeout. It runs at normal or below-normal priority and
+  never climbs the scheduling ladder, so it cannot steal from the frame
+  loop or from a deadline worker. Stop drains the ring by default, because
+  a submitted response must not be lost; an option drops instead. This is
+  the generic piece, and the only one with OS code.
+- **`yqst_async` and `yaep_async`.** Thin layers, compiled only under
+  `YQST_ASYNC` / `YAEP_ASYNC`, which is when those headers include
+  ysp/rt.h. `submit(x, outcome)` returns at once; `poll(&x)` returns the
+  seq of the proposal that accounts for every submitted update, or 0 while
+  one is being computed; `wait(timeout, &x)` is the blocking form for the
+  interval; a snapshot struct (proposal, done flag, a threshold at a
+  configured context, the posterior mode) is published under the pump's
+  lock after every message, so the cheap estimates never race. Anything
+  richer stops the pump, which hands the handle back to the caller.
+  `on_idle` runs one fit step for the GP header.
+- **The bindings** use the async layers, because a Python trial loop is
+  exactly the place where a blocking 30 ms call between frames hurts and
+  a background C thread costs nothing (it never touches the interpreter).
+
+What it does not do: it does not make a slow configuration fast, it only
+moves it; the runtime work above still decides how many trials a session
+can afford. And it does not queue past the ring: a caller that submits
+faster than the thread drains gets `YRT_ERR_FULL` and keeps its
+response, which is the honest failure.
+
+## Open and close, messages and signed timeouts
+
+The three headers follow the repository conventions (README.md,
+Conventions):
+
+- **One lifecycle.** The async layers make a thread from a desc, so they
+  open and close: `yqst_async_open()`, `yaep_async_close()`. A snapshot
+  restore fills a handle and allocates, so it is an open too:
+  `yqst_open_saved()` and `yaep_open_saved()`. `yst_close()` releases
+  nothing, so that every open has a close.
+- **Messages from the calls that change the handle.** A failed open,
+  next, update or fit writes the message, so a log line can say why the
+  trial loop stopped. The work is in private bodies and the public call
+  adds the message, so the success path gains one branch and no
+  `snprintf`. The const queries (predictions, estimates, grids) return a
+  code or NaN and write nothing: a reader that holds a const pointer
+  never writes the handle. `yaep_next()` and `yaep_argmax()` return -1
+  for a point that is not a candidate, so only a code below -1 writes a
+  message.
+- **Signed timeouts.** `yqst_async_wait()` and `yaep_async_wait()` take an
+  `int64_t` timeout in nanoseconds, the type of `yrt_pump_wait()`. The
+  Python and MATLAB bindings keep `timeout_s` in seconds and convert;
+  their "wait forever" is `INT64_MAX`.
+- **`yqst_prior_normal()` returns an int**: 0 or `YQST_ERR_ARG`, like
+  every other call that can fail.
+- **USAGE builds as C99 and C++17.** The examples zero the desc and set
+  fields. Designated initializers are C++20, and MSVC rejects them in
+  C++17 (C7555).
+
+## Parameter tables and the staircase snapshot
+
+The parameter tables and the staircase snapshot serve the experiment
+definition ([experiment_format.md](experiment_format.md), 1.4: G6, a
+parameter table for each method's desc, and G12, a snapshot for
+ysp/stair.h).
+
+### One table shape for the three headers
+
+`yst_params()`, `yqst_params()` and `yaep_params()` return a static array of
+rows with the fields of the other headers' tables (`name`, `type`, `min`,
+`max`, `def`, `unit`, `doc`) and one more, `values`, which an enum fills
+with `"name=value"` pairs in value order. The loader reads the key set and
+the enum names from the table, and the designer builds its panels from it,
+so the two cannot drift apart (rig_spec principle 8). The other headers'
+tables have the same shape, so a loader reads every table one way.
+
+The rules:
+
+- **A row per field a definition sets, not per field of the struct.** The
+  pointers that a definition cannot hold are not rows: the custom model and
+  its context, the generator and its context, and the caller's memory. A
+  row's doc says when a value needs one of them (`pf` custom, `tiebreak`
+  random, `subset_size`, `acq` thompson).
+- **Arrays get a row that says so.** An axis's points, a prior, a
+  per-dimension bound and a candidate list do not fit one scalar. Their type
+  ends in `[]` (`"f64[]"`, `"i32[]"`, `"enum[]"`) and the doc names the
+  length (n, n_dims, n_outcomes - 1, P). Array-of-struct members are named
+  with `[]` (`stim[].lo`), struct members with a dot (`hyperparams_min.mean`,
+  `priors.mean_g.ceiling`). `dim_kind` is an `"enum[]"` with `values`; the
+  shared shape says `values` is for `"enum"`, and an array of enums needs
+  the same names.
+- **`def` is what a zero means when every other field is at its default.**
+  ysp/aep.h has zeros whose meaning depends on other fields (a lengthscale
+  is a quarter of its dimension's range; the psychometric model derives its
+  scales from the intensity axis). Those rows have `def` 0 and the rule in
+  the doc after "0 = ", and a doc that names an exception
+  ("(psychometric: ...)") marks the context where `def` does not hold. A
+  required field has `def` 0, which can be outside `[min, max]`, and its doc
+  starts with "required".
+- **The ranges are what open() accepts on its own.** A bound that another
+  field sets (`select_param` below `n_param`) gives the widest range and the
+  doc the rest.
+
+### The staircase snapshot
+
+`yst_save_size()`, `yst_save()` and `yst_open_saved()` have the form and
+the rules of `yqst_save()`: magic `"YSTR"` and a format number, every
+integer little-endian byte by byte, the desc as open() resolved it compared
+by the same writer that writes it (so a mismatch names its field), range
+checks on every number read, and a failed load that leaves the handle
+closed with the reason in `yst_error()`.
+
+The snapshot holds the state (counters, the rule's level, the history, the
+recorded reversals), not only the history to replay. A replay is the same
+on one build, but a LOG or DB staircase computes `log10()` and `pow()`,
+and two C libraries can differ in the last bit. The state moves between
+platforms as it is; a replay on another platform could resume one ulp away
+from the saved session.
+
+The header's capacities are not in the format. A snapshot with more trials
+than this build's `YST_MAX_TRIALS` is refused with a message that names the
+macro. The format writes the number of reversals it recorded, so a
+snapshot from a build with another `YST_MAX_REVERSALS` is refused instead
+of read past the arrays.
+
+Size: 143 bytes with a one-step schedule, 8 more for each further step, 20
+a trial and 12 a recorded reversal (2,383 bytes after 100 trials with 20
+reversals). The test checks the formula.
+
+### Snapshot readers and untrusted bytes
+
+`yst_open_saved()`, `yqst_open_saved()` and `yaep_open_saved()` read
+untrusted bytes, and `tests/fuzz/adapt_fuzz.c` feeds all three. Each
+number read is checked against what the code later indexes with it: a
+recorded outcome in ysp/aep.h must be an integer in 0..K-1 (finite under
+GAUSSIAN), because the next ORDINAL update indexes the cutpoints with it;
+the fuzz target found that read outside an array in its first 60
+seconds. A staircase that loads saves back to exactly the bytes it read,
+and the target aborts if not.
+
+## Hyperparameter field names
+
+The fields are `hyperparams`, not `hyper`. The Windows SDK's rpcndr.h,
+which `<windows.h>` includes, has `#define hyper __int64`, so a file that
+included `<windows.h>` before a header with a `hyper` field did not
+compile. The player's `player/impl.c` is such a file on MSVC: ysp/gfx.h's
+implementation brings the SDK headers in before ysp/aep.h. One name serves
+C, the experiment format, the bindings and the documents:
+
+| Place | Name |
+|---|---|
+| C type | `yaep_hyperparams` |
+| Fields, Python keywords, MEX fields | `hyperparams`, `hyperparams_min`, `hyperparams_max` |
+| Parameter table, definition key | `"hyperparams.outputscale"` and the others |
+| Python | `GP.hyperparams()`, `Snapshot.hyperparams` |
+
+Names that do not collide with a macro keep `hyper`: `yaep_get_hyper()`,
+`no_hyper_prior`, the MEX command `get_hyper`, Python's `Hyper`.
+`tests/compile/windows_macros.c` compiles every header after the macros of
+`<windows.h>`, so a name of this kind fails CI on Linux (see that file for
+the list and its source).
+
+## Bindings
+
+In the shape of the transport bindings: one distribution per header under
+`bindings/python/` on the Limited API, sharing the `ysp` namespace
+(`ysp.stair`, `ysp.quest`, `ysp.aep`), and one MEX function per header
+under `bindings/mex/` (`ysp_stair`, `ysp_quest`, `ysp_aep`). No NumPy
+dependency: axes and candidate sets come in as sequences or buffers, and
+the posterior and the history come out as buffers NumPy can read. The
+`rng` callback is a Python callable, or in MATLAB a function handle or an
+integer seed for a splitmix64 generator the module keeps. A custom
+psychometric function in `ysp.quest` is a vectorized callable passed as
+`pf_batch`, which the header calls once per stimulus instead of once per
+cell (see
+[Custom models](#custom-models-a-batch-callback-in-quest-none-in-the-gp-header)).
+`Async` in `ysp.quest` and `ysp.aep`, and `async_*` in the MEX functions,
+wrap the headers' async layers.
+
+### Enums in the aep bindings
+
+`ysp-aep` and the MEX `ysp_aep` follow
+[One way: enums](bindings.md#one-way-enums). One table in
+[ysp_aep_bind.h](../bindings/python/ysp_aep/ysp_aep_bind.h) gives the
+names to both bindings.
+
+- Python: each set is an `IntEnum` of `ysp.aep`: `Lik`, `Kernel`, `Link`,
+  `Model`, `DimKind`, `Acq` for the desc, and `Stop` and `ErrorCode` for
+  the results (`stop_reason`, `Error.code`, a snapshot's `stop`,
+  `update_rc` and `threshold_rc`). A keyword takes a member of its class
+  only (`dim_kind` a list of `DimKind`); a name, a bare int or `None`
+  gives `TypeError`. `Async.policy` is a `ysp.rt.Policy`: `ysp.rt` owns
+  the set of `ysp/rt.h`, `ysp-aep` depends on `ysp-rt` and does not
+  re-export the class. The module ships `ysp-stubs/aep.pyi`.
+- MEX: a desc's `lik`, `kernel`, `link`, `model`, `acq` and `dim_kind`
+  are lower-case names, in any case; a number gives `ysp_aep:arg`. A
+  result is the name: `stop_reason`, an update's code, a snapshot's
+  `stop`, `update_rc` and `threshold_rc`, and `async_policy`. The error
+  ids are the code names (`ysp_aep:nocross`); there is no `'strerror'`. No
+  set is in a numeric array (a snapshot's `proposed` is an index or a
+  code), so there is no `'constants'`.
+
+### Enums in the stair and quest bindings
+
+`ysp-stair`, `ysp-quest` and the MEX `ysp_stair` and `ysp_quest` follow
+the same rules. The tables are
+[ysp_stair_bind.h](../bindings/python/ysp_stair/ysp_stair_bind.h) and
+[ysp_quest_bind.h](../bindings/python/ysp_quest/ysp_quest_bind.h).
+
+- `ysp.stair`: `Rule`, `StepType` and `Estimator` for the arguments,
+  `Stop` for `stop_reason`, and `Event`, an `IntFlag`, for what `update`
+  returns. There is no error-code class and no `strerror`: no call returns
+  a code, and each failure raises its own exception. The MEX `update`
+  returns a cell of event names (`{'step', 'reversal'}`), and
+  there is no `'strerror'` there either.
+- `ysp.quest`: `PF`, `Select`, `Tiebreak` and `Estimator` for the
+  arguments, `Stop` for `stop_reason` and a snapshot's `stop`, and
+  `ErrorCode` for a snapshot's `update_rc` and for `strerror`. The code is
+  a class here because a snapshot carries one: the async thread cannot
+  raise into the caller. `Async.policy` is a `ysp.rt.Policy`, as in
+  `ysp.aep`; `ysp-quest` depends on `ysp-rt`. In MATLAB the same values
+  are lower-case names, and `'strerror'` takes a name.
+- Both: an argument takes a member of its class only (in MATLAB a name, in
+  any case); a string, a bare int or `None` gives `TypeError` (in MATLAB a
+  number gives `ysp_<name>:arg`). The `MAX_*` sizes and `ASYNC_QUEUE` stay
+  int constants. The stair, quest and aep sets have the same class names
+  in places (`Stop`, `Estimator`) but different members and values, so
+  each module owns its own; only `Policy` is shared.
+
+The point is comparison. Each binding has a comparison script that runs it
+beside its reference implementation on one response stream; see
+[Comparisons](#comparisons).
+
+## WebAssembly
+
+The four computation headers compile under emcc with no change and their
+full test suites pass under node with the same numbers as native
+(checked in the `emscripten/emsdk` image; CI runs the same). Two facts
+for a browser rig: the handles are large and the tests keep them on the
+stack, so the build needs a real stack (`-sSTACK_SIZE`) and memory growth
+for the arenas; and ysp/rt.h has an Emscripten branch (clock via
+`clock_gettime`, the scheduling ladder collapsed to normal, waits as
+nanosleep plus spin for worker threads, node and tools, never the browser
+main thread, threads under `-pthread` with cross-origin isolation), so
+the pump and both async layers run under node: the QUEST+ and GP async
+suites pass there bit-identical to their synchronous runs. Nothing has
+run in a browser; the main-thread and clock-coarsening statements
+are the browsers' documented rules. The synchronous calls fit a
+`requestAnimationFrame` interval as they fit a display frame, so a
+browser experiment needs neither threads nor the pump. ysp/serial.h has
+no wasm backend; a Web Serial transport would be a new backend.
+
+## What AEPsych covers, and what this collection did about it
+
+Compared against AEPsych's model, acquisition and generator lists as
+they stood on 2026-09-23. Every item below is implemented, with its own
+tests and benchmark numbers in the header's manual; none changes a
+measured default.
+
+1. Runtime prior knobs. Every prior parameter is in a `priors` block in
+   the GP desc with zero as the measured default, so a binding can set it
+   per session; `no_hyper_prior` stays as the master switch.
+2. Optimization acquisitions on the GP: UCB, expected improvement and
+   Thompson sampling, with `yaep_argmax`, for "find the setting the
+   observer prefers" rather than a level set.
+3. Pairwise comparisons: a pairwise probit likelihood (two points per
+   trial, which was preferred), Laplace on the difference, a latent
+   utility with its argmax.
+4. Mixed parameters: integer and categorical dimensions with a categorical
+   kernel, honored by candidates, init, refinement and the threshold search.
+5. Monotonic projection of the posterior mean in chosen dimensions.
+6. Scale: conjugate-gradient Newton steps with the previous factor as
+   preconditioner (`pcg_threshold`, default 512). Measured update cost at N = 512, 1024 and 2048: 15, 130 and
+   1170 ms against 34, 340 and 3860 ms factored; the crossover is near
+   N = 100. Past about 400 trials no exact update fits a frame either
+   way, and the manual points long sessions to the async layer or
+   `refit_every`. Fits and the psychometric model's mode search get the
+   same treatment behind `fit_pcg`, off by default: one
+   factorization per search for the log determinant, which has to stay
+   exact because most line-search decisions are within 1e-3 nats, and
+   preconditioned CG for the solves. At 500 6-D trials a GP fit goes from
+   6.9 to 3.4 s and a psychometric fit from 168 to 43 s on an idle core.
+   Opt-in because on the psychometric model's flat lengthscale ridge the
+   tolerance-level differences end a fit at a slightly different point
+   (log marginal -68.503 against -68.500, threshold 1.318 against
+   1.314 dB); with `fit_pcg` off the fits are unchanged.
+7. Snapshots for the GP and QUEST+ handles, in the shape of
+   `ytr_save` / `ytr_open_saved`, so a session resumes without replay. The
+   GP test resumes 132 sessions over 11 configurations, and the QUEST+
+   test cuts 5 configurations at 4 trials each; every resume is
+   byte-identical to the uninterrupted run under gcc and MSVC.
+
+Left as they are on purpose: the further look-ahead acquisitions
+(GlobalMI, the SUR family) beyond EAVC and LocalMI; independent
+multi-outcome models, which are K handles; variational inference, which
+PCG makes unnecessary at session scale; and AEPsych's server, database
+and plotting layer. A server exists there because the model is too slow
+to run in the experiment process; these headers fit a frame, so the
+experiment calls them directly, and a MATLAB or Python session has the
+MEX or the binding. Persistence is the snapshot plus the caller's own
+data file.
+
+## Limits and open items
+
+- **Laplace band coverage.** The coverage of the `[lo, hi]` band from
+  `yaep_threshold` at 95% nominal is not measured.
+- **Categorical acquisitions.** The one-against-the-rest scores under
+  `YAEP_LIK_CATEGORICAL` have no Monte Carlo check through `desc.rng`.
+- **Ordinal likelihood.** No comparison with AEPsych's `OrdinalLikelihood`
+  on a simulated rating observer.
+- **Psychtoolbox QUEST.** `QuestDemo` and the `YQST_SELECT_QUANTILE`
+  placement are not compared; Psychtoolbox is the one QUEST reference
+  implementation not run.
+- **Platforms.** No measurement on a platform other than x86-64, and no
+  run in a browser; the WebAssembly tests run under node.
+- **A second translation unit.** Each compile check is one translation
+  unit with the implementation. No check includes a header a second time
+  without it, in the same program.
+
+Open questions:
+
+- Whether the categorical one-vs-rest acquisition is good enough, or the
+  Monte Carlo score should be the default when `desc.rng` is present. Not
+  measured; see "Categorical acquisitions" above.
+- Ordinal cutpoint fitting with few trials per category is poorly
+  conditioned. The header defaults to fitting them when `desc.fit` is on.
+  Whether that default should flip to fixed is not measured.
+
+The GP trial count has no 512-trial ceiling. Conjugate-gradient Newton
+steps (`desc.pcg_threshold`) lift the Laplace refactorization. The
+history lives in the memory block, so `YAEP_MAX_TRIALS` can be raised to 2048
+without growing the handle, and the N^2 matrices are the caller's memory
+(97.9 MB for Bernoulli at N = 2048, M = 256). A single-precision build
+(`YAEP_REAL=float`) halves the matrices and passes the same test with
+the tolerances its PRECISION section lists, but it saves memory, not time,
+so double stays the default.
+
+## Decisions
+
+The table lists the options that a measurement decided: kept, reversed
+or never taken. The sections above give the reasoning.
+
+| Option | Measured | Decision |
+|---|---|---|
+| ysp/stair.h: reset the opposite-direction counter on every response. Palamedes' `PAL_AMUD` keeps it across a response that causes no step | Replay against `PAL_AMUD` (MATLAB R2023a, fixed 80-trial sequences): identical tracks whenever `n_up` or `n_down` is 1 ([Results](#comparisons)) | Reset on every response. The manual states the difference |
+| ysp/stair.h: the trial that causes a reversal steps by the new size (PsychoPy's order). Palamedes applies a step that the caller changes one trial later | Replay against PsychoPy's `StairHandler`, seven configurations: no proposal differs ([Results](#comparisons)); machine not recorded | The new size, as in PsychoPy |
+| ysp/quest.h: one logarithm per table cell (the expected entropy as written) | 8 ns per cell, against about 1 ns for the decomposition with a tabulated cell-entropy row; a Psi-marginal selection 6.3 ms against 0.95 ms (i7-1360P, WSL2, gcc -O2; [section](#no-per-cell-logarithm-and-no-intrinsics)) | The decomposition. The row costs S x P floats, 50% more table at K = 2 |
+| ysp/quest.h: the table as `L[s][k][theta]`, nuisance axes slowest | Part of the same change: every sweep is a contiguous dot product ([section](#no-per-cell-logarithm-and-no-intrinsics)); machine not recorded | Kept. The public index order does not change |
+| ysp/quest.h: SIMD intrinsics | A sweep of the same bytes with no arithmetic runs at the same speed; `-mavx2 -mfma` changes nothing (the laptop) | No intrinsics |
+| ysp/quest.h: a float posterior and float accumulators | 1.06 to 1.17x faster at `-O2`, 1.34 to 1.48x at `-O3`, 0.87 to 0.89x under `no_table` (the laptop, one core, Psi-marginal grid); no selection changed in 90 simulated trials | Removed: double. The header's PRECISION section has the numbers |
+| ysp/quest.h: an IEEE half (binary16) table | Arena 4.89 MB to 2.73 MB, and 2 to 8x slower (a selection 1.3 ms to 11 to 14 ms); with F16C about 2.2x slower; the laptop under WSL2, gcc 11.4 -O2, as quest.h gives its costs | Removed: the float table stays |
+| ysp/quest.h: a float table, double everything else | Posteriors within 4.3e-7 of mQUESTPlus and 6.8e-8 of questplus on the paper's examples ([section](#float-table-double-everything-else)); machine not recorded | Kept |
+| ysp/quest.h: a batch model callback, `pf_batch`, beside the per-cell `pf_fn` | `examples/quest/qcsf.c`: 140 calls instead of 156,800; the two tables are equal bit for bit ([section](#custom-models-a-batch-callback-in-quest-none-in-the-gp-header)); machine not recorded | Both. A binding uses `pf_batch` |
+| ysp/quest.h: ties go to the lowest index within `desc.tie_tolerance`. mQUESTPlus takes the strict argmin | Against mQUESTPlus, 32 of 424 selections tie within 6.9e-10 bits, and the two pick the same stimulus in all 32 ([section](#ties-are-a-desc-field)); machine not recorded | Lowest index is the default |
+| ysp/quest.h: a snapshot holds the posterior, not the table | Psi-marginal grid after 100 trials: 149 KB. A resume rebuilds the table, 24 to 38 ms, as an open does; the laptop under WSL2, gcc 11.4 -O2, as quest.h gives its costs | The posterior. Under `no_table` a load takes about 1 ms |
+| ysp/aep.h: weak priors on the hyperparameters (a MAP fit), not type-II maximum likelihood | Metabolic phenotype, beta 2, LSE: threshold error 3.14 against 1.98 dB, output scale at its bound in 20 of 20 runs against 0 ([section](#a-posterior-for-the-hyperparameters-not-a-likelihood), [numbers](#the-weak-priors)); machine not recorded | Priors on. `desc.no_hyper_prior` turns them off |
+| ysp/aep.h: a prior on the GP model's mean, sd 0.7 | sd none, 2, 1, 0.7, 0.5 on novel discrimination, EAVC, 100 replications: 21.9, 19.7, 5.9, 2.7, 2.9 columns of 30 with no crossing ([numbers](#the-weak-priors)); machine not recorded | sd 0.7 on the discrete likelihoods |
+| ysp/aep.h: a normal prior on the psychometric model's mean log-slope, sd 1 | Without it `mean_g` runs to its ceiling at trial 5; sd 1.5 still runs away in 2 LSE runs of 5; sd 1 and 0.5 in none ([numbers](#the-weak-priors)); machine not recorded | Required in practice; sd 1 |
+| ysp/aep.h: the log-slope output-scale prior's center, 1, 0.5 or 0.3 | Sensory, beta 2, BALV: worst replication 11.6, 26.4 and 2.6 dB ([numbers](#the-weak-priors)); machine not recorded | 0.3 |
+| ysp/aep.h: a looser `mean_g` prior, to recover the true slope | Every setting that lifts the fitted slope above 0.6 of the truth reopens the LSE tail (worst replications 7 to 18 dB); the band error does not move ([numbers](#the-weak-priors)); machine not recorded | The prior stays; the fitted slope is about half the true one |
+| ysp/aep.h: the output-scale prior's center, 1, 3 or AEPsych's box on [1, 4] | 3 and the box cut the trial-25 field error by a third; 3 ends on the ceiling in 39 of 40 runs, and the box is worse late on the audiogram (0.088 against 0.077, LSE) ([numbers](#the-weak-priors)); machine not recorded | Centered at 1. Fix the scale at 4 for a better early field |
+| ysp/aep.h: exact Newton steps in the psychometric model's mode search | Half the steps, but about 10 preconditioned CG iterations each; the session 1.7 times slower at N of 50 to 150 ([section](#gauss-newton-not-exact-newton-in-the-psychometric-model)); machine not recorded | Reverted: Gauss-Newton |
+| ysp/aep.h: the psychometric model's hyperparameter gradient, analytic (one CG adjoint solve) or central differences | Fits cost 2.7 to 5.7 ms a trial against 16 to 20 (audiometric benchmark, fits every 20 trials); machine not recorded | Analytic; differences only when the adjoint solve breaks down |
+| ysp/aep.h: inexact Newton in `fit_pcg` (solve to 1e-3 of the last step) | A third fewer CG iterations, but on ten audiogram sessions the psychometric fits stopped 0.38 nats lower ([section](#conjugate-gradients-in-a-fit)); machine not recorded | Dropped |
+| ysp/aep.h: an estimate of log\|B\| (stochastic Lanczos, Hutchinson) in place of a factorization | 54% (GP) and 70% (psychometric) of the line-search decisions are within 1e-3 nats ([section](#conjugate-gradients-in-a-fit)); machine not recorded | Not taken: one factorization ends every evaluation |
+| ysp/aep.h: `fit_pcg` on by default | GP fit 6.9 against 3.4 s, psychometric fit 168 against 43 s (6-D data, 500 trials), but a psychometric fit can end at another point of its lengthscale ridge (log marginal -68.503 against -68.500); thread CPU time on an idle x86-64 core, gcc -O2, fold 0, the shorter of two runs | Off by default |
+| ysp/aep.h: the explicit B^-1 of the gradient walks rows, not columns | 44 against 118 ms at N = 500, the same bits ([section](#conjugate-gradients-in-a-fit)); thread CPU time on an idle x86-64 core, gcc -O2, as the section's fit table | Rows |
+| ysp/aep.h: conjugate-gradient Newton steps in an update (`pcg_threshold`) | 15, 130 and 1170 ms at N = 512, 1024 and 2048 against 34, 340 and 3860 factored; the crossover is near N = 100 ([section](#the-linear-algebra-in-yspaeph)); one x86-64 desktop core under WSL2, gcc -O2, CPU not named | On above 512 trials, so never at the default `YAEP_MAX_TRIALS` |
+| ysp/aep.h: EAVC's normal cdf as a rational approximation, and a sum over the change in volume | Scoring loop at M = 256: 3.5 to 3.9 ms against 6 to 16 ms with erfc; a whole EAVC `yaep_next()` 9 against 15 ms at N = 100 ([section](#the-linear-algebra-in-yspaeph)); CPU time on one x86-64 desktop core under WSL2, CPU not named | Kept. Predictions and thresholds still use erfc |
+| ysp/aep.h: a float build (`YAEP_REAL`) as the default | Halves the matrices; 6000 updates 41.0 s against 42.3 s in double ([section](#the-linear-algebra-in-yspaeph)); CPU time at M = 256, -O2; aep.h names no machine | Double stays the default |
+| ysp/aep.h: EAVC's volume as the expected count of candidates above the level, not the count of candidates whose mean is above it | The count is integer-valued and pins the acquisition to one stimulus as soon as no candidate can flip; machine not recorded | The expected count |
+| ysp/aep.h: a Halton fallback when the scores are flat or one candidate wins 3 trials running | SEMIP with LSE: without it the threshold error froze at 23.4 dB, identical across 20 seeds; with it and the priors, 8.1 dB ([section](#the-semiparametric-kernel-has-a-domain)); machine not recorded | Kept |
+| ysp/aep.h: a fallback to the best candidate not yet visited | SEMIP with LSE 13.9 to 9.8 dB, but SEMIP with BALV 2.7 to 5.3 and RBF with LSE 1.7 to 2.3 ([section](#the-acquisition-guards)); machine not recorded | Not taken |
+| ysp/aep.h: EAVC falls back to the LSE straddle when its expected level set is empty or full | Novel discrimination: columns with no crossing 21.9 to 12.2 of 30; machine not recorded | Kept |
+| ysp/aep.h: undo a scheduled fit that reclassifies more than 5% of the candidates after one that reclassified under 2% | 1440 scheduled fits: undoes 8 of the 9 fits that cost more than 3 dB, and none that gained more than 1 dB ([section](#the-acquisition-guards)); machine not recorded | Kept, for the GP model |
+| ysp/aep.h: the same guard for the psychometric model | At the fit behind one of its tails, 4.8% of the candidates flip, under the 5% trigger ([section](#the-acquisition-guards)); machine not recorded | Not extended |
+| ysp/aep.h: a coarser candidate set as a regularizer | With the priors the finer set wins: 1.46 dB on 15 x 25 against 1.98 dB on 11 x 21 ([section](#a-posterior-for-the-hyperparameters-not-a-likelihood)); machine not recorded | The candidate count is a cost knob only |
+| ysp/aep.h: `refine_steps` on by default | 2 rounds take the threshold error down by a quarter to a third and the field error up by about as much ([Results](#comparisons)); machine not recorded | Off (0) by default; set 2 for a threshold |
+| ysp/aep.h: the monotonic projection on by default | Helps LSE by 13%, but on the 2-D CSF it makes MAE(p) 0.086 to 0.092 and five replications worse ([section](#monotonic-projection)); machine not recorded | Opt-in |
+| ysp/aep.h: integer and categorical dimension kinds | Threshold RMSE 0.024 against 0.047 for CONTINUOUS coding at 80 trials ([section](#dimension-kinds)); machine not recorded | Kept |
+| ysp/aep.h: a steep observer through the SEMIP kernel | 6.1 to 9.0 dB against 1.98 dB for the RBF kernel on the audiogram ([section](#the-semiparametric-kernel-has-a-domain)); machine not recorded | SEMIP does not change; `YAEP_MODEL_PSYCHOMETRIC` is the model for it ([section](#the-transition-band-needs-keeleys-model-not-a-kernel-trick)) |
+| ysp/aep.h: Laplace, not variational inference | Fitted to the same trials as AEPsych, the fields differ by 0.016 and the threshold curves by 0.14 dB ([section](#laplace-not-variational-in-yspaeph)); machine not recorded | Laplace |
+
+## Measurements
+
+### Sizes and costs
+
+Stated in the headers per configuration; summarized here for the choice
+between them.
+
+| Header | Handle | Heap at open | Per `next` | Per `update` |
+|---|---|---|---|---|
+| ysp/stair.h | 28 KB (28168 bytes; 1024 trials inline) | none | O(1) | O(1) |
+| ysp/quest.h | 97 KB (99624 bytes; 2048-trial history inline) | S P K floats, plus S P floats of per-cell outcome entropy on the joint path, plus a few P doubles; Psi-marginal 4.5 MB, qCSF 173 MB or `no_table` | S P (K+1) multiply-adds and S K logs (joint), S P K and S K n_marg logs (marginal); memory-bound at 0.6 to 0.8 ns per cell measured | P K |
+| ysp/aep.h | 2.9 KB (2904 bytes); the history is in the heap block, 144 bytes a trial | (1 + K) N^2 doubles, M^2 for a look-ahead acquisition, vectors, the history; N = M = 512 Bernoulli is 6.5 MB with LSE and 10.5 MB with EAVC | M N^2, plus M^2 N and M^2 for a look-ahead | 2 to 4 Cholesky (N^3 / 3 each), K times that under categorical, O(N^2) under Gaussian or past `pcg_threshold`; a hyperparameter fit is up to 40 refits |
+
+The handle sizes are `sizeof` on x86-64 at the default ceilings (machine
+and date not recorded), and the
+heap sizes are what `yqst_memory_size` and `yaep_memory_size` return. The
+operation counts are counts, not times. `examples/quest/bench.c` and
+`examples/aep/bench.c` time a desc and print the numbers to log.
+
+### Measurements behind the ysp/aep.h defaults
 
 The header manual states each default and what it costs. This section has
 the studies that chose them. Unless a paragraph says otherwise, the
 observer is the audiometric one of `examples/aep/audiometric.c` (Owen et
-al. 2021, four phenotypes; see [Results](#results)), with 20 replications
+al. 2021, four phenotypes; see [Comparisons](#comparisons)), with 20 replications
 of 150 trials on the same seeds. "The 1-D observer" is a simulated probit
 observer with slope 8 and its 50% point at 0.40 on the box [0, 1].
 
-### The audiometric benchmark
+#### The audiometric benchmark
 
 Pooled over the four phenotypes at trial 150, threshold error in dB at
 beta 2, then at beta 0.5:
@@ -647,7 +1059,7 @@ trial for the per-point acquisitions and about 25 for EAVC, against 3 and
 7 for the RBF GP. BALD is the best per-point acquisition on this model,
 and EAVC the most robust overall.
 
-### Gauss-Newton, not exact Newton, in the psychometric model
+#### Gauss-Newton, not exact Newton, in the psychometric model
 
 The Gauss-Newton mode search converges linearly: about 10 steps from a
 warm start, where the GP model takes 2 to 4. Exact Newton steps near the
@@ -658,7 +1070,7 @@ preconditioned solve takes about 10 iterations. At N of 50 to 150 that
 costs what the saved factorizations did, and the whole session was 1.7
 times slower. Gauss-Newton stays.
 
-### Dimension kinds
+#### Dimension kinds
 
 The field of `test_mixed` in `tests/adapt/aep_test.c`: a 3-level context
 whose middle level is the far one, an integer context 0 to 4, LSE on a
@@ -671,7 +1083,7 @@ the 15 cells:
 | GP, both contexts CONTINUOUS | 0.066 | 0.047 | 0.035 |
 | Psychometric model, kinds | 0.046 | 0.025 | 0.022 |
 
-### Monotonic projection
+#### Monotonic projection
 
 Intensity masked, every phenotype at beta 2. Pooled threshold error in dB
 at trials 25 / 50 / 100 / 150, and MAE(p) at trial 150:
@@ -700,7 +1112,7 @@ takes the mean threshold error from 1.65 to 1.58 dB and the worst from
 6.99 to 2.51 dB, but MAE(p) from 0.086 to 0.092, and five replications
 get worse (three by 1 to 1.5 dB).
 
-### The weak priors
+#### The weak priors
 
 **What they buy.** On the metabolic phenotype at beta 2 with the
 level-set acquisition (priors off, then on): the threshold error at trial
@@ -902,7 +1314,7 @@ them. Late accuracy is the tie-breaker, and it splits between the two
 observers, so it does not justify a change: the default stays centered at
 1.
 
-### The acquisition guards
+#### The acquisition guards
 
 **The level-set guard's thresholds** (5% of the candidates reclassified
 after a fit that reclassified fewer than 2%) come from 1440 scheduled
@@ -940,7 +1352,7 @@ because a fallback that never repeats a candidate spends trials away
 from the threshold in the runs that were working. The repair for the
 SEMIP cell is in the model: `YAEP_MODEL_PSYCHOMETRIC`.
 
-### Conjugate gradients in a fit
+#### Conjugate gradients in a fit
 
 What a fit evaluation factors, measured with gprof on fold 0 of the 6-D
 contrast sensitivity data (500 trials, the protocol of
@@ -996,7 +1408,7 @@ fall from 635 to 101 (GP) and from 16514 to 555 (psychometric):
 The explicit B^-1 of the gradient walks rows: 44 ms at N = 500 against
 118 ms for a column walk, with the same bits.
 
-### Known tails
+#### Known tails
 
 The cross-method comparison (`tests/compare/methods_compare.py`, streams
 seeded [20170310, problem, replication]) has no collapsed run, and three
@@ -1025,121 +1437,15 @@ single replications that are poor for a reason the header does not fix:
   intensity removes it (1.9 dB); see
   [Monotonic projection](#monotonic-projection).
 
-## Frame budget
+### Comparisons
 
-The number that matters to experiment code is not flops per trial but
-whether the two calls between trials fit in the 16 ms a 60 Hz display gives
-between one frame and the next. When they do, the trial loop is a straight
-line. When they do not, the caller has to move the work to a thread, pace
-it across frames, or accept a variable inter-trial interval, and each of
-those is a source of bugs the header cannot see. So every bench prints its
-times against the 16 ms line, the manuals say which configurations fit on
-the bench machine, and where a configuration does not fit the header
-offers a knob rather than a shrug. The measured column quotes the header
-manuals: ysp/quest.h 0.5.2 and ysp/aep.h 0.14.0 on one i7-1360P laptop core
-under WSL2, gcc -O2.
-
-| Header | What costs | Measured `next` + `update` | Knobs that bring it under the line |
-|---|---|---|---|
-| ysp/stair.h | nothing; O(1) per call | 1 to 4 us through the Python binding ([adapt_comparison.md](adapt_comparison.md)) | none needed |
-| ysp/quest.h | one pass over the S x P x K table per `next` | Psi-marginal 0.91 ms; with `no_table` 17.9 ms, which does not fit | `subset_size` (Watson's random subset, divides the pass), a coarser grid, `no_table` is the slow direction, the async layer |
-| ysp/aep.h | a Cholesky per Newton step per `update` (N^3 / 3), M N^2 per `next`, and the hyperparameter fit (10 to 40 refits) | M = 256 in 2-D: fits to N = 347 with LSE and N = 285 with EAVC, both with an exact refit every trial; past 400 with no refit inside the loop | `refit_every` (rank-one update between full refits), fewer candidates, `yaep_fit_step` (one gradient step per interval), `fit_every`, the async layer |
-
-The QUEST+ path is memory-bound once the per-cell logarithm is gone (the
-entropy decomposition in the header's LAYOUT section) and the loops are
-contiguous dot products; the memory floor is set by the table size, which
-is a design choice. The GP path is compute-bound and grows with the trial
-count, so the manual states the largest N that fits for the configurations
-its bench runs, measured, and the caller picks a `max_trials` or a
-`refit_every` from that. The GP hyperparameter fit never fits: it is
-resumable one step at a time (`yaep_fit_step`) so it can be spread across
-intervals, or run in a block break.
-
-None of this is a timing claim about a rig. The benches measure one
-machine; the manuals report what they measured; a rig runs the bench
-before it trusts the number.
-
-## Inference on a thread
-
-Cutting the runtime has a floor: a QUEST+ selection is bound by the table's
-bytes, and a GP refit grows with the trial count, so a 400-trial session or
-a hyperparameter fit will never fit a frame. The other half of the answer
-is to not do the work on the frame loop's thread at all: submit the
-response, let a background thread run `update`, `next` and any fitting,
-and read the proposal out when the inter-trial interval ends. That turns
-the frame budget from a hard constraint into a contract the code can check
-("is the next stimulus ready?"), and it makes background fitting free: the
-thread runs `yaep_fit_step` whenever nothing is queued.
-
-Three pieces, in order of dependency:
-
-- **`yrt_pump` in ysp/rt.h.** A worker thread with a fixed-size message
-  ring (caller-provided or inline; no heap), an `on_msg` callback the
-  thread calls for each message in order, an `on_idle` callback it calls
-  repeatedly while the ring is empty and the callback says there is more
-  to do, a lock the caller takes to read what the callbacks published, a
-  sequence number per submit and a "done through seq" the caller polls or
-  waits on with a timeout. It runs at normal or below-normal priority and
-  never climbs the scheduling ladder, so it cannot steal from the frame
-  loop or from a deadline worker. Stop drains the ring by default, because
-  a submitted response must not be lost; an option drops instead. This is
-  the generic piece, and the only one with OS code.
-- **`yqst_async` and `yaep_async`.** Thin layers, compiled only under
-  `YQST_ASYNC` / `YAEP_ASYNC`, which is when those headers include
-  ysp/rt.h. `submit(x, outcome)` returns at once; `poll(&x)` returns the
-  seq of the proposal that accounts for every submitted update, or 0 while
-  one is being computed; `wait(timeout, &x)` is the blocking form for the
-  interval; a snapshot struct (proposal, done flag, a threshold at a
-  configured context, the posterior mode) is published under the pump's
-  lock after every message, so the cheap estimates never race. Anything
-  richer stops the pump, which hands the handle back to the caller.
-  `on_idle` runs one fit step for the GP header.
-- **The bindings** use the async layers, because a Python trial loop is
-  exactly the place where a blocking 30 ms call between frames hurts and
-  a background C thread costs nothing (it never touches the interpreter).
-
-What it does not do: it does not make a slow configuration fast, it only
-moves it; the runtime work above still decides how many trials a session
-can afford. And it does not queue past the ring: a caller that submits
-faster than the thread drains gets `YRT_ERR_FULL` and keeps its
-response, which is the honest failure.
-
-## Sizes and costs
-
-Stated in the headers per configuration; summarized here for the choice
-between them.
-
-| Header | Handle | Heap at open | Per `next` | Per `update` |
-|---|---|---|---|---|
-| ysp/stair.h | 28 KB (28168 bytes; 1024 trials inline) | none | O(1) | O(1) |
-| ysp/quest.h | 97 KB (99624 bytes; 2048-trial history inline) | S P K floats, plus S P floats of per-cell outcome entropy on the joint path, plus a few P doubles; Psi-marginal 4.5 MB, qCSF 173 MB or `no_table` | S P (K+1) multiply-adds and S K logs (joint), S P K and S K n_marg logs (marginal); memory-bound at 0.6 to 0.8 ns per cell measured | P K |
-| ysp/aep.h | 2.9 KB (2904 bytes); the history is in the heap block, 144 bytes a trial | (1 + K) N^2 doubles, M^2 for a look-ahead acquisition, vectors, the history; N = M = 512 Bernoulli is 6.5 MB with LSE and 10.5 MB with EAVC | M N^2, plus M^2 N and M^2 for a look-ahead | 2 to 4 Cholesky (N^3 / 3 each), K times that under categorical, O(N^2) under Gaussian or past `pcg_threshold`; a hyperparameter fit is up to 40 refits |
-
-The handle sizes are `sizeof` on x86-64 at the default ceilings, and the
-heap sizes are what `yqst_memory_size` and `yaep_memory_size` return. The
-operation counts are counts, not times. `examples/quest/bench.c` and
-`examples/aep/bench.c` time a desc and print the numbers to log.
-
-## Verification
-
-The results are below, and the ysp/aep.h benchmark tables are in
+The comparison scripts are in `tests/compare/`. They are not CI, because
+AEPsych pulls PyTorch, PsychoPy is a heavy install, and MATLAB needs a
+license, but they are the acceptance tests. Machine and date are not
+recorded per run. The ysp/aep.h benchmark tables are in
 [Measurements behind the ysp/aep.h defaults](#measurements-behind-the-yspaeph-defaults).
-The comparison scripts are in `tests/compare/`. They are
-not CI, because AEPsych pulls PyTorch, PsychoPy is a heavy install, and
-MATLAB needs a license, but they are the acceptance tests.
 
-### Results
-
-- **All three headers.** Compile checks as C99, C11 and C++17 under
-  `-Wall -Wextra -Wpedantic -Wshadow -Werror`, and under MSVC `/W4 /WX` in
-  its default C dialect and as C++17. The CMake registry has each header with
-  `YSP_THREADS_<name> OFF` and all three platforms in
-  `YSP_PLATFORMS_<name>`, and the interface target links `m` on Linux for
-  `libm`. `ysp/quest.h` and `ysp/aep.h` also build and run their test with
-  the async layer on (`YSP_ASYNC_<name>`), clean under ThreadSanitizer.
-- **ysp/stair.h.** `tests/adapt/stair_test.c` checks hand-derived
-  tracks for four rules, every step type, the limits and the stop reasons.
-  A simulated Weibull observer over 204000 pooled trials puts the
+- **ysp/stair.h.** A simulated Weibull observer over 204000 pooled trials puts the
   empirical proportion correct within 0.007 of `yst_convergence_p` for
   1-up-2-down, 1-up-3-down and a weighted 1-up-1-down.
   `compare_stair_psychopy.py` replays fixed response sequences through
@@ -1154,9 +1460,7 @@ MATLAB needs a license, but they are the acceptance tests.
   keeps the opposite-direction counter when a response causes no step; a
   caller-changed step after the reversing update applies one trial later
   than a schedule does), and ysp/stair.h states both.
-- **ysp/quest.h.** `tests/adapt/quest_test.c` makes 14770 checks
-  against an independent double-precision reference (15121 with the async
-  layer). `compare_quest_questplus.py` runs `ysp.quest` and questplus
+- **ysp/quest.h.** `compare_quest_questplus.py` runs `ysp.quest` and questplus
   2023.1 on Psi and Psi-marginal grids with one response stream: 180 of
   180 selections identical, no ties, largest posterior difference 6.8e-8,
   which is the float table. The marginalized selection, which questplus
@@ -1217,8 +1521,7 @@ MATLAB needs a license, but they are the acceptance tests.
   from 2.09 to 1.44 +- 0.28 on the same replications, inside AEPsych's LSE
   interval and better than its EAVC, for no measurable time, at the price
   of a field error that rises from 0.06 to 0.08 because trials sit closer
-  to the level set. The default stays 0 so every earlier number
-  reproduces. Through the binding the psychometric model with EAVC reaches
+  to the level set. The default is 0. Through the binding the psychometric model with EAVC reaches
   1.26 +- 0.09 dB and a field error of 0.012, against AEPsych's best of
   1.29 dB and 0.18.
 - **ysp/aep.h and AEPsych on the same data.** A same-data run (both models
@@ -1259,12 +1562,12 @@ MATLAB needs a license, but they are the acceptance tests.
   eccentricity at long lengthscales, and the field is close to linear at
   this trial count, so any smooth model does the same and the acquisition
   is where methods differ. The model gaps measured on the synthetic
-  audiogram come from its curvature. The run found two things in the
-  header. The fit's 40-evaluation budget does not converge on this data;
-  it is now a runtime knob with a convergence report (v0.13.0). And the
-  psychometric model's converged fit cost 541 s against 33 s for the GP
-  model at 500 trials in 6-D, on a loaded machine; `desc.fit_pcg`
-  (v0.14.0, opt-in) takes the fits to 43 s and 3.4 s on an idle core.
+  audiogram come from its curvature. On this data a 40-evaluation fit
+  budget does not converge, so the budget is a runtime knob with a
+  convergence report. The psychometric model's converged fit cost 541 s
+  against 33 s for the GP model at 500 trials in 6-D, on a loaded
+  machine; `desc.fit_pcg` (opt-in) takes the fits to 43 s and 3.4 s on an
+  idle core.
   The same dataset as Letham et al.'s 6-D level-set problem (a GP fit to
   the trials as the truth, target 0.75, 10 Sobol plus 290 trials, 10
   replications) is in [adapt_comparison.md](adapt_comparison.md): the
@@ -1273,369 +1576,12 @@ MATLAB needs a license, but they are the acceptance tests.
   contrast in 300 trials, and the two candidate truth surfaces (AEPsych's
   fit and this header's, equal in likelihood on the data) disagree by 0.22
   log10 units on that same threshold, so at this trial count the threshold
-  metric cannot separate methods and the field error can. The run also
-  found the GP model fitting itself into a flat p = 0.5 state under a 0.5
-  guess floor. The prior on the GP model's mean (v0.5.0) fixed that, and
-  the test replays the case.
+  metric cannot separate methods and the field error can. Without the prior on the
+  GP model's mean, the GP model fits itself into a flat p = 0.5 state
+  under a 0.5 guess floor; the test replays the case.
 - **The methods against each other.** [adapt_comparison.md](adapt_comparison.md)
   runs the three headers on Watson's examples, the AEPsych paper's test
   functions and the csf6 problem, and says which method to use when.
-
-### Open items
-
-- **Laplace band coverage.** The coverage of the `[lo, hi]` band from
-  `yaep_threshold` at 95% nominal is not measured.
-- **Categorical acquisitions.** The one-against-the-rest scores under
-  `YAEP_LIK_CATEGORICAL` have no Monte Carlo check through `desc.rng`.
-- **Ordinal likelihood.** No comparison with AEPsych's `OrdinalLikelihood`
-  on a simulated rating observer.
-- **Psychtoolbox QUEST.** `QuestDemo` and the `YQST_SELECT_QUANTILE`
-  placement are not compared; Psychtoolbox is the one QUEST reference
-  implementation not run.
-- **Platforms.** Nothing has run on a platform other than x86-64, or in a
-  browser.
-- **A second translation unit.** Each compile check is one translation
-  unit with the implementation. No check includes a header a second time
-  without it, in the same program.
-
-## Open and close, messages and signed timeouts (stair v0.2.0, quest v0.6.0, aep v0.15.0)
-
-These versions apply the repository conventions (README.md, Conventions)
-to the three headers. No number changed: the posterior, the proposals and
-the snapshots are bit for bit the previous versions'.
-
-- **One lifecycle.** The async layers make a thread from a desc, so they
-  open and close: `yqst_async_open()`, `yaep_async_close()`. A snapshot
-  restore fills a handle and allocates, so it is an open too:
-  `yqst_open_saved()` and `yaep_open_saved()`. `yst_close()` is new and
-  releases nothing, so that every open has a close.
-- **Messages from the calls that change the handle.** Before, only open
-  wrote the message. Now a failed next, update or fit writes it too, so a
-  log line can say why the trial loop stopped. The work moved into private
-  bodies and the public call adds the message, so the success path gains
-  one branch and no `snprintf`. The const queries (predictions,
-  estimates, grids) still return a code or NaN and write nothing: a reader
-  that holds a const pointer never writes the handle. `yaep_next()` and
-  `yaep_argmax()` return -1 for a point that is not a candidate, so only a
-  code below -1 writes a message.
-- **Signed timeouts.** `yqst_async_wait()` and `yaep_async_wait()` take an
-  `int64_t` timeout in nanoseconds, the type of `yrt_pump_wait()`. The
-  Python and MATLAB bindings keep `timeout_s` in seconds and convert; their
-  "wait forever" is `INT64_MAX` now.
-- **`yqst_prior_normal()` returns an int.** False meant only "bad
-  arguments", so it is 0 or `YQST_ERR_ARG` like every other call that can
-  fail.
-- **USAGE builds as C99 and C++17.** The examples zero the desc and set
-  fields. Designated initializers are C++20, and MSVC rejects them in
-  C++17 (C7555).
-
-Checked on 2026-10-10 (Windows 11, MSVC 19.44 /W4 /WX as C and C++17, with
-and without the async layers, and MinGW-w64 gcc -Werror): the three tests
-pass with new checks for the messages and for close on a zeroed handle,
-after a failed open and twice. The compile checks name the open, close and
-wait calls by type.
-
-## Parameter tables and the staircase snapshot (stair v0.3.0, quest v0.7.0, aep v0.16.0)
-
-These versions close two gaps of the experiment definition
-([experiment_format.md](experiment_format.md), 1.4): G6, a parameter table
-for each method's desc, and G12, a snapshot for ysp/stair.h. No number
-changed in any of the three headers.
-
-### One table shape for the three headers
-
-`yst_params()`, `yqst_params()` and `yaep_params()` return a static array of
-rows with the fields of the existing tables (`name`, `type`, `min`, `max`,
-`def`, `unit`, `doc`) and one more, `values`, which an enum fills with
-`"name=value"` pairs in value order. The loader reads the key set and the
-enum names from the table, and the designer builds its panels from it, so
-the two cannot drift apart (rig_spec principle 8). The new tables of the
-other headers have the same shape, so a loader reads every table one way.
-
-Decisions:
-
-- **A row per field a definition sets, not per field of the struct.** The
-  pointers that a definition cannot hold are not rows: the custom model and
-  its context, the generator and its context, and the caller's memory. A
-  row's doc says when a value needs one of them (`pf` custom, `tiebreak`
-  random, `subset_size`, `acq` thompson).
-- **Arrays get a row that says so.** An axis's points, a prior, a
-  per-dimension bound and a candidate list do not fit one scalar. Their type
-  ends in `[]` (`"f64[]"`, `"i32[]"`, `"enum[]"`) and the doc names the
-  length (n, n_dims, n_outcomes - 1, P). Array-of-struct members are named
-  with `[]` (`stim[].lo`), struct members with a dot (`hyperparams_min.mean`,
-  `priors.mean_g.ceiling`). `dim_kind` is an `"enum[]"` with `values`; the
-  shared shape says `values` is for `"enum"`, and an array of enums needs
-  the same names.
-- **`def` is what a zero means when every other field is at its default.**
-  ysp/aep.h has zeros whose meaning depends on other fields (a lengthscale
-  is a quarter of its dimension's range; the psychometric model derives its
-  scales from the intensity axis). Those rows have `def` 0 and the rule in
-  the doc after "0 = ", and a doc that names an exception
-  ("(psychometric: ...)") marks the context where `def` does not hold. A
-  required field has `def` 0, which can be outside `[min, max]`, and its doc
-  starts with "required".
-- **The ranges are what open() accepts on its own.** A bound that another
-  field sets (`select_param` below `n_param`) gives the widest range and the
-  doc the rest.
-
-The tests check each table against a list of the desc's fields that the
-test writes by `offsetof`, so a row must name a real field of the right
-type, and every field must have exactly one row. Each enum's values must
-equal the text the test writes from the C enum, and one past the last value
-must make open() fail. Each scalar row is zeroed in a desc that opens. If
-open() refuses the zero, the row must say "required". If it opens, the
-zero must read back as `def` (stair and quest keep the resolved desc), and
-the zero and `def` must run the same session. For ysp/aep.h, which resolves
-its defaults where it uses them, "the same session" is 10 trials compared
-by their snapshot state bytes, the resolved priors and the fit's bounds. The
-comparison runs in six contexts (the default, UCB, GAUSSIAN, ORDINAL, the
-semiparametric kernel, the psychometric model), each with the fit off and
-on: 363 comparisons over the 83 rows.
-
-### The staircase snapshot
-
-`yst_save_size()`, `yst_save()` and `yst_open_saved()` have the form and
-the rules of `yqst_save()`: magic `"YSTR"` and a format number, every
-integer little-endian byte by byte, the desc as open() resolved it compared
-by the same writer that writes it (so a mismatch names its field), range
-checks on every number read, and a failed load that leaves the handle
-closed with the reason in `yst_error()`.
-
-The snapshot holds the state (counters, the rule's level, the history, the
-recorded reversals), not only the history to replay. A replay is the same
-on one build, but a LOG or DB staircase computes `log10()` and `pow()`,
-and two C libraries can differ in the last bit. The state moves between
-platforms as it is; a replay on another platform could resume one ulp away
-from the saved session.
-
-The header's capacities are not in the format. A snapshot with more trials
-than this build's `YST_MAX_TRIALS` is refused with a message that names the
-macro. The format writes the number of reversals it recorded, so a
-snapshot from a build with another `YST_MAX_REVERSALS` is refused instead
-of read past the arrays.
-
-Size: 143 bytes with a one-step schedule, 8 more for each further step, 20
-a trial and 12 a recorded reversal (2,383 bytes after 100 trials with 20
-reversals). The test checks the formula.
-
-### The fuzz target and what it found
-
-`tests/fuzz/adapt_fuzz.c` feeds untrusted bytes to all three readers:
-`yst_open_saved()`, and the existing `yqst_open_saved()` and
-`yaep_open_saved()`, which had no fuzz target. Its first 60 seconds found a
-read outside an array in ysp/aep.h: the reader took any finite recorded
-outcome, and the next ORDINAL update indexed the cutpoints with it. v0.16.0
-refuses an outcome that is not an integer in 0..K-1 (a non-finite one under
-GAUSSIAN). A staircase that loads must save back to exactly the bytes it
-read, and the target aborts if not.
-
-After the fix, 747,740 inputs over 27 minutes (libFuzzer with ASan, MSVC
-19.44, Windows 11, about 480 inputs a second from 28 seeds: real snapshots
-of seven descs cut at four points) found nothing more. The 1,304-input
-corpus replays clean under gcc 11.4 with `-fsanitize=address,undefined`
-(WSL2).
-
-## Renamed: hyper is hyperparams (aep v0.17.0)
-
-The Windows SDK's rpcndr.h, which `<windows.h>` includes, has `#define
-hyper __int64`. ysp/aep.h 0.16.0 had fields of that name (`desc.hyper`, the
-handle's and the snapshot's `hyper`), so a file that included `<windows.h>`
-before ysp/aep.h did not compile. The player's `player/impl.c` failed this
-way on MSVC: ysp/gfx.h's implementation brings the SDK headers in before
-ysp/aep.h. Two tests had worked around it with `#undef hyper`; a user's
-file had no such fix.
-
-The decision: rename everywhere, so that C, the
-experiment format, the bindings and the documents use one name. Old AEP
-definitions and scripts that use `hyper` break.
-
-| Was | Is |
-|---|---|
-| `yaep_hyper` | `yaep_hyperparams` |
-| `hyper`, `hyper_min`, `hyper_max` (fields, Python keywords, MEX fields) | `hyperparams`, `hyperparams_min`, `hyperparams_max` |
-| `"hyper.outputscale"` (parameter table, definition key) | `"hyperparams.outputscale"` |
-| `GP.hyper()` (Python), `Snapshot.hyper` | `GP.hyperparams()`, `Snapshot.hyperparams` |
-
-Names that do not collide with a macro stay: `yaep_get_hyper()`,
-`no_hyper_prior`, the MEX command `get_hyper`, Python's `Hyper`.
-
-What did not change: the layout of every struct, the snapshot format, and
-every number. Measured on the Linux desktop (gcc 12.2, Release), 0.16.0
-against 0.17.0: the output of `test_aep`, `test_aep_async`, `aep_sim`,
-`aep_audiometric`, `aep_optimize` and `aep_pairwise` is the same except
-the version line and the timing columns; `aep_async` differs in its
-thresholds, and so do two runs of the same 0.16.0 binary, because its fit
-runs in the gaps between frames. `tests/compare/compare_gp_aepsych.py
---libs ysp --reps 3` gives the same 271 CSV rows except `ms_per_trial`.
-The parameter-table check still makes 363 comparisons over 83 rows. A
-rename by text alone would have made it 307: the test picked the fixed
-fields by `strncmp(name, "hyper.", 6)`, and with the new name 6 bytes
-also match the bound rows.
-
-`tests/compile/windows_macros.c` now compiles every header after the
-macros of `<windows.h>`, so a name of this kind fails CI on Linux (see
-that file for the list and its source).
-
-## Bindings
-
-In the shape of the transport bindings: one distribution per header under
-`bindings/python/` on the Limited API, sharing the `ysp` namespace
-(`ysp.stair`, `ysp.quest`, `ysp.aep`), and one MEX function per header
-under `bindings/mex/` (`ysp_stair`, `ysp_quest`, `ysp_aep`). No NumPy
-dependency: axes and candidate sets come in as sequences or buffers, and
-the posterior and the history come out as buffers NumPy can read. The
-`rng` callback is a Python callable, or in MATLAB a function handle or an
-integer seed for a splitmix64 generator the module keeps. A custom
-psychometric function in `ysp.quest` is a vectorized callable passed as
-`pf_batch`, which the header calls once per stimulus instead of once per
-cell (see
-[Custom models](#custom-models-a-batch-callback-in-quest-none-in-the-gp-header)).
-`Async` in `ysp.quest` and `ysp.aep`, and `async_*` in the MEX functions,
-wrap the headers' async layers.
-
-### Enums in the aep bindings
-
-`ysp-aep` 0.17.0.1 and the MEX `ysp_aep` 2.0.0 (2026-12-14) follow
-[One way: enums](bindings.md#one-way-enums). One table in
-[ysp_aep_bind.h](../bindings/python/ysp_aep/ysp_aep_bind.h) gives the
-names to both bindings.
-
-- Python: each set is an `IntEnum` of `ysp.aep`: `Lik`, `Kernel`, `Link`,
-  `Model`, `DimKind`, `Acq` for the desc, and `Stop` and `ErrorCode` for
-  the results (`stop_reason`, `Error.code`, a snapshot's `stop`,
-  `update_rc` and `threshold_rc`). A keyword takes a member of its class
-  only (`dim_kind` a list of `DimKind`); a name, a bare int or `None`
-  gives `TypeError`. `Async.policy` is a `ysp.rt.Policy`: `ysp.rt` owns
-  the set of `ysp/rt.h`, `ysp-aep` depends on `ysp-rt` and does not
-  re-export the class. The module ships `ysp-stubs/aep.pyi`.
-- MEX: a desc's `lik`, `kernel`, `link`, `model`, `acq` and `dim_kind`
-  are lower-case names, in any case; a number gives `ysp_aep:arg`. A
-  result is the name: `stop_reason`, an update's code, a snapshot's
-  `stop`, `update_rc` and `threshold_rc`, and `async_policy`. The error
-  ids are the code names (`ysp_aep:nocross`); `'strerror'` is gone. No
-  set is in a numeric array (a snapshot's `proposed` is an index or a
-  code), so there is no `'constants'`.
-
-### Enums in the stair and quest bindings
-
-`ysp-stair` 0.3.0.2, `ysp-quest` 0.7.0.2 and the MEX `ysp_stair` and
-`ysp_quest` 2.0.0 (2026-12-14) follow the same rules. The tables are
-[ysp_stair_bind.h](../bindings/python/ysp_stair/ysp_stair_bind.h) and
-[ysp_quest_bind.h](../bindings/python/ysp_quest/ysp_quest_bind.h).
-
-- `ysp.stair`: `Rule`, `StepType` and `Estimator` for the arguments,
-  `Stop` for `stop_reason`, and `Event`, an `IntFlag`, for what `update`
-  returns. There is no error-code class and no `strerror`: no call returns
-  a code, and each failure raises its own exception. The MEX `update`
-  returns a cell of event names (`{'step', 'reversal'}`), and
-  `'strerror'` is gone there too.
-- `ysp.quest`: `PF`, `Select`, `Tiebreak` and `Estimator` for the
-  arguments, `Stop` for `stop_reason` and a snapshot's `stop`, and
-  `ErrorCode` for a snapshot's `update_rc` and for `strerror`. The code is
-  a class here because a snapshot carries one: the async thread cannot
-  raise into the caller. `Async.policy` is a `ysp.rt.Policy`, as in
-  `ysp.aep`; `ysp-quest` depends on `ysp-rt`. In MATLAB the same values
-  are lower-case names, and `'strerror'` takes a name.
-- Both: an argument takes a member of its class only (in MATLAB a name, in
-  any case); a string, a bare int or `None` gives `TypeError` (in MATLAB a
-  number gives `ysp_<name>:arg`). The `MAX_*` sizes and `ASYNC_QUEUE` stay
-  int constants. The stair, quest and aep sets have the same class names
-  in places (`Stop`, `Estimator`) but different members and values, so
-  each module owns its own; only `Policy` is shared.
-
-The point is comparison. Each binding came with the comparison script that
-runs it beside its reference implementation on one response stream; see
-[Verification](#verification).
-
-## Open questions
-
-- Whether the categorical one-vs-rest acquisition is good enough, or the
-  Monte Carlo score should be the default when `desc.rng` is present. Not
-  measured; see [Open items](#open-items).
-- Ordinal cutpoint fitting with few trials per category is poorly
-  conditioned. The header defaults to fitting them when `desc.fit` is on.
-  Whether that default should flip to fixed is not measured.
-
-Answered since: the GP trial ceiling. Conjugate-gradient Newton steps
-(`desc.pcg_threshold`) lift the Laplace refactorization. The history now
-lives in the memory block, so `YAEP_MAX_TRIALS` can be raised to 2048
-without growing the handle, and the N^2 matrices are the caller's memory
-(97.9 MB for Bernoulli at N = 2048, M = 256). A single-precision build
-(`YAEP_REAL=float`) halves the matrices and passes the same test with
-the tolerances its PRECISION section lists, but it saves memory, not time,
-so double stays the default.
-
-## WebAssembly
-
-The four computation headers compile under emcc with no change and their
-full test suites pass under node with the same numbers as native
-(checked in the `emscripten/emsdk` image; CI runs the same). Two facts
-for a browser rig: the handles are large and the tests keep them on the
-stack, so the build needs a real stack (`-sSTACK_SIZE`) and memory growth
-for the arenas; and ysp/rt.h 0.4.0 has an Emscripten branch (clock via
-`clock_gettime`, the scheduling ladder collapsed to normal, waits as
-nanosleep plus spin for worker threads, node and tools, never the browser
-main thread, threads under `-pthread` with cross-origin isolation), so
-the pump and both async layers run under node: the QUEST+ and GP async
-suites pass there bit-identical to their synchronous runs. Nothing has
-run in a browser yet; the main-thread and clock-coarsening statements
-are the browsers' documented rules. The synchronous calls fit a
-`requestAnimationFrame` interval as they fit a display frame, so a
-browser experiment needs neither threads nor the pump. ysp/serial.h has
-no wasm backend; a Web Serial transport would be a new backend.
-
-## What AEPsych covers, and what this collection did about it
-
-Compared against AEPsych's current model, acquisition and generator lists
-(2026-09-23). Every item below is implemented, by ysp/aep.h 0.14.0 at
-the latest, with its own tests, benchmark numbers in the header's manual,
-and a version bump; none changed a measured default, so every earlier
-number still reproduces.
-
-1. Runtime prior knobs. Every prior parameter is in a `priors` block in
-   the GP desc with zero as the measured default, so a binding can set it
-   per session; `no_hyper_prior` stays as the master switch.
-2. Optimization acquisitions on the GP: UCB, expected improvement and
-   Thompson sampling, with `yaep_argmax`, for "find the setting the
-   observer prefers" rather than a level set.
-3. Pairwise comparisons: a pairwise probit likelihood (two points per
-   trial, which was preferred), Laplace on the difference, a latent
-   utility with its argmax.
-4. Mixed parameters: integer and categorical dimensions with a categorical
-   kernel, honored by candidates, init, refinement and the threshold search.
-5. Monotonic projection of the posterior mean in chosen dimensions.
-6. Scale: conjugate-gradient Newton steps with the previous factor as
-   preconditioner (`pcg_threshold`, default 512, so earlier results are
-   untouched). Measured update cost at N = 512, 1024 and 2048: 15, 130 and
-   1170 ms against 34, 340 and 3860 ms factored; the crossover is near
-   N = 100. Past about 400 trials no exact update fits a frame either
-   way, and the manual points long sessions to the async layer or
-   `refit_every`. Fits and the psychometric model's mode search got the
-   same treatment in v0.14.0 behind `fit_pcg`, off by default: one
-   factorization per search for the log determinant, which has to stay
-   exact because most line-search decisions are within 1e-3 nats, and
-   preconditioned CG for the solves. At 500 6-D trials a GP fit goes from
-   6.9 to 3.4 s and a psychometric fit from 168 to 43 s on an idle core.
-   Opt-in because on the psychometric model's flat lengthscale ridge the
-   tolerance-level differences end a fit at a slightly different point
-   (log marginal -68.503 against -68.500, threshold 1.318 against
-   1.314 dB); the default path is bit-identical to v0.13.1.
-7. Snapshots for the GP and QUEST+ handles, in the shape of
-   `ytr_save` / `ytr_open_saved`, so a session resumes without replay. The
-   GP test resumes 132 sessions over 11 configurations, and the QUEST+
-   test cuts 5 configurations at 4 trials each; every resume is
-   byte-identical to the uninterrupted run under gcc and MSVC.
-
-Left as they are on purpose: the further look-ahead acquisitions
-(GlobalMI, the SUR family) beyond EAVC and LocalMI; independent
-multi-outcome models, which are K handles; variational inference, which
-PCG makes unnecessary at session scale; and AEPsych's server, database
-and plotting layer. A server exists there because the model is too slow
-to run in the experiment process; these headers fit a frame, so the
-experiment calls them directly, and a MATLAB or Python session has the
-MEX or the binding. Persistence is the snapshot plus the caller's own
-data file.
 
 ## References
 

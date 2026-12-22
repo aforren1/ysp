@@ -732,9 +732,10 @@ Decisions (2026-10-05):
 
 Open questions:
 - How far ahead must `ytl_peek()` look for audio? That is the audio
-  path's measured scheduling lead plus one frame. ysp/audio.h v0.1.0
-  measured the shortest lead with no late onset at 43.5 to 54.5 ms
-  (WASAPI shared, 10 ms periods, this laptop; docs/audio.md). The
+  path's measured scheduling lead plus one frame. ysp/audio.h measured
+  the shortest lead with no late onset at 40 ms at its default queue of 2
+  (WASAPI shared, 10 ms periods, this laptop; docs/audio.md, "Shortest
+  safe lead"). The
   line-in loopback test is still needed for the output latency itself.
 - Answered (v0.4.0): the arena has no default. An inline arena would grow
   every handle, and the handle is already 64 KB.

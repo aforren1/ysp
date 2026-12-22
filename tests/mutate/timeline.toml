@@ -1,14 +1,11 @@
 
-# ysp/timeline.h mutants: RATE (v0.4.0), the sequence code (ytl_seq) and
-# TARGETS (v0.6.0). docs/timeline.md: 24 RATE mutants, 21 caught and 3
-# equivalent; 19 sequence mutants, all caught; 20 target mutants (tgt-*),
-# all caught; 26 v0.7.0 mutants (v07-*: yoyo, records, prune), all caught;
-# 14 v0.8.0 mutants (v08-*: trigger channels, parameter tables), all caught;
-# v08-02 (ytl_trigger_ch()'s own negative check) went in v0.8.1, when the
-# check moved into ytl_add() (v081-*, 4 mutants). v0.8.2: ytl_seq_at() and
-# ytl_find_mark() (v082-*, 6 mutants). v0.9.0: periodic segments,
-# ytl_value_at(), the curve-slot limit and the yoyo overflow (v09-*).
-# The v0.3.0 list (23) was not kept.
+# ysp/timeline.h mutants: base rates (rate-*), sequences (seq-*), messages
+# and close (conv-*), targets (tgt-*), yoyo, set records and prune (v07-*),
+# trigger channels and parameter tables (v08-*), the negative trigger
+# channel check in ytl_add() (v081-*), ytl_seq_at() and ytl_find_mark()
+# (v082-*), and periodic segments, ytl_value_at(), the curve-slot limit
+# and the yoyo range check (v09-*). rate-01, rate-03 and rate-15 are
+# equivalent; each `why` says why.
 header = "ysp/timeline.h"
 
 [test.timeline]
@@ -469,7 +466,7 @@ why = "Arena curves follow the keys; reading them at the keys' start reads keys 
 find = '    return ytl__ease(a, curves, keys + n, a->value, b->value,'
 replace = '    return ytl__ease(a, curves, keys, a->value, b->value,'
 
-# v0.5.0 conventions: messages and close.
+# Messages and close.
 
 [[mutant]]
 id = "conv-01"
@@ -502,7 +499,7 @@ replace = '''
     }
     return rc;'''
 
-# --- TARGETS (v0.6.0) -------------------------------------------------------
+# --- TARGETS ----------------------------------------------------------------
 
 [[mutant]]
 id = "tgt-00"
@@ -675,7 +672,7 @@ why = "A fired YTL_CALL_* event calls its tween's function after the pass."
 find = '            else if (e->kind == YTL_CALL_START || e->kind == YTL_CALL_COMPLETE) ytl__due(tl, e);'
 replace = ''
 
-# v0.7.0: yoyo's reverse ease, set records, prune of overridden tweens.
+# Yoyo's reverse ease, set records, prune of overridden tweens.
 
 [[mutant]]
 id = "v07-00"
@@ -894,7 +891,7 @@ why = "After a clear nothing pruned remains, and every time replays."
 find = '        if (base == YTL_ALL_BASES || base == i) tl->bases[i].pruned = 0;'
 replace = ''
 
-# v0.8.0: trigger channels and the parameter tables (v08-*).
+# Trigger channels and the parameter tables (v08-*).
 
 [[mutant]]
 id = "v08-00"
@@ -1033,7 +1030,7 @@ why = "Only a TRIGGER's target is a channel; a MARK's and a user kind's are the 
 find = '    if (e->kind == YTL_TRIGGER && e->target < 0) return YTL_ERR_ARG;'
 replace = '    if (e->kind <= YTL_TRIGGER && e->target < 0) return YTL_ERR_ARG;'
 
-# --- v0.8.2: ytl_seq_at() and ytl_find_mark() ------------------------------
+# --- ytl_seq_at() and ytl_find_mark() --------------------------------------
 
 [[mutant]]
 id = "v082-00"

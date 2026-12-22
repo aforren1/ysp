@@ -1,4 +1,4 @@
-# ysp/stair.h mutants: the v0.3.0 snapshot (yst_save, yst_open_saved) and the
+# ysp/stair.h mutants: the snapshot (yst_save, yst_open_saved) and the
 # parameter table (yst_params). Mutant 00 is a control with no effect; it
 # must survive.
 header = "ysp/stair.h"

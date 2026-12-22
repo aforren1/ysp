@@ -1,7 +1,8 @@
 /* trials_data_cols.c - the data writer's cost per row at 26, 64 and 256
- * columns (ysp/trials.h v0.6, gap G10), its handle sizes, and with glibc
+ * columns (gap G10), its handle sizes, and with glibc
  * the allocations of open() and of the writes. Build it against the
- * headers to compare (docs/trials.md, v0.6, has the table):
+ * headers to compare (docs/trials.md, "Data writer columns", has the
+ * table):
  *
  *     cc -O2 -Iinclude tests/compare/trials_data_cols.c -o cols -lm
  *     ./cols

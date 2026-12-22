@@ -157,7 +157,7 @@
  *   runs nothing (the player does). The checks that need the rig, a table
  *   or another header run only through THE HOST; a NULL function skips
  *   its check. Where format part 3 is not exact, the loader takes one
- *   reading (docs/experiment.md, "Explanation: gaps found in the format").
+ *   reading (docs/experiment.md, "Gaps found in the format").
  *   The unit test reads files, so it does not run under emcc; only the
  *   compile check does. Decisions and measurements: docs/experiment.md.
  *

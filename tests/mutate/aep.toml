@@ -1,4 +1,4 @@
-# ysp/aep.h mutants: the v0.16.0 parameter table (yaep_params) and the
+# ysp/aep.h mutants: the parameter table (yaep_params) and the
 # snapshot reader's outcome check. The test runs with YAEP_TEST_ONLY=params,
 # which runs those checks alone (seconds instead of minutes). Mutant 00 is a
 # control with no effect; it must survive.

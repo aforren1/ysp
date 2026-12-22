@@ -1,4 +1,4 @@
-# ysp/quest.h mutants: the v0.7.0 parameter table (yqst_params). Mutant 00
+# ysp/quest.h mutants: the parameter table (yqst_params). Mutant 00
 # is a control with no effect; it must survive.
 header = "ysp/quest.h"
 
