@@ -1,14 +1,12 @@
-# v0.9.2: the elev- mutants (the RLIMIT_RTPRIO ceiling of
-# yrt_thread_elevate() and the SCHED_OTHER start of the worker and pump
-# threads) run on Linux only, for a user with an rtprio grant in
-# limits.conf and without CAP_SYS_NICE; the check skips otherwise, and
-# they survive.
-# ysp/rt.h mutants: the device clock fit (DEVICE CLOCK FIT, v0.6.0) and the
-# per-user folders (PER-USER FOLDERS, v0.7.0). The test runs the fit's and
-# the folders' part of tests/adapt/rt_test.c only (YRT_TEST_FIT_ONLY),
-# which takes about a second. docs/rt.md lists the results. The dir-
-# mutants run on Windows, where the runner runs; dir-10 is POSIX code
-# (see its note).
+# The elev- mutants (the RLIMIT_RTPRIO ceiling of yrt_thread_elevate() and
+# the SCHED_OTHER start of the worker and pump threads) run on Linux only,
+# for a user with an rtprio grant in limits.conf and without CAP_SYS_NICE;
+# the check skips otherwise, and they survive.
+# ysp/rt.h mutants: the device clock fit (DEVICE CLOCK FIT) and the
+# per-user folders (PER-USER FOLDERS). The test runs the fit's and the
+# folders' part of tests/adapt/rt_test.c only (YRT_TEST_FIT_ONLY), which
+# takes about a second. docs/rt.md has the design. The dir- mutants run on
+# Windows, where the runner runs; dir-10 is POSIX code (see its note).
 header = "ysp/rt.h"
 
 [test.fit]
@@ -167,7 +165,7 @@ find = '''        f->rejected += (uint32_t)f->pend_n;
         f->pend_n = 0;'''
 replace = '''        f->rejected += (uint32_t)f->pend_n;'''
 
-# --- BRACKET's range of slopes (v0.12.0) -------------------------------------
+# --- BRACKET's range of slopes ----------------------------------------------
 
 [[mutant]]
 id = "fit-18"
@@ -250,7 +248,7 @@ why = "An offline refit of a BRACKET session needs each bucket's lower bound."
 find = '            ev.u.i64[4] = f->ly[i];'
 replace = '            ev.u.i64[4] = 0;'
 
-# --- per-user folders (v0.7.0) ---------------------------------------------------
+# --- per-user folders ------------------------------------------------------------
 
 [[mutant]]
 id = "dir-01"
@@ -355,7 +353,7 @@ why = "A closed handle must refuse pairs and report no map, as a zeroed one does
 find = '''    if (f) memset(f, 0, sizeof *f);'''
 replace = '''    (void)f;'''
 
-# v0.9.0: the virtual clock (VIRTUAL CLOCK; tests/adapt/rt_test_virtual.h,
+# The virtual clock (VIRTUAL CLOCK; tests/adapt/rt_test_virtual.h,
 # which the fit-only build runs too).
 
 [[mutant]]
@@ -474,7 +472,7 @@ why = "A cost read on the virtual clock must be real: through yrt_now_ns() a dra
 find = '''int64_t yrt_real_ns(void) { return (int64_t)yrt__now(); }'''
 replace = '''int64_t yrt_real_ns(void) { return yrt__clock(); }'''
 
-# v0.11.0: yrt_real_sleep_until(), the wait on the real counter (PACING;
+# yrt_real_sleep_until(), the wait on the real counter (PACING;
 # tests/adapt/rt_test_virtual.h). rsl-03 waits until the test's timeout.
 
 [[mutant]]
@@ -517,11 +515,11 @@ replace = '''    return (int64_t)yrt__sleep_until((uint64_t)deadline_ns, yrt__un
 
 int64_t yrt_spin_until(int64_t deadline_ns) {'''
 
-# The clock correlation's edge mode (2026-10-22). Its test case lost its
-# wall-clock upper bound, which a loaded machine broke; these check that
-# the lower bounds and the edge count still see a fault. Test "rt" is the
-# whole test (about 6 s alone, 70 to 130 s with 128 busy threads on 16
-# logical processors).
+# The clock correlation's edge mode: the edge count, the default timeout
+# and the edge rule. Its test case has no wall-clock upper bound, which a
+# loaded machine breaks; it checks lower bounds and the edge count. Test
+# "rt" is the whole test (about 6 s alone, 70 to 130 s with 128 busy
+# threads on 16 logical processors).
 
 [[mutant]]
 id = "corr-01"
@@ -549,7 +547,7 @@ find = '''            if (v != v_old) {
 replace = '''            if (1) {
                 w = b - a_old;'''
 
-# v0.9.1: yrt_sleep_ns() near INT64_MAX on the virtual clock (docs/rt.md,
+# yrt_sleep_ns() near INT64_MAX on the virtual clock (docs/rt.md,
 # "A wait without end").
 
 [[mutant]]
@@ -607,7 +605,7 @@ test = "fit"
 why = "At or below the IRQ threads' 50, the ceiling measured no better than FIFO 1 and ties with them; elevate takes 1, as Psychtoolbox does."
 find = "            sp.sched_priority = rl.rlim_cur > 50 ? (int)rl.rlim_cur : 1;"
 replace = "            sp.sched_priority = (int)rl.rlim_cur;"
-# v0.10.0: the macOS clock is mach_absolute_time() (docs/rt.md, "The clock
+# The macOS clock is mach_absolute_time() (docs/rt.md, "The clock
 # is mach_absolute_time()"). The code exists on macOS only, so these run there.
 
 [[mutant]]
@@ -647,7 +645,7 @@ why = "yrt_get_clock_info() and correlation's floor would state 1000 ns for a 42
 find = '''#define YRT__RES_CLOCK CLOCK_UPTIME_RAW'''
 replace = '''#define YRT__RES_CLOCK CLOCK_MONOTONIC'''
 
-# v0.10.1: a thread without the TIME_CONSTRAINT rung waits on a critical
+# A thread without the TIME_CONSTRAINT rung waits on a critical
 # kevent timer (docs/rt.md, "The wait on macOS"). Caught by
 # tests/adapt/rt_test_darwin_wait.h; macOS code, so these run there.
 
@@ -723,9 +721,10 @@ replace = '''    pthread_join(s->thread, NULL);
     pthread_mutex_destroy(&s->mtx);
     w->policy = YRT_POLICY_NONE;'''
 
-# v0.12.1, yrt_pump_wait() reads the clock before it looks, and not under
-# the ring lock (rt_test.c, test_wait_stall): each mutant puts back one half
-# or both of v0.12.0's order
+# yrt_pump_wait() reads the clock before it looks, and not under the ring
+# lock (docs/rt.md, "The pump wait's clock before the look"; rt_test.c,
+# test_wait_stall): each mutant puts back one half or both of the other
+# order (the clock after the look, under the lock)
 [[mutant]]
 id = "rws-01"
 name = "the pump wait's clock after the look, under the ring lock"
