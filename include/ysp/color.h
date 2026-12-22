@@ -371,7 +371,7 @@
  *   ---------------------------------------------------------------------
  *   No number in this header is a measurement of light. Every check is
  *   arithmetic against published values and reference code
- *   (docs/color.md, "Verification").
+ *   (docs/color.md, "Measurements").
  *   Left out: ICC profiles, color appearance models (CIECAM02, CAM16),
  *   color difference formulas, reflectances and spectral rendering, named
  *   colors. The CIE 2006 age and field-size model (it needs lens and

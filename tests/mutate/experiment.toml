@@ -279,7 +279,7 @@ replace = '''0x428a2f99u'''
 id = "e-33"
 name = "no LF after the canonical bytes"
 test = "experiment"
-why = "One LF, as the pack stores the definition (pack.md 16)."
+why = "One LF, as the pack stores the definition (pack.md 4.12)."
 find = '''    out[need] = '\n';
     out[need + 1] = 0;
     *bytes = out;
@@ -308,7 +308,7 @@ replace = '''            if (0) keys[nx++] = v->map[k].key;'''
 id = "e-36"
 name = "practice can be true without its rule"
 test = "experiment"
-why = "pack.md 16: a key is required only for a value some trial can take."
+why = "A key is required only for a value some trial can take (pack.md, Decisions: the definition and its lookups)."
 find = '''            if ((i >= 3 || s->rt[i]) && yexp__lv_push(c, "true")) return -1;'''
 replace = '''            if (yexp__lv_push(c, "true")) return -1;'''
 

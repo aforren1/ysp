@@ -274,7 +274,7 @@ typedef struct ylay_block {
 
 /* Lays out text (n bytes, or to its NUL when n < 0) into b. b's arrays grow
  * only when too small, so laying out again at the same size or smaller
- * allocates nothing here; Skribidi allocates (docs/layout.md, Cost).
+ * allocates nothing here; Skribidi allocates (docs/layout.md, Costs).
  * Builds the glyphs the result uses that the font sets lack. */
 int  ylay_layout(ylay_lib* L, const char* text, int n, const ylay_style* st,
                    const ylay_span* spans, int n_spans, ylay_block* b);

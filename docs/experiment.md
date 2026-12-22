@@ -294,7 +294,7 @@ reading was taken and can move; the section number is the reference.
 | A message about a lane | Names the role or control without its lane (`'hand' gives 1 lane` for `hand.x`) |
 | Lowering and running | The player ([player.md](player.md)) lowers the checked form. Version 2 is lowered and run on `--sim` ([player.md](player.md), "Format version 2"); its readings are F19 to F33 above |
 | A real run with a signal role | Needs the device's adapter in the rig profile's `signals`: raw mice and eye trackers have one; an absolute device's map (a pen) is not built (G18). The player's host supplies `sigrole()` from the profile's `signals`; on `--sim` it checks only the roles a profile has |
-| The pack tool's host | The pack tool calls `yexp_load()` and `yexp_canonical()` (pack.md 16). It supplies entries, columns, levels and `ytr_rules()`; the rig, the parameter tables and `ytl_check_ops()` are skipped at build |
+| The pack tool's host | The pack tool calls `yexp_load()` and `yexp_canonical()` (pack.md 5.4). It supplies entries, columns, levels and `ytr_rules()`; the rig, the parameter tables and `ytl_check_ops()` are skipped at build |
 | The host's run-time checks | The player is the host that calls `ytr_rules()`, a dry `ytr_open()` and `ytl_check_ops()` at the variables' extremes; `tests/player/` runs them against real tables and a real rig profile |
 | Other platforms | No measurement on macOS, Windows or emcc. The unit test is not in the emcc CI list because it reads files; the compile check is |
 | Format gaps | G14 to G17 are closed; G18 to G20 are open |

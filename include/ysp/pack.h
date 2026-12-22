@@ -603,7 +603,8 @@ static uint32_t ypak__rd32(const uint8_t* b) {
     return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
 }
 /* MSVC does not fuse the byte loads into one load, which halved XXH64's rate
- * there (measured, docs/pack.md 8); every MSVC target is little-endian. */
+ * there (measured, docs/pack.md, "Decisions: the container and the
+ * reader"); every MSVC target is little-endian. */
 #if defined(_MSC_VER)
 static uint64_t ypak__rd64(const uint8_t* b) { uint64_t v; memcpy(&v, b, 8); return v; }
 #else

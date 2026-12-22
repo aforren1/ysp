@@ -391,7 +391,7 @@ static void make_sources(void) {
     copy_in("shaders/plaid.glsl");
     copy_in("main.json");
     copy_in("readme.txt");
-    /* phase 3 sources (docs/pack.md 13) */
+    /* sources from other programs (docs/pack.md, "Sources from other programs") */
     {
         bb app;
         xlsx_file(W "/tables/cond.xlsx", g_sheet1);

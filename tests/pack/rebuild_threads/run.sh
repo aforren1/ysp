@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
-# Hand test (docs/pack.md 14): a pack whose ffmpeg step ran on the build
-# machine's thread count rebuilds byte for byte on another machine that has
-# the same ffmpeg version, with the recorded count.
+# Hand test (docs/pack.md, "How to check a rebuild on another machine"):
+# a pack whose ffmpeg step ran on the build machine's thread count
+# rebuilds byte for byte on another machine that has the same ffmpeg
+# version, with the recorded count.
 #
 #   run.sh build   YPAK FFMPEG MOVIE DIR   on the first machine: three packs
 #                                          (mpeg1video, libx264, libx265) of
@@ -12,8 +13,9 @@
 #                                          all three print `identical`
 #
 # MOVIE is PsychoPy's psychopy/demos/coder/stimuli/jwpIntro.mp4 (the clip
-# of docs/pack.md 9.1). The tool adds info=0 for libx265 and -flags
-# +bitexact -dct int -idct simple for mpeg1video itself (2026-10-20);
+# of docs/pack.md, "Readers against other readers"). The tool adds
+# info=0 for libx265 and -flags +bitexact -dct int -idct simple for
+# mpeg1video itself;
 # libx264 rebuilds the same only on a CPU with the same SIMD path.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

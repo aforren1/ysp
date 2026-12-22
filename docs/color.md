@@ -1,17 +1,24 @@
 # ysp/color.h design notes
 
-Status: v0.4.0, 2026-10-21 (`ycol_michelson()`, section "Michelson
-contrast in light"); v0.1.0, 2026-10-06. ysp/gfx.h v0.5.0 takes its calibration,
-PAINT's spaces and VIDEO's primaries from this header (stages A to C
-below, each checked bit for bit). The Python and MATLAB/Octave bindings
-exist, and a MATLAB run compares the header with Psychtoolbox. Section
-"Decisions" records the design decisions.
+This note explains the design of ysp/color.h: why a color header and a
+context, the model, the split from ysp/gfx.h, the bindings, the decisions
+and the measurements. ysp/gfx.h takes its calibration, PAINT's spaces and
+VIDEO's primaries from this header. No number here is a measurement of
+light: every check is arithmetic against published values and reference
+code.
+
+The numbers come from these machines:
+
+- **The laptop**: Windows 11, an i7-1360P with Iris Xe graphics (MSVC
+  19.44, MinGW-w64 gcc 14.3 and 16.1, gcc 11.4 and 13.3 in WSL2), with
+  MATLAB R2023a and Octave 10.1.
+- **The Linux desktop**: Debian 12, an i5-14500, gcc 12.2, with Octave
+  7.3.0 and CPython 3.12.14.
 
 ## Why a color header
 
-The user asked for color utilities, "easy x_to_rgba functions, but maybe
-that's insufficient". A plain `x_to_rgba()` is the wrong shape for three
-reasons:
+A request for "easy x_to_rgba functions" names the obvious shape. A plain
+`x_to_rgba()` is the wrong shape for three reasons:
 
 1. A stimulus color is linear device RGB on a measured display. Every
    conversion must go through a calibration: measured, or nominal and
@@ -22,11 +29,9 @@ reasons:
    the largest contrast along a direction about a background, the
    boundary of the gamut in an isoluminant plane.
 
-This reverses rig_spec 4.8 ("a standalone color header: not planned") and
-the 4.3 sentence "no general color library". The boundary stays narrow:
-no ICC profiles, no color appearance models (CIECAM02, CAM16), no color
-difference formulas, no reflectances or spectral rendering, no named
-colors. rig_spec changes when the extraction lands (stage D).
+The boundary stays narrow: no ICC profiles, no color appearance models
+(CIECAM02, CAM16), no color difference formulas, no reflectances or
+spectral rendering, no named colors.
 
 ## Why a context, not a calibration argument
 
@@ -60,32 +65,6 @@ or a functional cast (C++20), as ysp/timeline.h's op macros are. C++17
 uses `ycol_make(space, a, b, c)`. A macro needs at least one field,
 because empty braces are not C99.
 
-## Decisions
-
-Options considered for the design, each with its measurement where one
-was made. Rows are not deleted.
-
-| Option | Measured | Decision |
-|---|---|---|
-| A standalone color header | Not measured: a design question | Yes, with the boundary in [Why a color header](#why-a-color-header) |
-| Compatibility names in ysp/gfx.h | Not measured | Aliases only during the extraction, never in a release ([Extraction from ysp/gfx.h](#extraction-from-yspgfxh)) |
-| The black in CIELAB, CIELUV, Oklab | Not measured | Absolute XYZ, black included. ysp/gfx.h's OKLAB paint has the black term too |
-| D65 sources by default | Not measured | Relative luminance, no adaptation (ysp/gfx.h's video choice), printed by `ycol_ctx_describe()` so every session logs it |
-| A cone space from CIE 1931 XYZ when there are no spectra (a fixed least-squares 3 x 3 to SS2 LMS) | A DKL L-M axis made through it at mid-gray, checked with the true spectra of a typical CRT and an Apple Studio Display (colour-science): an S-cone leak of 7 to 16 percent of the L-M modulation ([No cone space from XYZ](#no-cone-space-from-xyz)) | Refused. Datasheet spectra are allowed with the flag `YCOL_CAL_SPECTRA_NOMINAL`, set by `ycol_cal_set_spectra_nominal()` and shown in every describe line |
-| Participant luminance | Not measured | As designed ([Participant luminance](#participant-luminance)). Oklab never takes it |
-| CIE 2006 age model; Smith-Pokorny and Judd-Vos fundamentals | Not measured | Left out, with the reason, under LIMITS in the manual |
-| Display P3 and Rec. 2020 | Not measured | Source spaces like sRGB, through the same code path (primaries, white, transfer) |
-| Space names in strings | Not measured | "cielab", "cielch", "cieluv", "cielchuv", to keep them apart from CSS `lab()`, which has a D50 white |
-| Python color type | Not measured | A namedtuple |
-| Color tweens | `examples/color/bench.c`: a DKL direction 22 to 27 ns a call (MSVC), an OkLCh gamut ring of 360 hues 0.8 to 1.0 ms, on the Iris Xe laptop ([Cost](#cost)) | The answer was to measure the conversions with the bench; every bar is met |
-| Gamut tolerance `eps` of 1e-9 (double round-off) | A nominal sRGB calibration put an sRGB primary "OUT by 8.3e-08". The float-storage bound is 7.2 u (sRGB), 5.8 u (Display P3) and 4.7 u (BT.2020), u = 2^-24; the test measures at most 0.9 u at the corners and 1.4 u for #ff8800 ([Gamut](#gamut)) | `eps` = 2^-20 = 16 u, fixed |
-| Ottosson's printed 10-digit inverse of Oklab's M2 | 2.4e-7 from the exact inverse in linear RGB; round trip 2.6e-7 against 6.1e-15 ([Round trips](#round-trips)) | The header inverts M2 exactly. ysp/gfx.h's shader keeps the printed inverse, inside its paint tolerance |
-| CSS Color 4 gamut mapping | Not measured: its last step is a clip within a JND | Not offered ([Gamut](#gamut)) |
-| A choice of gamma models (BrainardLabToolbox) | Not measured | One monotone cubic, stated, rebuilt from the readings ([Compared with other toolboxes](#compared-with-other-toolboxes)) |
-| `ycol_ctx_init()` with a caller buffer for the message | Not measured | `ycol_ctx_open()`: the message and code in the context, readers keep their reports ([Open, close and the context's message](#open-close-and-the-contexts-message-v020)) |
-| `values` after `offset` in `ycol_param`, or `offset` moved to the end | Not measured | After `offset`: a reader by field name does not see the order ([Enum values in the parameter table](#enum-values-in-the-parameter-table-v030)) |
-| `ycol_michelson()`: one call or two; light from the readings' Y or the XYZ matrix; photometric Y or the participant's luminance | Against the xyY path, within 1.1e-16 | One call, the readings' Y, photometric Y ([Michelson contrast in light](#michelson-contrast-in-light-v040)) |
-
 ## The model
 
 ### Three levels in the calibration
@@ -104,13 +83,13 @@ A conversion that needs a missing level is refused with
 - Linear device RGB is ysp/gfx.h's scene value: per gun 0..1, in
   proportion to that gun's light above black.
 - XYZ, xyY and LMS are absolute: the light at the eye, black included.
-  This is how `ygfx_cal_lms()` already treated LMS.
+  The raw `ycol_cal_lms()` treats LMS the same way.
 - CIELAB, CIELUV and Oklab take absolute XYZ against the reference white:
   `desc.white`, or the XYZ of device (1, 1, 1), black included.
 - Oklab divides XYZ by the white's Y and applies Ottosson's M1 with no
   adaptation, unless `desc.adapt` is BRADFORD. The inverse of M2 is
   computed exactly; Ottosson's printed 10-digit inverse, which ysp/gfx.h's
-  shader uses, leaves 2.4e-7 in linear RGB (measured below).
+  shader uses, leaves 2.4e-7 in linear RGB ([Round trips](#round-trips)).
 - D65 sources (sRGB, Display P3, Rec. 2020) decode by their transfer
   function with the sign kept, go to XYZ by the matrix made from their
   primaries and D65, then to this display. Relative (the default,
@@ -152,9 +131,9 @@ invertible. Between the XYZ family and the cone family it sets
   2^-20 = 9.54e-7, below 1/1000 of a 10-bit code (9.78e-7). Margins and
   the distance are exact, with no tolerance. The tolerance is the
   precision of the stored data, not double round-off: the calibration
-  stores its readings as float, each to a relative u = 2^-24. Stage 0 had
-  eps = 1e-9, and an sRGB primary on a nominal sRGB calibration came out
-  "OUT by 8.3e-08": a false alarm on day one.
+  stores its readings as float, each to a relative u = 2^-24. With
+  eps = 1e-9, an sRGB primary on a nominal sRGB calibration comes out
+  "OUT by 8.3e-08": a false alarm.
 - The bound behind eps, to first order: the error that float storage puts
   in a device value is at most the sum over every stored float f of
   |d rgb / d f| f u. For a nominal display and a source with the same
@@ -180,9 +159,9 @@ invertible. Between the XYZ family and the cone family it sets
 
 - XYZ is CIE 1931 2 degree, from the readings' chromaticities.
 - Cones: SS2 (Stockman and Sharpe 2000, the CIE 170-1:2006 2 degree
-  fundamentals, CVRL linss2_10e_1) or SS10 (CVRL linss10e_1, new). The
-  SS10 table came from colour-science 0.4.7; the same script made the SS2
-  table bit for bit equal to ysp/gfx.h's, CVRL's blank S above 615 nm as 0.
+  fundamentals, CVRL linss2_10e_1) or SS10 (CVRL linss10e_1). The SS10
+  table comes from colour-science 0.4.7; the same script makes the stored
+  SS2 table bit for bit, CVRL's blank S above 615 nm as 0.
 - Standard luminance: 0.68990272 L + 0.34832189 M (2 degree), 0.69283932 L
   + 0.34967567 M (10 degree). A least-squares fit of colour-science's CIE
   2008 physiological LEFs on the tables gives 0.68990262, 0.34832198 and
@@ -192,8 +171,7 @@ invertible. Between the XYZ family and the cone family it sets
 
 ### No cone space from XYZ
 
-The rule stays: without spectra, the cone spaces refuse. The alternative
-was a fixed 3 x 3 from CIE 1931 XYZ to SS2 LMS. The least-squares 3 x 3
+Without spectra, the cone spaces refuse. The alternative is a fixed 3 x 3 from CIE 1931 XYZ to SS2 LMS. The least-squares 3 x 3
 over 390 to 780 nm leaves residuals of 0.027 (L), 0.030 (M) and 0.20 (S)
 of peak. A DKL L-M axis built through it at mid-gray, then evaluated with
 the true spectra (colour-science's display spectra):
@@ -231,8 +209,8 @@ participant: w . (LMS(a) - LMS(b)) = 0.
   CIELUV, Oklab or the D65 sources: those are CIE colorimetry. The context
   refuses a record in other cone units.
 - **Logged** by `ycol_lum_describe()`, and by the context's describe
-  line and id. Stage C adds a ysp/gfx.h ring record at open with the
-  context id, the calibration CRC, the lum CRC and the cones.
+  line and id. ysp/gfx.h logs a ring record at open (`YGFX_EV_COLOR`)
+  with the context id, the calibration CRC, the lum CRC and the cones.
 - **Measured** with `ycol_lum_pair()`, which gives the two lights of a
   probe at a trial elevation; a method of adjustment or a ysp_stair track
   finds the null.
@@ -241,40 +219,31 @@ For DKL with a weight on S, the S row of ComputeDKL_M becomes
 (-wL, -wM, V_bg / S_bg - wS). With wS = 0 every operation gives the same
 bits as the raw `ycol_cal_dkl_matrix()`, which the test checks.
 
-## Open, close and the context's message (v0.2.0)
+## Open, close and the context's message
 
-v0.2.0 applies the repository conventions (README.md, Conventions) to this
-header. Three decisions:
+The context follows the repository conventions (README.md, Conventions):
 
-- **The context opens.** `ycol_ctx_open(cx, d)` replaces
-  `ycol_ctx_init(cx, d, err, cap)`: it takes a desc and checks it, which
-  is what open means in every header. It returns `bool`. The message is in
-  the context (`ycol_ctx_error()`), and the code in `cx->status`, because
-  the Python and MATLAB bindings map the code to an exception class
-  (`FormatError`, `RefusedError`) and their tests check the class.
-  `ycol_ctx_close()` zeroes the context; there is nothing to release, but
-  every open has a close. A closed context refuses every conversion.
+- **The context opens.** `ycol_ctx_open(cx, d)` takes a desc and checks
+  it, which is what open means in every header. It returns `bool`. The
+  message is in the context (`ycol_ctx_error()`), and the code in
+  `cx->status`, because the Python and MATLAB bindings map the code to an
+  exception class (`FormatError`, `RefusedError`) and their tests check
+  the class. `ycol_ctx_close()` zeroes the context; there is nothing to
+  release, but every open has a close. A closed context refuses every
+  conversion.
 - **Readers keep their reports.** The calls that take a `const ycol_ctx*`
   (the conversions, the gamut calls, `ycol_ctx_describe()`) do not write
   the message: several threads can share one context, and a write would
   race. A conversion reports in its `ycol_gamut` (`status`, `why`) or its
-  status argument, as in v0.1. `ycol_ctx_set_background()` writes the
-  context, so it also writes the message when it fails.
+  status argument. `ycol_ctx_set_background()` writes the context, so it
+  also writes the message when it fails.
 - **Records stay records.** `ycol_cal` and `ycol_lum` are plain structs
   with a file form, so they keep init, load, save, derive and check with a
   caller buffer for the message.
 
-The context grew by 260 bytes (the code and a 256-byte message). The
-matrices keep their offsets. USAGE now builds as C99 and C++17: it uses
-`ycol_make()`, and the value macros are shown as the C99 and C++20 form.
-
-Checked on 2026-10-10 (Windows 11, MSVC 19.44 /W4 /WX, and MinGW-w64 gcc
--std=c99 and -std=c++17 -pedantic for USAGE): `tests/adapt/color_test.c`
-passes with every v0.1 check unchanged, plus the close (zeroed, after a
-failed open, twice), the message and code of a failed open and of a
-refused background. `tests/compile/color.c` names the context's calls by
-type. Mutants 33 (a refused background without a message) and 34 (a close
-that keeps the matrices) are caught.
+The code and the 256-byte message take 260 bytes of the context. USAGE
+builds as C99 and C++17: it uses `ycol_make()`, and the value macros are
+shown in their C99 and C++20 forms.
 
 ## Float and double
 
@@ -287,6 +256,11 @@ the CPU code and the GPU code agree with dither NONE for a value the
 scene holds.
 
 ## Extraction from ysp/gfx.h
+
+The calibration code moved from ysp/gfx.h to this header verbatim and
+renamed. ysp/gfx.h's output did not change: the readback of its whole
+test is the same, bit for bit
+([The extraction: ysp/gfx.h's readback](#the-extraction-yspgfxhs-readback)).
 
 ### What moves
 
@@ -307,61 +281,210 @@ dithering, every GLSL string, the per-draw float gamut check and
 `ygfx_clipped()` (a hot path), Y'CbCr matrices and ranges (encoding,
 not light), `ygfx_calibrated()`.
 
-### Stages
+ysp/video.h, `examples/video/*.c` and `tests/adapt/video_test.c` use none
+of the renamed names (only `ygfx_calibrated()`, `YGFX_PRIM_*` and
+`YGFX_TRC_*`, which stay). A user who copies ysp/gfx.h also copies
+ysp/color.h.
 
-Each stage was a copy of ysp/gfx.h outside the tree (the copies were not
-kept); the tree got only the last one. The baseline is v0.4.0 as the gfx worker left it. For every
-stage, ysp_gfx's full test ran on the Iris Xe (ANGLE D3D11), WARP and
-SwiftShader with a harness that folds every `ygfx_read_scene`,
-`_read_output` and `_read_target` result into an FNV-1a hash, and the
-compile checks, the video test and the color test were built with MSVC
-19.44 (`/W4 /WX`) and MinGW gcc 14.3 (C99, C11, C++17).
+## Enum values in the parameter table
 
-| Stage | What changed | Result |
+Every ysp parameter table has one row shape: `name`, `type`, `min`, `max`, `def`, `unit`, `doc`, `values` ([conventions.md](conventions.md), "Parameter tables"; gap G6 of [experiment_format.md](experiment_format.md)). `ycol_param` has `values` after `offset`: `cones` lists
+`ss2=0,ss10=1` and `adapt` lists `none=0,bradford=1`; the other rows have
+NULL. The first seven fields are the shared shape's, and a reader by
+field name does not see that `offset` sits between `doc` and `values`.
+Moving `offset` to the end instead would change it for every reader
+that knows it, for no gain.
+
+The test (`test_params()` in `tests/adapt/color_test.c`) checks every
+row against the `ycol_ctx_desc` field at its offset, the names against
+`switch`es on `ycol_cones` and `ycol_adapt` without a `default`, every
+default (all 0: a value, or the display's white and the relative D65
+scale the doc names) against a context opened with a zero desc, and that
+a context opened with the defaults written in has the zero desc's id.
+
+## Michelson contrast in light
+
+Gap G5 of [experiment_format.md](experiment_format.md): a contrast
+threshold is a statement about light, ysp/gfx.h's contrast is about linear
+device RGB, and the 8-bit codes show a third value. The 2AFC example
+(`examples/response/trial_2afc_adaptive.c`) needs that arithmetic, and a
+definition's `{"michelson": ...}` needs it in the header.
+
+`ycol_michelson(cx, m, dir, bits, &r)` gives every number in
+`ycol_shown`: `gain`, `scene`, `max`, `shown`, the light of the
+background, peak and trough, the codes and the gamut. Past the gamut it
+reports and does not clip. The choices are in
+[Decisions: Michelson contrast in light](#decisions-michelson-contrast-in-light).
+
+## Compared with other toolboxes
+
+| Toolbox | Taken | Rejected |
 |---|---|---|
-| 0 | New files: ysp/color.h, its test, compile checks, examples, the reference script; `test_color_gfx` compared v0.4's calibration code with ysp/color.h's | 0 differences (Verification) |
-| A | ysp/gfx.h includes ysp/color.h and deletes its calibration code and cone table; aliases (`typedef ycol_cal ygfx_cal`, `#define ygfx_cal_derive ycol_cal_derive`, ...) keep callers unchanged | readback hashes equal to the baseline's on all three renderers; every printed number the same |
-| B | callers renamed (the gfx test, gfx_calib, gfx_bench, gfx_gallery's five calls); aliases deleted; the CALIBRATION section of the manual points here | hashes equal again; the printed lines differ only in a renamed function's name |
-| C | open() builds a `ycol_ctx`; PAINT's matrices and VIDEO's primaries come from it; `desc.cones`, `desc.lum`, `ygfx_color()`, `YGFX_EV_COLOR`; the OKLAB black term in the CPU form and the shader; v0.5.0 | see below |
+| Psychtoolbox PsychColorimetric (Brainard) | settings, primary and sensor as levels; the calibration as the context of a conversion; out-of-gamut entries reported (`badIndex`); `MaximizeGamutContrast`; `ComputeDKL_M` exactly; a luminance vector as an argument (`LMSToMacBoyn`) | settings clipped by `PrimaryToGamut` beside the report; `SetSensorColorSpace` changing the calibration in place |
+| BrainardLabToolbox | the calibration as an object with a stated gamma method; an exact inverse beside the table | a choice of gamma models: one monotone cubic, stated, rebuilt from the readings |
+| PsychoPy | a color as a value with a space; DKL angles (elevation 90 luminance, azimuth 0 L-M, 90 S); a Cartesian DKL space | signed RGB in -1..1 as the default; DKL radius normalized to the monitor's gamut (as read in `makeDKL2RGB`); a default conversion matrix when there are no spectra |
+| colour-science | `source_to_target` names; an explicit white; one `convert` entry; its data and functions as the test reference | path-finding through a conversion graph with hidden adaptation defaults; a global domain-range scale |
+| Color.js, culori | gamut mapping named by space and channel; `inGamut` and `displayable` as plain queries; the hex constructor | CSS Color 4's final clip; CSS `lab()`'s D50 white |
 
-Stage C's checks:
-- Every part of v0.4's test (all but the new `v0.5 color` part, through
-  `YGFX_TEST_PARTS`) gives the same readback hashes as stage B on all
-  three renderers: the black term changes no pixel on a calibration whose
-  black has no light, which is every calibration in v0.4's test.
-- The new part draws an OKLAB gradient on a calibration whose black is
-  0.5 cd/m2 (chromaticity 0.31, 0.33) under a white of about 80 cd/m2, and
-  compares each pixel with a double reference written in the test from
-  Ottosson's published matrices and its own 3 x 3 solve (nothing shared
-  with either header). Measured: 6.98e-7 (Iris Xe), 7.28e-7 (WARP),
-  7.28e-7 (SwiftShader); tolerance 2e-5 (SwiftShader 1e-4), as v0.3's
-  OKLAB row. v0.4's black-free form would have moved that gradient by
-  5.20e-3 of full scale: the size of the change, on that display.
-- `ygfx_color()` equals a context built apart from the same desc (id
-  and matrices); `desc.cones` without a calibration and a lum record in
-  other cone units are refused at open; without a calibration
-  `ygfx_color()` is NULL.
+## Bindings
 
-What ysp/video.h and its worker must change: nothing. ysp/video.h,
-examples/video/*.c and tests/adapt/video_test.c use none of the
-renamed names (only `ygfx_calibrated()`, `YGFX_PRIM_*` and
-`YGFX_TRC_*`, which stay); ysp_video's test and compile checks pass
-against stage C on MSVC and MinGW. A user who copies ysp/video.h and
-ysp/gfx.h now also copies ysp/color.h.
+### Python: `ysp-color`, module `ysp.color`
 
-Stage D (shared files, 2026-10-06): the README row for ysp/color.h, ysp/gfx.h's
-row and Needs column (ysp/color.h), the Dependencies, Names, Layout and
-Bindings paragraphs; rig_spec 4.3 (Calibration), 4.8 (the "standalone
-color header" item removed, with a note), 5.2 (the Calibration row) and
-the 6.1 open question "Color" (partly answered, with the measured cost);
-the MEX README's table row.
+`bindings/python/ysp_color/`, the Limited API (one abi3 wheel per
+platform, CPython 3.11 and later), PEP 420 `ysp` namespace, added to the CI
+wheel matrix. `Calibration`, `Lum` and `Context` are types; `Color` and
+`Gamut` are namedtuples; each space has a constructor with the header's
+field names (`pc.dkl(elev=0, azim=90, contrast=0.1)`); `convert_n` takes a
+buffer of doubles or a sequence of triples and returns a `'d'` memoryview,
+as ysp.aep does. `Context.michelson(m, dir=(0, 0, 0), bits=8)`
+returns a `Shown` namedtuple. A Context keeps references to its Calibration and Lum, so
+the pointers in the header's context stay valid. Errors: `Error`, and
+`ArgumentError`, `RefusedError`, `FormatError`, `RangeError`, which are
+also `ValueError`. `tests/test_color.py` checks the file round trip,
+refusals with their messages, conversions, gamut edges, sRGB primaries in
+gamut on a nominal display, `convert_n` against single calls, mapping and
+rings, the luminance fit, the tables, and `michelson()`: its values
+against their definitions, the gamut's edge, 16 bits, the opposite phase,
+a colored and an isoluminant dir.
 
-## Verification
+#### Enums
 
-`tests/adapt/color_test.c`. Tolerances are about 3 times the largest
-error measured, or the stated bound.
+Each closed set of the header is one class of `ysp.color`
+(docs/bindings.md, "One way: enums"). Python takes a member only, checked with `isinstance`: a string,
+a bare int, a `bool`, `None` or a member of another class raises
+`TypeError` that names the class. A result is a member, a set of flags an
+`IntFlag` member. MEX takes and gives the lower-case names, matched
+without case; a number is refused with `ysp_color:arg`. The tables are
+`bindings/share/ysp_color_enums.h` (`Space`, `Cones`) and
+`bindings/python/ysp_color/ysp_color_bind.h` (the others); both bindings
+read them.
 
-### Published values (moved from ysp/gfx.h's test)
+| Class | Members (C values) | Python | MEX |
+|---|---|---|---|
+| `Space` | `RGB` (1) to `MB` (18): the header's `ycol_space_from_name()` names, `-` read as `_` (`DISPLAY_P3`, `DKL_CART`) | a `Color`'s space, `from_rgb()`, `convert()`, `convert_n()`, `spaces()`'s `name` | every `space`, `src`, `dst` |
+| `Cones` | `SS2` (0), `SS10` (1) | `cones=`, `Lum.cones` | `cones` |
+| `LumMethod` | `HFP` (1), `MIN_MOTION`, `MIN_BORDER`, `OTHER` | `Lum(method=)` | `lum_derive`'s `opts.method` |
+| `Adapt` | `NONE` (0), `BRADFORD` (1) | `Context(adapt=)` | `open`'s `adapt` |
+| `Plane` | `DKL` (1), `CONE`, `OKLCH`, `CIELCH` | `ring(plane)` | `ring`'s plane |
+| `MapMethod` | `SCALE` (1), `CHROMA_OKLCH`, `CHROMA_CIELCH`, `CHROMA_DKL`, `CLIP` | `map(color, method)` | `map`'s method |
+| `Gun` | `BLACK` (-1), `R` (0), `G` (1), `B` (2), `WHITE` (3) | `Calibration.add(gun)` | the first column of `cal_derive`'s readings (a number; `'constants'`) |
+| `ErrorCode` | `OK` (0), `ARG` (-1), `FULL` (-4), `REFUSED` (-7), `FORMAT` (-8), `RANGE` (-9) | `Gamut.status` | none (the error ids) |
+| `Channel` (flag) | `R` (1), `G` (2), `B` (4) | `Gamut.below`, `Gamut.above` | a gamut's `below`, `above` columns (numbers; `'constants'`) |
+| `ColorFlag` (flag) | `ACHROMATIC` (1), `VIA_DEVICE` (2) | `convert()`'s third result | `convert`'s flags column (numbers, -1 for a refused row; `'constants'`) |
+| `ConvertFlag` (flag) | `IN_GAMUT` (1), `REFUSED` (2) | the bits of `convert_n()`'s flag bytes, which stay bytes | none |
+| `CalFlag` (flag) | `NOMINAL`, `HAS_XY`, `HAS_SPECTRA`, `SPECTRA_NOMINAL` | `Calibration.flags` | `cal_info`'s `flags`, a cell of names |
+| `LumFlag` (flag) | `STATED`, `FIT_S` | `Lum.flags` | `lum_info`'s `flags`, a cell of names |
+| `Can` (flag) | `RGB`, `XYZ`, `LMS`, `BG` | `Context.can`, `spaces()`'s `needs` | `info`'s `can`, a cell of names |
+
+The choices are in
+[Decisions: the bindings' enums](#decisions-the-bindings-enums).
+
+`ysp.color` owns `Space` and `Cones` for `ysp.gfx`, which imports the
+classes ([bindings.md](bindings.md#shared-sets)); no other module takes
+the other sets. Every method has a text signature, and the wheel ships
+the type stub `ysp-stubs/color.pyi`.
+
+### MATLAB and Octave: `ysp_color` MEX
+
+`bindings/mex/ysp_color.c`, command dispatch as the other ysp MEX files.
+Calibrations and luminance records travel as their canonical bytes.
+
+| Command | What it does |
+|---|---|
+| `cal = ysp_color('cal_derive', readings, [spectra], [nominal_spectra])` | readings N x 5 (gun, level, Y, x, y); spectra M x 4 or 5 (nm, r, g, b, black), each gun at full output, the black's light included |
+| `cal = ysp_color('cal_nominal', xy, white_Y, gamma)` | xy 4 x 2 (R, G, B, white) |
+| `info = ysp_color('cal_info', cal)` | flags (a cell of `CalFlag` names), CRC, matrices (3 x 3), black, CLUT (n x 3), describe |
+| `h = ysp_color('open', struct('cal', cal, 'background', bg, 'cones', 'ss2', 'lum', lum, 'white', w, 'src_white_Y', y, 'adapt', 'none'))` | a context |
+| `[rgb, g] = ysp_color('to_rgb' or 'to_dir', h, space, X)` | rows of colors; g a struct of columns (in, below, above, margin, distance, scale, kept); below and above hold `Channel` bits |
+| `[Y, in, flags] = ysp_color('convert', h, src, dst, X)` | flags hold `ColorFlag` bits; a row out of range is NaN (in 0, flags -1); any other refusal raises |
+| `k = ysp_color('max_scale', h, space, X, [symmetric])` | per row; symmetric a logical, default false |
+| `r = ysp_color('ring', h, plane, fixed, n, [symmetric])` | plane 'dkl', 'cone', 'oklch', 'cielch' |
+| `[rgb, g] = ysp_color('map', h, space, X, method)` | 'scale', 'chroma_oklch', 'chroma_cielch', 'chroma_dkl', 'clip' |
+| `lum = ysp_color('lum_derive', settings, cal, opts)`, `ysp_color('lum_stated', w, cones)`, `ysp_color('lum_info', lum)` | settings N x 6 (a, b) |
+| `sh = ysp_color('michelson', h, m, [dir], [bits])` | a Michelson contrast in light: a struct with `gain`, `scene` (ysp/gfx.h's contrast), `max`, `shown`, `Y_bg`, `Y_peak`, `Y_trough`, `peak` and `trough` (1 x 3 output codes) and `gamut` (as `to_dir`'s). `dir` defaults to `[0 0 0]` (the background), `bits` to 8. Past the gamut it is reported, not clipped; a `dir` with no luminance raises `ysp_color:range` |
+| `ysp_color('lum_pair', h, azim, elev, contrast)`, `'info'`, `'describe'`, `'set_background'`, `'close'` | the rest |
+| `ysp_color('output_code', cal, RGB, bits)`, `ysp_color('cone_fundamentals', nm, cones)` | without a handle |
+| `[v, hv] = ysp_color('version')` | the binding's version and the header's |
+| `c = ysp_color('constants')` | the sets of the numeric arrays as structs of numbers: `c.Gun`, `c.Channel`, `c.ColorFlag` |
+
+Errors carry `ysp_color:arg`, `:refused`, `:format`, `:range`, `:handle`.
+`bindings/mex/test_mex_color.m` checks the commands, the `michelson`
+cases of the Python test and its codes against `output_code`, the
+refusals of numbers and old spellings, and the `functionSignatures.json`
+entry. CI runs it on Octave 7.3 and MATLAB.
+
+## Not done
+
+- No measurement of light: every number is arithmetic.
+- No Apple clang build on the laptop or the Linux desktop (CI's macOS
+  jobs build it).
+- The WebAssembly shim for the designer's picker: the header and a flat C
+  shim (`ycolw_*`) built with emcc, no struct passed by value. The picker
+  stores colors in the pack as a space and three numbers, never as device
+  RGB; the player converts them at pack load with the rig's calibration
+  and reports colors outside that rig's gamut then.
+
+## Decisions
+
+Options considered for the design, each with its measurement where one
+was made. Rows are not deleted.
+
+### Decisions: the header
+
+| Option | Measured | Decision |
+|---|---|---|
+| A standalone color header | Not measured: a design question | Yes, with the boundary in [Why a color header](#why-a-color-header) |
+| Compatibility names in ysp/gfx.h | Not measured | Aliases only during the extraction, never in a release ([Extraction from ysp/gfx.h](#extraction-from-yspgfxh)) |
+| The black in CIELAB, CIELUV, Oklab | Not measured | Absolute XYZ, black included. ysp/gfx.h's OKLAB paint has the black term too |
+| D65 sources by default | Not measured | Relative luminance, no adaptation (ysp/gfx.h's video choice), printed by `ycol_ctx_describe()` so every session logs it |
+| A cone space from CIE 1931 XYZ when there are no spectra (a fixed least-squares 3 x 3 to SS2 LMS) | A DKL L-M axis made through it at mid-gray, checked with the true spectra of a typical CRT and an Apple Studio Display (colour-science): an S-cone leak of 7 to 16 percent of the L-M modulation ([No cone space from XYZ](#no-cone-space-from-xyz)) | Refused. Datasheet spectra are allowed with the flag `YCOL_CAL_SPECTRA_NOMINAL`, set by `ycol_cal_set_spectra_nominal()` and shown in every describe line |
+| Participant luminance | Not measured | As designed ([Participant luminance](#participant-luminance)). Oklab never takes it |
+| CIE 2006 age model; Smith-Pokorny and Judd-Vos fundamentals | Not measured | Left out, with the reason, under LIMITS in the manual |
+| Display P3 and Rec. 2020 | Not measured | Source spaces like sRGB, through the same code path (primaries, white, transfer) |
+| Space names in strings | Not measured | "cielab", "cielch", "cieluv", "cielchuv", to keep them apart from CSS `lab()`, which has a D50 white |
+| Python color type | Not measured | A namedtuple |
+| Color tweens | `examples/color/bench.c`: a DKL direction 22 to 27 ns a call (MSVC), an OkLCh gamut ring of 360 hues 0.8 to 1.0 ms, on the Iris Xe laptop ([Cost](#cost)) | The answer was to measure the conversions with the bench; every bar is met |
+| Gamut tolerance `eps` of 1e-9 (double round-off) | A nominal sRGB calibration put an sRGB primary "OUT by 8.3e-08". The float-storage bound is 7.2 u (sRGB), 5.8 u (Display P3) and 4.7 u (BT.2020), u = 2^-24; the test measures at most 0.9 u at the corners and 1.4 u for #ff8800 (arithmetic, deterministic; machine not recorded; [Gamut](#gamut)) | `eps` = 2^-20 = 16 u, fixed |
+| Ottosson's printed 10-digit inverse of Oklab's M2 | 2.4e-7 from the exact inverse in linear RGB; round trip 2.6e-7 against 6.1e-15 (arithmetic; machine not recorded; [Round trips](#round-trips)) | The header inverts M2 exactly. ysp/gfx.h's shader keeps the printed inverse, inside its paint tolerance |
+| CSS Color 4 gamut mapping | Not measured: its last step is a clip within a JND | Not offered ([Gamut](#gamut)) |
+| A choice of gamma models (BrainardLabToolbox) | Not measured | One monotone cubic, stated, rebuilt from the readings ([Compared with other toolboxes](#compared-with-other-toolboxes)) |
+| `ycol_ctx_init()` with a caller buffer for the message | Not measured | `ycol_ctx_open()`: the message and code in the context, readers keep their reports ([Open, close and the context's message](#open-close-and-the-contexts-message)) |
+| `values` after `offset` in `ycol_param`, or `offset` moved to the end | Not measured | After `offset`: a reader by field name does not see the order ([Enum values in the parameter table](#enum-values-in-the-parameter-table)) |
+| `ycol_michelson()`: one call or two; light from the readings' Y or the XYZ matrix; photometric Y or the participant's luminance | Against the xyY path, within 1.1e-16 (MinGW-w64 gcc 16.1 and MSVC 19.44 on the laptop, 2026-10-21) | One call, the readings' Y, photometric Y ([Michelson contrast in light](#michelson-contrast-in-light)) |
+| ysp/gfx.h's OKLAB paint without the black term | An OKLAB gradient on a calibration whose black is 0.5 cd/m2 under a white of about 80 cd/m2 moves by 5.20e-3 of full scale without it (the laptop's Iris Xe, WARP and SwiftShader; date not recorded; [The extraction: ysp/gfx.h's readback](#the-extraction-yspgfxhs-readback)) | The black term in the CPU form and the shader; it changes no pixel on a calibration whose black has no light |
+
+### Decisions: Michelson contrast in light
+
+| Option | Measured | Decision |
+|---|---|---|
+| One call or two | Not measured: the caller needs every number on every trial (the stimulus takes `scene`, the method takes `shown`, the row takes the codes), and they share the luminance row and the codes | One, `ycol_michelson(cx, m, dir, bits, &r)`, with every number in `ycol_shown`. A second call for gfx's contrast back to light is `scene * gain`, which the result holds |
+| Light from the readings' Y, or from the context's XYZ matrix | With chromaticities, the two agree: the call against the xyY path within 1.1e-16 (MinGW-w64 gcc 16.1 and MSVC 19.44 on the laptop, 2026-10-21; [Michelson contrast: checks](#michelson-contrast-checks)) | Y of the readings: each gun's level-1 reading less the black's, and the black's. A photometer gives Y only, and the XYZ matrix needs chromaticities, so a contrast study on a luminance meter's calibration would be refused for no reason |
+| Photometric Y, or the context's `lum` record | Not measured: Michelson contrast is CIE photometry | Photometric Y. A participant's luminance (flicker photometry) sets the DKL isoluminant plane; it is not a contrast in cd/m2 |
+| The direction's form | Not measured: a convention | `dir` in linear RGB per unit contrast, all 0 meaning the background, as ysp/gfx.h's `dir`: the same field means the same thing in both headers. A colored grating's luminance contrast comes from the same call; a direction with no luminance is refused, not divided by 0 |
+| Past the gamut: clip, or report | Not measured: the header's rule is report, never clip | `max` is the largest Michelson contrast with both extremes in the cube; past it, `scene` is not clipped and `gamut` (`ycol_to_dir()`'s check of bg + scene dir and bg - scene dir) says by how much; `shown` is what the output stage's clamp gives. The display does clip, so a method that hears `shown` sees the ceiling |
+| The codes: the drawn pixel, or the nominal extremes | Not measured: the output stage's arithmetic is checked against ysp/gfx.h | `ycol_output_code()` of the nominal peak and trough, dither NONE, at `bits` (8 to 16). An RGBA16F scene rounds a value first, and a gabor's drawn extremes sit at or inside the nominal ones (its envelope, the pixel grid); the manual says so instead of modeling a pixel the caller did not name |
+| A negative contrast | Not measured: ysp/gfx.h's contrast takes a sign, and a method may step through 0 | The opposite phase: the codes swap and `shown` is negated, exactly |
+
+### Decisions: the bindings' enums
+
+| Option | Measured | Decision |
+|---|---|---|
+| `Gun`: an int for the three guns and constants for black and white, or a set | Not measured: a reading is of all guns at 0, of one gun, or of all guns at the level (the additivity check); the header names two of the five values (`YCOL_GUN_BLACK`, `YCOL_GUN_WHITE`) and numbers the others, two spellings in one argument | A set. MEX keeps the number in the readings matrix, a numeric array |
+| `symmetric`: a set of two names, or a `bool` | Not measured: the header's `sides` has two values, one-sided and symmetric: a yes or no | A `bool` in both languages. Python keeps `symmetric=False`; MEX takes a logical and refuses the names `'one'` and `'symmetric'` |
+| An empty name at value 0 of `method`, `map` and `plane` | Not measured: the header does not define value 0 | No empty name slot. The default is the argument left out (`Lum` defaults to `HFP`); `map` and `ring` require their argument |
+| The header's hyphens (`display-p3`, `dkl-cart`) in member names | Not measured: a member name cannot hold a hyphen | `display_p3` and `dkl_cart` in both languages; MEX refuses the hyphen. `ysp_color_enums_check()` holds the table to the header's list at import |
+| Int constants and strings beside the classes: Python's `CAN_*`, `CAL_*`, `GUN_BLACK`, `GUN_WHITE`, `LUM_*` and `F_*`, the strings of `method`, `adapt`, `plane` and `map`, and the int flags and status of results | Not measured: one spelling per argument (docs/bindings.md, "One way: enums") | Not kept. `GAMUT_EPS` stays, a float |
+
+## Measurements
+
+`tests/adapt/color_test.c` makes most of these numbers; its tolerances
+are about 3 times the largest error measured, or the stated bound. They
+are arithmetic, not measurements of light. Unless a subsection names its
+run, they come from the laptop's builds (MSVC 19.44 and MinGW gcc 14.3),
+and the date of the run was not recorded; the test holds every later
+build to the tolerances.
+
+### Published values
 
 | Check | Reference | Measured | Tolerance |
 |---|---|---|---|
@@ -432,7 +555,12 @@ Tolerance: 1e-12.
 | the L-M axis with the fitted w: luminance left | under 1e-12 relative | 1e-12 |
 | the context's cone and DKL directions against the raw calls | bit for bit | bit for bit |
 
-### Against ysp/gfx.h v0.4, bit for bit (stage 0's `test_color_gfx`)
+### Against ysp/gfx.h's calibration code, bit for bit
+
+`test_color_gfx` built ysp/gfx.h's static calibration functions, from
+before they moved here, beside this header, and compared them (the
+laptop; date not recorded). The check was removed when ysp/gfx.h stopped having
+its own calibration code.
 
 | Check | Measured |
 |---|---|
@@ -443,166 +571,55 @@ Tolerance: 1e-12.
 | PAINT's OKLAB back to RGB (ysp/gfx.h's printed inverse of M2) | within 2.4e-7 |
 | the video path's primaries (`ygfx__video_consts`) against `ycol_prim_to_rgb()` as float, four primaries | 0 of 36 differ |
 
-The build read ysp/gfx.h's static functions. It ran against v0.4.0 as the
-gfx worker left it (0 differences again) and was removed with stage C,
-when ysp/gfx.h stopped having its own calibration code.
+### The extraction: ysp/gfx.h's readback
+
+ysp/gfx.h moved its calibration code here in steps. Each step ran
+ysp_gfx's full test on the Iris Xe (ANGLE D3D11), WARP and SwiftShader
+with a harness that folds every `ygfx_read_scene`, `_read_output` and
+`_read_target` result into an FNV-1a hash, and the compile checks, the
+video test and the color test with MSVC 19.44 (`/W4 /WX`) and MinGW gcc
+14.3 (C99, C11, C++17). The laptop; date not recorded.
+
+| Step | What changed | Result |
+|---|---|---|
+| Include | ysp/gfx.h includes ysp/color.h and deletes its calibration code and cone table; aliases (`typedef ycol_cal ygfx_cal`, `#define ygfx_cal_derive ycol_cal_derive`, ...) keep callers unchanged | readback hashes equal to ysp/gfx.h's own code on all three renderers; every printed number the same |
+| Rename | callers renamed (the gfx test, gfx_calib, gfx_bench, gfx_gallery's five calls); aliases deleted; the CALIBRATION section of the manual points here | hashes equal again; the printed lines differ only in a renamed function's name |
+| Context | open() builds a `ycol_ctx`; PAINT's matrices and VIDEO's primaries come from it; `desc.cones`, `desc.lum`, `ygfx_color()`, `YGFX_EV_COLOR`; the OKLAB black term in the CPU form and the shader | below |
+
+The context step's checks:
+
+- Every part of the earlier gfx test gives the same readback hashes as
+  the rename step on all three renderers: the black term changes no pixel
+  on a calibration whose black has no light, which is every calibration
+  in that test.
+- A new part draws an OKLAB gradient on a calibration whose black is
+  0.5 cd/m2 (chromaticity 0.31, 0.33) under a white of about 80 cd/m2, and
+  compares each pixel with a double reference written in the test from
+  Ottosson's published matrices and its own 3 x 3 solve (nothing shared
+  with either header). Measured: 6.98e-7 (Iris Xe), 7.28e-7 (WARP),
+  7.28e-7 (SwiftShader); tolerance 2e-5 (SwiftShader 1e-4), as the gfx
+  test's OKLAB row. Without the black term, that gradient moves by
+  5.20e-3 of full scale on that display.
+- `ygfx_color()` equals a context built apart from the same desc (id
+  and matrices); `desc.cones` without a calibration and a lum record in
+  other cone units are refused at open; without a calibration
+  `ygfx_color()` is NULL.
+- ysp_video's test and compile checks pass on MSVC and MinGW.
 
 ### A pinned calibration
 
 A calibration derived from float literals (no libm in the inputs) has
-FNV-1a 86f31b63 on MSVC 19.44 (56f8efa3 before the magic bytes changed from
-PSYCAL to YSPCAL; MinGW gcc 14.3 and gcc 11.4 agreed on the old value).
-The test pins it on x64 and WebAssembly, where the arithmetic is plain
-IEEE double without contraction.
+FNV-1a 86f31b63 on MSVC 19.44. With the file's earlier magic bytes,
+PSYCAL in place of YSPCAL, MSVC 19.44, MinGW gcc 14.3 and gcc 11.4 gave
+the same value (56f8efa3). The test pins it on x64 and WebAssembly, where
+the arithmetic is plain IEEE double without contraction.
 
-### Mutations
+### Michelson contrast: checks
 
-[tests/mutate/color.toml](../tests/mutate/color.toml), run with
-`uv run tests/mutate/mutate.py color.toml` ([tests/mutate](../tests/mutate/README.md)):
-each fault in a copy of the header, the test built with MinGW gcc against
-it; a fault must fail the test. A control
-with no change passes. Run again after the gamut tolerance became 2^-20:
-32 of 32 again.
-
-| # | Fault | Result |
-|---|---|---|
-| 1 | CIELAB epsilon 216/24000 | caught (after the test got grays on each side of it) |
-| 2 | CIELUV u* against v'n | caught |
-| 3 | CIELUV u' from Y | caught |
-| 4 | an Oklab M1 row | caught |
-| 5 | Oklab without the white scale | caught |
-| 6 | Bradford ratio inverted | caught |
-| 7 | cbrt as pow (negative cone responses) | caught (after the test got a cone response below 0) |
-| 8 | hue in radians | caught |
-| 9 | DKL azimuth sign | caught |
-| 10 | DKL elevation sin as cos | caught |
-| 11 | MacLeod-Boynton without its s scale | caught |
-| 12 | the 10 degree table ignored | caught |
-| 13 | the luminance fit not normalized | caught |
-| 14 | the luminance fit's sign | caught |
-| 15 | max_scale SYMMETRIC as one-sided | caught |
-| 16 | margin sign | caught |
-| 17 | below reported as above | caught |
-| 18 | chroma bisection at 4 steps | caught |
-| 19 | hex nibble order | caught |
-| 20 | sRGB threshold 0.03928 | caught |
-| 21 | src_white_Y ignored | caught |
-| 22 | black not added to XYZ | caught (after the test got a black with light) |
-| 23 | set_background without the contrast spaces | caught (after the test compared with a fresh context) |
-| 24 | the context id without the lum CRC | caught (after the test compared ids) |
-| 25 | output rounding at 0.49 | caught (after the test got values 0.002 of a code from a half) |
-| 26 | cone contrast without the background | caught |
-| 27 | CLUT inverse end | caught |
-| 28 | DKL S row without w_S | caught (after the test checked the luminance axis with an S weight) |
-| 29 | the gamut tolerance ignored | caught |
-| 30 | map not returning in-gamut colors as they are | caught |
-| 31 | BT.2020 alpha 1.099 | caught |
-| 32 | the display's white without its black | caught |
-
-32 of 32.
-
-### Builds
-
-Warnings as errors (MSVC `/W4 /WX`; gcc `-Wall -Wextra -Wpedantic
--Wshadow -Werror`).
-
-| Toolchain | Builds | Runs |
-|---|---|---|
-| MSVC 19.44 (VS 2022), CMake and Ninja, the whole tree after stage C, SDL3 3.4.0 | every target | ctest: 45 of 45 pass (ysp_gfx's GL test excluded there; it ran on the three renderers above) |
-| MSVC 19.44, `cl` | the test in the default C dialect, the gfx test | pass |
-| MinGW-w64 gcc 14.3 | compile checks C99, C11, C++17, the macros as C++20, the test with `-DYCOL_API=static`, both examples; after stage C, ysp_gfx's and ysp_video's compile checks and tests and gfx_gallery | pass; color_convert exits 0 |
-| gcc 11.4 (WSL2), ASan and UBSan | the test, the gfx test | pass, no report |
-| gcc 13.3 (WSL2, Ubuntu 24.04), 2026-10-06 | the test at -O2 and under ASan and UBSan | pass, no report |
-| gcc 13.3 and clang 18.1 (Ubuntu 24.04 container, the CI jobs' flags), 2026-10-06 | every target, ctest | pass |
-| MinGW-w64 gcc 16.2 (MSYS2 MINGW64), 2026-10-06 | the MinGW CI job: every compile check and test | pass |
-| emcc 6.0.10, node, 2026-10-06 | the CI wasm job: the compile check, the test, the gfx test | pass |
-
-### Not done
-
-- No measurement of light: every number is arithmetic.
-- No Apple clang build here (CI's macOS jobs build it).
-- The WebAssembly shim for the designer.
-
-## Cost
-
-`examples/color/bench.c`, under the measurement lock (owner "color", no
-compiler or test running), on the Iris Xe laptop,
-2026-10-06 14:41; power source not recorded. A nominal calibration with
-Gaussian spectra; the median of 9 rounds of 100000 calls (10000 for the
-per-space rows). Two runs of the MSVC 19.44 `/O2` build (CMake Release)
-and one of MinGW gcc 14.3 `-O2`; the first MSVC run was 10 to 30 percent
-slower than the second throughout.
-
-Power source not recorded for any column; the next run records it.
-
-| Case | Bar | MSVC run 1 | MSVC run 2 | MinGW |
-|---|---|---|---|---|
-| DKL spherical to a direction, one call (per element per frame) | 100 ns | 26.9 ns | 21.7 ns | 78.7 ns |
-| OkLCh gamut ring, 360 hues (the picker) | 16 ms | 1.04 ms | 0.78 ms | 1.29 ms |
-| DKL gamut ring, 360 azimuths | | 10 us | 6 us | 38 us |
-| context init, SS2; SS10 | | 769 us; 743 us | 581 us; 676 us | 464 us; 539 us |
-
-Per call, from RGB and to RGB, MSVC run 2 (ns): RGB 7.6, 6.8; DEVICE
-10.7, 106.5 (a binary search in a 4096-entry CLUT); XYZ, xyY, LMS, CONE,
-DKL_CART, MB 5 to 11; CIELAB, Oklab 40 to 42 and 19 to 20 (a cube root
-one way); the polar forms 63 to 74 and 19 to 36; sRGB, Display P3 and
-Rec. 2020 45 to 47 and 44 to 49 (pow); DKL spherical 26 and 28. MinGW's
-libm is slower for pow and cbrt: sRGB 268 ns and 226 ns, CIELAB 130 ns.
-Every bar is met on both compilers. A frame that converts 10000 DKL
-colors costs 0.2 to 0.8 ms of CPU; a context per background is a setup
-cost (0.5 to 0.8 ms: mostly the calibration's CRC over 62 KB), not a
-per-frame one.
-
-## Compared with other toolboxes
-
-| Toolbox | Taken | Rejected |
-|---|---|---|
-| Psychtoolbox PsychColorimetric (Brainard) | settings, primary and sensor as levels; the calibration as the context of a conversion; out-of-gamut entries reported (`badIndex`); `MaximizeGamutContrast`; `ComputeDKL_M` exactly; a luminance vector as an argument (`LMSToMacBoyn`) | settings clipped by `PrimaryToGamut` beside the report; `SetSensorColorSpace` changing the calibration in place |
-| BrainardLabToolbox | the calibration as an object with a stated gamma method; an exact inverse beside the table | a choice of gamma models: one monotone cubic, stated, rebuilt from the readings |
-| PsychoPy | a color as a value with a space; DKL angles (elevation 90 luminance, azimuth 0 L-M, 90 S); a Cartesian DKL space | signed RGB in -1..1 as the default; DKL radius normalized to the monitor's gamut (as read in `makeDKL2RGB`); a default conversion matrix when there are no spectra |
-| colour-science | `source_to_target` names; an explicit white; one `convert` entry; its data and functions as the test reference | path-finding through a conversion graph with hidden adaptation defaults; a global domain-range scale |
-| Color.js, culori | gamut mapping named by space and channel; `inGamut` and `displayable` as plain queries; the hex constructor | CSS Color 4's final clip; CSS `lab()`'s D50 white |
-
-## Enum values in the parameter table (v0.3.0)
-
-Every ysp parameter table has one row shape: `name`, `type`, `min`, `max`, `def`, `unit`, `doc`, `values` ([conventions.md](conventions.md), "Parameter tables"; gap G6 of [experiment_format.md](experiment_format.md)). `ycol_param` gained `values` after `offset`: `cones` lists
-`ss2=0,ss10=1` and `adapt` lists `none=0,bradford=1`; the other rows have
-NULL. The first seven fields are the shared shape's, and a reader by
-field name does not see that `offset` sits between `doc` and `values`.
-Moving `offset` to the end instead would change it for every reader
-that knows it, for no gain.
-
-The test (`test_params()` in `tests/adapt/color_test.c`) checks every
-row against the `ycol_ctx_desc` field at its offset, the names against
-`switch`es on `ycol_cones` and `ycol_adapt` without a `default`, every
-default (all 0: a value, or the display's white and the relative D65
-scale the doc names) against a context opened with a zero desc, and that
-a context opened with the defaults written in has the zero desc's id.
-2 of 2 new mutants killed (`tests/mutate/color.toml`, pv-). No conversion changed.
-
-## Michelson contrast in light (v0.4.0)
-
-Gap G5 of [experiment_format.md](experiment_format.md): a contrast
-threshold is a statement about light, ysp/gfx.h's contrast is about linear
-device RGB, and the 8-bit codes show a third value. The 2AFC example
-(`examples/response/trial_2afc_adaptive.c`) did the arithmetic in about 20
-lines of its own; a definition's `{"michelson": ...}` needs it in the
-header.
-
-| Question | Decision | Why |
-|---|---|---|
-| One call or two | One, `ycol_michelson(cx, m, dir, bits, &r)`, with every number in `ycol_shown`: `gain`, `scene`, `max`, `shown`, the light of the background, peak and trough, the codes, the gamut | The caller needs all of them on every trial (the stimulus takes `scene`, the method takes `shown`, the row takes the codes) and they share the luminance row and the codes. A second call for gfx's contrast back to light is `scene * gain`, which the result already holds |
-| Light from what | Y of the readings: each gun's level-1 reading less the black's, and the black's | A photometer gives Y only. The context's XYZ matrix needs chromaticities, so a contrast study on a luminance meter's calibration would be refused for no reason. With chromaticities, these equal row 1 of `rgb_to_xyz` and `black_xyz[1]`, so the call agrees with the xyY path (test: within 1.1e-16) |
-| Which luminance | Photometric Y, not the context's `lum` record | Michelson contrast is CIE photometry. A participant's luminance (flicker photometry) sets the DKL isoluminant plane; it is not a contrast in cd/m2 |
-| The direction | `dir` in linear RGB per unit contrast, all 0 meaning the background, as ysp/gfx.h's `dir` | The same field means the same thing in both headers. A colored grating's luminance contrast comes from the same call; a direction with no luminance is refused, not divided by 0 |
-| The gamut | `max` is the largest Michelson contrast with both extremes in the cube; past it, `scene` is not clipped and `gamut` (`ycol_to_dir()`'s check of bg + scene dir and bg - scene dir) says by how much; `shown` is what the output stage's clamp gives | The header's rule: report, never clip. The display does clip, so the contrast shown is the clipped one; a method that hears `shown` sees the ceiling |
-| The codes | `ycol_output_code()` of the nominal peak and trough, dither NONE, at `bits` (8 to 16) | The output stage's arithmetic, already checked against ysp/gfx.h. An RGBA16F scene rounds a value first, and a gabor's drawn extremes sit at or inside the nominal ones (its envelope, the pixel grid); the manual says so instead of modelling a pixel the caller did not name |
-| The sign | A negative contrast is the opposite phase: the codes swap and `shown` is negated, exactly | ysp/gfx.h's contrast takes a sign; a method may step through 0 |
-
-Results (2026-10-21; MinGW-w64 gcc 16.1 `-std=c99 -O2 -Wall -Wextra
--Wpedantic -Wshadow -Werror`, MSVC 19.44 through ctest; arithmetic only,
-nothing measured with light). `test_michelson()` in
-`tests/adapt/color_test.c`:
+`test_michelson()` in `tests/adapt/color_test.c`; MinGW-w64 gcc 16.1
+`-std=c99 -O2 -Wall -Wextra -Wpedantic -Wshadow -Werror`, and MSVC 19.44
+through ctest; the laptop, 2026-10-21. Arithmetic only, nothing measured
+with light.
 
 | Check | Result |
 |---|---|
@@ -611,126 +628,9 @@ nothing measured with light). `test_michelson()` in
 | Edges | 0 gives the background's code twice and 0; 0.0005 gives a nonzero scene and 0 shown; `max` gives codes 255 and 0 (1023 and 0 at 10 bits), in gamut, and shows itself within 1e-15; 1.25 max gives scene 1.25 (not clipped), `gamut.scale` 0.8, `distance` 0.125, below and above on every channel, and shows max; the opposite phase swaps the codes and negates `shown` |
 | Directions and calibrations | the red gun alone: gain from its luminance, max from its room, the green and blue codes unchanged; a luminance-only calibration (no chromaticities) gives Y from the readings; at a background of 0.2 with no black, contrast 1 puts the trough at code 0 and shows 1 |
 | Refusals | no context (also a closed one), bits 7 and 17, a contrast or a dir that is not finite, a background with no light (also along a colored dir), a dir with no luminance |
-| Mutants | 10 of 10 killed (`tests/mutate/color.toml`, `mi-01` to `mi-10`) |
 
-The 2AFC example now calls it; its `--sim` run gives the same rows as
-before the change.
-
-## Bindings
-
-### Python: `ysp-color`, module `ysp.color`
-
-`bindings/python/ysp_color/`, the Limited API (one abi3 wheel per
-platform, CPython 3.11 and later since 0.4.1.3), PEP 420 `ysp` namespace, added to the CI
-wheel matrix. `Calibration`, `Lum` and `Context` are types; `Color` and
-`Gamut` are namedtuples; each space has a constructor with the header's
-field names (`pc.dkl(elev=0, azim=90, contrast=0.1)`); `convert_n` takes a
-buffer of doubles or a sequence of triples and returns a `'d'` memoryview,
-as ysp.aep does. `Context.michelson(m, dir=(0, 0, 0), bits=8)` (v0.4.0)
-returns a `Shown` namedtuple. A Context keeps references to its Calibration and Lum, so
-the pointers in the header's context stay valid. Errors: `Error`, and
-`ArgumentError`, `RefusedError`, `FormatError`, `RangeError`, which are
-also `ValueError`. `tests/test_color.py`: 11 tests (the file round trip,
-refusals with their messages, conversions, gamut edges, sRGB primaries in
-gamut on a nominal display, `convert_n` against single calls, mapping and
-rings, the luminance fit, the tables, and since v0.4.0 `michelson()`: its
-values against their definitions, the gamut's edge, 16 bits, the opposite
-phase, a colored and an isoluminant dir); all pass on CPython 3.14
-(Windows, MSVC).
-
-#### Enums
-
-Each closed set of the header is one class of `ysp.color` (`ysp-color`
-0.4.1.2 and MEX `ysp_color` 2.0.0, 2026-12-14; docs/bindings.md, "One way:
-enums"). Python takes a member only, checked with `isinstance`: a string,
-a bare int, a `bool`, `None` or a member of another class raises
-`TypeError` that names the class. A result is a member, a set of flags an
-`IntFlag` member. MEX takes and gives the lower-case names, matched
-without case; a number is refused with `ysp_color:arg`. The tables are
-`bindings/share/ysp_color_enums.h` (`Space`, `Cones`) and
-`bindings/python/ysp_color/ysp_color_bind.h` (the others); both bindings
-read them.
-
-| Class | Members (C values) | Python | MEX |
-|---|---|---|---|
-| `Space` | `RGB` (1) to `MB` (18): the header's `ycol_space_from_name()` names, `-` read as `_` (`DISPLAY_P3`, `DKL_CART`) | a `Color`'s space, `from_rgb()`, `convert()`, `convert_n()`, `spaces()`'s `name` | every `space`, `src`, `dst` |
-| `Cones` | `SS2` (0), `SS10` (1) | `cones=`, `Lum.cones` | `cones` |
-| `LumMethod` | `HFP` (1), `MIN_MOTION`, `MIN_BORDER`, `OTHER` | `Lum(method=)` | `lum_derive`'s `opts.method` |
-| `Adapt` | `NONE` (0), `BRADFORD` (1) | `Context(adapt=)` | `open`'s `adapt` |
-| `Plane` | `DKL` (1), `CONE`, `OKLCH`, `CIELCH` | `ring(plane)` | `ring`'s plane |
-| `MapMethod` | `SCALE` (1), `CHROMA_OKLCH`, `CHROMA_CIELCH`, `CHROMA_DKL`, `CLIP` | `map(color, method)` | `map`'s method |
-| `Gun` | `BLACK` (-1), `R` (0), `G` (1), `B` (2), `WHITE` (3) | `Calibration.add(gun)` | the first column of `cal_derive`'s readings (a number; `'constants'`) |
-| `ErrorCode` | `OK` (0), `ARG` (-1), `FULL` (-4), `REFUSED` (-7), `FORMAT` (-8), `RANGE` (-9) | `Gamut.status` | none (the error ids) |
-| `Channel` (flag) | `R` (1), `G` (2), `B` (4) | `Gamut.below`, `Gamut.above` | a gamut's `below`, `above` columns (numbers; `'constants'`) |
-| `ColorFlag` (flag) | `ACHROMATIC` (1), `VIA_DEVICE` (2) | `convert()`'s third result | `convert`'s flags column (numbers, -1 for a refused row; `'constants'`) |
-| `ConvertFlag` (flag) | `IN_GAMUT` (1), `REFUSED` (2) | the bits of `convert_n()`'s flag bytes, which stay bytes | none |
-| `CalFlag` (flag) | `NOMINAL`, `HAS_XY`, `HAS_SPECTRA`, `SPECTRA_NOMINAL` | `Calibration.flags` | `cal_info`'s `flags`, a cell of names |
-| `LumFlag` (flag) | `STATED`, `FIT_S` | `Lum.flags` | `lum_info`'s `flags`, a cell of names |
-| `Can` (flag) | `RGB`, `XYZ`, `LMS`, `BG` | `Context.can`, `spaces()`'s `needs` | `info`'s `can`, a cell of names |
-
-Decisions:
-
-- **`Gun` is a set.** A reading is of all guns at 0, of one gun, or of all
-  guns at the level (the additivity check). The header names two of the
-  five values (`YCOL_GUN_BLACK`, `YCOL_GUN_WHITE`) and numbers the others;
-  an int for three and a constant for two is two spellings in one
-  argument. MEX keeps the number in the readings matrix, a numeric array.
-- **`symmetric` is a `bool` in both languages.** The header's `sides` has
-  two values, one-sided and symmetric: a yes or no, not a set. Python
-  keeps `symmetric=False`; MEX takes a logical in place of the names
-  `'one'` and `'symmetric'` (1.x), and refuses a name.
-- **No empty name slot.** The name tables of 1.x and 0.4.1.1 held an
-  empty name (Python: int 0) at value 0 of `method`, `map` and `plane`,
-  which the header does not define. The default is the argument left out
-  (`Lum` defaults to `HFP`); `map` and `ring` require their argument.
-- **The header's hyphens.** `ycol_space_from_name()` reads `display-p3`
-  and `dkl-cart`; the MEX took those through it in 1.x. A member name
-  cannot hold a hyphen, so both languages now spell them `display_p3` and
-  `dkl_cart`, and MEX refuses the hyphen. `ysp_color_enums_check()` holds
-  the table to the header's list at import.
-- Removed: Python's `CAN_*`, `CAL_*`, `GUN_BLACK`, `GUN_WHITE`, `LUM_*`
-  and `F_*` int constants (`GAMUT_EPS` stays, a float), the strings of
-  `method`, `adapt`, `plane` and `map`, and the int flags and status of
-  results.
-
-`ysp.color` owns `Space` and `Cones` for `ysp.gfx`, which imports the
-classes ([bindings.md](bindings.md#shared-sets)); no other module takes
-the other sets. Every method has a text signature, and the wheel ships
-the type stub `ysp-stubs/color.pyi`. `tests/test_color.py`: 13 tests, all
-pass on CPython 3.12.14 (Linux desktop, GCC 12, 2026-12-14).
-
-### MATLAB and Octave: `ysp_color` MEX
-
-`bindings/mex/ysp_color.c`, command dispatch as the other ysp MEX files.
-Calibrations and luminance records travel as their canonical bytes.
-
-| Command | What it does |
-|---|---|
-| `cal = ysp_color('cal_derive', readings, [spectra], [nominal_spectra])` | readings N x 5 (gun, level, Y, x, y); spectra M x 4 or 5 (nm, r, g, b, black), each gun at full output, the black's light included |
-| `cal = ysp_color('cal_nominal', xy, white_Y, gamma)` | xy 4 x 2 (R, G, B, white) |
-| `info = ysp_color('cal_info', cal)` | flags (a cell of `CalFlag` names), CRC, matrices (3 x 3), black, CLUT (n x 3), describe |
-| `h = ysp_color('open', struct('cal', cal, 'background', bg, 'cones', 'ss2', 'lum', lum, 'white', w, 'src_white_Y', y, 'adapt', 'none'))` | a context |
-| `[rgb, g] = ysp_color('to_rgb' or 'to_dir', h, space, X)` | rows of colors; g a struct of columns (in, below, above, margin, distance, scale, kept); below and above hold `Channel` bits |
-| `[Y, in, flags] = ysp_color('convert', h, src, dst, X)` | flags hold `ColorFlag` bits; a row out of range is NaN (in 0, flags -1); any other refusal raises |
-| `k = ysp_color('max_scale', h, space, X, [symmetric])` | per row; symmetric a logical, default false |
-| `r = ysp_color('ring', h, plane, fixed, n, [symmetric])` | plane 'dkl', 'cone', 'oklch', 'cielch' |
-| `[rgb, g] = ysp_color('map', h, space, X, method)` | 'scale', 'chroma_oklch', 'chroma_cielch', 'chroma_dkl', 'clip' |
-| `lum = ysp_color('lum_derive', settings, cal, opts)`, `ysp_color('lum_stated', w, cones)`, `ysp_color('lum_info', lum)` | settings N x 6 (a, b) |
-| `sh = ysp_color('michelson', h, m, [dir], [bits])` | a Michelson contrast in light (v0.4.0): a struct with `gain`, `scene` (ysp/gfx.h's contrast), `max`, `shown`, `Y_bg`, `Y_peak`, `Y_trough`, `peak` and `trough` (1 x 3 output codes) and `gamut` (as `to_dir`'s). `dir` defaults to `[0 0 0]` (the background), `bits` to 8. Past the gamut it is reported, not clipped; a `dir` with no luminance raises `ysp_color:range` |
-| `ysp_color('lum_pair', h, azim, elev, contrast)`, `'info'`, `'describe'`, `'set_background'`, `'close'` | the rest |
-| `ysp_color('output_code', cal, RGB, bits)`, `ysp_color('cone_fundamentals', nm, cones)` | without a handle |
-| `[v, hv] = ysp_color('version')` | the binding's version (2.0.0) and the header's |
-| `c = ysp_color('constants')` | the sets of the numeric arrays as structs of numbers: `c.Gun`, `c.Channel`, `c.ColorFlag` |
-
-Errors carry `ysp_color:arg`, `:refused`, `:format`, `:range`, `:handle`.
-`bindings/mex/test_mex_color.m` passes in MATLAB R2023a and Octave 10.1
-(Windows); CI runs it on Octave 7.3 and MATLAB. Its `michelson` checks
-(v0.4.0, the Python test's cases, and the codes against `output_code`;
-70 checks in all, 53 before) passed in Octave 10.1 and MATLAB R2023a
-(MSVC 2022) on Windows on 2026-10-22. MEX 2.0.0 (names only): 128
-checks, including the refusals of numbers and old spellings and the
-`functionSignatures.json` entry, pass in Octave 7.3.0 (Linux desktop, GCC
-12, 2026-12-14).
+The 2AFC example calls `ycol_michelson()`; its `--sim` run gives the
+same rows as the example's own arithmetic did.
 
 ### Against Psychtoolbox
 
@@ -756,10 +656,51 @@ by the float storage of the spectra (the .yspcal file keeps float). The
 settings themselves pass through each toolbox's own gamma inversion and
 are not compared.
 
-### WebAssembly, planned
+### Cost
 
-The header and a flat C shim (`ycolw_*`) built with emcc, no struct
-passed by value, for the designer's picker. The picker stores colors in
-the pack as a space and three numbers, never as device RGB; the player
-converts them at pack load with the rig's calibration and reports colors
-outside that rig's gamut then.
+`examples/color/bench.c`, under the measurement lock (owner "color", no
+compiler or test running), on the Iris Xe laptop,
+2026-10-06 14:41; power source not recorded. A nominal calibration with
+Gaussian spectra; the median of 9 rounds of 100000 calls (10000 for the
+per-space rows). Two runs of the MSVC 19.44 `/O2` build (CMake Release)
+and one of MinGW gcc 14.3 `-O2`; the first MSVC run was 10 to 30 percent
+slower than the second throughout.
+
+| Case | Bar | MSVC run 1 | MSVC run 2 | MinGW |
+|---|---|---|---|---|
+| DKL spherical to a direction, one call (per element per frame) | 100 ns | 26.9 ns | 21.7 ns | 78.7 ns |
+| OkLCh gamut ring, 360 hues (the picker) | 16 ms | 1.04 ms | 0.78 ms | 1.29 ms |
+| DKL gamut ring, 360 azimuths | | 10 us | 6 us | 38 us |
+| context init, SS2; SS10 | | 769 us; 743 us | 581 us; 676 us | 464 us; 539 us |
+
+Per call, from RGB and to RGB, MSVC run 2 (ns): RGB 7.6, 6.8; DEVICE
+10.7, 106.5 (a binary search in a 4096-entry CLUT); XYZ, xyY, LMS, CONE,
+DKL_CART, MB 5 to 11; CIELAB, Oklab 40 to 42 and 19 to 20 (a cube root
+one way); the polar forms 63 to 74 and 19 to 36; sRGB, Display P3 and
+Rec. 2020 45 to 47 and 44 to 49 (pow); DKL spherical 26 and 28. MinGW's
+libm is slower for pow and cbrt: sRGB 268 ns and 226 ns, CIELAB 130 ns.
+Every bar is met on both compilers. A frame that converts 10000 DKL
+colors costs 0.2 to 0.8 ms of CPU; a context per background is a setup
+cost (0.5 to 0.8 ms: mostly the calibration's CRC over 62 KB), not a
+per-frame one.
+
+### Platforms
+
+Warnings as errors (MSVC `/W4 /WX`; gcc `-Wall -Wextra -Wpedantic
+-Wshadow -Werror`).
+
+| Toolchain | Builds | Runs | Date |
+|---|---|---|---|
+| MSVC 19.44 (VS 2022), CMake and Ninja, the whole tree, SDL3 3.4.0 | every target | ctest passes (ysp_gfx's GL test excluded there; it ran on the three renderers above) | not recorded |
+| MSVC 19.44, `cl` | the test in the default C dialect, the gfx test | pass | not recorded |
+| MSVC 19.44 `/W4 /WX`; MinGW-w64 gcc `-std=c99` and `-std=c++17 -pedantic` | the test, and USAGE as C99 and C++17 | pass | 2026-10-10 |
+| MinGW-w64 gcc 14.3 | compile checks C99, C11, C++17, the macros as C++20, the test with `-DYCOL_API=static`, both examples, ysp_gfx's and ysp_video's compile checks and tests, gfx_gallery | pass; color_convert exits 0 | not recorded |
+| gcc 11.4 (WSL2), ASan and UBSan | the test, the gfx test | pass, no report | not recorded |
+| gcc 13.3 (WSL2, Ubuntu 24.04) | the test at -O2 and under ASan and UBSan | pass, no report | 2026-10-06 |
+| gcc 13.3 and clang 18.1 (Ubuntu 24.04 container, the CI jobs' flags) | every target, ctest | pass | 2026-10-06 |
+| MinGW-w64 gcc 16.2 (MSYS2 MINGW64) | the MinGW CI job: every compile check and test | pass | 2026-10-06 |
+| emcc 6.0.10, node | the CI wasm job: the compile check, the test, the gfx test | pass | 2026-10-06 |
+| Python: CPython 3.14, MSVC, Windows | `ysp-color`, `tests/test_color.py` | pass | not recorded |
+| Python: CPython 3.12.14, GCC 12, the Linux desktop | `ysp-color` with the enum classes, `tests/test_color.py` | pass | 2026-12-14 |
+| MEX: MATLAB R2023a and Octave 10.1 (MSVC 2022, Windows) | `ysp_color`, `test_mex_color.m` with the `michelson` checks | pass | 2026-10-22 |
+| MEX: Octave 7.3.0, GCC 12, the Linux desktop | `ysp_color` with names only, `test_mex_color.m` | pass | 2026-12-14 |

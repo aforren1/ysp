@@ -1,6 +1,6 @@
 
-# ysp/color.h mutants (docs/color.md, "Mutations"). Mutant 00 is a
-# control with no effect; it must survive.
+# ysp/color.h mutants (docs/color.md explains the header). Mutant 00 is
+# a control with no effect; it must survive.
 header = "ysp/color.h"
 
 [test.color]
@@ -299,7 +299,7 @@ why = "ycol_ctx_close() empties the context, so a closed context refuses convers
 find = '    if (cx) memset(cx, 0, sizeof *cx);'
 replace = '    (void)cx;'
 
-# v0.3.0: the parameter table's values (test_params).
+# The parameter table's values (test_params).
 
 [[mutant]]
 id = "pv-01"
@@ -317,7 +317,7 @@ why = "An enum row without values leaves the names in the doc text only."
 find = '"none=0,bradford=1" },'
 replace = 'NULL },'
 
-# v0.4.0: ycol_michelson() (test_michelson).
+# ycol_michelson() (test_michelson).
 
 [[mutant]]
 id = "mi-01"

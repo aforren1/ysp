@@ -1463,7 +1463,7 @@ pass.
 Color emoji from COLR fonts ([emoji_colr_survey.md](emoji_colr_survey.md),
 "Decisions"). The layout library flattens each color glyph into layers
 ([layout.md](layout.md#color-glyphs)); the pack stores them
-([pack.md](pack.md#18-color-glyphs-tool-v0110-2026-11-18)); this header
+([pack.md](pack.md#56-color-glyphs-the-forms-and-the-refusals)); this header
 draws them. The manual is the header's PAINT RECORDS.
 
 ### How paint records fit

@@ -1,6 +1,6 @@
 
-# ysp/rdk.h mutants (docs/rdk.md, "Mutations"). Mutant 00 is a control
-# with no effect; it must survive. Most mutants run with
+# ysp/rdk.h mutants (docs/rdk.md explains the header). Mutant 00 is a
+# control with no effect; it must survive. Most mutants run with
 # YRDK_TEST_NO_GOLDEN=1: the golden digests would catch every change of
 # behavior, so they are left out to show which property check catches the
 # fault. The mutants without it can be caught by the digests only.
@@ -297,7 +297,7 @@ why = "The count below the boundary bucket, off by one: the exact count."
 find = '        need -= below;'
 replace = '        need -= below + (digit == 5);'
 
-# v0.2.0 conventions: messages on the calls that return a code.
+# Conventions: messages on the calls that return a code.
 
 [[mutant]]
 id = "conv-01"
@@ -317,7 +317,7 @@ why = "lifetime_ns is checked at open: a negative one is refused with a message.
 find = '        if (d->lifetime_ns < 0 || d->lifetime_ns > (int64_t)1000000000 * 1000000000)'
 replace = '        if (d->lifetime_ns > (int64_t)1000000000 * 1000000000)'
 
-# v0.3.0: the parameter table in the shared row shape (test_params).
+# The parameter table in the shared row shape (test_params).
 
 [[mutant]]
 id = "pv-01"
