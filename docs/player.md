@@ -1920,7 +1920,8 @@ Starting the command line on rdk or stroop
 ### Refusal sites on the check's path
 
 The static call graph of [Refusals the check does not reach](#refusals-the-check-does-not-reach),
-on the sources of 2026-11-18: 206 of 328 refusal sites
+on the sources of 2026-11-18 in which `pl_check()` refuses what a real
+run refuses from the definition: 206 of 328 refusal sites
 were on the check's path. The sources of 2026-12-22 have 360 `pl_fail()`
 call sites by `grep`, not classified.
 
@@ -2035,8 +2036,8 @@ pair.
 
 ### Late input: exit lag and agreement
 
-2026-11-15, the build with the wait for complete input.
-The Linux desktop, GCC 12.2, Release, `--sim`.
+2026-11-15, the day's last build, with the wait for complete input and
+the later fixes. The Linux desktop, GCC 12.2, Release, `--sim`.
 
 Exit lag (`session.json` `exit_lag`), mean and max over the sessions of
 the model's harness (`--no-shrink --jobs 6`, exact compare, 1,000 cases
@@ -2058,9 +2059,9 @@ stop in any run.
 
 ### Frame work of the version 2 examples
 
-2026-11-15, `--sim`, Release. The 500 Hz runs used the build with the
-wait for complete input. The 60 Hz runs used an earlier build of that
-day. That build had the wait, but not the day's later changes: the
+2026-11-15, `--sim`, Release. The 500 Hz runs used the day's last
+build, with the wait for complete input and the later fixes. The 60 Hz
+runs used an earlier build of that day. That build had the wait, but not the day's later changes: the
 fixes for the guard's stops under late input, a movement's origin at the
 trial's onset, a signal column read at the end frame's onset, and
 ysp/sig.h's changes to late calls.
@@ -2100,9 +2101,8 @@ its largest frames were those writes (649 to 658 and 1,901 to 1,958 us).
 
 ### The 17 ms frame
 
-2026-11-15, `--sim`, three builds of that day with parts of the wait
-for complete input, whose `--measure` counted the in-place writes in the
-frame work. The bimanual example at 500 Hz, 10 ms late, showed one frame of 16.9 to
+2026-11-15, `--sim`, three builds of that day during the work on late
+input, whose `--measure` counted the in-place writes in the frame work. The bimanual example at 500 Hz, 10 ms late, showed one frame of 16.9 to
 17.7 ms in some runs, at a different frame each time (frames 294,695,
 292,946 and 293,469, 1 run in 2 or 3). Tracy (the player at CPU 2, the
 capture at CPU 4, load 1.5):
@@ -2128,7 +2128,9 @@ so the capture cannot place a frame of that size.
 
 ### Fed one event at a time
 
-2026-11-15, the build with the wait for complete input, `--sim`: each
+2026-11-15, `--sim`, an earlier build of that day than the 60 Hz frame
+work's above: it had the wait for complete input, but none of the
+day's later fixes, and its `--measure` counted the in-place writes. Each
 example with `--test-feed-each` against batches, 60 and 500 Hz, with 0
 and 10 ms late (`--test-sample-late` on every role). `trials.csv`,
 `events.csv`, `frames.csv`, the streams and `session.json` (less its
@@ -2481,8 +2483,8 @@ own 120 Hz syncs.
   `streams/eye.csv` over 28.5 s (1000 a second), 0 dropped; 85
   RESPONSEPixx rows, 457 tracker events.
 - The marker times: from 0.54 ms before to 2.8 ms after the flip over
-  five runs. The fake's syncs are not the display's, so this is the phase
-  between two clocks, not a latency.
+  five runs (2026-12-14). The fake's syncs are not the display's, so
+  this is the phase between two clocks, not a latency.
 - Frame work, p50 (p99): 29.9 us (60.2 us), max 361 us, in a `devices`
   run (2026-12-17); 32.1 us (60.3 us) in an `oddball` run, load average
   0.8 (2026-12-14); 0 frames over the period. Under a load average of 7

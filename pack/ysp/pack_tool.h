@@ -20,8 +20,9 @@
  *   YSP_OUTLINE_IMPLEMENTATION, YSP_GFX_IMPLEMENTATION,
  *   YSP_AUDIO_IMPLEMENTATION or YSP_VIDEO_IMPLEMENTATION again.
  *
- *   Formats: the tool writes pack format 2, with GLYPHRUNS version 2, only
- *   for a pack that holds color glyphs, and pack format 1 for every other
+ *   Formats: the tool writes pack format 2 only for a pack that holds
+ *   color glyphs (a COLR font's curve set, or glyph runs with a paint run,
+ *   which are GLYPHRUNS version 2), and pack format 1 for every other
  *   pack, so a reader of format 1 only still opens it (docs/pack.md 5.6).
  *   Every call that reads a pack opens it with ysp/pack.h, which reads
  *   formats 1 and 2.
