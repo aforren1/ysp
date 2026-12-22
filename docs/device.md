@@ -80,6 +80,7 @@ open, the results, and what needs the user's hardware.
 | A location with `:` | Matches the whole location: one interface |
 | Length | `ydev_port_key()` writes at most `YDEV_PORT_KEY_MAX - 1` (300) characters. It refuses a key that does not fit its buffer: it returns -1 and writes an empty string. A `desc.key` and a rig profile's key hold at most `YDEV_KEY_MAX - 1` (159) |
 | Unchanged keys | A key without the escaped bytes is the same as in v0.5.2. This includes every Linux key with a `:` in its location |
+| Keys from older profiles | A key that was written before the escapes (`ysp/device.h` 0.6.0) for a device that has the escaped bytes can match no device. Write it again from the device listing |
 
 | Rule (v0.8.0) | Detail |
 |---|---|
@@ -691,9 +692,37 @@ role with no DIN input (DOUT only). An option of another family, a
 
 No tool measures these yet, and no profile holds one.
 
+## Reference: older TEXT records
+
+A data file holds the TEXT records (`YDEV_REC_TEXT`) in the format of
+the `ysp/device.h` that wrote them. The version names below name these
+data formats.
+
+| Format | Written by | A record | A text longer than one record |
+|---|---|---|---|
+| Cut | 0.7 and earlier | `<word> <text>`, at most 39 characters | Cut. A full record is a cut text, not the start of a longer one |
+| Continued | 0.8 | `<word> <text>`: 38 minus the word's length characters of text, at most 34. Bytes 38 and 39 hold text or 0 | Continues in more records of one word. A full record continues the text, and a shorter or empty record ends it. The records have no numbers |
+| Numbered | 0.9.0 and later | `<word> <text>`: 36 minus the word's length characters of text. The NUL is at `u.text[37]` at the latest. `u.bytes[YDEV_TEXT_NO]` is the text's number and `u.bytes[YDEV_TEXT_PIECE]` the record's index in its text | Continues as in 0.8. The numbers show a refused record and a text lost whole |
+
+`mark` records have one form in all three formats: 34 characters of text
+each, no number. The next `YDEV_REC_OUT` record ends them.
+
+The records do not hold the header's version. The player's data set
+lists the versions of many headers, but not `ydev_version()`: of the
+device headers, it lists `ysp/eye.h` and the VPixx header only. Tell the
+formats apart from the records of one instance:
+
+- **Cut or later.** Version 0.8 and later write a `key` record after each
+  `port` record of a serial device. Version 0.7 and earlier never write a
+  `key` record.
+- **Continued or numbered.** In the numbered format, every record but a
+  `mark` record has a NUL in `u.text[0]` to `[37]`, and byte 38 counts
+  0, 1, 2 and up across the instance's texts. A full record of the
+  continued format has text in `u.text[37]`.
+
 ## Decisions
 
-| Question | Decision | Why |
+| Option | Decision | Why |
 |---|---|---|
 | The transport | `ysp/serial.h` is required and is the default; `desc.transport` replaces it | Every family of step 2 is serial. A header that must also work without serial would need a second build variant for no device yet. A test, a replay or a later HID or network transport passes its own functions |
 | Threads | One reader thread per instance (devices_spec 4.8); `desc.manual` and `ydev_poll()` for no thread | Blocking reads are the simplest correct model, and a hung driver hangs only its own instance. Manual mode is also how the test runs the layer on a virtual clock (`desc.now`) |
@@ -705,16 +734,16 @@ No tool measures these yet, and no profile holds one.
 | Identify | XID `_c1` must answer `_xid0` (another mode is switched with `c10`, logged), then `_d2`, `_d3`, `_d4`; LINE `i` must answer an `I` line; asked three times, 500 ms each | A wrong device at the key fails before the session (FAILED, not retried). Three tries cover a board that resets when its port opens |
 | Silence | LOST after 2 s with no byte | Some USB-serial drivers never fail a read after an unplug (docs/serial.md). Syncs and query answers keep a live device talking |
 | Reconnect | Every 1 s by key; each open starts a new fit; a GAP record gives the last byte before and the time it ran again | A device's clock can reset on power-up |
-| `unc_us` | The device's tick plus the widest bracket the map rests on; without brackets, the fit's spread | The spread of XID answers (15.5 ms behind the latency timer) is not the map's error (about 1 ms): the first version used it and gave 16 ms per event |
+| `unc_us` | The device's tick plus the widest bracket the map rests on; without brackets, the fit's spread | The spread of XID answers (15.5 ms behind the latency timer) is not the map's error (about 1 ms). Rejected: the spread as `unc_us`, which gave 16 ms per event |
 | A map past the read time | Clamped to the read time and counted (`clamped`) | An event cannot happen after it arrived; such a map is fit error or a board bug |
 | Kind | 0 = the family's: BOX for XID and LINE, SYNC for the photodiode frame | `desc.kind` 0 would otherwise be KEYBOARD, which no box is |
 | The bridge | The caller's sink; the example uses `yscr_push_input()` | `ysp/screen.h` stays out of this header; a logger or a test is another sink |
 | Source tier | UNKNOWN | No loopback has checked any device on this layer (devices_spec 12) |
 | The first output | `ydev_wait_running()` before it; an output while OPENING returns `YDEV_ERR_STATE` | An output right after the open, while the device was OPENING, lost the first EEG trigger of a session with an unchecked code ([Open, close and the wait](#open-close-and-the-wait-for-running-v030)) |
 | Key and role storage | Copied into the handle (`YDEV_KEY_MAX` 160, `YDEV_ROLE_MAX` 32); longer fails the open | The reader reads the key again at every reconnect; a key in the caller's stack buffer would be gone by then |
-| A host-timed width: from the leading write's return, or its start | From its start, at least `desc.min_hold_ns` (0.25 ms; none on the parallel port) after its return, by `yser_pulse_off_at_ns()` | Over USB the code arrives during the write (Teensy 4.0, `usbser.sys`: a byte write 423 us median, its byte at 179 us). From the return every pulse was +0.34 to +0.42 ms long; from the start, -65 to -16 us median on Windows and -1.0 to +0.1 us on Linux `cdc_acm`, 0 of 2400 missed on each ([Host-timed width](#host-timed-width-v031), [Teensy 4.0](#host-timed-pulses-on-a-teensy-40-v031), [Linux](#host-timed-pulses-on-linux-v052)) |
+| A host-timed width: from the leading write's return, or its start | From its start, at least `desc.min_hold_ns` (0.25 ms; none on the parallel port) after its return, by `yser_pulse_off_at_ns()` | Over USB the code arrives during the write (Teensy 4.0, `usbser.sys`: a byte write 423 us median, its byte at 179 us). From the return the median error was +0.35 to +0.40 ms; from the start, -65 to -16 us median on Windows and -1.0 to +0.1 us on Linux `cdc_acm`, 0 of 2400 missed on each ([Host-timed width](#host-timed-width-v031), [Teensy 4.0](#host-timed-pulses-on-a-teensy-40-v031), [Linux](#host-timed-pulses-on-linux-v052)) |
 | A time near `INT64_MAX` (a wait, `retry_ns`, `probe_ns`, a width) | Saturate at `INT64_MAX`: "forever", "never"; XID's width capped at 4294967 ms before it is rounded | The plain sums overflowed: the wait timed out at once, a reopen or a query came at every poll, a pulse's 0 came at once ([Times without end](#times-without-end-v051)) |
-| A response's code: from the frame loop, a callback, or a rule on the reader thread | A rule (data, checked at open), written on the reader thread, not handed to a worker | Measured (`response_lag.c`, in-process devices, Windows 11, i7-1360P): press to write start through the frame loop at 60 Hz p50 8.7 ms, max 16.7 ms; through the rule p50 5.2 us, max 38.7 us. A worker would add its wake, most of `ydev_out_pulse()`'s 5.3 to 8.7 us p50. Atomics would save about 100 ns beside a 0.4 ms USB write ([Response rules](#response-rules-v050), [the lag](#response-rules-the-lag-v050)) |
+| A response's code: from the frame loop, a callback, or a rule on the reader thread | A rule (data, checked at open), written on the reader thread, not handed to a worker | Measured with `response_lag.c`: in-process devices, Windows 11, i7-1360P. Press to write start through the frame loop at 60 Hz: p50 8.7 ms, max 16.7 ms. Through the rule: p50 5.2 us, max 38.7 us. A worker would add its wake, most of `ydev_out_pulse()`'s 5.3 to 8.7 us p50. Atomics would save about 100 ns beside a 0.4 ms USB write ([Response rules](#response-rules-v050), [the lag](#response-rules-the-lag-v050)) |
 | Match key escapes | Percent-encoding of `%`, `:` (not in the location), a space, control bytes and bytes above 0x7E; compared decoded; a location with `:` names one interface | A serial number with `:` split into the wrong fields; a Linux key matched every interface of its port, so an FT2232's two ports could not be told apart. A location escape would change every Linux key on disk ([Match key escapes](#match-key-escapes-v060)) |
 | A parallel key of the other platform's form, or a relative Linux path | Refused at `ydev_open()`, with the form to give | ppdev dropped a base and opened `/dev/parport0`; InpOut dropped a path and wrote to 0x378; a relative name opened in the working folder and failed only when the wait timed out ([Parallel keys and open reasons](#parallel-keys-and-open-reasons-v070)) |
 | A key that matches two or more ports | Refused, with each port's key; the first RUNNING pins the device; ports open exclusive | The first in name order opened, so the OS's numbering chose the board, and a replug could attach the role to another board ([Which port](#which-port-v080)) |
@@ -2074,5 +2103,5 @@ compared: pair a reading of each clock before you mix their times.
   open-source code (docs/box.md).
 - A vendor device on this layer; inputs from a real board. The only
   timing numbers on a device are the host-timed outputs into the Teensy
-  4.0 echo board, on Windows ([v0.3.1](#host-timed-pulses-on-a-teensy-40-v031))
-  and on macOS ([v0.5.1](#host-timed-pulses-on-macos-v051)).
+  4.0 echo board, on Windows ([Host-timed pulses on a Teensy 4.0](#host-timed-pulses-on-a-teensy-40-v031))
+  and on macOS ([Host-timed pulses on macOS](#host-timed-pulses-on-macos-v051)).
