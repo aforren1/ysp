@@ -7,7 +7,7 @@ WebAssembly with emscripten, can be that UI; the other candidate was a
 TypeScript web app. Part 1 builds one program, natively and for the
 browser, with the four surfaces the designer needs most: a state chart of
 a format 2 definition, a long signal trace, a large trial table and a
-stimulus preview through `ysp/gfx.h`. The user then chose ImGui. Part 2
+stimulus preview through `ysp/gfx.h`. ImGui was chosen. Part 2
 (2026-11-18) puts the repo's pinned Skribidi into that program for user
 text: an edit field built on `skb_editor`, a shaped table column and the
 state names. Accessibility is out of scope (AccessKit is a later item).

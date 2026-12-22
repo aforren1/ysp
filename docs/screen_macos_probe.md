@@ -348,7 +348,7 @@ SDL 3.4.0. ANGLE from Electron 43.8.3 (SHA-256 of `libEGL.dylib`
 `1.5 (ANGLE 2.1 git hash: unknown hash)`, GL_RENDERER on Metal
 `ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Version 27.0.1 (Build
 26A434))`, GL_VERSION `OpenGL ES 3.0 (ANGLE 2.1 git hash: unknown hash)`.
-Other agents compiled on the machine during every run. Costs below are
+Other builds ran on the machine during every run. Costs below are
 from that loaded machine and are not timing results.
 
 ### 5.1 The screen was locked
@@ -561,7 +561,7 @@ and reads one less for half the commits).
 | Display | M27Q over HDMI; desktop 1920 x 1080, labeled 60 Hz; CVDisplayLink 400330/24000000 s = 16.680417 ms (59.9505 Hz); 120 and 144 Hz in the `exclusive` conditions | same |
 | Session | Unlocked, display on, no `screensharingd` in the process list (`replayd` at 0% CPU), `HUD=1` | Unlocked, display on, **a Screen Sharing session open** (`screensharingd` 4.4% CPU at the start; WindowServer 15.9 to 30%) |
 | ANGLE, SDL | Electron 43.8.3's (SHA-256 as in section 5), SDL 3.4.0 | same |
-| Other load | None | Other agents' builds had stopped |
+| Other load | None | Other builds had stopped |
 
 `HUD=1` was meant to record the Metal HUD's present mode (direct or
 composited) through the unified log. Every `log_*.txt` holds one line:
@@ -867,8 +867,8 @@ trials.
 
 - **`target_at`.** `presentDrawable:atTime:` on a link's drawable throws
   `CAMetalDrawableInvalidOperation` ("-presentAtTime should not be called
-  when using CAMetalDisplayLink", as the coordinator read it from the
-  first pass's console; the text is not in the results folder) and the
+  when using CAMetalDisplayLink", as read from the first pass's
+  console; the text is not in the results folder) and the
   process aborts. The probe skips the run from `bfe8023`. The link has no
   way to ask for a time: a frame is placed only by choosing the update to
   draw in.

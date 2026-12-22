@@ -24,7 +24,8 @@ format follows them.
    difference is data and goes in the log.
 3. **A measurement or nothing.** A latency number in a header is a
    measurement from a loopback test, or a bound, or a pointer to the
-   test. The STATUS block says which.
+   test. The header's manual says which, and its doc
+   (`docs/<name>.md`) holds the measurement.
 4. **One canonical format per resource.** The runtime accepts exactly
    one in-memory and one on-disk form of each resource type. It rejects
    everything else at open with a message that names the tool that
@@ -1226,8 +1227,8 @@ only job that wants one is the build job.
 - Under variable refresh the same API gets smaller residuals. Nothing in
   the experiment definition knows which refresh model it got.
 - Software timestamps are estimates. The photodiode, the line-in and the
-  LED are the measurements. Each header's STATUS block reports the gap
-  between the two per platform.
+  LED are the measurements. Each header's LIMITS and docs/status.md
+  report the gap between the two per platform.
 - On Windows, the loopback test prints whether the window is in
   independent flip, from the composition swapchain statistics or from
   PresentMon.
@@ -1308,7 +1309,8 @@ Two cases with different answers:
   `ci.yml` (Electron v38.8.6, ANGLE 2.1.25848), checked by checksum and
   cached. Linux uses Mesa's EGL. macOS CI has no GL, so the ysp_gfx
   pixel checks skip there; where macOS gets ANGLE is not decided.
-- No number outside a STATUS block is a measurement, as today.
+- A number is a measurement only where a header's doc gives it with its
+  machine and conditions (docs/conventions.md, "Documentation").
 
 ## 11. Order of work
 
@@ -1634,7 +1636,7 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   (docs/audio.md, "Linux: ALSA exclusive (v0.9.0)"), the driver stack in
   the describe line on CoreAudio ("CoreAudio (v0.8.0)"), and audio
   capture (v0.5.0). The loopback-cable runs are not done.
-  Deferred by the user (2026-10-09): on the development laptop, switch
+  Deferred (2026-10-09): on the development laptop, switch
   the controller to Microsoft's inbox HD Audio driver (128 to 480
   samples per Microsoft's low-latency audio page) or turn SST off in the
   firmware, then rerun both programs. Public reports agree that Realtek
@@ -2046,7 +2048,7 @@ Sources, read on 2026-10-09:
 - ysp: README.md, this document (sections 4, 11, 12, 14),
   `examples/README.md`, docs/response.md "What the examples show",
   docs/devices_spec.md 10.1, docs/pack.md (kinds), and the top-of-file
-  manuals of `ysp/gfx.h` (STIMULI, SHADER CONTRACT, STATUS),
+  manuals of `ysp/gfx.h` (STIMULI, SHADER CONTRACT, LIMITS),
   `ysp/screen.h` (MULTIPLE DISPLAYS, gamepads), `ysp/rdk.h`,
   `ysp/color.h`, `ysp/video.h`, `ysp/audio.h`, `ysp/device.h`,
   `ysp/box.h`, `ysp/input.h`, `ysp/pack.h`, `ysp/table.h`,
@@ -2413,7 +2415,7 @@ Sources, read on 2026-10-09:
   `trial_sternberg` and the `net` examples), docs/devices_spec.md (10.1,
   10.2 and the prior-art table), docs/gfx.md (the 10-bit rows),
   docs/rt.md (clock widths), docs/response.md (two keyboards), and the
-  top-of-file manuals and STATUS blocks of `ysp/screen.h`, `ysp/gfx.h`,
+  top-of-file manuals and LIMITS of `ysp/screen.h`, `ysp/gfx.h`,
   `ysp/color.h`, `ysp/audio.h`, `ysp/video.h`, `ysp/rt.h`,
   `ysp/input.h`, `ysp/device.h`, `ysp/box.h`, `ysp/net.h`,
   `ysp/serial.h`, `ysp/parallel.h` and `ysp/rdk.h`.
@@ -2666,7 +2668,7 @@ display, input, sound or clock timing, or output precision. The other 61
 | `OSSchedulingAccuracyTest.m` | OS wake-up accuracy for script code | rt | Example: `rt_jitter` |
 | `FlipTimingWithRTBoxPhotoDiodeTest.m` | Onset stamps against a photodiode on an RTBox, DataPixx or similar | screen, device, net | Example: `photodiode_check`, `net_labstreamer_flip` (both never run with the device) |
 | `HighColorPrecisionDrawingTest.m` | Drawing precision read back against a double reference | gfx | Example (a test): `tests/adapt/gfx_test.c` |
-| `BeampositionTest.m` | Scanout position queries | None | Out: ysp takes onsets from DXGI and DComp statistics; `D3DKMTGetScanLine` was polled once to check what they are (`ysp/screen.h` STATUS) |
+| `BeampositionTest.m` | Scanout position queries | None | Out: ysp takes onsets from DXGI and DComp statistics; `D3DKMTGetScanLine` was polled once to check what they are ([beam_race_probe.md](beam_race_probe.md); docs/screen.md) |
 | `OMLBasicTest.m` | OML_sync_control flip stamps against the vblank and the clock (Linux) | screen (GLX_OML) | Example: `tests/compare/ptb_linux/`. Each flip's vblank and time from Present events; `tests/compare/ptb_linux/` runs both on one machine |
 | `GraphicsDisplaySyncAcrossDualHeadsTest.m`, `GraphicsDisplaySyncAcrossDualHeadsTestLinux.m` (2) | The scanout phase of two display heads | screen | Gap: no scanout query. Two physical displays not run on Windows; on Linux X11 two X screens ran, one process each |
 | `FrameSequentialStereoTest.m` | Frame-sequential stereo order and onset | None | Gap: stereo output modes |
@@ -2693,7 +2695,7 @@ display, input, sound or clock timing, or output precision. The other 61
 
 "Match", "Exceeds" and "Lacks" compare what each side ships today on
 the platforms it runs. A number on the ysp side is from the header's
-STATUS block or doc, on the one Windows 11 laptop (Iris Xe, 60 Hz panel)
+manual or doc, on the one Windows 11 laptop (Iris Xe, 60 Hz panel)
 unless stated. No ysp number is a measurement of light or sound at the
 display or the jack: no photodiode or line-in run has been made
 (11, item 1). PTB's Flip and KbQueue numbers come from one machine: the

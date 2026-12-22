@@ -11,10 +11,10 @@ end tell you which open item each run settles, where to record the
 result, and which tools are missing.
 
 The design notes are not in this guide. Each header's top comment is the
-reference, and `docs/<name>.md` has the design notes. The line numbers in
-this guide are for the files of commit c3424f95 (the last check of every
-cited line; this guide itself changed after it). docs/status.md is cited
-by row. If a line moved, search for the quoted text.
+reference, and `docs/<name>.md` has the design notes. This guide cites a
+header by its manual section (ysp/device.h, LIMITS), a doc by its section
+(docs/device.md, "Results"), a program by its file, and docs/status.md by
+row. To find a quoted text, search for it.
 
 ## Order of the runs
 
@@ -92,7 +92,7 @@ Make one folder for each run outside the repository, for example
 4. A photo of the wiring.
 
 Raw results of earlier runs are in `tests/compare/serial_pulse/results/`
-(docs/device.md:1330). Copy a run folder there only if you want it in the
+(docs/device.md, "Host-timed pulses on Linux"). Copy a run folder there only if you want it in the
 repository.
 
 ### Builds
@@ -121,7 +121,7 @@ cmake --build --preset linux --target ysp_player ypak
 
 The player is `build/linux/player/ysp_player`. The pack tool is
 `build/linux/pack/ypak`. The player's real runs were measured on Linux
-X11 only (docs/player.md:27).
+X11 only (docs/player.md, "The player").
 
 Windows. Set `SDL3_DIR` and `YSP_ANGLE_DIR`. Then run
 `cmake --preset msvc-full` and `cmake --build --preset msvc-full`. This
@@ -147,7 +147,7 @@ uv pip install --python ~/ysp-venv/bin/python ./bindings/python/ysp_input \
 ### The rig profile
 
 The rig profile is `profile.json` in the user's config folder
-(`yrt_user_dir()`, rt.h:900-910):
+(`yrt_user_dir()`; ysp/rt.h, PER-USER FOLDERS):
 
 | Platform | Folder |
 |---|---|
@@ -162,30 +162,30 @@ build/linux/rigfile_profile --new <RIG_NAME>
 ```
 
 `rigfile_profile --bind ROLE FAMILY KEY` binds a role. A new binding
-removes the role's old numbers (docs/device.md:233), so bind first and
+removes the role's old numbers (docs/device.md, "How-to: keep a rig's devices and latencies in its rig profile"), so bind first and
 measure next. Three tools write results into the profile:
 
 - `device_out_latency --store` writes an output's `latency`.
 - `rigfile_bounds --store` writes an input's `bounds`.
 - `rigfile_onset --store` writes `display.onset_offset_s` and
-  `display.latency`. The player (0.20.0) gives the offset to the screen,
+  `display.latency`. The player gives the offset to the screen,
   so each onset in its data includes it.
 
 Each result file goes to `loopback/<sha256>.txt` beside the profile.
 `rigfile_profile` with no option prints the profile and checks each file.
 Exit code 3 tells you that a file is missing or changed. That role then
-runs at tier UNKNOWN (docs/device.md:249).
+runs at tier UNKNOWN (docs/device.md, "How-to: keep a rig's devices and latencies in its rig profile").
 
 ### Linux permissions
 
 | Device node | Access | Notes |
 |---|---|---|
-| `/dev/ttyACM*`, `/dev/ttyUSB*` (Teensy, FTDI boxes) | the `dialout` group | The Linux desktop user is in `dialout`. No file in `tools/linux/` covers serial ports. ModemManager can probe a new CDC port (docs/serial.md:881) |
+| `/dev/ttyACM*`, `/dev/ttyUSB*` (Teensy, FTDI boxes) | the `dialout` group | The Linux desktop user is in `dialout`. No file in `tools/linux/` covers serial ports. ModemManager can probe a new CDC port (docs/serial.md, "The release of exclusive mode") |
 | Teensy upload | PJRC's `00-teensy.rules` | From PJRC, not in this repository. `teensy_loader_cli` and arduino-cli uploads need it |
-| `/dev/parport0` | the `lp` group and the `ppdev` module | The Linux desktop user is in `lp`. Load the module at boot with `/etc/modules-load.d/` (parallel.h:58-104) |
+| `/dev/parport0` | the `lp` group and the `ppdev` module | The Linux desktop user is in `lp`. Load the module at boot with `/etc/modules-load.d/` (ysp/parallel.h, BACKENDS) |
 | evdev, `/dev/uinput` | `tools/linux/70-ysp-input.rules` | Key times and raw mice |
-| `hidraw` (Teensy Raw HID 16C0:0486), `/dev/uhid` | `tools/linux/70-ysp-input.rules`, lines 18 and 22 | Without the rule, both are `root:root 0600`. `uaccess` gives an ACL to the local seat only. Over SSH you need a group rule (docs/hid_design.md:866-869) |
-| FTDI latency timer | a udev rule that sets `latency_timer` to 1 | The rule is in serial.h:293-300 and docs/serial.md:614-628. The default timer is 16 ms |
+| `hidraw` (Teensy Raw HID 16C0:0486), `/dev/uhid` | `tools/linux/70-ysp-input.rules`, lines 18 and 22 | Without the rule, both are `root:root 0600`. `uaccess` gives an ACL to the local seat only. Over SSH you need a group rule (docs/hid_design.md, "8. Permissions on Linux") |
+| FTDI latency timer | a udev rule that sets `latency_timer` to 1 | The rule is in ysp/serial.h, LOW LATENCY, and docs/serial.md, "Low latency". The default timer is 16 ms |
 
 To install the ysp rule file:
 
@@ -217,14 +217,14 @@ To undo this, run `sudo systemctl unmask ModemManager` and
 Teensy 4.x and RP2040 (Pico) pins are 3.3 V. They are not 5 V tolerant
 (PJRC's and Raspberry Pi's specifications). The repository only says:
 "check the box's output voltage against the board's input range first"
-(docs/device.md:189).
+(docs/device.md, "How-to: measure an output's write-to-edge latency").
 
 1. Measure each output with a meter before you connect it to a board.
 2. Put a divider or a level shifter between a 5 V output and a board
    input. Parallel port data lines, trigger boxes and VPixx DOUT usually
    drive 5 V.
 3. An RS-232-level DTR (up to 12 V) needs a level shifter
-   (docs/device.md:187).
+   (docs/device.md, "How-to: measure an output's write-to-edge latency").
 
 ### Display state on Linux
 
@@ -241,14 +241,14 @@ xrandr --output <out> --mode 1920x1080 --rate 60 --gamma 1:1:1
 **Hardware:** two boards. Each is a Teensy 4.0, a Teensy 4.1 or a
 Raspberry Pi Pico. Board A is the device under test. Board B is the
 reference. Jumper wires. The firmware reads one input, pin 2. It drives
-up to 8 outputs; the first is pin 3 (ysp_line.ino:27-57). The Teensy 4.0
+up to 8 outputs; the first is pin 3 (ysp_line.ino, its top comment and `YSP_OUT_PINS`). The Teensy 4.0
 that ran `firmware/ysp_echo` can be one of the boards. Flash `ysp_echo`
 back onto it for run 1b.
 
 **Prerequisites:**
 
 1. arduino-cli with the Teensy core. (The firmware was compiled with
-   Teensy core 1.62.0 and RP2040 core 6.3.0, docs/box.md:205.)
+   Teensy core 1.62.0 and RP2040 core 6.3.0, docs/box.md, "Verification".)
 2. PJRC's udev rule.
 3. Find the USB type option of your core:
    `arduino-cli board details -b teensy:avr:teensy40`. Use USB type
@@ -263,13 +263,13 @@ back onto it for run 1b.
    arduino-cli upload  --fqbn teensy:avr:teensy40 -p <PORT> firmware/ysp_line
    ```
    Use `teensy:avr:teensy41` for a 4.1. Use `rp2040:rp2040:rpipico` for a
-   Pico (docs/device.md:21-27).
+   Pico (docs/device.md, "How-to: run the photodiode board").
 2. Find the keys of the two boards:
    ```sh
    build/linux/photodiode_check --list
    ```
    A Teensy key is `serial:16C0:0483:<serial>:`. A Pico key is
-   `serial:2E8A:000A::` (photodiode_check.c:33-35). Copy the keys from the
+   `serial:2E8A:000A::` (photodiode_check.c, its top comment). Copy the keys from the
    list. Do not type them from the serial number.
 3. Check board A alone, with no wires:
    ```sh
@@ -281,7 +281,7 @@ back onto it for run 1b.
    ```
    The program waits 6 s for the fit and sends 200 pulses of 5 ms. It
    prints n, missed, the latency distribution and the board's own "O"
-   report times (docs/device.md:180-205).
+   report times (docs/device.md, "How-to: measure an output's write-to-edge latency").
 5. Remove the self loop. Connect board B's pin 3 to board A's pin 2.
    Connect the grounds.
 6. Bind the input and measure its bounds:
@@ -290,11 +290,11 @@ back onto it for run 1b.
    build/linux/rigfile_bounds --role photo --ref <BOARD_B_KEY> --store
    ```
    The program pulses board B's pin 200 times for 20 ms. It matches each
-   of the 400 changes to an edge of board A (docs/device.md:254-286).
+   of the 400 changes to an edge of board A (docs/device.md, "How-to: measure an input's bounds").
 7. Check the profile: `build/linux/rigfile_profile`. The `photo` role
    shows its bounds with the check `ok`. The role in `profile.json` has
-   this form (rigfile.h:41-84). `--store` writes the numbers. `n` is the
-   number of matched changes, up to 400 (bounds.c:635):
+   this form (ysp/rigfile.h, THE FILE). `--store` writes the numbers. `n` is the
+   number of matched changes, up to 400 (bounds.c):
    ```json
    "photo": {
      "family": "line",
@@ -313,13 +313,13 @@ back onto it for run 1b.
   `ysp-line 1 teensy photodiode` (or `rp2040`). The fit gets a slope.
   The exit code is 0.
 - Step 4: the exit code is 0. At least 90% of the pulses gave an edge
-  (out_latency.c:764). Expect `missed` 0.
+  (out_latency.c). Expect `missed` 0.
 - Step 6: the exit code is 0. At least 90% of the 400 changes matched,
-  and `extra` is 0 (bounds.c:672). An `extra` above 0 is a wire or
-  contact fault (docs/device.md:275-276).
+  and `extra` is 0 (bounds.c). An `extra` above 0 is a wire or
+  contact fault (docs/device.md, "How-to: measure an input's bounds").
 - The repository sets no numeric limit for the latency or the bounds.
   Compare with the simulation (`--sim`: DTR median 577 us, self loop
-  122 us, docs/device.md:1132-1133). Record the numbers.
+  122 us, docs/device.md, "Outputs"). Record the numbers.
 
 ### Run 1b: prepare the HID bench
 
@@ -331,7 +331,7 @@ work in hid_design.md (:885-910). Only these parts can run now.
 **Steps:**
 
 1. Compile `firmware/ysp_hid_echo` for USB type Raw HID. Without
-   `USB_RAWHID`, the sketch stops with `#error` (ysp_hid_echo.ino:63-64).
+   `USB_RAWHID`, the sketch stops with `#error` (ysp_hid_echo.ino).
    Find the option value with
    `arduino-cli board details -b teensy:avr:teensy40`. Then compile and
    upload with `--fqbn teensy:avr:teensy40:usb=<RAWHID_VALUE>`.
@@ -346,9 +346,9 @@ work in hid_design.md (:885-910). Only these parts can run now.
    `getfacl /dev/hidraw<N>`.
 4. Check `/dev/uhid`: `ls -l /dev/uhid` and `getfacl /dev/uhid`.
 5. The CDC half. Flash `firmware/ysp_echo` with USB type Serial. Run the
-   functional check first (no timing, board_check.c:1-4). Then run the C
+   functional check first (no timing, board_check.c, its top comment). Then run the C
    floor of serial_bench, the "Same board on CDC" row
-   (hid_design.md:722-724):
+   (docs/hid_design.md, "6.2 Round trip and stream: raw HID against CDC"):
    ```sh
    cc -O2 -Wall -Iinclude -o <RUN_DIR>/board_check tests/compare/serial_pulse/board_check.c -lpthread
    <RUN_DIR>/board_check /dev/ttyACM<N>
@@ -382,7 +382,7 @@ its column to docs/screen_x11_probe.md section 5.
      and upload again.
    - Keep the firmware and give `photodiode_check` the option `--invert`.
 3. For a bare photodiode on an analog pin, set `YSP_ANALOG 1`, `YSP_PIN`,
-   `YSP_HI` and `YSP_LO` in the sketch (docs/device.md:17-20).
+   `YSP_HI` and `YSP_LO` in the sketch (docs/device.md, "How-to: run the photodiode board").
 4. Tape the photodiode over the top-left corner of the display.
 
 **Warning:** the patch flickers at up to 30 Hz. Do not run it where a
@@ -408,7 +408,7 @@ person who is sensitive to flicker can see the screen.
    build/linux/rigfile_onset run.csv --store
    ```
    If the CSV has two presentation paths, add `--path N` to keep one path
-   (docs/device.md:290-308).
+   (docs/device.md, "How-to: set the display's onset offset from a photodiode run").
 4. Do steps 2 and 3 again for each path that you use. On Windows, use
    `--backend dxgi` and then `--backend composition`. The Linux desktop
    has two X screens, and SDL 3 drives one screen in each process. If you
@@ -418,10 +418,10 @@ person who is sensitive to flicker can see the screen.
    laptop and the Mac mini. Do them on each display mode and rate that
    you use.
 
-**Do not use `screen_loopback` with this board.** docs/device.md:294
-offers `screen_loopback <port> 3600 run.csv` as another way. That program
+**Do not use `screen_loopback` with this board.** docs/device.md, "How-to:
+set the display's onset offset from a photodiode run", offers `screen_loopback <port> 3600 run.csv` as another way. That program
 reads the binary `0xA5`/`0x5A` frames of `YBOX_PHOTO`. These frames come
-from the sketch in its own comment (screen_loopback.c:13-35). It does not
+from the sketch in its own comment (screen_loopback.c, its top comment). It does not
 read the text lines of ysp_line. Use it only with a second board that
 runs that sketch.
 
@@ -432,15 +432,15 @@ of the output names the backend and the path.
 
 - `photodiode_check` exits 0: no edge is missing, no edge is extra, and
   n is above 0. An edge must follow the onset within -2 ms to one period
-  plus 30 ms (photodiode_check.c:318-321, 347).
+  plus 30 ms (photodiode_check.c, the window check).
 - `rigfile_onset` exits 0: at least 100 edges, one path, and a median
-  under 1 s (onset.c:30-33).
+  under 1 s (onset.c, its top comment).
 - The tier. The repository sets no numeric limit. A path keeps its tier
   if edge minus onset is constant: the SD is much less than one frame,
   and no outlier is the size of a frame. State the SD and p99 with the
   tier that you give.
 
-**Note:** the player (0.20.0) reads `display.onset_offset_s` and gives it
+**Note:** the player reads `display.onset_offset_s` and gives it
 to the screen. `session.json` `display_onset_offset_s` shows the value of
 each run (docs/player.md, "The display's onset offset"). In your own
 program, give the value to `yscr_desc.onset_offset_ns`.
@@ -470,10 +470,10 @@ second input channel.
        --ttl-dtr <ADAPTER_PORT> --ttl-latency-ns <DTR_MEDIAN_NS> --onsets 500 --db -30
    ```
    The program prints the value for `desc.onset_offset_ns` and the error
-   of the OS's claim (audio_loopback.c:36-48). The default click is
+   of the OS's claim (audio_loopback.c, its top comment). The default click is
    -60 dBFS. `--db -30` gives more margin above the noise of a line input.
    The TTL channel detects a level above +0.25 of full scale
-   (audio_loopback.c:684). A line input is AC-coupled, so you can need a
+   (audio_loopback.c, the TTL detector). A line input is AC-coupled, so you can need a
    divider.
 
 **Undo:** if a run stops before its end and the desktop has no sound,
@@ -483,7 +483,7 @@ run `pactl suspend-sink 0`.
 
 **Pass:** `audio_loopback_latency` exits 0 (it found each click).
 `audio_loopback --line` exits 0 when it finds one click or more. It has
-no stricter check (audio_loopback.c:703, 717), so read the p1 to p99
+no stricter check (audio_loopback.c, the `--line` summary), so read the p1 to p99
 spread yourself.
 
 ## Run 3: trigger outputs
@@ -505,11 +505,11 @@ if you have one. A divider or a level shifter for 5 V outputs.
 
 1. Find the keys: `build/linux/device_out_latency --list`. Cedrus and
    many trigger boxes use FTDI's default 0403:6001. Their keys need the
-   serial number (device.h:69-71).
+   serial number (ysp/device.h, MATCH KEYS).
 2. Bind the output role. Then measure it into the profile. Do one box at
    a time. `device_out_latency --out` takes `FAMILY:KEY`. For the
    parallel port, the key itself starts with `parallel:`
-   (out_latency.c:11-13, device.h:1224):
+   (out_latency.c, its top comment; ysp/device.h, MATCH KEYS):
 
    | Box | Bind | Measure |
    |---|---|---|
@@ -523,7 +523,7 @@ if you have one. A divider or a level shifter for 5 V outputs.
 
    BioSemi and MMBT-S switch P hold each code for 8 ms. device.h refuses
    a fixed-width family's width other than 0 or 8 ms within 1 ms
-   (device.h:1546-1547). For these two families, `device_out_latency`
+   (ysp/device.h, OUTPUTS). For these two families, `device_out_latency`
    pulses 8 ms by default, and `--store` writes the role's `pulse_s`
    0.008 (out_latency.c, the header comment). The other families pulse
    5 ms by default (`--width`).
@@ -531,7 +531,7 @@ if you have one. A divider or a level shifter for 5 V outputs.
    On Linux, ppdev gives each port its own device: the first is
    `/dev/parport0`, and a PCIe card is often `/dev/parport1`
    (`ls /dev/parport*`). On Linux, use the device path: ysp/device.h
-   refuses a `parallel:0x<BASE>` key and names the path form (v0.7.0).
+   refuses a `parallel:0x<BASE>` key and names the path form.
    If the open fails, the message gives the reason, for example
    `open(/dev/parport1): Permission denied` (add the user to group `lp`).
 3. Check every data line in one run. Board A has one input, so the
@@ -555,10 +555,10 @@ if you have one. A divider or a level shifter for 5 V outputs.
    port (`--port`: `/dev/parport<N>` on Linux, `0x<BASE>` on Windows).
    Without `--port`, it opens the only port the system lists; with none or
    several, it stops and names each port found with its base
-   (ysp/parallel.h v0.6.0).
+   (docs/parallel.md, "The only port listed").
 4. On Windows, install InpOut as administrator: `inpoutx64.dll` and its
-   driver (parallel.h:106-140, docs/parallel.md). Memory Integrity or the
-   driver blocklist can block the driver (devices_spec.md:129). Then do
+   driver (ysp/parallel.h, BACKENDS; docs/parallel.md). Memory Integrity or the
+   driver blocklist can block the driver (docs/devices_spec.md, "2.3 Device facts that shape the design"). Then do
    the Windows parallel row of step 2. Get the base from Device Manager,
    or run `parallel_trigger` without `--port`: with one LPT port it uses
    that port's base and prints it; with none or several, the message
@@ -573,7 +573,7 @@ if you have one. A divider or a level shifter for 5 V outputs.
    into `<WORK_DIR>`. Put your box's family in the `trig` role's `family`
    list. The definition's `pulse_s` is 0.002. For BioSemi and MMBT-S
    switch P, the profile's `pulse_s` 0.008 from step 2 replaces it: the
-   rig's width wins (player/lower.c:1991, rigfile.h:3105). Do not edit
+   rig's width wins (player/lower.c; ysp/rigfile.h, OUTPUTS). Do not edit
    the definition. Then run:
    ```sh
    <REPO>/build/linux/pack/ypak build pack.json -o oddball.ysppak
@@ -584,21 +584,21 @@ if you have one. A divider or a level shifter for 5 V outputs.
    and a photodiode to board B. The definition asks for tier 1 on the
    display and tier 2 on `resp`. Remove a role from
    `--allow-below-tier` when it has a checked loopback. The player's real
-   runs were measured on Linux X11 only (docs/player.md:27). On a Windows
+   runs were measured on Linux X11 only (docs/player.md, "The player"). On a Windows
    EEG rig, this step runs on an unchecked platform.
 
    For the parallel port, put `parallel` in the `trig` role's `family`
-   list. The player opens a `parallel` role from version 0.21.0
+   list. The player opens a `parallel` role
    (player/lower.c, `pl_role_open()`; docs/player.md, "How-to: run a
    session", step 4). Give the key of step 2: the device path on Linux
    (`parallel:/dev/parport<N>`), the base on Windows
    (`parallel:0x<BASE>`). For a check without the player, run
    `build/linux/trial_eeg_triggers --reps 5`. It opens the profile's
    `trig` role and writes stimulus, response and end codes
-   (examples/device/trial_eeg_triggers.c:1-29).
+   (examples/device/trial_eeg_triggers.c, its top comment).
 
 After step 2, the role in `profile.json` has this form. `--store` writes
-the numbers. The form is that of tests/adapt/rigfile_test.c:147-160.
+the numbers. The form is that of tests/adapt/rigfile_test.c.
 For BioSemi and MMBT-S switch P, `--store` also writes `pulse_s` 0.008.
 For another family, if the rig must fix a width, run
 `build/linux/rigfile_profile --pulse trig 0.002` (`--pulse trig null`
@@ -628,12 +628,13 @@ step 3 (rename it for the box), the player's data folder.
   for. It is 8 ms for BioSemi and MMBT-S switch P.
 - The repository sets no latency limit. For comparison: host-timed
   pulses into the Teensy echo board on Linux had a width error of -1.0 to
-  +0.1 us median, p99 within +39 us (device.h:466-469).
+  +0.1 us median, p99 within +39 us (docs/device.md, "Host-timed pulses on Linux").
 
 ## Run 4: parallel port line input
 
 **Wiring:** the status inputs are pin 10 (ACK), 11 (BUSY), 12 (PAPER),
-13 (SELECT) and 15 (ERROR) (parallel.h:160-162, 445-458). Most ports pull
+13 (SELECT) and 15 (ERROR) (ysp/parallel.h, REGISTER MODEL, and its
+`YPAR_STATUS_*` masks). Most ports pull
 them up. A wire from the pin to a ground pin (18 to 25) gives a low
 level. No wire gives a high level. Do not drive these pins from a
 Teensy 4.x or an RP2040 output: a 5 V pull-up into a 3.3 V pin needs a
@@ -665,8 +666,8 @@ bit changes.
 
 **Prerequisites:** the box on USB (FTDI 0403:6001) and the FTDI latency
 timer rule. ysp speaks XID2 only. XID1 (`ah`) boxes are not supported
-(box.h:153-154). ysp opens the port at 115200 baud. For a box at another
-rate, set the `baud` option (docs/box.md:65).
+(ysp/box.h, OUTPUTS). ysp opens the port at 115200 baud. For a box at another
+rate, set the `baud` option (docs/box.md, "XID input layout: checked again").
 
 **Steps:**
 
@@ -678,7 +679,7 @@ rate, set the `baud` option (docs/box.md:65).
    The program prints each push and release, the identity (product, model
    and firmware from `_d2`, `_d3` and `_d4`), the fit and the tier. If the
    box was in mode 1 or 2, ysp changes it to XID mode. The identity then
-   says "(was mode 1 or 2)" (device.h:111-113, 1348-1367).
+   says "(was mode 1 or 2)" (ysp/device.h, LIFECYCLE).
 3. Connect board B's pin 3 to the box. Use an optocoupler or a
    solid-state relay across one button, or the box's external input if it
    has one. (A mechanical relay's bounce goes into the bounds.)
@@ -693,7 +694,7 @@ rate, set the `baud` option (docs/box.md:65).
    ```sh
    build/linux/device_out_latency --out xid:<XID_KEY> --in <BOARD_A_KEY>
    ```
-   XID outputs are whole milliseconds (box.h:149-154).
+   XID outputs are whole milliseconds (ysp/box.h, OUTPUTS).
 
 A StimTracker's light sensor cannot be checked against the display with
 the programs in this repository (see "Reference: missing tools").
@@ -715,7 +716,7 @@ the programs in this repository (see "Reference: missing tools").
    `/usr/local/lib/liblsl.so` (1.16.2). `tools/vendor_lsl.py --write`
    gets 1.17.7 for Ubuntu (noble or jammy). Nobody has checked that this
    build loads on Debian 12. If liblsl is not on the library path, give
-   its file in `YSP_LSL_PATH` (docs/net.md:16-29).
+   its file in `YSP_LSL_PATH` (docs/net.md, "How-to: get liblsl").
 2. A second machine, `<SECOND_MACHINE>`, on the same wired subnet. It
    needs LabRecorder and Python with pylsl
    (`uv run --no-project --with pylsl python ...`). If pylsl cannot find
@@ -733,7 +734,7 @@ the programs in this repository (see "Reference: missing tools").
    `remote_lsl.py` and run it. It gives each sample an explicit time,
    `t0 + n / 1000`. Without explicit times, liblsl dates the samples of a
    chunk back from the push, and net.h counts a gap of more than 1.5
-   periods (net.h:1694):
+   periods (ysp/net.h, `ynet__gap_check()`):
    ```python
    import time, pylsl
    m = pylsl.StreamOutlet(pylsl.StreamInfo("remote-markers", "Markers", 1, 0, "string", "remote-markers-1"))
@@ -769,7 +770,7 @@ the programs in this repository (see "Reference: missing tools").
    count the markers.
 5. Run step 3's data stream for 30 minutes, for the drift of the offset.
 6. LabStreamer, if you have one. Build `net_labstreamer_flip` (it needs
-   SDL3). Run it as docs/net.md:396-426 tells you. On Linux, do not give
+   SDL3). Run it as docs/net.md, "LabStreamer hand test", tells you. On Linux, do not give
    `--backend`.
 
 **Save:** the output of each `net_stream_view` run, the XDF file, the
@@ -779,7 +780,7 @@ output of `net_marker_send`.
 
 - Step 1: exit code 0. (77 means that no liblsl was found.)
 - Step 3: about 1000 samples a second; 0 gaps, 0 missing and 0 drops; an
-  offset and a round trip on each line. docs/net.md:410-414 gives the
+  offset and a round trip on each line. docs/net.md, "LabStreamer hand test", step 4, gives the
   same checks for one machine.
 - Step 4: 600 of 600 markers in the XDF file, in order.
   `net_marker_send` exits 0.
@@ -793,14 +794,14 @@ output of `net_marker_send`.
 
 1. The EyeLink Developers Kit 2.0 or later on `<EYELINK_DISPLAY_PC>`. On
    Debian and Ubuntu, SR Research's apt repository puts `libeyelink_core`
-   in `/usr/lib/x86_64-linux-gnu/` (docs/eye.md:31-37). In other places,
+   in `/usr/lib/x86_64-linux-gnu/` (docs/eye.md, "How-to: get libeyelink_core"). In other places,
    give the file in `YSP_EYELINK_PATH`.
 2. The network. Put the display PC's Ethernet port on the subnet of the
    Host PC. SR Research's default is 100.1.1.1 for the Host PC and
    100.1.1.2/255.255.255.0 for the display PC. Check your Host PC. The
-   library binds UDP port 4000 (docs/eye.md:660). Let it through the
+   library binds UDP port 4000 (docs/eye.md, "The library's behavior"). Let it through the
    firewall.
-3. The library asks for SCHED_RR 99 at each connect (docs/eye.md:660).
+3. The library asks for SCHED_RR 99 at each connect (docs/eye.md, "The library's behavior").
    With an `rtprio` grant below 99, it prints a warning and continues.
 
 **The tracker's state.** These steps change the tracker. Step 2 saves the
@@ -831,14 +832,14 @@ until the next calibration: calibrate again before the next real session.
    Each second the program prints the state, the measured Hz, the
    latency, BRACKET minus SDK, the bracket width and spread, the probes
    without a reply, EyeLink's mode bits (`mode`; 0x4 is record mode,
-   eye.h:1212-1219), and the gaze. It sends the mark `eye_check <n>` each
+   `yeye_stats.eyelink_mode` in ysp/eye.h), and the gaze. It sends the mark `eye_check <n>` each
    second. To set the tracker's screen to your display, add
    `--screen 1920 1080 --restore screen_pixel_coords`. `--screen` sets
    the Host PC's `screen_pixel_coords` (`desc.screen_w`, `screen_h`), and
    `--restore` puts the old value back at the close, so step 7 reads the
    tracker's own value.
 4. While step 3 runs, list the policies of the threads (item 6 of
-   docs/eye.md:824):
+   docs/eye.md, "What a loopback must measure"):
    ```sh
    ps -eLo pid,tid,cls,rtprio,comm | grep eye_check
    ```
@@ -847,7 +848,7 @@ until the next calibration: calibrate again before the next real session.
    build/linux/eye_check --address <HOST_PC_IP> --seconds 20 --edf YSP1.EDF --out ysp1.edf
    ```
    Open `ysp1.edf` in Data Viewer, or convert it with `edf2asc`. Find the
-   20 `eye_check <n>` messages (item 3 of docs/eye.md:824). `YSP1.EDF`
+   20 `eye_check <n>` messages (item 3 of docs/eye.md, "What a loopback must measure"). `YSP1.EDF`
    stays on the Host PC. Delete it with the Host PC's file tools, or keep
    it.
 6. Compare BRACKET with SDK over 30 minutes (item 2):
@@ -883,9 +884,9 @@ until the next calibration: calibrate again before the next real session.
    The script calibrates, records three marked trials and receives the
    EDF file. It prints each target position but draws nothing; the
    operator works at the Host PC. At the result it always calls
-   `cal_accept()` (example.py:32-33). It opens `demo.edf` on the Host PC
+   `cal_accept()` (example.py). It opens `demo.edf` on the Host PC
    and sends `screen_pixel_coords` for 1920 x 1080.
-9. Calibration, discard (item 5 of docs/eye.md:824). This script calls
+9. Calibration, discard (item 5 of docs/eye.md, "What a loopback must measure"). This script calls
    `cal_stop()` at the result:
    ```sh
    ~/ysp-venv/bin/python - <<'EOF'
@@ -914,7 +915,7 @@ until the next calibration: calibrate again before the next real session.
     <REPO>/build/linux/rigfile_profile --eye-signal eye tracker both display_px
     <REPO>/build/linux/rigfile_profile --option tracker restore '["sample_rate", "screen_pixel_coords"]'
     ```
-    `--eye-signal` does not set `late_s` (profile.c:47-52). Open the
+    `--eye-signal` does not set `late_s` (profile.c, its top comment). Open the
     profile and add `"late_s": 0.05` to `signals.eye`. The profile then
     has this form (checked with `rigfile_profile`, rigfile.h 0.12.0):
     ```json
@@ -939,14 +940,14 @@ until the next calibration: calibrate again before the next real session.
     `--allow-below-tier tracker`. In `run1/session.json`, find the entry
     of the list `signal_roles` for the role `eye`. It has `late_seen_s`,
     `samples`, `track_losses`, `one_eye` and `before_start`. Set `late_s`
-    to `late_seen_s` plus a margin (docs/player.md:1082-1084). Run again
+    to `late_seen_s` plus a margin (docs/player.md, "Where each bound comes from"). Run again
     into `run2`. During `run2`, close one eye for 2 s. Then close both eyes
     for 2 s.
 11. Do step 10 again in binocular mode at each sample rate that you use:
-    500, 1000 and 2000 Hz (item 4 of docs/eye.md:824).
+    500, 1000 and 2000 Hz (item 4 of docs/eye.md, "What a loopback must measure").
 12. Write the saved settings back. Run this script with
     `eyelink_before.json` from step 2 in the folder. It writes numbers
-    with spaces, as eye.h does (eye.h:2450-2470):
+    with spaces, as ysp/eye.h does (ysp/eye.h, SAVE AND RESTORE):
     ```sh
     ~/ysp-venv/bin/python - <<'EOF'
     import json, ysp.eye as ye
@@ -975,7 +976,7 @@ until the next calibration: calibrate again before the next real session.
 **Pass:**
 
 - Steps 1 and 3: exit code 0. The measured Hz equals the tracker's rate.
-  The BRACKET width is under the 2 ms default limit (docs/eye.md:386).
+  The BRACKET width is under the 2 ms default limit (docs/eye.md, "Decisions").
   The no-reply probes are 0 or a few.
 - Step 5: the file arrives, and it has each mark.
 - Step 7:
@@ -987,7 +988,7 @@ until the next calibration: calibrate again before the next real session.
     first run. For `sample_rate` this shows the restore. Each `restore`
     record of the first run is `ok`.
   - `no_such_variable` gives `the tracker refused or failed: Unknown
-    Variable Name` (`YEYE_ERR_TRACKER`, eye.h:430).
+    Variable Name` (`YEYE_ERR_TRACKER`; ysp/eye.h, MESSAGES AND COMMANDS).
   - `commands_failed` is 0.
   - Record whether a reply ends with a line end (a line break before the
     closing quote), and whether `screen_pixel_coords` comes back with
@@ -996,7 +997,7 @@ until the next calibration: calibrate again before the next real session.
 - Step 10, `run2`: `late_seen_s` is at most `late_s`. `track_losses` is
   above 0. `one_eye` is a total for the session: it is above 0 after the
   one-eye closure. The top-level `input_bridge` has `overwritten` 0 and
-  `lost` 0. These are the checks of tests/player/real_test.py:1914-1927.
+  `lost` 0. These are the checks of tests/player/real_test.py.
 - Step 10, `run1`, the tracker's log (player 0.20.0; docs/player.md,
   "The tracker's log"):
   - `events.csv` has an `eye_command` row with `text` `save` and `code`
@@ -1018,7 +1019,7 @@ until the next calibration: calibrate again before the next real session.
 **Prerequisites:**
 
 - Neon: the Companion app on the phone, on the rig's network, with a
-  fixed address `<NEON_IP>` (docs/device.md:477). The app's HTTP API is
+  fixed address `<NEON_IP>` (docs/device.md, "How-to: name an eye tracker and a VPixx device in the rig profile"). The app's HTTP API is
   on port 8080. The RTSP and Time Echo ports come from `GET /api/status`.
   Neon needs no library.
 - Core: Pupil Capture 2.0 or later on `<CORE_HOST>` (127.0.0.1 if it is
@@ -1062,9 +1063,9 @@ until the next calibration: calibrate again before the next real session.
 
    Pupil Capture must start a recording, and stop it at the end.
 4. Do step 1 or 3 on Wi-Fi and on a wired network, for the bracket widths
-   (item 9 of docs/eye.md:625).
+   (item 9 of docs/eye.md, "What a device run must verify").
 5. A gaze role. The player refuses `display_px` for a Pupil tracker
-   (docs/player.md:304). Copy `tests/player/gaze/experiment.json` and
+   (docs/player.md, "How-to: read gaze into a gaze role"). Copy `tests/player/gaze/experiment.json` and
    `pack.json`. Set the gaze role's `units` to `device`. Then bind:
    ```sh
    <REPO>/build/linux/rigfile_profile --bind tracker pupil_neon pupil_neon:<NEON_IP>:8080
@@ -1073,7 +1074,7 @@ until the next calibration: calibrate again before the next real session.
    Add `late_s` 0.05 and measure `late_seen_s` as in run 7, step 10. The
    example's layout is in display pixels, so check only the counts in
    `session.json`. The roles in the profile have this form
-   (bindings/python/ysp_rigfile/tests/test_rigfile.py:447-450). Use
+   (bindings/python/ysp_rigfile/tests/test_rigfile.py). Use
    `tcp` only if step 2 showed that the app accepts it:
    ```json
    "neon": { "family": "pupil_neon", "key": "pupil_neon:<NEON_IP>:8080", "options": { "tcp": true } },
@@ -1098,19 +1099,19 @@ until the next calibration: calibrate again before the next real session.
 
 1. Get ONNX Runtime and the models:
    `uv run --no-project python tools/vendor_eye_cam.py --write`.
-2. Run the example (docs/eye.md:1553):
+2. Run the example (docs/eye.md, "How-to: run the example"):
    ```sh
    build/linux/eye_webcam --lib third_party/onnxruntime/linux_x64/libonnxruntime.so \
        --models third_party/eye_cam/models --ppd 40
    ```
    Push C to calibrate (13 targets). Push V to validate (9 targets).
 3. Run it for 5 minutes with `--threads 1`, `--threads 2` and
-   `--threads 4`. Validate three times each (docs/eye.md:1748-1775).
+   `--threads 4`. Validate three times each (docs/eye.md, "Webcam: what a camera run must measure").
 
 **Save:** the output of each run.
 
 **Pass:** about 28 ms a frame at 2 threads, inside the 33 ms of a 30 fps
-camera (docs/eye.md:1641-1643). No frame is refused for a stall. The
+camera (docs/eye.md, "Webcam: results"). No frame is refused for a stall. The
 program prints the validation error.
 
 ## Run 10: VPixx (dpx.h)
@@ -1118,11 +1119,11 @@ program prints the validation error.
 **Prerequisites:** VPixx Software Tools. The tested build is 2024-10-23,
 `vpixx-device-server` release_9.1. On Linux, `libdpx.so` talks to the
 `vpixx-device-server` service at 127.0.0.1:9827. The service owns the USB
-device (docs/dpx.md:72-88). It listens on 0.0.0.0:9827: on a shared
-network, block that port (docs/dpx.md:79-80). If libdpx is not in the
+device (docs/dpx.md, "The transport"). It listens on 0.0.0.0:9827: on a shared
+network, block that port (docs/dpx.md, "The transport"). If libdpx is not in the
 install's place, give the file in `YSP_DPX_PATH`.
 
-**Warning:** `ydpx_close()` restores nothing (dpx.h:2253-2285). Pixel
+**Warning:** `ydpx_close()` restores nothing (docs/dpx.md, "One instance per library"). Pixel
 Mode and the sequencer stay as the last program set them. If Pixel Mode
 stays on, each frame's top-left pixel goes out on DOUT. An EEG amplifier
 on DOUT then records stray codes. Do step 8 after the run.
@@ -1134,7 +1135,7 @@ on DOUT then records stray codes. Do step 8 after the run.
    build/linux/dpx_info --seconds 60
    ```
    Record the UPDATE round trip (p50, max), the fit's width and ppm, and
-   the reader's CPU time (docs/dpx.md:61-68).
+   the reader's CPU time (docs/dpx.md, "How-to: measure a device").
 2. DOUT. Connect DOUT bit 0 to a scope, or to board A's pin 2 through a
    divider (DOUT is TTL). Run `build/linux/dpx_info --seconds 60 --pulse`.
    It sends a 1 ms pulse on DOUT each second. Measure the width on the
@@ -1187,7 +1188,7 @@ on DOUT then records stray codes. Do step 8 after the run.
    ```
    Use the period that `dpx_info` printed. Do it again with
    `d.Seq.QUAD12X` and `--n 12`. Put the photodiode on the projected image
-   for each slot (items 1 to 8 of docs/dpx.md:792-813).
+   for each slot (items 1 to 8 of docs/dpx.md, "What a PROPixx and a photodiode must measure").
 7. Record the device's settings before step 8: `dpx_info --seconds 5`
    prints the video mode and the sequencer.
 8. Put the device back. Turn Pixel Mode off and set the sequencer to
@@ -1224,8 +1225,8 @@ on DOUT then records stray codes. Do step 8 after the run.
 - Step 5: one DOUT edge for each trigger.
 - Step 8: `video()` shows `seq` `RGB`.
 - The repository sets no numeric limit. Design limits: the fit refuses
-  pairs wider than 1.3 ms (dpx.h:121-122). screen.h warns when the
-  period is more than 200 ppm off (docs/dpx.md:433-436).
+  pairs wider than 1.3 ms (ysp/dpx.h, TIME). screen.h warns when the
+  period is more than 200 ppm off (docs/dpx.md, "Sub-frames in ysp/gfx.h").
 
 ## After each run
 
@@ -1234,11 +1235,11 @@ on DOUT then records stray codes. Do step 8 after the run.
    the results" gives the place.
 2. Remove or change each sentence that "Reference: what each run
    settles" cites for the run.
-3. Update the header's STATUS comment. A change to a header increases its
-   version (CLAUDE.md, "Changing a header"). The binding's
-   `pyproject.toml` and stub change with it.
+3. Update the header's LIMITS and the sentences it cites. A change to
+   a header follows CLAUDE.md, "Changing a header": the version, one
+   CHANGELOG.md entry, the binding's `pyproject.toml` and stub.
 4. Update docs/status.md: the row in "Verified on hardware", the machine
-   paragraph and the header's entry.
+   paragraph and the header's status word.
 5. Update the README Headers table: the status word. "no device" becomes
    the number of machines.
 6. Keep the result files in the `loopback/` folder of the rig profile.
@@ -1249,64 +1250,63 @@ on DOUT then records stray codes. Do step 8 after the run.
 | Run | Open item | Source |
 |---|---|---|
 | 1 | "No family here has been checked on its device ... no board has run it" (the ysp_line part) | box.h, LIMITS |
-| 1 | The firmware is not flashed and not run | docs/box.md:215; docs/device.md:1136; docs/status.md, box row |
+| 1 | The firmware is not flashed and not run | docs/box.md, "Verification"; docs/device.md, "Outputs"; docs/status.md, box row |
 | 1 | "The device clock fit: no real device has fed it" | docs/status.md, rt row |
-| 1 | device.h inputs are tier UNKNOWN; a line role with `bounds` gets tier 1 | device.h:149-150; docs/device.md:285 |
-| 1b | "DRAFT. Not compiled, not flashed and not run" | ysp_hid_echo.ino:4 |
+| 1 | device.h inputs are tier UNKNOWN; a line role with `bounds` gets tier 1 | ysp/device.h, TIME; docs/device.md, "How-to: measure an input's bounds" |
+| 1b | "DRAFT. Not compiled, not flashed and not run" | ysp_hid_echo.ino, its top comment |
 | 1b | The descriptor that the bench's first row asks for | docs/hid_design.md 6.2 |
-| 2 | "No photodiode has been attached ... UNMEASURED, and desc.onset_offset_ns stays 0 until it is" | screen.h:2701-2704 |
-| 2 | "no photodiode or line-in run on any platform" | docs/rig_spec.md:1352 |
-| 2 | "Light. No photodiode was attached" | docs/screen.md:5521-5522 |
-| 2 | "nothing here has yet" | photodiode_check.c:37-41 |
-| 2 | Tiers from OS times only: GLX_OML flip tier 1, copy tier 2; METAL "tier 1 waits for a photodiode"; the Windows table | screen.h:476-479, 717-722; docs/screen.md:686-697 |
-| 2b | "desc.onset_offset_ns stays 0 until tests/loopback/audio_loopback.c --line runs" | audio.h:1597-1600 |
-| 2b | "No loopback cable; `--line` is built, not run"; every Linux path is tier 3 | docs/audio.md:3770-3784, 3093-3094; audio.h:260-265 |
+| 2 | "No photodiode has run: every onset is the OS's vblank time, not light, and desc.onset_offset_ns stays 0 until tests/loopback/ measures it" | ysp/screen.h, LIMITS |
+| 2 | "no photodiode or line-in run on any platform" | docs/rig_spec.md, "Next, in order" |
+| 2 | "Light. No photodiode was attached" | docs/screen.md, "Not measured" |
+| 2 | "nothing here has yet" | photodiode_check.c, its top comment |
+| 2 | Tiers from OS times only: GLX_OML flip tier 1, copy tier 2; METAL "tier 1 waits for a photodiode"; the Windows table | ysp/screen.h, MODEL and BACKENDS; docs/screen.md, "Tiers" |
+| 2b | "desc.onset_offset_ns, which only a line-in loopback test measures"; "Tier 3 on every path: no line-in run" | ysp/audio.h, MODEL and BACKENDS |
+| 2b | "`--line` is built, not run"; every Linux path is tier 3 | docs/audio.md, "Not measured" and "Tiers"; ysp/audio.h, MODEL |
 | 3 | "No family here has been checked on its device." | box.h, LIMITS |
-| 3 | "No vendor box, line board, parallel port or FTDI bridge has been opened." | device.h:477-479 |
-| 3 | "Not measured: a real TriggerBox, BioSemi, MMBT-S, XID box or line board ... the parallel port ... an FTDI or other bridge" | docs/device.md:1186-1188, 1690-1696 |
-| 3 | "none of these paths has sent a code to a trigger box or a recorder yet" | docs/triggers.md:9-14 |
-| 3 | "Windows (UNTESTED - compiled in CI but not run on real hardware"; "No port was opened" | parallel.h:106; docs/parallel.md:3, 65-66 |
-| 3 | "Not measured: FTDI and other bridges, RS-232" | serial.h:176-177 |
-| 4 | The input calls of parallel.h never ran on a port | parallel.h:659-664, 716-721 |
-| 5 | XID: "No box" | docs/devices_spec.md:513 |
-| 5 | No Cedrus byte | docs/box.md:207-216; box.h, LIMITS |
-| 6 | "no loopback has checked an LSL source" (tier UNKNOWN) | net.h:182; docs/net.md:147 |
-| 6 | The LabStreamer; `net_labstreamer_flip` not run; the clock offset between two machines | docs/net.md:540-549 |
-| 7 | "No tracker was attached." | docs/eye.md:12 |
-| 7 | What a tracker reads and takes back as a command, "not checked on a tracker" | docs/eye.md:676-679; eye.h:483 |
-| 7 | "Whether a tracker's reply ends with a line end is not known" | docs/eye.md:721 |
-| 7 | "A rig run must check each name in desc.eyelink_restore" | docs/eye.md:752-754 |
-| 7 | "What a loopback must measure", items 2 to 6 | docs/eye.md:824-858 |
-| 7 | Gaze roles on a real tracker; `both` with a tracker's event order; a measured `late_s` | docs/player.md:2781-2784, 2757-2759 |
-| 7 | The EDF open, close and copy on a real Host PC | docs/player.md:2811-2817 |
-| 7 | eye.h's STATUS block stops at v0.6.4 | eye.h:1046 |
-| 8 | "No device of either Pupil type ... was attached" | eye.h:113-114 |
-| 8 | "What a device run must verify", items 1 to 12 | docs/eye.md:625-650 |
-| 8 | Neon over TCP, "not known if the Companion app accepts this"; the 20 ms Neon width, "not measured" | docs/eye.md:105-107, 386 |
-| 9 | "It has not run: no camera was attached" | webcam.c:26 |
-| 9 | "Webcam: what a camera run must measure" | docs/eye.md:1744-1775 |
-| 10 | "No VPixx device was attached during this work." | docs/dpx.md:13 |
-| 10 | "None has run against a VPixx device" | info.c:27-28 |
-| 10 | "What a loopback must measure"; "What a PROPixx and a photodiode must measure", items 1 to 8 | docs/dpx.md:777-813 |
-| 10 | The open questions | docs/dpx.md:859-869 |
-| 10 | No tool measures `latency` or `bounds` for a dpx role | docs/device.md:602 |
+| 3 | "No vendor box (Cedrus XID, Brain Products TriggerBox, BioSemi, MMBT-S), no line or photodiode board, no FTDI bridge and no parallel port has been opened." | ysp/device.h, LIMITS |
+| 3 | "Not measured: a real TriggerBox, BioSemi, MMBT-S, XID box or line board ... the parallel port ... an FTDI or other bridge" | docs/device.md, "Host-timed pulses on a Teensy 4.0" and "What needs the user's hardware" |
+| 3 | "none of these paths has sent a code to a trigger box or a recorder" | docs/triggers.md, "How-to: choose a trigger path" |
+| 3 | "Windows (UNTESTED - compiled in CI but not run on real hardware"; "No port was opened" | ysp/parallel.h, BACKENDS; docs/parallel.md, its Status line |
+| 3 | "Not measured: FTDI and other bridges, RS-232" | ysp/serial.h, MODEL |
+| 4 | The input calls of parallel.h never ran on a port | ysp/parallel.h, `ypar_read_status()` and `ypar_read_control()` |
+| 5 | XID: "No box" | docs/devices_spec.md, "10.1 Input families" |
+| 5 | No Cedrus byte | docs/box.md, "Verification"; box.h, LIMITS |
+| 6 | "no loopback has checked an LSL source" (tier UNKNOWN) | ysp/net.h, TIME and LIMITS; docs/net.md, "Decisions" |
+| 6 | The LabStreamer; `net_labstreamer_flip` not run; the clock offset between two machines | docs/net.md, "Not done" |
+| 7 | "No tracker was attached." | docs/eye.md, "ysp/eye.h" |
+| 7 | What a tracker reads and takes back as a command, "not checked on a tracker" | docs/eye.md, "Reading a variable"; ysp/eye.h, SAVE AND RESTORE |
+| 7 | Whether a tracker's reply ends with a line end is not known | docs/eye.md, "Save and restore" |
+| 7 | "A rig run must check each name in desc.eyelink_restore" | docs/eye.md, "Save and restore" |
+| 7 | "What a loopback must measure", items 2 to 6 | docs/eye.md, "What a loopback must measure" |
+| 7 | Gaze roles on a real tracker; `both` with a tracker's event order; a measured `late_s` | docs/player.md, "Not verified" |
+| 7 | The EDF open, close and copy on a real Host PC | docs/player.md, "Not verified" |
+| 8 | "No tracker and no camera has been attached ... Neon and Core against tests/eye's mocks" | ysp/eye.h, LIMITS |
+| 8 | "What a device run must verify", items 1 to 12 | docs/eye.md, "What a device run must verify" |
+| 8 | Neon over TCP, "not known if the Companion app accepts this"; the 20 ms Neon width limit, "a guess" | docs/eye.md, "How-to: connect a Pupil Labs tracker" and "Decisions"; ysp/eye.h, LIMITS |
+| 9 | "It has not run: no camera was attached" | webcam.c, its top comment |
+| 9 | "Webcam: what a camera run must measure" | docs/eye.md, "Webcam: what a camera run must measure" |
+| 10 | "No VPixx device was attached during this work." | docs/dpx.md, "ysp/dpx.h" |
+| 10 | "None has run against a VPixx device" | info.c, its top comment |
+| 10 | "What a loopback must measure"; "What a PROPixx and a photodiode must measure", items 1 to 8 | docs/dpx.md, "What a loopback must measure" |
+| 10 | The open questions | docs/dpx.md, "Open questions" |
+| 10 | No tool measures `latency` or `bounds` for a dpx role | docs/device.md, "Reference: eye tracker and VPixx roles" |
 
 ## Reference: where to record the results
 
 | Run | Rig profile | Docs |
 |---|---|---|
-| 1 | `roles.<role>.bounds` | docs/device.md "Results" (a new subsection), "What needs the user's hardware" (:1667), "Not done" (:1685); docs/box.md "Verification" (:189-212); box.h and device.h STATUS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
+| 1 | `roles.<role>.bounds` | docs/device.md "Results" (a new subsection), "What needs the user's hardware", "Not done"; docs/box.md "Verification"; box.h and device.h LIMITS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
 | 1b | none | docs/hid_design.md 6.2 (the descriptor values replace the assumption of section 4.3); the header comment of ysp_hid_echo.ino |
-| 2 | `display.onset_offset_s`, `display.latency` | docs/screen.md tier table (:686-697) and "Not measured" (:5506 on); screen.h STATUS; docs/rig_spec.md:1343-1352; docs/status.md screen row and the machine paragraph |
-| 2b | none (the profile has no audio field) | docs/audio.md tiers (:70-83) and the Linux sections; audio.h STATUS; docs/status.md audio row |
-| 3 | `roles.trig.latency` | docs/device.md "Results" (a subsection for each box) and the hardware table (:1667); docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its Status line); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
+| 2 | `display.onset_offset_s`, `display.latency` | docs/screen.md "Tiers" and "Not measured"; screen.h LIMITS; docs/rig_spec.md, "Next, in order"; docs/status.md screen row and the machine paragraph |
+| 2b | none (the profile has no audio field) | docs/audio.md "Tiers" and the Linux sections; audio.h LIMITS; docs/status.md audio row |
+| 3 | `roles.trig.latency` | docs/device.md "Results" (a subsection for each box) and "What needs the user's hardware"; docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its Status line); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
 | 4 | none | docs/parallel.md (a new section); docs/status.md parallel row |
 | 5 | `roles.resp.bounds` | docs/box.md "Verification"; docs/device.md "Results"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
-| 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Results" (a new table beside "Real liblsl: Windows and WSL2", :470) and "Not done"; net.h STATUS; docs/status.md net row; README status word for net |
-| 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table (:676-754), "What a loopback must measure", "Not done" (:1777); a STATUS entry in eye.h; docs/player.md "Results" ("Gaze roles on a rig (0.19.0)", :1717) and "Not verified" (:2779); docs/status.md eye row; README status word for eye |
+| 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Results" (a new table beside "Real liblsl: Windows and WSL2") and "Not done"; net.h LIMITS; docs/status.md net row; README status word for net |
+| 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table, "What a loopback must measure", "Not done"; eye.h LIMITS; docs/player.md "Results" and "Not verified"; docs/status.md eye row; README status word for eye |
 | 8 | `signals.<role>.late_s`; the `tcp` option | docs/eye.md "What a device run must verify" (answer each item), "Measurements", "Not done"; the width limits in eye.h if the run changes them; docs/status.md eye row |
-| 9 | none | docs/eye.md "Webcam: results" (:1601) and "Not done" |
-| 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Results" (:815) and the open questions (:859); dpx.h LIMITS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
+| 9 | none | docs/eye.md "Webcam: results" and "Not done" |
+| 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Results" and "Open questions"; dpx.h LIMITS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
 
 ## Reference: missing tools
 
@@ -1314,19 +1314,19 @@ These gaps do not stop a first run. They limit what a run can measure.
 
 | Run | Gap | Source |
 |---|---|---|
-| 1 | `tests/loopback/device_loopback.c` simulates the board in a host thread. It cannot run against the real firmware | device_loopback.c:9-17 |
-| 1 | The firmware increments a `lost` counter that it never reports. It never sends the `A` and `#` lines of the protocol table | ysp_line.ino:76, 80; docs/box.md:79 |
-| 1b | `ysp/hid.h`, `hid_bench.c`, the uhid probe and tests, and `docs/hid.md` do not exist | docs/hid_design.md:713, 789, 887, 891, 903-904 |
-| 2 | `screen_loopback` reads YBOX_PHOTO frames, not ysp_line, though docs/device.md offers it as another way | docs/device.md:294; screen_loopback.c:13-35 |
-| 2b | `audio_loopback --line` passes when it finds one click. audio.h:615 names a TTL option on `audio_loopback_latency` that does not exist | audio_loopback.c:703, 717; audio.h:615 |
-| 3 | `device_trigger_flip` runs on the simulated display only | trigger_flip.c:7-8 |
-| 3 | `ftdi_latency_s` in the profile is stored but not given to the device layer | rigfile.h:1875, 2604 |
-| 4 | No program polls or times the status lines. `YBOX_PARALLEL` is output only | box.h:418 |
-| 5 | A StimTracker's light sensor cannot be checked against the display. `photodiode_check --family xid` opens the device as kind BOX, and the window test keeps only SYNC edges | photodiode_check.c:192, 254, 284 |
-| 6 | No program compares the clocks of two machines against a shared event. No pylsl script is in the repository | docs/net.md:548-549 |
+| 1 | `tests/loopback/device_loopback.c` simulates the board in a host thread. It cannot run against the real firmware | device_loopback.c, its top comment |
+| 1 | The firmware increments a `lost` counter that it never reports. It never sends the `A` and `#` lines of the protocol table | ysp_line.ino; docs/box.md, "The ysp line protocol" |
+| 1b | `ysp/hid.h`, `hid_bench.c`, the uhid probe and tests, and `docs/hid.md` do not exist | docs/hid_design.md |
+| 2 | `screen_loopback` reads YBOX_PHOTO frames, not ysp_line, though docs/device.md offers it as another way | docs/device.md, "How-to: set the display's onset offset from a photodiode run"; screen_loopback.c, its top comment |
+| 2b | `audio_loopback --line` passes when it finds one click. ysp/audio.h, CAPTURE, names a TTL option on `audio_loopback_latency` that does not exist | audio_loopback.c, the `--line` summary; ysp/audio.h, CAPTURE |
+| 3 | `device_trigger_flip` runs on the simulated display only | trigger_flip.c, its top comment |
+| 3 | `ftdi_latency_s` in the profile is stored but not given to the device layer | ysp/rigfile.h, THE FILE, and `ftdi_latency_ns` |
+| 4 | No program polls or times the status lines. `YBOX_PARALLEL` is output only | ysp/box.h, `ybox_caps()` |
+| 5 | A StimTracker's light sensor cannot be checked against the display. `photodiode_check --family xid` opens the device as kind BOX, and the window test keeps only SYNC edges | photodiode_check.c |
+| 6 | No program compares the clocks of two machines against a shared event. No pylsl script is in the repository | docs/net.md, "Not done" |
 | 7 | No program draws calibration targets from `yeye_cal_poll()` | examples/eye/; example.py draws nothing |
-| 7 | No tool measures the sample time against light (an LED or an artificial eye switched on the rig clock) | docs/eye.md:831-837 |
+| 7 | No tool measures the sample time against light (an LED or an artificial eye switched on the rig clock) | docs/eye.md, "What a loopback must measure" |
 | 8 | No example pack has a gaze role in `device` units for a Pupil tracker | tests/player/gaze/experiment.json |
-| 9 | `eye_webcam` has no flash mode and no ring, so the flash item cannot run | docs/eye.md:1754-1759 |
-| 10 | No program times DIN against a reference or DOUT against the MARK record. No tool writes a dpx role's `latency` or `bounds` | docs/dpx.md:844-847; docs/device.md:602 |
-| 10 | `gfx_subframes` draws a moving disc. The script that puts one code in one sub-frame at a time does not exist | docs/dpx.md:792-794 |
+| 9 | `eye_webcam` has no flash mode and no ring, so the flash item cannot run | docs/eye.md, "Webcam: what a camera run must measure" |
+| 10 | No program times DIN against a reference or DOUT against the MARK record. No tool writes a dpx role's `latency` or `bounds` | docs/dpx.md, "Not built"; docs/device.md, "Reference: eye tracker and VPixx roles" |
+| 10 | `gfx_subframes` draws a moving disc. The script that puts one code in one sub-frame at a time does not exist | docs/dpx.md, "What a PROPixx and a photodiode must measure" |
