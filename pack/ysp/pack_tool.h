@@ -1,4 +1,4 @@
-/* ysp/pack_tool.h - v0.10.0 - the pack tool as a library (prefix ypt_)
+/* ysp/pack_tool.h - v0.11.0 - the pack tool as a library (prefix ypt_)
  *
  *   Builds, verifies, lists, extracts, rebuilds and appends ysp packs
  *   (docs/pack.md). The CLI `ypak` (pack/ypak.c) is a thin layer over these
