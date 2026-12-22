@@ -33,7 +33,7 @@ timeout = 300
 env = { YPL_REPO = "{repo}" }
 env_default = { YPAK = "{repo}/build/linux/pack/ypak" }
 
-# pl_close()'s copy of the tracker's file (0.18.0): tests/player/devices_test.c
+# pl_close()'s copy of the tracker's file: tests/player/devices_test.c
 # with the player's sources compiled in, as in player_devices.toml
 [test.devices]
 source = "tests/player/devices_test.c"
@@ -577,7 +577,7 @@ why = "A string participant with '@participant' in a node's rules is refused by 
 find = '''                for (i = 0; p->def_leaves && p->def_leaves[i]; i++)'''
 replace = '''                for (i = 0; p->def_leaves && p->def_leaves[i] && 0; i++)'''
 
-# 0.15.0: a real run's checks of a role a rig binds to a device, in pl_check()
+# A real run's checks of a role a rig binds to a device, in pl_check()
 
 [[mutant]]
 id = "ck-21"
@@ -661,7 +661,7 @@ find = '''    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
     if (p->ring_open) (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
 replace = '''    if (p->ring_open) (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
 
-# 0.20.0: the rig's display.onset_offset_s given to the screen.
+# The rig's display.onset_offset_s given to the screen.
 [[mutant]]
 id = "pl-32"
 env = { YPL_ONLY = "t_onset_offset" }
@@ -671,7 +671,7 @@ why = "docs/device.md: the photodiode run's offset makes the data's onsets the l
 find = '''    sd.onset_offset_ns = p->onset_offset_ns;'''
 replace = ''''''
 
-# 0.21.0: a role of family parallel opens its port (ysp/parallel.h).
+# A role of family parallel opens its port (ysp/parallel.h).
 [[mutant]]
 id = "pl-33"
 name = "a parallel role gets no transport"
@@ -690,7 +690,7 @@ why = "Only a parallel role takes the port; a serial box's key is no parallel ke
 find = '''    if (r->rig->family_id == YBOX_PARALLEL) {'''
 replace = '''    if (r->rig->family_id == YBOX_TRIGGERBOX) {'''
 
-# 0.21.0: an early end closes the trackers before the data set and writes
+# An early end closes the trackers before the data set and writes
 # their log (pl_close_eyes()); tests/player/devices_test.c's early end
 [[mutant]]
 id = "pl-35"
@@ -807,7 +807,7 @@ replace = '''static void pl_close_ring(pl_player* p) {
     for (int i_ = 0; ; i_++) { if (!p->roles || i_ >= p->def->n_roles) return; if (p->roles[i_].dev) break; }
     if (!p->ring_open || !p->dev_recs) return;'''
 
-# The review of d64f4df3: the early end's session fields
+# The early end's session fields
 
 [[mutant]]
 id = "pl-47"

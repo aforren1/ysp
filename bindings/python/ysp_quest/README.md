@@ -328,7 +328,7 @@ case the thread would have to call Python. A Python `pf_batch` with a table
 is allowed, because the table is built before the thread starts. From
 `start()` to `stop()` the Async owns the Quest, and every call on the Quest
 raises `Error`; read the snapshot instead. `wait()` releases the GIL while it
-blocks, in one call to the header. ysp/rt.h 0.3.1 makes that wait safe
+blocks, in one call to the header. ysp/rt.h makes that wait safe
 against a `stop()` on another thread at any point. A wait that races a
 draining stop waits for the drain and returns for a seq that was already
 queued; a wait on a seq the thread never reaches (never submitted, or dropped)

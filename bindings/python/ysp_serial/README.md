@@ -184,7 +184,7 @@ port.close()            # now it is safe
 
 A Python thread blocked in `read()` gets its bytes only when the interpreter
 runs it, so `yser.now()` after the read is late by the GIL and by whatever
-else the program does. The async reader (0.5.0.2) is a C thread that reads
+else the program does. The async reader is a C thread that reads
 the port, stamps each read with the `yser.now()` clock when the read returns,
 cuts the bytes into records and keeps them in a ring. It never takes the
 GIL. The MATLAB binding (`ysp_serial('async_start', ...)`) and
@@ -241,8 +241,8 @@ write beside the running reader cost within 34 us of a write without one.
 | `port.read(n, timeout, all=False) -> bytes` | read; `timeout` in seconds, 0 polls, `math.inf` waits forever; `all=True` waits for the full `n` |
 | `port.write(data) -> int` | write a bytes-like object, or any iterable of ints 0..255; returns the count accepted |
 | `port.write_byte(value) -> int` | write one byte; returns 1 |
-| `port.pulse(on, off, width) -> int` | blocking pulse, `width` in seconds from the start of the onset write; returns 2 |
-| `port.pulse_async(on, off, width) -> int` | queues the pulse for the RT worker thread, which writes both bytes; returns 1, or 0 when the queue is full or an earlier async write timed out |
+| `port.pulse(on, off, width) -> int` | blocking pulse, `width` in seconds from the start of the onset write, and at least `min_hold` (0: `DEFAULT_MIN_HOLD`, 0.25 ms) from the onset write's return to the trailing write; returns 2 |
+| `port.pulse_async(on, off, width) -> int` | queues the pulse for the RT worker thread, which writes both bytes, timed as `pulse` times them (`width` from the start of the onset write, at least `min_hold` after it returned); returns 1, or 0 when the queue is full or an earlier async write timed out |
 | `port.available() -> int` | bytes buffered by the driver |
 | `port.drain()` | wait until the transmit buffer is empty |
 | `port.purge(rx=True, tx=False)` | discard buffered bytes |
@@ -254,7 +254,7 @@ write beside the running reader cost within 34 us of a write without one.
 | `port.async_read(max=0, first=False) -> list` | take `(data, t)` records from its ring without waiting |
 | `port.async_wait(timeout) -> int` | wait for a record; releases the GIL |
 | `port.async_stop() -> dict` | stop it; returns `async_stats` |
-| `port.close()`, `port.is_open` | lifecycle; `Port` is a context manager |
+| `port.close()`, `port.is_open` | lifecycle; `Port` is a context manager. On Linux, closing an exclusive port releases it, also while another process holds the tty |
 
 Read-only properties: `is_open`, `device`, `baud`, `data_bits`, `parity`,
 `stop_bits`, `flow`, `write_timeout` (seconds, `math.inf` for none),
@@ -268,6 +268,9 @@ are what the driver accepted, not what you asked for. `parity` and `flow`
 are members, `stop_bits` is 1 or 2. Log `async_policy` (a
 `ysp.rt.Policy`) next to timing data: `SCHED_DEADLINE` is refused without
 `CAP_SYS_NICE` or under CPU pinning, and the library falls back silently.
+A timed `read()` with `all=True` and a timed `write()` read the clock
+before the read or write that decides, so a program the OS stalls after a
+short read or write does not return short when the rest came in the stall.
 
 Tune the async-pulse worker's real-time reservation (Linux
 [SCHED_DEADLINE](https://www.kernel.org/doc/html/latest/scheduler/sched-deadline.html); seconds):
@@ -297,46 +300,9 @@ from the slot that belongs to the failing role (`rd_oserr`, `wr_oserr` or
 
 ## Version
 
-`ysp-serial` 0.7.2 is `ysp/serial.h` v0.7.2: a timed `read()` with
-`all=True` and a timed `write()` read the clock before the read or write
-that decides. Before, a caller that the OS stalled after a short read or
-write could return short, though the rest came in the stall. No API change.
-
-`ysp-serial` 0.7.1.2 is `ysp/serial.h` v0.7.1 with binding change 2: the
-CPython 3.11 floor, and `write()` reads its data in place. 0.7.1.1 was
-binding change 1: one
-spelling per enum value ([Enums](#enums)). It broke the API of 0.7.1:
-`PARITY_*`, `FLOW_*` and `LINE_*` are the members of `Parity`, `Flow` and
-`Line`; `stop_bits` takes 1 or 2 (`STOP_BITS_1` was 0); `async_policy` and
-`async_stats["policy"]` are `ysp.rt.Policy` members (`ASYNC_*` are gone);
-`PURGE_*`, `READ_*` and `ERR_*` are gone (`purge()` and `read()` take
-bools, and no call returns a code). It needs `ysp-rt` 0.10.3.1.
-
-`ysp-serial` 0.7.1 is `ysp/serial.h` v0.7.1, which changes only its
-documentation (the first Linux timing). 0.7.0.1 was `ysp/serial.h` v0.7.0:
-closing an exclusive port releases it on Linux, also while another
-process holds the tty.
-0.6.1 is `ysp/serial.h` v0.6.1: the port's `driver` and
-`rts_via_dtr`, the `driver` key of `list_ports`, and `set_rts` sends the
-extra DTR request only on `usbser.sys`.
-0.6.0 is `ysp/serial.h` v0.6.0. `pulse_async` queues the
-pulse and returns without I/O; the worker writes both bytes. `pulse` and
-`pulse_async` time the width from the start of the onset write, and
-the new `min_hold` argument (seconds, 0 for `DEFAULT_MIN_HOLD`, 0.25 ms)
-is the least time between the onset write's return and the trailing
-write. On Windows, `set_rts` now reaches a USB CDC device under
-`usbser.sys`. 0.5.1 changed only the header's TIMING comment and had the
-API of 0.5.0.2. The first three numbers are
-the header's version; a fourth counts changes to the binding alone and goes
-away when the header's version changes: 0.5.0.1 changed every time to
-seconds, 0.5.0.2 added the async reader. `yser.__version__` gives the same
-string. 0.5.0.2 adds calls and does not change the API of 0.5.0.1.
-
-0.5.0.1 breaks the API of 0.5.0. Replace `now_us()` with `now()` (seconds),
-`timeout_ms` with `timeout`, `write_timeout_ms` with `write_timeout`,
-`usec` with `width`, `send_break(ms)` with `send_break(duration)`, and the
-`rt_*_ns` arguments with `rt_*`, all in seconds. `TIMEOUT_INFINITE` is
-`math.inf`, not 4294967295.
+The first three numbers are `ysp/serial.h`'s version; a fourth counts
+changes to the binding alone and goes away when the header's version
+changes. `yser.__version__` gives the same string.
 
 ## Tests
 
@@ -344,7 +310,7 @@ Most tests need no port:
 
 ```sh
 uv build --wheel -o dist
-uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.2-cp311-abi3-<platform>.whl pytest tests
+uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-*-cp311-abi3-<platform>.whl pytest tests
 ```
 
 On Linux, `tests/test_async_pty.py` runs the async reader on a
@@ -357,7 +323,7 @@ of a write while the reader runs. Add `-s` to see the numbers;
 `YSP_SERIAL_RESULTS=<dir>` also writes them to `<dir>/async_device.json`.
 
 ```sh
-YSP_SERIAL_PORT=COM3 uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.2-cp311-abi3-<platform>.whl pytest tests -s
+YSP_SERIAL_PORT=COM3 uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-*-cp311-abi3-<platform>.whl pytest tests -s
 ```
 
 Device naming, USB latency, DTR-driven board resets and what a serial trigger

@@ -14,9 +14,8 @@ CPython 3.11 and later. It has no run-time dependencies. miniaudio 0.11.25
 (one public-domain file) is compiled in.
 
 The distribution is `ysp-audio` and the module is `ysp.audio`. Its version
-is the header's plus a fourth number for the binding's own change
-(`0.9.1.2`: ysp/audio.h 0.9.1, the CPython 3.11 floor and samples read in
-place; `0.9.1.1`: the enum classes and the stub).
+is the header's, plus a fourth number that counts changes of the binding
+alone (docs/bindings.md, "Versions").
 
 The wheel carries the type stub `ysp-stubs/audio.pyi` (docs/bindings.md,
 "Type stubs"), so mypy, pyright and editors check and complete the calls.

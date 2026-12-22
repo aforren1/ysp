@@ -209,7 +209,7 @@ def node_seeds(seeds):
     # round 2: arrays are values (2.2), written as one text and fed to a stimulus
     write(seeds, "node_arrays", base(stimuli={"s": {"kind": "shape", "w": 1, "h": 1, "color": "$col"}},
                                      timeline=[{"name": "m", "trial": "x", "timeline_variables": "x.pstb", "vars": {"col": [1, 0, 0.5]}, "data": {"arr": [2, 3]}}]))
-    # experiment.h 0.1.2: values only a press or a track trial reaches
+    # values only a press or a track trial reaches
     write(seeds, "relaxed", base(methods=meths, trials={"x": dict(tr["x"], outcome={"by": "$response", "map": {"left": 1, "right": 0}},
                                                                  method_value={"by": "$responded", "map": {"true": "$level"}},
                                                                  after=[{"wait_s": {"by": "$responded", "map": {"true": "$rt_s", "false": 0.01}}}, {"off": "s"}])},

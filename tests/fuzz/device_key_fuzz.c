@@ -13,8 +13,9 @@
  *   - the key matches itself, "serial:", the key of its vid and pid with
  *     empty fields, and "serial:::<its serial field>"
  *   - the short buffer gets the same key or -1 and ""
- *   - a key that holds none of the escaped bytes is the v0.5.2 key
- *   - a port without a vid and pid (v0.8.0): "port:" and its name, which
+ *   - a key that holds none of the escaped bytes is the plain key, with
+ *     no escapes (old_key())
+ *   - a port without a vid and pid: "port:" and its name, which
  *     the serial field's bytes give; -1 and "" without a name
  *   - ydev_key_match() on the pattern both ways and on itself returns,
  *     and a "serial:" or "port:" pattern matches itself
@@ -44,7 +45,8 @@
 
 static unsigned long long g_runs, g_escaped, g_cut, g_pat_hits;
 
-/* The v0.5.2 key, for a port without the bytes v0.6.0 escapes. */
+/* The plain key, with no escapes, for a port without the bytes that
+ * ydev_port_key() escapes. */
 static void old_key(const yser_port_info* p, char* out, size_t cap) {
     snprintf(out, cap, "serial:%04X:%04X:%.*s:%.*s", (unsigned)p->vid, (unsigned)p->pid, SER - 1,
              p->serial_number, LOC - 1, p->location);
@@ -68,7 +70,7 @@ static int run_one(const uint8_t* d, size_t n) {
     pattern[len] = '\0';
 
     if (p.vid == 0 && p.pid == 0) {
-        /* v0.8.0: no USB identity, so the key is "port:" and the name; the
+        /* no USB identity, so the key is "port:" and the name; the
          * serial field's bytes stand in for a name */
         memcpy(p.name, p.serial_number, sizeof p.serial_number);
         memset(key, 'x', sizeof key);
@@ -160,7 +162,7 @@ static size_t put_str(uint8_t* o, size_t at, size_t width, const char* s) {
 
 /* Seeds: a Windows and a Linux port, serial numbers with ':', '%', a
  * space, control and high bytes, a full field, and patterns of each
- * kind; v0.8.0: ports without a vid and pid. */
+ * kind; ports without a vid and pid. */
 static size_t seed(int v, uint8_t* o, size_t cap) {
     static const char* const ser[] = { "1234560", "", "AB:12", "50%", "A B\x01\xC3\xA9", "%zz", ":::", "FT4ABC12" };
     static const char* const loc[] = { "Port_#0003.Hub_#0001", "1-1.4:1.0", "", "A", "a%b:c", "1-1.4:1.1", "", "1-2" };

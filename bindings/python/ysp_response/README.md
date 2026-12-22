@@ -158,7 +158,7 @@ persist=False, max_responses=0, allow_held_key=False,
 wait_for_key_release=False, max_hold=0, sources=None, trace_cap=0,
 trace_kinds=...)`: `yrsp_open()`. `mode` is a `Mode` (`ALL` when left out,
 `LIST` when there are choices, `NONE`). `duration` None, 0 or `math.inf`
-is no deadline. A negative `min_rt` (v0.8) makes presses up to that long
+is no deadline. A negative `min_rt` makes presses up to that long
 before the onset responses, with a negative `rt`: a forced-response task.
 `kinds` and `trace_kinds` take a `KindMask`: `KindMask.MOUSE |
 KindMask.BOX`, or `KindMask.ALL`. Left out, `kinds` is the keyboard and
@@ -178,8 +178,8 @@ a result's kind is that member. `trace_cap` allocates the trace array once, here
 | `set_onset(t, *, final=True, src=..., tier=..., residual=0, uncertainty=0, frame=None, t_ns=None)` | The onset RT runs from (`src`: an `OnsetSource`, `OTHER` when left out; `tier`: a `ysp.input.Tier`, `UNKNOWN`). A plan (`final=False`) does not replace a final onset. Returns the `Status` |
 | `feed(event)`, `feed_many(events)` | Input events. Return the `Status` |
 | `key(t, key, down=True, *, device=0, repeat=False, stamp=..., code=0, t_ns=None)` | One keyboard event (`stamp`: a `ysp.input.Tier`). Returns the `Status` |
-| `set_window(min_rt, duration=None)` | This window's `min_rt` and `duration` (v0.8), after `arm()`; the next `arm()` goes back to the collector's. One collector then serves trials with different deadlines. Returns the `Status` |
-| `update(now)` | The deadline and `max_hold`. Returns `Status.IDLE`, `OPEN` or `ENDED`. `ResultFlag.TIMEOUT` (v0.8) only when the deadline ended the window |
+| `set_window(min_rt, duration=None)` | This window's `min_rt` and `duration`, after `arm()`; the next `arm()` goes back to the collector's. One collector then serves trials with different deadlines. Returns the `Status` |
+| `update(now)` | The deadline and `max_hold`. Returns `Status.IDLE`, `OPEN` or `ENDED`. `ResultFlag.TIMEOUT` only when the deadline ended the window |
 | `finish()` | The `Result`. Call it again after a late release, onset or report |
 | `entries()` | Every press of the window, as `Entry` structseqs |
 | `trace()` | The traced inputs up to the last `finish()` |

@@ -2469,7 +2469,7 @@ static int pl_screen_open(pl_player* p) {
     sd.raw_mice = false;
     for (i = 0; !p->args.sim && p->have_rig && i < p->def->n_sigroles; i++) {
         /* only for a raw_mouse signal: an eye signal's gaze comes over the
-         * input bridge, and the raw reader needs the evdev rule (0.19.0) */
+         * input bridge, and the raw reader needs the evdev rule */
         const yrig_signal* sg = yrig_find_signal(p->rig, p->def->sigroles[i].name);
         if (sg && sg->adapter == YRIG_ADAPTER_RAW_MOUSE) sd.raw_mice = true;
     }
@@ -2603,7 +2603,7 @@ static int pl_fields_init(pl_player* p) {
     /* A string participant cannot be @participant (the loader's gap; the
      * rules text is known now). The definition's leaves, not p->leaves:
      * pl_leaves_collect() fills those after this, and reading them here
-     * ended the process (0.13.2). */
+     * would end the process. */
     {
         int li;
         for (li = 0; li < p->def->n_fields; li++)
@@ -3008,7 +3008,7 @@ static void pl_close_eyes(pl_player* p) {
     yjs_arena_free(&a);
     (void)pl_xdev_close_eyes_early(p);
     if (!drain || pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;
-    (void)pl_xdev_session_texts(p);   /* the close's drain's texts (0.24.0) */
+    (void)pl_xdev_session_texts(p);   /* the close's drain's texts */
     if (p->ring_lost != lost) {
         yjs_arena_init_heap(&a, 0);
         (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
@@ -3020,8 +3020,8 @@ static void pl_close_eyes(pl_player* p) {
  * device ring, of every role that writes to it (boxes, VPixx devices), and
  * the texts still joining go to events.csv, written in place as the writer
  * is closed; devices_end and device_ring_lost go to session.json, as at a
- * normal end (0.23.0; before, only pl_close_eyes() did this, for a
- * tracker). */
+ * normal end. pl_close_eyes() does the same for a
+ * tracker. */
 static void pl_ring_end_fields(pl_player* p) {
     yjs_arena a;
     yjs_value* xs;
@@ -3046,7 +3046,7 @@ static void pl_close_ring(pl_player* p) {
     p->xdev_ending = true;
     if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;
     pl_ring_end_fields(p);   /* the drain's losses and texts_lost */
-    /* ... also in a devices_end the normal end wrote and kept (0.24.0) */
+    /* ... also in a devices_end the normal end wrote and kept */
     (void)pl_xdev_session_texts(p);
 }
 

@@ -54,14 +54,14 @@ def setup(hz, late, extra=None):
     M.set_late(M.ns_of(late) if late is not None else None)
 
 # The fixed set that tests/player/player_test.py runs (t_v2_model): seeds
-# whose cases passed on player 0.9.0 (v2-lower aa6df27) and reach no GAP, so
+# whose cases pass and reach no GAP, so
 # none needs refound-in-frame or a future arm. SEEDS_MULTI run with
 # GEN_MULTI (several presses a trial).
 SEEDS = [27, 113, 690, 733, 1001, 1855, 2631, 3474, 3707, 4011, 4275, 4486, 4573, 4588, 5380, 7303,
          8425, 8822, 9175, 9583, 9609, 10572, 10691, 11790, 12002, 12109, 12293, 13099, 13106,
          13442, 13858, 14230, 14376, 14595, 14598, 14782, 15915, 16003, 16433, 16442,
          # sig.h's semantics of an arm in the past: a disarm of every control
-         # of a state left ended the next state's arm (f9fad11)
+         # of a state left must not end the next state's arm
          62160, 63378, 65482]
 SEEDS_MULTI = [187, 504, 523, 814, 1242, 1445, 2737, 3665, 4018, 4762, 24301, 25201, 26962, 27583]
 
@@ -97,7 +97,7 @@ def run_player(bin_dir, d, defn, script, samples):
         out = os.path.join(d, "out%d" % n)
     cmd = [PLAYER or os.path.join(bin_dir, "player", "ysp_player"), pk, "--out", out, "--sim", "--seed", "1",
            "--field", "participant=1", "--max-seconds", "120",
-           # A script with no rows makes the player 0.6.0 use `correct`
+           # A script with no rows makes the player use `correct`
            # (player.md: a trial with no row is silent), so give `silent`.
            "--participant", "script:part.csv" if script else "silent"]
     if samples:
@@ -237,12 +237,12 @@ def signature(diff):
 GUARD_RE = re.compile(r"sig\.h: (-?\d+) hits retracted, (-?\d+) row runs, (-?\d+) derived runs changed; (-?\d+) pinned, "
                       r"(-?\d+) before the window, (-?\d+) logs full, (-?\d+) no window; (-?\d+) unverified")
 GUARD_KEYS = ("retracted", "rows_stale", "derived_stale", "pinned", "far", "full", "off", "unverified")
-# player 0.12.0 (sig.h 0.7.0) adds the late calls' counts
+# the late calls' counts (sig.h, LATE INPUT)
 GUARD_LATE_RE = re.compile(r"late: (-?\d+) before the window, (-?\d+) logs full, (-?\d+) no window, (-?\d+) unverified, "
                            r"(-?\d+) hits voided")
 GUARD_LATE_KEYS = ("late_far", "late_full", "late_off", "late_unverified", "late_hits_voided")
-# the wait for complete input: held hits and events lost, and N1 (a hit or
-# event at or before a horizon the player used: late_beyond_bound)
+# the wait for complete input: held hits and events lost, and a hit or
+# event at or before a horizon the player used (late_beyond_bound)
 GUARD_HELD_RE = re.compile(r"held: (-?\d+) hits lost, (-?\d+) derived lost")
 GUARD_HELD_KEYS = ("hits_lost", "derived_lost")
 

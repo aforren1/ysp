@@ -28,10 +28,10 @@ import sys
 
 NS = 1_000_000_000
 
-# The simulated display (docs/player.md, "A 500 Hz display on `--sim`";
+# The simulated display (docs/player.md, "Explanation: a display faster than 60 Hz";
 # ysp/screen.h BACKEND_SIM).
 # GAP: player.md's allowed sections give "60 Hz" only. Measured on --sim
-# (probe 1, player 0.6.0 at 9cb7e2e): frame k's onset is 1000 s + (k + 7) x
+# (probe 1): frame k's onset is 1000 s + (k + 7) x
 # 16,666,667 ns, frame 0 the first trial's first frame.
 PERIOD = 16_666_667
 FRAME0 = 1000 * NS + 7 * PERIOD
@@ -61,7 +61,7 @@ def set_period(ns):
 # its bound is LATE, so after frame k's poll the input is complete to
 # onset(k) - LATE (the horizon G). The player takes a candidate only once G
 # reaches its time; so does the model (Run.gate), with every candidate in.
-# None: no wait (0.11.0).
+# None: no wait.
 LATE = None
 
 
@@ -295,7 +295,7 @@ def leaf_of(defn):
 # ---------------------------------------------------------------- refusals
 
 def _waiting_region(tpl, name):
-    # F26 (D20 note, 2026-11-12): an `on` or `until` on a region whose stay_s
+    # F26 (D20 note): an `on` or `until` on a region whose stay_s
     # is 0 is met at its arm while the test holds, so it does not wait.
     r = tpl.regions.get(name)
     return r is not None and r.stay > 0
@@ -311,13 +311,12 @@ def predict_refusal(defn):
     td = defn["trials"][tname]
     tpl = Template(tname, td)
     r = tpl.response
-    # F37 (2.6, DECIDED 2026-11-12): a key response that nothing ends.
+    # F37 (2.6, decided): a key response that nothing ends.
     if r is not None and not r.ends_trial and r.duration == 0 and r.max_responses == 0:
         return "F37"
-    # experiment.h 0.5.1 (the coordinator, 2026-11-12; was the GAP
-    # min-rt-over-duration): a response whose minimum_valid_rt_s is at or
-    # above its duration_s, in ns, is refused at load (response.h refuses
-    # that desc). Literals only here: the generator gives no variables.
+    # experiment.h (the GAP min-rt-over-duration, decided): a response
+    # whose minimum_valid_rt_s is at or above its duration_s, in ns, is
+    # refused at load (response.h refuses that desc). Literals only here: the generator gives no variables.
     if r is not None and r.duration > 0 and r.min_rt >= r.duration:
         return "min-rt-over-duration"
     # experiment.md, "A response's from": a step must show it (in `events`
@@ -622,7 +621,8 @@ class Run:
             k = tr.end_frame + 1   # 3.11 rule 10: the next trial starts on the next frame
             if self.L is not None:
                 # the flush waits until G reaches its barrier, the end
-                # frame's onset (docs/player.md, "The trial's end"): the
+                # frame's onset (docs/player.md, "Explanation: late input,
+                # and exits that wait for it"): the
                 # next trial starts on the first frame after it whose
                 # onset is at or after that onset plus LATE minus 1 ns
                 k = max(k, hit_frame(onset(tr.end_frame) + self.L - 1))
@@ -645,7 +645,8 @@ class Run:
             # arrives after it is placed before the trial's arms (R keeps a
             # feed before state calls at its time): the arms read every
             # sample up to the onset, the ones of the frames that the
-            # flush's wait added too (docs/player.md, "The trial's end")
+            # flush's wait added too (docs/player.md, "Explanation: late
+            # input, and exits that wait for it")
             while self.si < len(self.samples) and self.samples[self.si][0] <= e0:
                 s = self.samples[self.si]
                 self.si += 1
@@ -756,9 +757,8 @@ class Run:
     def arm_holds(self, k):
         """A hold that an arm of this frame starts (its test true at the
         arm) and that ends at or before this frame's onset is an arm-made
-        hit: it is resolved before the frame's evaluate (the coordinator's
-        item 2, 2026-11-12; F38: the exit wins at its time, so the state's
-        steps at or after it never land)."""
+        hit: it is resolved before the frame's evaluate (F38: the exit wins
+        at its time, so the state's steps at or after it never land)."""
         o = onset(k)
         while self.cur is not None:
             v = self.cur
@@ -969,15 +969,14 @@ class Run:
         """The visit's timed candidates: after_s from the entry frame's onset
         (D20 rule 2), an until's timeout from the wait's entry frame, the
         steps' end of a part (3.11 rule 7)."""
-        # F40 (the user's decision, 2026-11-12; closes the GAP
-        # zero-time-cycle): a timed exit (after_s, and an until's timeout_s)
-        # is never taken on the state's entry frame: it lands on the later
-        # of its lead-rule frame and the frame after the entry frame. Only
+        # F40 (decided; closes the GAP zero-time-cycle): a timed exit
+        # (after_s, and an until's timeout_s) is never taken on the state's
+        # entry frame: it lands on the later of its lead-rule frame and the frame after the entry frame. Only
         # instant exits leave a state within its entry frame. The fourth
         # field is the first frame that may take it. GAP (F40, "the state's
         # entry frame" for an until's timeout): the wait's entry frame, as
         # the wait is a state of its own (3.11 rule 9).
-        # D20, DECIDED 2026-11-13 (after-before-entry), "Clamp to entry": a
+        # D20, decided (after-before-entry), "Clamp to entry": a
         # timed exit's time is the later of the entry frame's onset plus
         # after_s and the state's entry time. The lead rule can put the
         # entry frame's onset before the entry time (by up to half a frame),
@@ -1085,8 +1084,8 @@ class Run:
                         pool.append((d, oe[0], c, oe[1]))
             else:
                 limit = onset(k) + LEAD
-            # Reading (the coordinator's question of 2026-11-13; 3.11 rule
-            # 4, D20 rule 4, rule 5, sig.md "End a step on a hold"): a hold
+            # Reading (3.11 rule 4, D20 rule 4, rule 5, sig.md "End a step
+            # on a hold"): a hold
             # whose end H is at or before the time up to which all input is
             # fed (the drained input's time in the poll, the frame's onset
             # at the frame) has fired at H: no later sample can undo it, and
@@ -1157,9 +1156,8 @@ class Run:
             # The current state's entry: an until splits a state's steps
             # into states (3.11 rule 9: the wait is a state of its own; the
             # steps after it are the next state), so in a wait or a later
-            # part it is that part's entry (fixed 2026-11-13, seed 23572;
-            # the until's timeout is clamped to the wait's entry the same
-            # way). F27 and F28 keep the parts one visit and one row.
+            # part it is that part's entry (seed 23572; the until's timeout
+            # is clamped to the wait's entry the same way). F27 and F28 keep the parts one visit and one row.
             ref = v.entry_t
             if v.waiting:
                 ref = max(ref, v.wait_t)
@@ -1168,8 +1166,8 @@ class Run:
             if t < ref:
                 # GAP (3.11 rule 11 against D20 rule 3): a response that
                 # becomes final in a state entered after the response's time
-                # (a record that came late). Reading (the coordinator,
-                # 2026-11-12; the player's): the exit is taken at the later
+                # (a record that came late). Reading (the player's): the
+                # exit is taken at the later
                 # of the response's time and the state's entry. A reading,
                 # not a decision, so the mark stays.
                 self.gap("response-before-entry")
@@ -1189,8 +1187,7 @@ class Run:
             # "timeout"; F28: "its timeout has the code after the state's
             # own and shared exits (and the response's)": the count of those
             # exits, the next index; the until's `on` has no code, since it
-            # ends no visit. Was a GAP; decided for this reading (the
-            # coordinator, 2026-11-12: the player changes).
+            # ends no visit. Decided for this reading.
             if v.wait_f != v.entry_f and lead_frame(t) <= v.wait_f:
                 self.gap("F40-until-entry")   # F40 moved it (visit_timed)
             self.leave(v, t, len(st.exits), "exit", k)
@@ -1223,15 +1220,14 @@ class Run:
                 ctl = untils[v.part][0]
                 # An until on a control that the state's exits also name: the
                 # exits stay armed (F3), so the until gets a detect of its
-                # own and the exits' hold goes on. Was a GAP; decided for
-                # this reading (the coordinator, 2026-11-12: the player
-                # changes).
+                # own and the exits' hold goes on. Decided for this
+                # reading.
                 self.flag_window(t)
                 v.until_det, h = self.arm_det(self.tpl.regions[ctl], t, k)
                 if h is not None:
                     # A hit that an arm makes is taken before the frame's
-                    # evaluate (F38: the exit wins at its time). Was the GAP
-                    # arm-hit-drain; decided (the coordinator, 2026-11-12).
+                    # evaluate (F38: the exit wins at its time). The GAP
+                    # arm-hit-drain, decided.
                     cands.append(("until", h, None, v.vid))
                 return
             # The last part's end.
@@ -1350,9 +1346,9 @@ class Run:
             v.dets[nm] = d
             if h is not None:
                 # A hit that the arm itself makes is taken before the frame's
-                # evaluate, so F38 removes the state's steps at its time. Was
-                # the GAP arm-hit-drain; decided (the coordinator,
-                # 2026-11-12: the player resolves it before the evaluate).
+                # evaluate, so F38 removes the state's steps at its time. The
+                # GAP arm-hit-drain, decided: the player resolves it before
+                # the evaluate.
                 cands.append(("hit", h, nm, v.vid))
         evs, end = self.build(tr, st.parts[0], t, f, v.vid)
         v.events.extend(evs)
@@ -1365,9 +1361,9 @@ class Run:
 
         An arm at a frame (a timed exit, an F40 one taken a frame later, a
         response that became final) can have a time t before input that is
-        already fed. Model bug fixed 2026-11-13 (seed 21418): the test at the
-        arm read the latest fed value, so a hit could take the arm's time
-        although the input that met the test came later. The text: a hit
+        already fed. A test at the arm that read the latest fed value would
+        let a hit take the arm's time although the input that met the test
+        came later (seed 21418). The text: a hit
         from before the entry does not count (D20 rule 3); a crossing's hit
         has the time of the value that met the test (sig.md, "Time"); and
         events are taken in time order (3.11 rule 4). So the arm tests the

@@ -424,7 +424,7 @@ static int pl_dataset_open(pl_player* p) {
     yjs_set(&a, s, "session_fields", fields);
     yscr_describe(&p->scr, line, sizeof line);
     yjs_set(&a, s, "screen", yjs_new_stringz(&a, line));
-    {   /* the display the window is on (0.22.0): an SDL id names it for
+    {   /* the display the window is on: an SDL id names it for
          * this process only, so its name and bounds too */
         yscr_display_info di;
         yscr_get_display(&p->scr, &di);
@@ -462,7 +462,7 @@ static int pl_dataset_open(pl_player* p) {
         yau_caps ac;
         yau_describe(&p->audio, line, sizeof line);
         yjs_set(&a, s, "audio", yjs_new_stringz(&a, line));
-        /* the device by its id too (0.22.0): names repeat */
+        /* the device by its id too: names repeat */
         yau_get_caps(&p->audio, &ac);
         {
             yjs_value* o = yjs_new(&a, YJS_OBJECT);
@@ -475,7 +475,7 @@ static int pl_dataset_open(pl_player* p) {
     /* 2.10's device rows: in --sim each role is the scripted participant or
      * the in-process sink; there is no device, port or serial number. A
      * real run gives the binding, the port found, what the device said it
-     * is, which physical device it is (0.23.0), and its events' tier
+     * is, which physical device it is, and its events' tier
      * (devices_spec 11.4). */
     {
         yjs_value* roles = yjs_new(&a, YJS_ARRAY);
@@ -668,8 +668,8 @@ int pl_columns_build(pl_player* p) {
         for (k = 0; k < t->n_flags; k++)
             if (pl_col_add(p, t->flags[k], YTR_COL_BOOL, CS_V2_FLAG, k, CF_COLUMN) < 0) return -1;
     }
-    /* sig.h 0.7.0: the trial's frames that a late report changed after they
-     * were drawn (the coordinator's choice, 2026-11-15) */
+    /* the trial's frames that a late report (sig.h) changed after they
+     * were drawn */
     if (pl_v2_any_graph(p) && pl_col_add(p, "late_frames", YTR_COL_INT, CS_V2_LATE_FRAMES, 0, CF_BUILTIN) < 0) return -1;
     if (pl_v2_any_graph(p) && pl_col_add(p, "exit_lag_max_s", YTR_COL_TIME_NS, CS_V2_EXIT_LAG, 0, CF_BUILTIN) < 0) return -1;
     for (i = 0; i < p->n_cols; i++) {
@@ -1887,8 +1887,8 @@ static int pl_device_rec(pl_player* p, const yrt_event* r) {
         yds_event_from_input(&ev, &in, ro->def->name, p->in_trial && in.t >= p->trial_start_onset ? p->global_trial - 1 : YTR_MISSING_INT);
         return pl_event_queue(p, &ev);
     }
-    /* an eye tracker's log: its commands, state, file and clocks (0.20.0);
-     * a box's texts: its port, key, pin and refusals (0.23.0) */
+    /* an eye tracker's log: its commands, state, file and clocks;
+     * a box's texts: its port, key, pin and refusals */
     {
         int rc = pl_xdev_log(p, r);
         if (rc == 0) rc = pl_dev_log(p, r);
@@ -3068,7 +3068,7 @@ int pl_run(pl_player* p) {
         uint64_t lost = p->ring_lost;
         pl_xdev_close_eyes(p);
         if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return -1;
-        /* the texts that drain found lost, or that came late (0.24.0) */
+        /* the texts that drain found lost, or that came late */
         if (pl_xdev_session_texts(p) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
         if (p->ring_lost != lost) {
             yjs_arena a;

@@ -1160,7 +1160,7 @@ why = "ysig_disarm_at() at the exit's time; a plain disarm takes the input time 
 find = '''        if (!ysig_disarm_at(&v->g, node, t)) {'''
 replace = '''        if (!ysig_disarm(&v->g, node)) {'''
 
-# G18 (2026-11-16): a signal role's adapter from the rig profile, on --sim
+# G18: a signal role's adapter from the rig profile, on --sim
 # (t_v2_rig_signals). The real run's poll, clicks and removals are built
 # with SDL, which this test's player is not: tests/player/real_test.py's
 # signals case.
@@ -1369,7 +1369,7 @@ replace = '''        S->n_live_lost++;
         return 0;
         pl_fail(p,'''
 
-# 0.15.0: a trace's stream through pl_stream(), so pl_check() checks it
+# A trace's stream through pl_stream(), so pl_check() checks it
 
 [[mutant]]
 id = "ck-v1"
@@ -1388,7 +1388,7 @@ find = '''        pl_at(p, PL_OBJ_TEMPLATE, v->def->name);
         for (i = 0; i < v->n_traces; i++, n++)'''
 replace = '''        for (i = 0; i < v->n_traces; i++, n++)'''
 
-# 0.19.0: gaze roles (the rig's eye adapter). --sim: t_v2_gaze alone
+# Gaze roles (the rig's eye adapter). --sim: t_v2_gaze alone
 # (YPL_ONLY); the real path: real_test.py's gaze case on the mouse
 # emulation.
 [[mutant]]
@@ -1494,7 +1494,7 @@ why = "Two samples at one time, not their mean: twice the rate, and a one-eye of
 find = '''        if (m.t == in->t && m.aux != in->code) {'''
 replace = '''        if (0) {'''
 
-# 0.19.0 review fixes: a sample's eyes in two polls, with a tracker's
+# Gaze roles: a sample's eyes in two polls, with a tracker's
 # early stamps (real_test.py gaze, its split and stall runs); the samples
 # before the run; the bridge's loss; the late_s refusal before the devices
 [[mutant]]

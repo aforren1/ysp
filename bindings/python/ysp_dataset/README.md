@@ -208,9 +208,7 @@ the files are the rows written before the end.
 only: a string, a bare int, `None` or a member of another class raises
 `TypeError` that names the class (docs/bindings.md, "One way: enums"). It
 is not `ysp.trials.ColumnType`, which is the type of a conditions table's
-column (ysp/table.h's `ytb_type`: other members and values). Up to
-`ysp-dataset` 0.4.0 the types were strings, with `"float"` and `"str"` as
-second names of `"double"` and `"string"`.
+column (ysp/table.h's `ytb_type`: other members and values).
 
 | Method or property | Does |
 |---|---|
@@ -232,8 +230,8 @@ The columns of the fixed tables (the header's THE TABLES):
 
 - `FRAME_COLUMNS`: `frame, trial_index, target_s, planned_s, onset_s,
   residual_s, dropped, path, tier, flags, code_risk, evaluate_s, script_s,
-  draw_s, upload_s, swap_s, gpu_s, extension_s` (`extension_s` since
-  0.3.0: a renderer extension's CPU time, ysp/screen.h's
+  draw_s, upload_s, swap_s, gpu_s, extension_s` (`extension_s`: a
+  renderer extension's CPU time, ysp/screen.h's
   `YSCR_PHASE_EXTENSION`).
 - `EVENT_COLUMNS`: `t_s, trial_index, kind, role, stimulus, frame,
   planned_s, residual_s, code, control, type, value, x, y, deadline_s,

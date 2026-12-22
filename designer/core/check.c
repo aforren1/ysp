@@ -53,7 +53,7 @@ dsg_checker* dsg_checker_new(void) {
     c->pl = (pl_player*)calloc(1, sizeof *c->pl);
     c->rep = (yexp_report*)calloc(1, sizeof *c->rep);
     if (!c->pl || !c->rep) { dsg_checker_free(c); return NULL; }
-    /* most of a check's time otherwise (player.md, Measured) */
+    /* most of a check's time otherwise (player.md, "pl_check()'s time") */
     c->have_cal = pl_check_nominal_cal(&c->cal) == 0;
     return c;
 }

@@ -112,9 +112,10 @@ enum {
                                     * past any record the screen delivers; it
                                     * fires only when records stop (docs/
                                     * player.md) */
-    /* Spans of time, counted in frames at the display's rate
-     * (pl_frames_of()); each is its 0.10.0 frame count at 60 Hz, so a 60 Hz
-     * run is unchanged */
+    /* Spans of time. The first four are counted in frames at the display's
+     * rate (pl_frames_of(); the lead-in in pl_lead_in()), each a whole
+     * number of frames at 60 Hz, given beside it; the sound's lead stays a
+     * time (pl_sound_ahead() in run.c) */
     PL_OUT_WAIT_NS = 500000000,     /* a row waits this long after its last
                                      * frame for its codes' device records,
                                      * then is written with the missing ones
@@ -305,7 +306,7 @@ typedef struct pl_xdev pl_xdev;
 enum { PL_WQ_ROW_BYTES = 296 };
 
 /* A box's TEXT records (ysp/device.h) joined into one events.csv row
- * (devices.c, 0.23.0): device.h 0.9.0 cuts a text into numbered records
+ * (devices.c): device.h cuts a text into numbered records
  * of 36 minus the word's length characters, and a key can be 300. */
 typedef struct pl_dev_text {
     char    text[PL_WQ_ROW_BYTES];
@@ -324,7 +325,7 @@ typedef struct pl_dev_text {
     uint32_t texts_lost;       /* numbers skipped: devices_end texts_lost    */
 } pl_dev_text;
 
-/* device_text rows' flags (0.23.0): CUT longer than the row's slot, LOSS a
+/* device_text rows' flags: CUT longer than the row's slot, LOSS a
  * record of this text missing, BEFORE whole texts of the role before this
  * one missing (this text is whole unless LOSS is set too) */
 enum { PL_DEV_TEXT_CUT = 1, PL_DEV_TEXT_LOSS = 2, PL_DEV_TEXT_BEFORE = 4 };
@@ -460,7 +461,7 @@ enum { PL_WJ_FRAME = 1, PL_WJ_EVENT, PL_WJ_STREAM, PL_WJ_ROW, PL_WJ_ROWBUF, PL_W
  * queue's side buffer (pl_player.wq_rows), in its job's slot, so the job
  * stays 160 bytes and the side buffer exists only for a session with traces
  * or eye roles. An eye tracker's TEXT row (PL_WJ_EVENT_TEXT) keeps its text
- * there too, and so does a box's (0.23.0): the frame thread's copy is
+ * there too, and so does a box's: the frame thread's copy is
  * reused before the writer runs. PL_WQ_ROW_BYTES is a slot's size. */
 typedef struct pl_rdk_step_row { int trial_index, update; int64_t t_ns; double coherence, direction, speed; } pl_rdk_step_row;
 typedef struct pl_wjob {
@@ -942,7 +943,7 @@ int  pl_v2_poll_screen(pl_player* p, const yscr_frame* f);
 void pl_v2_feed_keys(pl_player* p);
 int  pl_v2_bind_wait(pl_player* p);
 int  pl_v2_sigrole_check(pl_player* p, const yexp_sigrole* r, char* msg, size_t cap);
-/* 0.19.0: the rig's eye signals against the definition's device roles,
+/* The rig's eye signals against the definition's device roles,
  * before a device or the screen opens; whether an eye signal reads the
  * device role (its tracker sends gaze events, devices.c) */
 int  pl_v2_eye_roles(pl_player* p);
@@ -1045,23 +1046,23 @@ void pl_xdev_close(pl_player* p, pl_role* r);
 /* -1: take r as it is; 0: r is held or used; 1: take *ready now */
 int  pl_xdev_out_hold(pl_player* p, const yrt_event* r, yrt_event* ready);
 bool pl_xdev_out_stale(pl_player* p, int64_t before, yrt_event* ready);
-/* An eye tracker's log record (ysp/eye.h, RECORDS) as a row of the data
- * (0.20.0): 1 taken, 0 not one (MARK is the caller's), -1 a write failed.
+/* An eye tracker's log record (ysp/eye.h, RECORDS) as a row of the data:
+ * 1 taken, 0 not one (MARK is the caller's), -1 a write failed.
  * flush: the TEXT rows still joining, at the end. */
 int  pl_xdev_log(pl_player* p, const yrt_event* r);
 int  pl_xdev_log_flush(pl_player* p);
 /* A box's TEXT record (ysp/device.h: role, port, key, ident, pin, refused)
- * as a device_text row of events.csv (0.23.0), its pieces joined: 1 taken,
+ * as a device_text row of events.csv, its pieces joined: 1 taken,
  * 0 not one, -1 a write failed. pl_xdev_log_flush() ends a text still
  * joining. */
 int  pl_dev_log(pl_player* p, const yrt_event* r);
 /* session.json's device row of a box's role, at the start: the port, the
- * device's answer and (0.23.0) which physical device (ydev_stats). */
+ * device's answer and which physical device (ydev_stats). */
 void pl_dev_session(const pl_role* r, yjs_arena* a, yjs_value* o);
 /* The end, after the files: each tracker's counts taken, then closed, so
  * its close's records (the restore list) reach the ring. */
 void pl_xdev_close_eyes(pl_player* p);
-/* An early end's close before the data set closes (0.21.0): the trackers
+/* An early end's close before the data set closes: the trackers
  * whose pushes stopped; the number closed. open: a tracker not closed. */
 int  pl_xdev_close_eyes_early(pl_player* p);
 bool pl_xdev_eyes_open(const pl_player* p);
@@ -1070,7 +1071,7 @@ bool pl_xdev_eyes_open(const pl_player* p);
 int  pl_devices_drain(pl_player* p);
 void* pl_xdev_instance(const pl_role* r);   /* the yeye_tracker or ydpx_dev (tests) */
 uint32_t pl_xdev_texts_lost(const pl_role* r);   /* an eye role's texts lost whole */
-/* devices_end's texts_lost after the last drain and flush (0.24.0): 0, or
+/* devices_end's texts_lost after the last drain and flush: 0, or
  * -1 when session.json fails */
 int  pl_xdev_session_texts(pl_player* p);
 pl_gate* pl_xdev_gate(pl_role* r);         /* its sink's gate into the bridge (tests) */

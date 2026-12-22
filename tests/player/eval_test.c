@@ -220,7 +220,7 @@ static void test_role(void) {
     pl_close(&p);
 }
 
-/* The output queue of a device that never answers (review 2): a full
+/* The output queue of a device that never answers: a full
  * queue drops its oldest fire, charged to the oldest's trial, not to the
  * fire just queued. */
 static void test_out_queue(void) {

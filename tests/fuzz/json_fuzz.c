@@ -8,23 +8,23 @@
  *      the second byte
  *   2  yrig_parse() of a rig profile; on success its canonical bytes are
  *      parsed again and must give the same bytes. An input
- *      "profile\0name\0value" also calls yrig_set_option() (ysp/rigfile.h
- *      v0.7.0) on the role that the second byte picks: a refusal must
+ *      "profile\0name\0value" also calls yrig_set_option() (ysp/rigfile.h)
+ *      on the role that the second byte picks: a refusal must
  *      leave the profile as it was, a value set must write and read back
  *      (a profile holds no NUL, so other inputs are the profile alone).
- *      The load and yrig_bind() take the same keys (ysp/rigfile.h
- *      v0.10.1): every role of a profile that loads binds again with its
+ *      The load and yrig_bind() take the same keys (ysp/rigfile.h):
+ *      every role of a profile that loads binds again with its
  *      family and key, and the value as a key that yrig_bind() takes
  *      writes a profile that loads with that key
  *   3  yrig_read_latency() of an output latency file and
- *      yrig_read_loopback() of any loopback file (ysp/rigfile.h v0.4.0),
+ *      yrig_read_loopback() of any loopback file (ysp/rigfile.h),
  *      which must agree on an output latency file; and
  *      yjs_parse_fixed() / yjs_parse_double() on the whole input, and
- *      yjs_format_double() of its first 8 bytes as a double (ysp/json.h
- *      v0.2.0): the text reads back to the double and is canonical
+ *      yjs_format_double() of its first 8 bytes as a double (ysp/json.h):
+ *      the text reads back to the double and is canonical
  * Targets 0 and 1 also check that the canonical text holds the same values:
  * every number reads the same through yjs_double(), yjs_fixed() and
- * yjs_int64() before and after (v0.2.0).
+ * yjs_int64() before and after.
  * Every input must return without a sanitizer report. A refusal is a
  * correct answer to a bad input; only a broken round trip is a finding of
  * its own.
@@ -147,7 +147,7 @@ static yrig_profile g_q;
 static char g_opt[4096];
 
 /* Every role of g_p binds again with its family and key, and the result
- * loads: a profile that loads must bind (ysp/rigfile.h v0.10.1). */
+ * loads: a profile that loads must bind (ysp/rigfile.h). */
 static void fuzz_rebind(void) {
     char err[256];
     size_t n1;
@@ -341,16 +341,16 @@ int main(int argc, char** argv) {
         "{\"display\": {\"latency\": {\"date\": \"2026-10-13T10:05:00Z\", \"max_s\": 0.013, \"median_s\": 0.0123, \"n\": 1180, "
         "\"p5_s\": 0.01201, \"p95_s\": 0.01261, \"sha256\": \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"}, "
         "\"onset_offset_s\": 0.0123}, \"format\": \"ysp-rig 1\", \"rig\": \"v04\", \"roles\": {}, \"written\": \"2026-10-13T10:05:00Z\"}";
-    static const char profile5[] =   /* ysp/rigfile.h v0.5.0: the viewing geometry */
+    static const char profile5[] =   /* the viewing geometry */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v05\", \"roles\": {}, \"view\": {\"distance_mm\": 570, \"width_mm\": 518.4, "
         "\"width_px\": 1920}, \"written\": \"2026-10-21T10:00:00Z\"}";
-    static const char profile6[] =   /* ysp/rigfile.h v0.6.0: the signal adapters */
+    static const char profile6[] =   /* the signal adapters */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v06\", \"roles\": {}, \"signals\": {\"left\": {\"adapter\": \"raw_mouse\", "
         "\"device\": \"click\", \"per_count\": 0.0078125, \"units\": \"display_cm\"}, \"right\": {\"adapter\": \"raw_mouse\", "
         "\"bounds\": {\"hi\": [20, 15.5], \"lo\": [-20, -15]}, \"device\": \"click\", \"late_s\": 0.004, \"per_count\": "
         "[0.0078125, -0.0078125], \"units\": \"display_cm\"}}, \"view\": {\"distance_mm\": 570, \"width_mm\": 518.4, "
         "\"width_px\": 1920}, \"written\": \"2026-11-16T10:00:00Z\"}";
-    static const char profile7[] =   /* ysp/rigfile.h v0.7.0: eye trackers and a VPixx device */
+    static const char profile7[] =   /* eye trackers and a VPixx device */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v07\", \"roles\": {\"core\": {\"family\": \"pupil_core\", \"key\": "
         "\"pupil_core:[::1]:50020\"}, \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\", \"options\": "
         "{\"clock\": \"sdk\", \"max_width_s\": 0.002}}, \"neon\": {\"family\": \"pupil_neon\", \"key\": "
@@ -358,33 +358,33 @@ int main(int argc, char** argv) {
         "\"key\": \"dpx:DP3-123456\", \"options\": {\"buttons\": {\"1\": \"red\"}, \"ceiling\": true, \"debounce\": true, "
         "\"din\": {\"active_low\": 31, \"box\": 31, \"sync\": 256}, \"model\": \"DATAPixx3\", \"pixel_mode\": \"rgb\", "
         "\"rear\": true}, \"pulse_s\": 0.001}}, \"written\": \"2026-12-13T10:00:00Z\"}";
-    static const char profile8[] =   /* ysp/rigfile.h v0.8.0: the mouse and the webcam */
+    static const char profile8[] =   /* the mouse and the webcam */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v08\", \"roles\": {\"cam\": {\"bounds\": {\"date\": \"2026-12-14T10:00:00Z\", "
         "\"hi_s\": 0.06, \"lo_s\": 0.02, \"n\": 100, \"sha256\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"}, "
         "\"family\": \"webcam\", \"key\": \"webcam:USB Camera/2: HD\", \"options\": {\"camera_size\": [1280, 720], "
         "\"cpus\": [2, 5, 64, 1023], \"threads\": 3, \"workers\": 1}}, \"emu\": {\"family\": \"mouse\", \"key\": \"mouse:\"}}, "
         "\"written\": \"2026-12-14T10:00:00Z\"}";
-    static const char profile9[] =   /* ysp/rigfile.h v0.9.0: an EyeLink role whose file the program does not open */
+    static const char profile9[] =   /* an EyeLink role whose file the program does not open */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v09\", \"roles\": {\"eye\": {\"family\": \"eyelink\", \"key\": "
         "\"eyelink:100.1.1.1\", \"options\": {\"clock\": \"sdk\", \"edf\": false}}}, \"written\": \"2026-12-15T10:00:00Z\"}";
-    static const char profile10[] =   /* ysp/rigfile.h v0.10.1: quotes in keys that take them */
+    static const char profile10[] =   /* quotes in keys that take them */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v10\", \"roles\": {\"cam\": {\"family\": \"webcam\", \"key\": "
         "\"webcam:Bob's Camera\"}, \"eeg\": {\"family\": \"lsl\", \"key\": \"lsl:o%27brien:EEG\"}, \"neon\": {\"family\": "
         "\"pupil_neon\", \"key\": \"pupil_neon:phone:8080/MOD-1\"}, \"resp\": {\"family\": \"xid\", \"key\": "
         "\"serial:0403:6001:it's:\"}, \"trig\": {\"family\": \"line\", \"key\": \"serial:16C0:0483:a%27b%0A:1-1.4\"}, "
         "\"vpixx\": {\"family\": \"dpx\", \"key\": \"dpx:DP3'1%27\"}}, \"written\": \"2026-12-16T10:00:00Z\"}";
-    static const char profile11[] =   /* ysp/rigfile.h v0.11.0: connect commands and a restore list */
+    static const char profile11[] =   /* connect commands and a restore list */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v11\", \"roles\": {\"core\": {\"family\": \"pupil_core\", \"key\": "
         "\"pupil_core:127.0.0.1:50020\", \"options\": {\"commands\": [\"C\"]}}, \"eye\": {\"family\": \"eyelink\", \"key\": "
         "\"eyelink:100.1.1.1\", \"options\": {\"commands\": [\"calibration_type = HV5\", \"sample_rate = 500\"], \"restore\": "
         "[\"sample_rate\", \"screen_pixel_coords\"]}}}, \"written\": \"2026-12-16T10:00:00Z\"}";
-    static const char profile12[] =   /* ysp/rigfile.h v0.12.0: eye signals that read tracker roles */
+    static const char profile12[] =   /* eye signals that read tracker roles */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v12\", \"roles\": {\"emu\": {\"family\": \"mouse\", \"key\": \"mouse:\"}, "
         "\"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\"}}, \"signals\": {\"desk\": {\"adapter\": \"eye\", "
         "\"eye\": \"both\", \"role\": \"emu\", \"units\": \"device\"}, \"gaze\": {\"adapter\": \"eye\", \"eye\": \"left\", "
         "\"late_s\": 0.006, \"role\": \"eye\", \"units\": \"display_px\"}, \"hand\": {\"adapter\": \"raw_mouse\", "
         "\"per_count\": 0.25, \"units\": \"display_px\"}}, \"written\": \"2026-12-16T10:00:00Z\"}";
-    static const char profile13[] =   /* ysp/rigfile.h v0.13.0: the sound device and the display */
+    static const char profile13[] =   /* the sound device and the display */
         "{\"audio\": {\"device\": \":0,0\"}, \"format\": \"ysp-rig 1\", \"monitor\": {\"bounds\": [-1920, 0, 1920, 1080], "
         "\"name\": \"MD-2402 24\\\"\"}, \"rig\": \"v13\", \"roles\": {}, \"written\": \"2026-12-18T10:00:00Z\"}";
     static const char bnd[] = "format ysp-in-bounds 1\ndate 2026-10-13T10:00:00Z\nn 398\nlo_s -0.000312000\nhi_s 0.001104000\n";

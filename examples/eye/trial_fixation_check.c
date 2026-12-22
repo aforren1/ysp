@@ -553,7 +553,7 @@ int main(int argc, char** argv) {
             }
             /* the gaze is complete to here: the tracker stamps in order, and
              * no sample stamped before the poll minus the bound can still
-             * come (docs/player.md, "Complete to") */
+             * come (docs/player.md, "Terms") */
             complete = gaze_t - 1 > poll_t - late_bound_ns ? gaze_t - 1 : poll_t - late_bound_ns;
             if (tr.state != S_ITI) {
                 run_exits(&f, complete);

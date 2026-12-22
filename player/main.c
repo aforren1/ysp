@@ -24,7 +24,7 @@
  * the signal roles, a CSV of t_s,role,x,y[,arr_s] (each a raw mouse's counts, t_s
  * from the first frame's onset; arr_s when the report reaches the player,
  * t_s when left out); --sim-gain ROLE=UNITS is each role's
- * adapter scale per count (the rig profile has no adapter block, G18);
+ * adapter scale per count, in place of the rig profile's adapter;
  * --test-draws FILE writes every leaf's trials and variables without
  * running a frame (tests: the C programs take the player's draws).
  * --sim-hz HZ: the simulated display's rate (default 60), its period
@@ -154,7 +154,7 @@ static int run_main(pl_args* ap, int argc, char** argv) {
         }
         else if (!strcmp(s, "--test-sample-bound") && v) {
             /* ROLE=S: the lateness bound the player waits for, not the
-             * late value: a report later than its bound (N1) */
+             * late value: a report later than its bound */
             const char* eq = strchr(v, '=');
             double b = eq ? atof(eq + 1) : -1.0;
             if (!eq || eq == v || !(b >= 0.0 && b <= 10.0) || a.n_bounds == 16) {

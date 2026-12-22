@@ -12,22 +12,18 @@ the window thread). The plan and its reasons are in
 [docs/rig_spec.md](../../../docs/rig_spec.md#host-language-bindings-python-matlab-octave),
 section 12.
 
-Status: `ysp.screen` binds the frame loop in full (phase A). `ysp.gfx`
-binds the stimuli, draw lists, groups, instances and timeline bindings of
-ysp/gfx.h (phase B, 2026-10-27; [Stimuli](#stimuli-yspgfx), below).
-`ysp.video` plays movies with a soundtrack (phase B). `ysp.gfx` lays out
-and draws text (phase C, 0.10.2.1; [Text](#text-yspgfx), below).
-
-Phase B, movies (0.10.1.1): `ysp.video` binds ysp/video.h's movies (frame
+Status: `ysp.screen` binds the frame loop in full. `ysp.gfx` binds the
+stimuli, draw lists, groups, instances and timeline bindings of ysp/gfx.h
+([Stimuli](#stimuli-yspgfx), below), and lays out and draws text
+([Text](#text-yspgfx), below). `ysp.video` binds ysp/video.h's movies (frame
 sequences, MPEG-1 through pl_mpeg, MP4 through Media Foundation or, on
 macOS, AVFoundation, or, on Linux, FFmpeg in a build with it), their
 soundtrack on a `ysp.audio.Audio`, the frame sequence writer and the index
 maker (How to play a movie, below).
 
 **Windows x64, macOS arm64 and Linux x86_64 on X11** (macOS 14 or later,
-the METAL backend, from 0.15.0; 0.16.0 adds the panic watchdog, raw mice
-and the gamma table there, with no change to the binding's calls; Linux
-X11, the GLX_OML backend, from 0.17.0.1). Wayland is not supported:
+the METAL backend, with the panic watchdog, raw mice and the gamma table;
+Linux X11, the GLX_OML backend). Wayland is not supported:
 ysp/screen.h's Wayland backend is a stub. The wheels are
 `cp311-abi3-win_amd64` and `cp311-abi3-macosx_14_0_arm64`: one build each
 for CPython 3.11 and later. Linux has no wheel yet: build from source
@@ -158,8 +154,7 @@ record of a flip arrives one frame later: in `f.done` of the next
 
 SDL numbers the displays again at each start, so a rig profile names its
 display by name and desktop bounds (`ysp.rigfile`, `Profile.monitor`).
-`find_display()` gives the one display that has every field given
-(0.23.0.1):
+`find_display()` gives the one display that has every field given:
 
 ```python
 import ysp.rigfile
@@ -180,7 +175,7 @@ manager put on another display says so in `describe()`. It is `None` on
 `Backend.SIM`, and also when SDL (or, on GLX_OML, the X lookup) does not
 say which display the window is on.
 
-A display keeps its `id` for the process (0.24.0): `displays()`,
+A display keeps its `id` for the process: `displays()`,
 `find_display()` and `s.display()` give the same id each time, also
 after a mode switch, and `Screen(display=...)`, `modes()` and
 `mode_multiple()` take it. An old id names a display only when it is
@@ -197,8 +192,7 @@ not the monitor. If you swap them, or make the other one primary, in the
 OS, an old id opens the other monitor with no error: list them again
 after you rearrange them and choose by position. These ids are ysp's, not for
 SDL. A display that SDL names by its id (no name from its driver) has
-the name `''`. Before 0.24.0, each list gave new ids, and an id from 8
-lists back (on 2 displays) raised `ArgumentError`.
+the name `''`.
 
 `displays()`, `modes()`, `mode_multiple()` and `find_display()` take a
 lock, so threads can call them. A call during an open waits for the open
@@ -323,8 +317,7 @@ released). Errors: those of `ysp.screen`, and `ysp.video.FormatError` (an
 `IOError` (an `OSError` too), by the header's code: a file that is not
 there raises `NotFoundError` from `Movie()`, `probe()`, `SeqWriter()` and
 `soundtrack()`. A path (`str`, `bytes` or `os.PathLike`) goes to the
-header as UTF-8 (PEP 529 on Windows), so any folder name works
-(ysp/video.h 0.6.0).
+header as UTF-8 (PEP 529 on Windows), so any folder name works.
 
 The soundtrack's `Audio` is held through ysp.audio's table: its `close()`
 raises `BusyError` until the movie closes. A `Timeline` given to `Movie()`
@@ -388,20 +381,20 @@ fullscreen, 2.5 s in a window. Keyword options only;
 | `s.wait_flip()` | `Record` of the newest flip, after every flip has its record |
 | `s.records()` | `list[Record]`: every record completed since the last call (`records_lost` counts the overflow of 4096) |
 | `s.poll(max=0)` | `list[Event]`: the input events since the last poll, in the shared layout of `ysp.device` and `ysp.response` |
-| `s.mark(phase)` | charge the time since `begin()` or the last mark to `Phase.EVALUATE`, `SCRIPT`, `DRAW`, `UPLOAD` or `EXTENSION` (a renderer extension's CPU time, since 0.20.0) |
+| `s.mark(phase)` | charge the time since `begin()` or the last mark to `Phase.EVALUATE`, `SCRIPT`, `DRAW`, `UPLOAD` or `EXTENSION` (a renderer extension's CPU time) |
 | `s.title(text)`, `s.cursor(show)`, `s.grab(on)` | through `yscr_window_call()`: the window thread does the SDL call |
-| `s.describe()`, `s.caps()`, `s.settle()`, `s.sync()` | the log line, the capabilities, open's settling, the sync guard. `caps()` has `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp) and `margin` (seconds, with `margin_ns`; 0 = the core's, 2 ms on METAL) since 0.15.0 |
-| `s.display()` | `Display` the window is on; `None` on `Backend.SIM`, or when SDL or the X lookup does not say (0.23.0.1) |
+| `s.describe()`, `s.caps()`, `s.settle()`, `s.sync()` | the log line, the capabilities, open's settling, the sync guard. `caps()` has `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp) and `margin` (seconds, with `margin_ns`; 0 = the core's, 2 ms on METAL) |
+| `s.display()` | `Display` the window is on; `None` on `Backend.SIM`, or when SDL or the X lookup does not say |
 | `s.close()` | lets the last flip complete; closes a `Gfx` on the screen first |
-| `displays()`, `modes(display=0)`, `mode_multiple(num, den, ...)` | the displays and their modes. A `Display` has `id`, `name`, `x`, `y`, `w`, `h`, `primary`, `desktop` (a `Mode`) and `x_display` (0.23.0.1: Linux X11, the X screen, `':0.1'`; `''` elsewhere) |
-| `find_display(name=None, bounds=None, *, displays=None)` | `Display`: the one with this name and these bounds `(x, y, w, h)`; `ArgumentError` for none or several (0.23.0.1) |
+| `displays()`, `modes(display=0)`, `mode_multiple(num, den, ...)` | the displays and their modes. A `Display` has `id`, `name`, `x`, `y`, `w`, `h`, `primary`, `desktop` (a `Mode`) and `x_display` (Linux X11: the X screen, `':0.1'`; `''` elsewhere) |
+| `find_display(name=None, bounds=None, *, displays=None)` | `Display`: the one with this name and these bounds `(x, y, w, h)`; `ArgumentError` for none or several |
 | `request_abort()`, `input_stats()`, `now()`, `now_ns()` | |
 
 A `Record` has `index`, `target`, `planned`, `onset`, `residual` (each with
 `_ns`), `dropped`, `missed` (`dropped > 0`), `late` (`FlipFlag.LATE_TARGET`:
 the caller asked for a vblank it could no longer make), `path` (`Path`),
 `tier` (`ysp.input.Tier`), `flags` (`FlipFlag` bits), `phases` (seconds per
-phase, indexed by `Phase`, 7 of them since 0.20.0; `None` for the GPU phase,
+phase, indexed by `Phase`, 7 of them; `None` for the GPU phase,
 which the header does not measure) and `code_risk` (`CodeRisk` bits). The
 fields are numbers, as a data file keeps them; they compare equal to the
 members.
@@ -431,7 +424,7 @@ immediate rectangle) and the rest: [Stimuli](#stimuli-yspgfx).
 
 ## Stimuli (ysp.gfx)
 
-`ysp.gfx` binds the stimuli of ysp/gfx.h (phase B, 2026-10-27). A `Gfx`
+`ysp.gfx` binds the stimuli of ysp/gfx.h. A `Gfx`
 makes them and owns their memory: the C stimulus holds pointers (a path,
 the elements of instances, a palette, a group) that must stay valid while
 it is drawn, and here each one points into memory the binding owns.
@@ -574,7 +567,7 @@ one line with the layout's versions and the hashes of the fonts a text
 used, for a data file. TrueType and CFF fonts; CFF2 and fonts without
 outlines are refused (ysp/outline.h reads the outlines; docs/layout.md).
 
-**Emoji** (0.20.0.1). A COLR color font in the list (versions 0 and 1;
+**Emoji**. A COLR color font in the list (versions 0 and 1;
 Twemoji Mozilla, OpenMoji, Noto Color Emoji COLRv1) draws emoji in
 color: its emoji, VS16 and ZWJ sequences take it before the text fonts,
 and each color glyph is drawn as its layers, solids and gradients in
@@ -642,11 +635,10 @@ channel binds to a text's `x`, `y`, `ori`, `opacity`, `color`, `visible`,
 not bind (each change is a layout): animate the size with a group's
 `scale`. A text takes one of the gfx's `max_draws` blocks a frame per run
 (per font and size in it), three with a colored span: the default 1024
-holds 1024 plain texts a frame (ysp/gfx.h 0.17.2; 3 blocks a run before).
+holds 1024 plain texts a frame.
 Texts drawn one after another share a draw, up to 16: 500 one-word texts
 cost 0.8 ms of host work a frame at the median, 1.8 ms at p99, and a page
-of 520 characters as one text 0.4 to 0.6 ms (docs/gfx.md, Text: measured
-and v0.17.2).
+of 520 characters as one text 0.4 to 0.6 ms (docs/gfx.md, "Text: measured").
 
 **Memory.** Making a font or a text, and each layout, allocate (Skribidi
 allocates inside every layout). Drawing a text allocates nothing.
@@ -693,14 +685,9 @@ system font draws. On macOS it also checks METAL's caps (2 frames in
 flight, a 2 ms margin, NSEvent stamps), that at least 100 of 120 flips
 were shown (tier 2), and that calls from a `threading.Thread` on an open
 window screen are refused. `test_screen_sim.py` checks the refusal of a
-window screen's open from a thread without a window. CI runs the
-simulated tests only. On the M2 Mac mini (macOS 27.0.1, 2026-11-05,
-CPython 3.12.16, the wheel built with `uv build`): 69 passed, 24 skipped
-(the Segoe UI text tests, the ffmpeg clips, the sound) with
-`YSP_VIS_WINDOW=1`. On Linux X11 it checks the GLX_OML backend in place of
-ANGLE, and that every flip of the window is a Present copy at tier 2. On the
-Linux desktop (Debian 12, RX 6600, 2026-11-06, CPython 3.12.14): 91 passed,
-2 skipped (macOS only) with `YSP_VIS_WINDOW=1` and `YSP_VIS_AUDIO=1`.
+window screen's open from a thread without a window. On Linux X11 it
+checks the GLX_OML backend in place of ANGLE, and that every flip of the
+window is a Present copy at tier 2. CI runs the simulated tests only.
 
 `test_text_sim.py` checks text on the simulated display: fonts by path,
 bytes and fallback list, bidi, wrapping, spans, a change of text between

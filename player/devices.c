@@ -73,7 +73,7 @@ enum {
 };
 #define PL_EYE_RETRY_NS 1000000000LL   /* a recording asked again after a loss */
 
-/* ysp/eye.h's texts (0.24.0): the open, the reader, the connect helper and
+/* ysp/eye.h's texts: the open, the reader, the connect helper and
  * the close write them, so two can be joining at once. 8 numbers back is
  * far past two writers' interleaving; a text older than that has lost its
  * end. */
@@ -100,7 +100,7 @@ struct pl_xdev {
     yeye_tracker* eye;          /* about 396 KB: allocated, not inline        */
     bool         eye_open;
     bool         feed_mouse;    /* the mouse emulation: the screen's mouse    */
-    float        mx, my;        /* ... its newest position (0.19.0)           */
+    float        mx, my;        /* ... its newest position                    */
     bool         have_pos;
     uint32_t     buttons;       /* ... YEYE_FEED_* of the buttons held        */
     bool         feed_buttons;  /* ... and its buttons, for a gaze role only  */
@@ -123,8 +123,8 @@ struct pl_xdev {
     int64_t      edf_bytes;
     char         edf_sha256[65];
     char         edf_err[300];
-    /* the tracker's log (0.20.0): TEXT records joined by their numbers
-     * (0.24.0, ysp/eye.h 0.11.0), a slot a text still joining */
+    /* the tracker's log: TEXT records joined by their numbers
+     * (ysp/eye.h), a slot a text still joining */
     pl_eye_text  log[PL_EYE_TEXT_SLOTS];
     bool         log_seen;      /* a text came                                */
     uint8_t      log_next;      /* one past the highest number that came      */
@@ -273,7 +273,7 @@ bool pl_gate_wait(pl_gate* g, int64_t wait_ns) {
  * device's, a box's) pushes into the input bridge any more, and none is
  * inside a push. An early end (an error) closes the screen while the
  * devices still run; a push into SDL's queue as SDL quits blocked on its
- * lock for ever (a 2 kHz tracker's gaze events, the player 0.19.0's stall
+ * lock for ever (a 2 kHz tracker's gaze events, the player's stall
  * test), and yeye_close() waited on that thread. */
 void pl_xdev_quiet(pl_player* p) {
     int i;
@@ -644,7 +644,7 @@ static int pl_eye_open(pl_player* p, pl_role* r) {
         pl_fail(p, "the role '%s': %s", r->def->name, err);
         return -1;
     }
-    /* every sample as an event too, for a gaze role's graph (0.19.0);
+    /* every sample as an event too, for a gaze role's graph;
      * off otherwise: the stream has every sample */
     d.gaze_events = pl_v2_gaze_wanted(p, r->def->name);
     memset(&k, 0, sizeof k);
@@ -790,7 +790,7 @@ int pl_xdev_frame(pl_player* p) {
 
 /* The mouse emulation's gaze: the screen's mouse positions with their
  * times (ysp/eye.h, MOUSE), for a family that takes them. When a gaze role
- * reads the role (0.19.0), a button held takes the eyes away, as in
+ * reads the role, a button held takes the eyes away, as in
  * examples/eye/mouse_gaze.c: the right one closes them (a blink), the
  * middle one puts them out of view, so a desk can lose the track that the
  * role's signal_lost reads. Without a gaze role the buttons stay
@@ -899,7 +899,7 @@ bool pl_xdev_out_stale(pl_player* p, int64_t before, yrt_event* ready) {
     return false;
 }
 
-/* --- the tracker's log (0.20.0) ------------------------------------------- */
+/* --- the tracker's log -------------------------------------------------- */
 
 /* The eye role whose instance has index device, or NULL. */
 static pl_role* pl_xdev_eye_role(pl_player* p, uint32_t device) {
@@ -1006,7 +1006,7 @@ uint32_t pl_xdev_texts_lost(const pl_role* r) {
 }
 
 /* A TEXT record: "<what> <piece>" with its NUL at [37] at the latest,
- * then the text's number and the record's index in it (ysp/eye.h 0.11.0,
+ * then the text's number and the record's index in it (ysp/eye.h,
  * yeye__text(): YEYE_TEXT_NO, YEYE_TEXT_PIECE). A piece has 36 minus the
  * what's length characters; a full piece continues the text and a
  * shorter one, empty if need be, ends it. A record joins the text of its
@@ -1188,7 +1188,7 @@ int pl_xdev_log(pl_player* p, const yrt_event* e) {
     return pl_event_queue(p, &ev) < 0 ? -1 : 1;
 }
 
-/* --- a box's log (0.23.0) --------------------------------------------------- */
+/* --- a box's log ---------------------------------------------------------- */
 
 /* The box role (ysp/device.h) whose instance has index device, or NULL. */
 static pl_role* pl_dev_role(pl_player* p, uint32_t device) {
@@ -1225,8 +1225,8 @@ static int pl_dev_text_end(pl_player* p, pl_role* r) {
 }
 
 /* A TEXT record: "<what> <piece>" with its NUL at [37] at the latest,
- * then the text's number and the record's index in it (ysp/device.h
- * v0.9.0, ydev__text(): YDEV_TEXT_NO, YDEV_TEXT_PIECE). A piece has 36
+ * then the text's number and the record's index in it (ysp/device.h,
+ * ydev__text(): YDEV_TEXT_NO, YDEV_TEXT_PIECE). A piece has 36
  * minus the what's length characters; a full piece continues the text
  * and a shorter one, empty if need be, ends it. A record joins the text
  * joining only with the same what and number and the next index: a full
@@ -1316,7 +1316,7 @@ int pl_xdev_log_flush(pl_player* p) {
 }
 
 /* devices_end's texts_lost again, after the last drain and the texts'
- * flush (0.24.0). The end writes devices_end before the trackers' close
+ * flush. The end writes devices_end before the trackers' close
  * and that drain, so that a close killed or failed keeps it; a text the
  * close's drain finds lost (the file's copy, the restore list) or a
  * skipped number that comes there would leave the count wrong. Each role
@@ -1428,7 +1428,7 @@ int pl_xdev_streams(pl_player* p) {
         if (!pl_role_eye_stream(r->def)) continue;
         if ((r->stream = pl_stream(p, r->def->name, pl_eye_cols, (int)(sizeof pl_eye_cols / sizeof pl_eye_cols[0]))) < 0) return -1;
         {
-            /* the tracker's CLOCKS records (0.20.0). The role's own stream
+            /* the tracker's CLOCKS records. The role's own stream
              * took its name, so it fits here; a name past YDS_MAX_NAME is
              * the stream's refusal, by name */
             snprintf(r->clock_name, sizeof r->clock_name, "%s_clocks", r->def->name);
@@ -1442,7 +1442,7 @@ int pl_xdev_streams(pl_player* p) {
     }
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
         if (!p->roles[i].dev || p->checking || p->wq_rows || !p->writer_open) continue;
-        /* a box's device_text rows (0.23.0) wait there too */
+        /* a box's device_text rows wait there too */
         p->wq_rows = (unsigned char*)pl_alloc(p, (size_t)PL_WRITE_QUEUE * PL_WQ_ROW_BYTES);
         if (!p->wq_rows) return -1;
     }
@@ -1584,9 +1584,9 @@ yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a) {
             yjs_set(a, o, "marks_failed", yjs_new_int(a, (int64_t)st.marks_failed));
             yjs_set(a, o, "record_restarts", yjs_new_int(a, (int64_t)x->record_restarts));
             /* the last connect's: each connect's commands are eye_command
-             * rows of events.csv (0.20.0) */
+             * rows of events.csv */
             yjs_set(a, o, "commands_failed", yjs_new_int(a, (int64_t)st.commands_failed));
-            /* its texts that never came (0.24.0), as a box's */
+            /* its texts that never came, as a box's */
             yjs_set(a, o, "texts_lost", yjs_new_int(a, (int64_t)pl_xdev_texts_lost(r)));
             /* an early end (an error) comes with no pl_xdev_end(): now's */
             if (info.backend == YEYE_BACKEND_EYELINK)

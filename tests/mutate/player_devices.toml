@@ -149,7 +149,7 @@ find = '''    { "webcam",     PL_X_EYE },   /* a row so that it is refused by na
 '''
 replace = ''''''
 
-# 0.18.0: the tracker's file (EyeLink's EDF)
+# The tracker's file (EyeLink's EDF)
 
 [[mutant]]
 id = "dv-15"
@@ -240,7 +240,7 @@ why = "session.json's SHA-256 must be that of the bytes in the data set."
 find = '''    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);'''
 replace = '''    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", 0);'''
 
-# 0.19.0: a gaze role on the mouse emulation (real_test.py's gaze case)
+# A gaze role on the mouse emulation (real_test.py's gaze case)
 [[mutant]]
 id = "dv-gz-1"
 env = { YPL_REAL_CASES = "gaze" }
@@ -293,7 +293,7 @@ why = "A reader stuck inside a push held the close, and the display's mode and r
 find = '''        if (yrt_now_ns() >= end) return false;'''
 replace = '''        (void)end;'''
 
-# 0.20.0: the rig's display onset offset in a VPixx channel, and the
+# The rig's display onset offset in a VPixx channel, and the
 # tracker's log (pl_xdev_log(), pl_xdev_close_eyes()): devices_test.c's
 # log_cases() and its VPixx channel check.
 [[mutant]]
@@ -401,7 +401,7 @@ why = "ysp/eye.h's \"no eye events\" leaves 25 characters a piece, not 34: a lon
 find = '''        if (n >= m && memcmp(t, spaced[i], m) == 0 && (n == m || t[m] == ' ')) w = m;'''
 replace = '''        (void)m;'''
 
-# 0.21.0: the early end's close of the trackers (pl_close()'s, before the
+# The early end's close of the trackers (pl_close()'s, before the
 # data set closes), with a push into the bridge held in progress
 [[mutant]]
 id = "dv-39"
@@ -450,7 +450,7 @@ find = '''        if (x && !pl_gate_wait(&x->gate, x->gate_stuck ? 0 : PL_GATE_W
 replace = '''        if (x && !pl_gate_wait(&x->gate, PL_GATE_WAIT_NS) && !x->gate_stuck)'''
 
 # dv-44 to dv-55: a box's identity in session.json and its TEXT records as
-# device_text rows (player 0.23.0; devices_test.c, box_cases())
+# device_text rows (devices_test.c, box_cases())
 
 [[mutant]]
 id = "dv-44"
@@ -544,7 +544,7 @@ why = "A device_text row waits in the writer's side buffer; oddball has no trace
 find = '''        if (!p->roles[i].dev || p->checking || p->wq_rows || !p->writer_open) continue;'''
 replace = '''        continue;'''
 
-# dv-56 to dv-63: the review of 9e3636be: a ring loss, STATE and GAP, and
+# dv-60 to dv-63: a ring loss, STATE and GAP, and
 # session.json's escapes (devices_test.c box_cases(); seam_cases() in this
 # build)
 
@@ -580,8 +580,7 @@ why = "Without it an escaped byte and the same text in the serial number read th
 find = '''        if (c == '%' || c < 0x20 || c > 0x7E) {'''
 replace = '''        if (c < 0x20 || c > 0x7E) {'''
 
-# The review of 559aaa51: box texts join by ysp/device.h 0.9.0's numbers
-# (dv-56 to dv-59, the LOSS-place rule, are gone with it)
+# Box texts join by ysp/device.h's text numbers
 
 [[mutant]]
 id = "dv-64"
@@ -641,7 +640,7 @@ why = "At the session's end a box text without its short end record misses it."
 find = '''        if (p->roles[i].dev && pl_dev_text_end(p, &p->roles[i]) < 0) return -1;'''
 replace = '''        if (p->roles[i].dev && pl_dev_text_out(p, &p->roles[i]) < 0) return -1;'''
 
-# The review of d64f4df3: a text lost whole, from the skipped number
+# A text lost whole, from the skipped number
 
 [[mutant]]
 id = "dv-71"
@@ -677,7 +676,7 @@ find = '''        if (r->dev) {
 replace = '''        if (0) {
             /* a box: its texts whose records all went (0.23.0) */'''
 
-# Player 0.24.0: ysp/eye.h 0.11.0's numbered texts, joined by number
+# ysp/eye.h's numbered texts, joined by number
 
 [[mutant]]
 id = "dv-75"
@@ -777,7 +776,7 @@ why = "256 texts on, a number repeats: a text whose end was lost would take anot
 find = '''    if (s && (s->what != w + 1 || memcmp(s->text, t, w) != 0)) {'''
 replace = '''    if (0) {'''
 
-# The review of 531dba95
+# An eye role's skipped text numbers, counted as lost texts
 
 [[mutant]]
 id = "dv-87"

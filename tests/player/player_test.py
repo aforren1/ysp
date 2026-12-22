@@ -345,14 +345,14 @@ def t_triggers(ctx):
 
 
 def t_parallel(ctx):
-    # A role of family parallel (player 0.21.0): --sim binds no device, so a
+    # A role of family parallel: --sim binds no device, so a
     # profile that puts the output role on a parallel port gives the same
     # trials, events and frames as one with a TriggerBox. A real run opens
     # the port: with no port at the key it fails at the role's start (the
     # reader thread's open, its reason in the message), not for a missing
     # transport. The real run stops before the display opens, so it needs
     # no display. A key of the other platform's form fails at once
-    # (ysp/device.h 0.7.0): on Windows the path key itself, so no byte
+    # (ysp/device.h): on Windows the path key itself, so no byte
     # goes to a runner's port. On macOS, which ysp/parallel.h does not
     # support, the role is refused by name.
     devs = {"r": {"direction": "in", "family": ["keyboard"], "required": True},
@@ -419,7 +419,7 @@ def ns_of(text):
 
 
 def t_onset_offset(ctx):
-    # The rig's display.onset_offset_s (player 0.20.0) on --sim with --rig:
+    # The rig's display.onset_offset_s on --sim with --rig:
     # every onset the screen gives moves by exactly the offset (frames'
     # target, planned and onset; events' onsets, offsets and the codes'
     # deadlines; trials' <s>_onset_s), and the scripted press with them, so
@@ -476,7 +476,7 @@ def t_onset_offset(ctx):
 
 
 def t_onset_offset_v2(ctx):
-    # The rig's display.onset_offset_s (player 0.20.0) on a version 2 gaze
+    # The rig's display.onset_offset_s on a version 2 gaze
     # definition with --samples, the samples at the same clock times in both
     # runs, as a real tracker's are: the onsets move by +x, and a time from
     # the onset to a hit that the samples set (near_s: stay_s from the first
@@ -541,7 +541,7 @@ def t_onset_offset_v2(ctx):
 
 
 def t_eye_streams(ctx):
-    # An eye role on --sim (player 0.20.0): streams/<role>.csv and
+    # An eye role on --sim: streams/<role>.csv and
     # streams/<role>_clocks.csv with their headers and no rows, as a real
     # run's data set has them; a role whose clocks name another stream
     # takes is refused by the stream's name
@@ -1091,7 +1091,7 @@ def t_fix_data_set(ctx):
     dh = base({"t": tmpl(extra={"columns": {"long": "$lt"}})}, [{"name": "l", "trial": "t", "vars": {"lt": huge_v}}])
     r2b = Run(ctx, "fix_huge", dh, args=["--rt", "0.2"])
     check(r2b.rc != 0 and "5000" in r2b.err and not os.path.exists(r2b.data), "a value past 4096 bytes is refused at load: %s" % r2b.err)
-    # an array in vars and data: a value with one text form, fed to the stimulus (item 2 of round 2)
+    # an array in vars and data: a value with one text form, fed to the stimulus
     da = base({"t": {"events": [{"on": "s"}, {"wait_s": 0.02}, {"off": "s"}]}}, [{"name": "l", "trial": "t", "vars": {"col": [1, 0, 0.5]}, "data": {"arr": [2, 3]}}],
               stimuli={"s": {"kind": "shape", "w": 1, "h": 1, "color": "$col"}})
     ra = Run(ctx, "fix_array", da)
@@ -1162,7 +1162,7 @@ def t_r2_low(ctx):
 
 
 def t_r2_relaxed(ctx):
-    # ysp/experiment.h 0.1.2: definitions 0.1.1 refused run, on presses and timeouts
+    # definitions that ysp/experiment.h accepts run, on presses and timeouts
     def script(name, rows):
         path = os.path.join(ctx.out, name)
         with open(path, "w", newline="\n") as f:
@@ -1244,7 +1244,7 @@ def t_r5_wait_final(ctx):
     # a press after the plan's onset and before the flip record's (a landing
     # frame shown late, --test-plan-early): it is early against the final
     # onset, so it must not end the window, and `after` must not start on it
-    # (ysp/response.h 0.9.0, yrsp_set_wait_final())
+    # (ysp/response.h, yrsp_set_wait_final())
     late = 1 / 60.0
     with open(os.path.join(ctx.out, "early.csv"), "w", newline="\n") as f:
         f.write("trial_index,response,rt_s,hold_s\n0,left,-0.005,0.05\n")
@@ -1399,7 +1399,7 @@ def write_samples(path, rows):
 
 
 def v2_sig_rig(ctx, name, signals, view=True):
-    """A rig profile with signals (ysp/rigfile.h 0.6.0, G18): the view of
+    """A rig profile with signals (ysp/rigfile.h, G18): the view of
     v2_rig (1024 px over 320 mm: 32 px a cm) and the given block."""
     rig = os.path.join(ctx.out, "v2_sigrig_" + name)
     os.makedirs(rig, exist_ok=True)
@@ -1502,7 +1502,7 @@ def t_v2_rig_signals(ctx):
 def gaze_def(units="display_px", tracker=True, rtype="gaze", direction="in", center=(3, 0)):
     """signal_spec.md 15.5's graph as the player takes it: a window that
     follows the gaze, a fixation region and signal_lost. The tracker is a
-    device role of the definition (player 0.19.0)."""
+    device role of the definition."""
     roles = {"eye": {"type": rtype, "units": units}}
     stim = {"sharp": {"kind": "shape", "w": 4, "h": 4}}
     t = {"controls": {
@@ -1537,8 +1537,8 @@ def gaze_rig(ctx, name, signal, family="mouse", key="mouse:"):
 
 
 def t_v2_gaze(ctx):
-    # signal_spec.md 15.5 on --sim with the rig's eye adapter (player
-    # 0.19.0): a gaze role's samples are the tracker's, in its px from the
+    # signal_spec.md 15.5 on --sim with the rig's eye adapter: a gaze
+    # role's samples are the tracker's, in its px from the
     # window's top left; the adapter takes the display's center off and
     # converts to the role's units; signal_lost fires after_s past the
     # last sample of a gap; the checks refuse by name
@@ -1626,8 +1626,8 @@ def t_v2_two_templates_late(ctx):
     # a definition of two templates (the bimanual example), both hands at
     # 500 reports a second, 3 and 2 ms late: the graph with no trial takes
     # every sample but no frame, so no checkpoint; its logs filled and a
-    # late report fell back, and the guard stopped the session (v0.12.0
-    # too). The player resets such a graph at the horizon each poll
+    # late report fell back, and the guard stopped the session.
+    # The player resets such a graph at the horizon each poll
     with open(os.path.join(HERE, "bimanual", "experiment.json")) as f:
         d = json.load(f)
     smp = []
@@ -1799,7 +1799,7 @@ def t_v2_hand(ctx):
 
 def t_v2_rule5(ctx):
     # rule 5 and F40: a hit starts a state whose timed exit is already due
-    # at the frame's onset; F40 (decided 2026-11-12) keeps a timed exit off
+    # at the frame's onset; F40 keeps a timed exit off
     # its state's entry frame, so the trial ends one frame after the hit's
     # frame. Also --profile: a build with no
     # trace ring refuses it before the data set exists (exit 2); a trace
@@ -1867,8 +1867,8 @@ def v2_states_of(r, trial=None):
 
 
 def t_v2_review2(ctx):
-    # the second review's items, each from its reproducer
-    # (scratchpad p2rev/tools/t*.py); the item number is in each message
+    # a list of findings, each case from its reproducer; the item number
+    # is in each message
     dev = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
     hand = {"hand": {"type": "position2d_relative", "units": "display_px"}}
     far = {"control": "region", "of": "hand", "radius": 5, "outside": True}
@@ -1969,8 +1969,8 @@ def t_v2_review2(ctx):
     smp = os.path.join(ctx.out, "rv7_samples.csv")
     write_samples(smp, [(0.0, "hand", 0, 0), (0.105, "hand", 9, 0)])
     # the hold ends between samples: the settle at the frame's onset finds
-    # the hit before the evaluate (player 0.10.0; before, ysig_frame() found
-    # it and b's table landed at the frame's second evaluate, rule 5)
+    # the hit before the evaluate (not ysig_frame(), which would find
+    # it and land b's table at the frame's second evaluate, rule 5)
     held = dict(far, stay_s=0.05)
     t = {"controls": {"far": held}, "states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"on": "far", "to": "b"}]},
                                               {"name": "b", "steps": [{"on": "t"}, {"wait_s": 0.2}, {"off": "t"}, {"wait_s": 0.05}]}], "record": ["t"]}
@@ -2059,7 +2059,7 @@ def trace_values(r, key):
 
 
 def t_v2_review3(ctx):
-    # the re-review's items (scratchpad p3rev/tools), letter in each message
+    # a second list of findings, the letter in each message
     dev = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
     hand = {"hand": {"type": "position2d_relative", "units": "display_px"}}
     far = {"control": "region", "of": "hand", "radius": 5, "outside": True}
@@ -2143,9 +2143,9 @@ def t_v2_review3(ctx):
 
 
 def t_v2_f34(ctx):
-    # F34, decided 2026-11-12 ("wait like version 1"): a press or the
+    # F34 ("wait like version 1"): a press or the
     # deadline takes the response exits; states that reach end wait for an
-    # open window; a from never shown opens none (p3rev/tools/v1r.py)
+    # open window; a from never shown opens none
     dev = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
     resp = {"role": "r", "choices": ["left", "right"], "from": "s", "duration_s": 1, "key_answer": "left"}
     cases = (
@@ -2222,7 +2222,7 @@ def t_v2_ties(ctx):
 
 
 def t_v2_review4(ctx):
-    # the third re-review (p4rev/tools/r*.py), item in each message
+    # a third list of findings, the item in each message
     dev = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
     hand = {"hand": {"type": "position2d_relative", "units": "display_px"}}
     far = {"control": "region", "of": "hand", "radius": 5, "outside": True}
@@ -2289,7 +2289,7 @@ def t_v2_review4(ctx):
     d = v2base({"t": cyc("$hold_s")}, [{"name": "l", "trial": "t", "rules": ["practice 2", "reps 2"], "vars": {"hold_s": {"choice": [0, 0.05]}}}], roles=hand)
     r = Run(ctx, "rv4_7_var", d, args=["--sim-gain", "hand=1"])
     check(r.rc != 0 and "stay_s '$hold_s' can be 0 in node 'l'" in r.err, "7: a cycle on a stay_s that can be 0 refused at load: %s" % r.err[:200])
-    # experiment.h 0.5.0: a session field is not known at load, so the
+    # experiment.h: a session field is not known at load, so the
     # cycle is refused at load whatever the operator gives
     sess = {"fields": {"participant": {"type": "integer", "required": True}, "hold_s": {"type": "integer", "required": True}}}
     d = v2base({"t": cyc("$hold_s")}, [{"name": "l", "trial": "t", "rules": ["practice 1", "reps 1"]}], roles=hand, extra={"session": sess})
@@ -2321,7 +2321,7 @@ def t_v2_review4(ctx):
 
 
 def t_v2_review5(ctx):
-    # the final review (p5rev/tools/n*.py): F26 by SURE and MAYBE, the
+    # a fourth list of findings: F26 by SURE and MAYBE, the
     # response's end in rule 4's order (1, 6, 8), F37's run-time value (7)
     dev = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
     hand = {"hand": {"type": "position2d_relative", "units": "display_px"}}
@@ -2376,7 +2376,7 @@ def t_v2_review5(ctx):
     one("rv5_sess_sure", v2base({"t": t}, [{"name": "l", "trial": "t"}], roles=hand, extra=sess("hold_s")),
         ["--sim-gain", "hand=1", "--samples", out, "--field", "hold_s=0"], [("over", 0.3)])
     # F26 (n9): one SURE until in the state makes its step end wait; a
-    # session's 0 on the other is no longer refused at the trial's start
+    # session's 0 on the other is not refused at the trial's start
     t = {"controls": {"farA": dict(far, stay_s="$a_s"), "farB": dict(far, stay_s="$b_s")},
          "states": [{"name": "show", "steps": [{"on": "s"}, {"until": "farA"}, {"until": "farB"}], "max_visits": 3, "over": {"to": "end", "outcome": "over"}},
                     {"name": "choose", "exits": [{"if": "$practice", "to": "show"}, {"to": "end"}]}]}
@@ -2511,8 +2511,7 @@ def t_v2_review5(ctx):
 
 
 def t_v2_findings(ctx):
-    # the reference model's findings (tests/model on branch v2-model, its
-    # runs against player 0.6.0 and 0.7.0), one case each
+    # the reference model's findings (tests/model), one case each
     dev = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
     hand = {"hand": {"type": "position2d_relative", "units": "display_px"}}
     resp = {"role": "r", "choices": ["left", "right"], "from": "s", "duration_s": 1, "key_answer": "left"}
@@ -2716,7 +2715,7 @@ def t_v2_findings(ctx):
                         {"name": "s1", "exits": [{"on": "home", "to": "end", "outcome": "again"}, {"after_s": 0.05, "to": "end"}]}]}
         r = one("vm_guard_fallback", v2base({"t": t}, [{"name": "l", "trial": "t"}], roles=hand), ["--sim-gain", "hand=1", "--samples", dense])
         check(r.rc != 0 and "internal guard" in r.err and "logs full" in r.err, "the guard stops on a fallback: exit %d %s" % (r.rc, r.err[:300]))
-        # 0.12.0: s0's exit disarms home at the exit's time (ysig_disarm_at),
+        # s0's exit disarms home at the exit's time (ysig_disarm_at),
         # and that late call meets the full log first (late: logs full). An
         # until's next part disarms nothing, so its control's arm in the
         # past is the call that meets it: the arm's own fallback count
@@ -2744,7 +2743,7 @@ def t_v2_findings(ctx):
     t = {"controls": {"home": {"control": "region", "of": "hand", "radius": 3}},
          "states": [{"name": "s0", "exits": [{"on": "home", "to": "s1"}]},
                     {"name": "s1", "exits": [{"on": "home", "to": "end", "outcome": "again"}, {"after_s": 0.05, "to": "end"}]}]}
-    # 0.12.0 (the wait for complete input): the player takes the hit at
+    # The wait for complete input: the player takes the hit at
     # 0.0301 only once the input is complete to it (20 ms later), so s1
     # arms in time order and the trial finishes
     r = one("vm_guard_pinned", v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d", "units": "display_px"}}), ["--sim-gain", "hand=1", "--samples", jump, "--test-sample-late", "hand=0.02"])
@@ -2754,7 +2753,7 @@ def t_v2_findings(ctx):
     # most two checkpoint spacings further back): late_far, a guard stop
     r = one("vm_late_far", v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d", "units": "display_px"}}), ["--sim-gain", "hand=1", "--samples", jump, "--test-sample-late", "hand=0.15", "--test-sample-bound", "hand=0"])
     check(r.rc != 0 and re.search(r"late: [1-9][0-9]* before the window", r.err), "a report later than its bound and the window stops the guard on late_far: exit %d %s" % (r.rc, r.err[-300:]))
-    # N1 (docs/player.md): the hand's reports come 30 ms late, its bound is
+    # The hand's reports come 30 ms late, its bound is
     # 10 ms. The poll at 0.1167 moves the horizon past 0.1, so s0's after_s
     # exit at 0.1 is taken; the report stamped 0.095 that enters home
     # arrives at 0.125: home's hit at 0.095 comes out after the take that
@@ -2814,7 +2813,7 @@ def t_v2_findings(ctx):
         d["version"] = ver
         r = Run(ctx, "vm_window_vars_v%d" % ver, d, args=["--max-seconds", "10"])
         check(r.rc == 1 and "leaves no time" in r.err and not r.trials, "2.6 v%d: two variables refused before the trial: %s" % (ver, r.err[:300]))
-    # sig.h 0.6.0's window (3.11 rule 2, the model's refound-in-frame): s2
+    # sig.h's window (3.11 rule 2, the model's refound-in-frame): s2
     # exits on r0 (outside, stay 3 ms) back to itself; each re-entry's hold
     # ends before the next frame's onset, so the visits start on frame 1
     # until the frame's time runs out, as the model has it
@@ -2864,7 +2863,7 @@ def t_v2_findings(ctx):
           "session.json sig_arms: %s" % arms)
     # the model's s19383: s1 goes back to itself by after_s at the time its
     # r0 hold ends (list order: the after_s exit). The re-arm at that time
-    # completes the old arm's hold (sig.h 0.6.0); that hit is the old
+    # completes the old arm's hold (sig.h); that hit is the old
     # arm's, so the new visit's hold starts again and every visit ties the
     # same way
     inside50 = os.path.join(ctx.out, "vm_inside50.csv")
@@ -2880,7 +2879,7 @@ def t_v2_findings(ctx):
     # visit is entered 1 ms after a frame's onset and armed in the past at
     # the next frame (F40). The hand leaves r0 (entry now, outside) at
     # frame 21's onset: the visit armed at 1 ms after frame 20 ends at that
-    # sample's time with the shared exit (sig.h 0.6.0 hands the new arm's
+    # sample's time with the shared exit (sig.h hands the new arm's
     # hit out again, though the earlier arm's equal hit was handed out)
     out21 = os.path.join(ctx.out, "vm_out21.csv")
     write_samples(out21, [(0.0, "hand", 5, 0), (0.350000007, "hand", 20, 0)])
@@ -2891,7 +2890,7 @@ def t_v2_findings(ctx):
     rr = rows(r)
     check(r.rc == 0 and r.trials and r.trials[0]["outcome"] == "out" and rr and rr[-1][3] == 1 and rr[-1][2] == 0.35 and all(x[3] == 0 for x in rr[:-1]),
           "the arm in the past finds the crossing at its sample's time: %s %s" % (r.trials[:1] and r.trials[0]["outcome"] if r.rc == 0 else r.err[:200], rr[-3:]))
-    # F41 (decided 2026-11-13, "clamp to entry"): a's after_s 0.105 lands
+    # F41 ("clamp to entry"): a's after_s 0.105 lands
     # by the lead rule on frame 6 (0.1), so b is entered at 0.105 on a
     # frame whose onset is before it; b's after_s 0.001 from that onset
     # (0.101) is clamped to b's entry (0.105), and lands on frame 7 (F40)
@@ -2964,7 +2963,7 @@ def t_v2_corpus(ctx):
         if want == "ok":
             check(r.rc == 0 and len(r.trials) > 0, "%s: exit %d, %d rows: %s" % (name, r.rc, len(r.trials), r.err[:300]))
         else:
-            # v2_instant_shared: F26 (decided) gave its until stay_s 0.05; a
+            # v2_instant_shared: F26 gives its until stay_s 0.05; a
             # practice trial then cycles show and choose at each lift, and
             # the session runs to its budget rather than stopping at once
             states = [e for e in r.events if e["kind"] == "state"]
@@ -2973,13 +2972,13 @@ def t_v2_corpus(ctx):
 
 def t_v2_window_8k(ctx):
     """Two raw mice at 8 kHz each: the catch-up window's call log holds the
-    window's 4 frames of their reports (sig.h: a full log makes a past arm
+    window's reports at that rate (sig.h: a full log makes a past arm
     fall back, arm_past_full, and the guard stops). A hold's hit is found
     by the report after its end, so the next state's arms are past arms.
-    At 60 Hz the 1,024-call log of 0.10.0 ran full in frame 12's reports
-    (1,067 calls in 4 frames) and cleared the window; the hold's end at
+    At 60 Hz a 1,024-call log runs full in frame 12's reports
+    (1,067 calls in 4 frames) and clears the window; the hold's end at
     0.199 s comes after that, before frame 12's checkpoint, so that arm
-    fell back (arm_past_full). The right hand's region keeps its reports
+    would fall back (arm_past_full). The right hand's region keeps its reports
     in the graph."""
     roles = {"lh": {"type": "position2d_relative", "units": "display_px"}, "rh": {"type": "position2d_relative", "units": "display_px"}}
     t = {"controls": {"home": {"control": "region", "of": "lh", "radius": 5, "stay_s": 0.199},
@@ -3004,11 +3003,11 @@ def t_v2_window_8k(ctx):
 
 
 def t_v2_two_hands(ctx):
-    # sig.h 0.7.0: both hands' controls armed at a hit that a sample of the
+    # Both hands' controls armed at a hit that a sample of the
     # first hand found, the second hand's sample at that time not fed yet.
     # The second hand's arm waits in sig.h as R has it (sig.md, "When the
-    # header tests"); before, it was made at once and counted unverified,
-    # and the guard stopped the first trial. The coordinator's repro_unv
+    # header tests"); made at once, it would count unverified,
+    # and the guard would stop the first trial. A reproducer
     # (1 kHz samples, stay_s 0.1155 so the hold ends between samples).
     roles = {"lh": {"type": "position2d_relative", "units": "display_px"},
              "rh": {"type": "position2d_relative", "units": "display_px"}}
@@ -3051,9 +3050,9 @@ def t_v2_two_exits_one_ctl(ctx):
     # 0.03 at any rate), ahead of the input; s1 arms its exits there
     # and leaves at once by its instant exit (ysig_disarm_at at the same
     # time, which lets the waiting arms in: sig.md's X1). With two exits on
-    # one control, a second arm of the detect at that time was a later
+    # one control, a second arm of the detect at that time would be a later
     # group meeting the first, counted arm_unverified (sig.md, condition
-    # 2 (b)): a guard stop in player 0.12.0 before v2_arms(). The control:
+    # 2 (b)): a guard stop without v2_arms(). The control:
     # one exit on the control, one arm
     hand = {"hand": {"type": "position2d", "units": "display_px"}}
     smp = os.path.join(ctx.out, "v2_two_exits.csv")
@@ -3075,14 +3074,14 @@ def t_v2_two_exits_one_ctl(ctx):
 
 
 def t_v2_n1_tie(ctx):
-    # R5 (i), the coordinator's ruling of 2026-11-15: the hand's reports
+    # The hand's reports
     # come 30 ms late, its bound is one poll's distance below 0.1 s, so the
     # poll whose horizon reaches 0.1 exactly takes s0's after_s exit at
     # 0.1. The report stamped 0.1 that enters home arrives after that take:
     # home's hit at 0.1, the take's own time, and its exit comes first in
     # the list, so by rule 4 it would have won: a report later than its
-    # bound (late_beyond_bound). The strict "earlier than the horizon" of
-    # N1 missed it. The control: the hand enters at 0.105, after the exit
+    # bound (late_beyond_bound). A strict "earlier than the horizon" check
+    # misses it. The control: the hand enters at 0.105, after the exit
     P = period_ns(ctx)
     poll = (100000000 + P) // P * P          # the first onset after 0.1
     bound = (poll - 100000000) / 1e9
@@ -3103,7 +3102,7 @@ def t_v2_n1_tie(ctx):
 
 
 def t_v2_n1_chain(ctx):
-    # R5 (i) through a chain of takes at one time: as t_v2_n1_tie, but s0's
+    # A late hit through a chain of takes at one time: as t_v2_n1_tie, but s0's
     # after_s exit at 0.1 goes to s1, whose exit on away (a second role, on
     # time, far from its region) is met at its arm and taken at 0.1 too. The
     # latest take left s1, which has no exit on home, so a check of the
@@ -3136,7 +3135,7 @@ def t_v2_n1_chain(ctx):
 
 
 def t_v2_n1_derived(ctx):
-    # R5 (ii): a derived event earlier than the last derived drain's
+    # A derived event earlier than the last derived drain's
     # horizon is excused when a state call placed since that drain is at or
     # before it. The hand's reports come 30 ms late within their bound; a
     # movement response collects its emits. a's exit on home is taken at
@@ -3144,7 +3143,7 @@ def t_v2_n1_derived(ctx):
     # ysig_disarm_at() there; b arms nothing, so the disarm is the only
     # state call placed since the drain. The window runs again from the
     # hit's time and gives the same emits, which stay handed out: no stop.
-    # Measured 2026-11-15: this case passes with the disarm's excuse taken
+    # Measured: this case passes with the disarm's excuse taken
     # out too, so it holds the shape, not the excuse. In the player no state
     # call can make a new emit before the horizon: the emits are the
     # samples' positions at the samples' times, a disarm does not change
@@ -3180,8 +3179,8 @@ def t_v2_resp_pend_first(ctx):
     # holds it back) is a candidate at the press's time: an after_s exit
     # 1 ns later must not win, though both become final at the same poll
     # (v2_resp_pend_first(); the model's harness, 500 Hz, 10 ms late, seed
-    # 100640). 9109ecd took the after_s: it asked for the pending end only
-    # after the timed exits. The control: the after_s 1 ns before the press
+    # 100640). Asked for only after the timed exits, the pending end would
+    # lose to the after_s. The control: the after_s 1 ns before the press
     # wins, as the order of exits says
     hand = {"hand": {"type": "position2d", "units": "display_px"}}
     smp = os.path.join(ctx.out, "v2_resp_pend.csv")
@@ -3211,10 +3210,11 @@ def t_v2_barrier(ctx):
     # report stamped before one that arrives after it (late_barrier). The
     # hand, in r0 at 0, leaves after trial 0's hit at 0.001; its report
     # comes 10 ms late, after the end frame's flush and the next
-    # reset, and 3fd398b's trial 1 read the held value before it: a hit the
+    # reset, so trial 1 can read the held value before it: a hit the
     # hand did not make (the model's harness, 60 Hz, 10 ms late, seed
-    # 102928). The fix: the flush waits for the input to its barrier, and
-    # the reset goes at the horizon (docs/player.md, "The trial's end").
+    # 102928). So the flush waits for the input to its barrier, and the
+    # reset goes at the horizon (docs/player.md, "Explanation: late input,
+    # and exits that wait for it").
     # The control: the same samples on time
     hand = {"hand": {"type": "position2d", "units": "display_px"}}
     smp = os.path.join(ctx.out, "v2_barrier.csv")
@@ -3272,9 +3272,9 @@ def t_v2_resp_plim(ctx):
 def t_v2_signal_from_first(ctx):
     # a signal choice's `from` stimulus that lands before the movements'
     # from (shown at the trial's first frame; the hand reaches home at
-    # 0.1 s): yrsp_arm() at home's hit cleared the collector's onset, the
-    # window never got one again, and state c, which waits on the
-    # response, never ended (0.11.0 and 0.12.0 at 3fd398b). $rt_s counts
+    # 0.1 s): yrsp_arm() at home's hit clears the collector's onset; if the
+    # window never got one again, state c, which waits on the response,
+    # would never end. $rt_s counts
     # from the `from` stimulus's onset (3.13). The control: `from` is t,
     # shown at b's entry, after the arm
     hand = {"hand": {"type": "position2d", "units": "display_px"}}
@@ -3302,11 +3302,11 @@ def t_v2_signal_from_first(ctx):
 
 
 def t_v2_beyond_bound0(ctx):
-    # N1 and R5 (i) (late_beyond_bound) name a report later than its bound,
+    # The late_beyond_bound checks name a report later than its bound,
     # so only a template that waits for late input checks them. With every
     # bound 0, a hit at a take's time that comes out later (an arm ahead of
-    # the input after the lead rule's early take) loses by rule 4 as in
-    # 0.11.0; 9109ecd on stopped the guard on it (the model's harness, 500
+    # the input after the lead rule's early take) loses by rule 4; the
+    # checks would stop the guard on it (the model's harness, 500
     # Hz, no lateness, seed 100619; the case is at its GAPs future-arm-hit
     # and future-arm-hold, so only the stop is checked). t_v2_n1_tie and
     # t_v2_n1_chain keep the check's stops with a bound above 0
@@ -3330,11 +3330,11 @@ def t_v2_beyond_bound0(ctx):
 def t_v2_frame_rows_late(ctx):
     # a frame trace's row reads its items at its frame's record, a frame
     # after the onset; a report up to the onset can still come for the
-    # role's bound. 27d52a1 read the row at once: at 500 Hz, 10 ms late,
-    # five rows after the hand's step read the place before it, and the
-    # row at trial 1's first frame read the place before a step between
-    # the reset's barrier (G + 1 ns) and the onset T. Rows now wait for the
-    # input to the time they read (docs/player.md, "What the data shows").
+    # role's bound. Read at once, at 500 Hz, 10 ms late, five rows after
+    # the hand's step read the place before it, and the row at trial 1's
+    # first frame read the place before a step between the reset's barrier
+    # (G + 1 ns) and the onset T. So rows wait for the input to the time
+    # they read (docs/player.md, "What the data shows").
     # The control: the same samples on time
     hand = {"hand": {"type": "position2d", "units": "display_px"}}
     t = {"controls": {"near": {"control": "distance", "of": "hand"}, "fr": {"control": "trace", "of": ["near"], "rate": "frame"}},
@@ -3422,10 +3422,10 @@ def t_v2_move_origin(ctx):
     # a movement with no origin starts from the last position fed before
     # its arm (3.11, 3.13), here the trial's first frame: the hand's place
     # at the onset. With every bound 0 the derived events of the polls
-    # between two trials went to no collector, which kept the last trial's
-    # place: a hand that moved between the trials made a response at the
-    # trial's first sample (0.11.0 and 0.12.0 to 6ace730: 60 Hz rt 0.0003
-    # s). The hand steps 0.4 periods before trial 1's onset: no response.
+    # between two trials go to no collector, which keeps the last trial's
+    # place: if the movement started from it, a hand that moved between the
+    # trials would make a response at the trial's first sample (60 Hz rt
+    # 0.0003 s). The hand steps 0.4 periods before trial 1's onset: no response.
     # The control: the same step 0.4 periods after the onset, a response
     hand = {"hand": {"type": "position2d", "units": "display_px"}}
     P = period_ns(ctx) / 1e9
@@ -3456,9 +3456,9 @@ def t_v2_move_origin(ctx):
 def t_v2_signal_column_late(ctx):
     # a `{"signal": N}` column reads the value at the end frame's onset.
     # With a bound above 0 the input at the end frame is complete only to
-    # G, so 0.12.0 to 5ead8ef missed a report between G and the onset (60
+    # G: read then, the column misses a report between G and the onset (60
     # Hz, 10 ms late, a step 5 ms before the end frame: 0 against 100 on
-    # time). Now the column is read from the node's ring at the onset once
+    # time). So the column is read from the node's ring at the onset once
     # the flush's wait has the input to it. The step is half the lateness
     # before the end frame's onset (found in a run with a still hand). The
     # control: the same samples on time, and a step half the lateness after
@@ -3546,7 +3546,7 @@ def t_v2_cross_roles(ctx):
             check(r.rc == 0 and out == ["timed"], "%s: derived events held to G over both roles: exit %d %s %s" % (nm, r.rc, r.err[-300:], out))
         elif rate(ctx) >= 500:
             # at 60 Hz sig.h counted no late input in this shape (late_input
-            # 0, measured 2026-11-15; not looked into), so the control holds
+            # 0, measured; not looked into), so the control holds
             # at 500 Hz only, and so does the case's check of H1
             check(r.rc != 0 and "internal guard" in r.err, "%s: derived events taken past a too small bound stop the guard: exit %d %s" %
                   (nm, r.rc, r.err[-300:]))
@@ -3650,12 +3650,12 @@ def t_v2_any_unseen(ctx):
     # once (+100 x, out of a 50 px region) stamped s, 0.1 period before
     # frame k's onset, and the report reaches the player 3 ms later, within
     # the profile's late_s of 4 ms. A timed exit 1 ms after s competes.
-    # 0.13.0 claimed input complete to the first mouse's newest stamp (a
-    # mouse not seen yet taken as still), so the horizon passed the timed
-    # exit before the report came, and the timed exit went. Now an any role
-    # is complete to P - B only: the hit at s wins, exact. The control: the
-    # same samples on a click role (one mouse, whose stamps do not go
-    # back), the claim 0.13.0 made: the timed exit goes, and the trial
+    # A claim of input complete to the first mouse's newest stamp (a mouse
+    # not seen yet taken as still) would pass the timed exit before the
+    # report came, and the timed exit would go. An any role is complete to
+    # P - B only: the hit at s wins, exact. The control: the same samples
+    # on a click role (one mouse, whose stamps do not go back), where that
+    # claim holds: the timed exit goes, and the trial
     # ends before the report comes, so no guard sees it
     P = period_ns(ctx)
     k = 30
@@ -3693,10 +3693,10 @@ def t_v2_limited_feed(ctx):
     # limit), in arrival order, and stops at the first one past t. R's
     # report (+10, out of its 5 px region) is stamped before t and arrives
     # 2 ms late, behind an on-time report of L stamped after t: the feed
-    # stopped at L's and left R's, yet claimed input complete to t, and the
-    # hit at R's stamp then came out before a horizon the player had used:
-    # a guard stop for a report within its bound (0.12.0 to 0.13.1). Now
-    # the claim ends before the earliest stamp still queued, the response
+    # stops at L's and leaves R's. A claim of input complete to t would put
+    # the hit at R's stamp before a horizon the player had used: a guard
+    # stop for a report within its bound. So the claim ends before the
+    # earliest stamp still queued, the response
     # waits for the poll's whole feed, and R's exit, before the response's
     # end, wins. The control: the same samples on time
     script = os.path.join(ctx.out, "v2_limited_feed_part.csv")

@@ -9,7 +9,7 @@
  * keys in strictly ascending order, each ypak_runs_key() of its style and
  * text (the player's key), every field set, its stimuli sorted, and only
  * tables the callback knows. The same input goes through the lookup check
- * (ypt_check_lookups, pack tool v0.7.0): a refusal must carry a message,
+ * (ypt_check_lookups, in the pack tool): a refusal must carry a message,
  * and every warning must be one non-empty line.
  *
  * One translation unit: it includes pack/derive.c and the json and table

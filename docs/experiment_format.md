@@ -1047,8 +1047,8 @@ learn").
    Proposal: a mark's name is a label in `events.csv`, outside the
    template's namespace (3.9); `end` stays a valid mark name.
 2. The `visible` stimulus key. Options: keep it at its table default;
-   drop it. Evidence: the player ignores it (player.md, "`visible` as a
-   key"); `on`, `off` and D17's forms drive the property. Proposal:
+   drop it. Evidence: the player ignores it (player.md, "Decisions:
+   lowering", row "`visible` as a key"); `on`, `off` and D17's forms drive the property. Proposal:
    version 2 refuses it on a stimulus, and the migration from version 1
    leaves it out (3.2).
 3. `dot_edge` on an `rdk`. Options: add `dot_edge` for gfx's dot edge
@@ -2724,8 +2724,8 @@ Findings:
    its own model with a test-only option, so both read the same samples.
 2. **The same order and draws.** The definition draws its target order,
    its phases and its walk from D8's streams; the C programs draw from
-   their own generators. As for the RDK (player.md, Results:
-   `--trial-seeds`), each C program needs a test-only option that takes
+   their own generators. As for the RDK (player.md, "Comparison with
+   the C programs": `--trial-seeds`), each C program needs a test-only option that takes
    the player's order and draws, or the comparison sorts rows by block
    and target.
 3. **A test rig profile with adapters**: `view` 1024 px over 320 mm,

@@ -101,8 +101,8 @@ Options:
 - The loader's refusals that the generator can make: D20 rule 6 with F5
   and F26, the rule for a state whose exits are all instant, F37, a
   response whose `from` no step shows, `at_s` after an `until` in
-  `events`, and `minimum_valid_rt_s` at or above `duration_s` (experiment.h
-  0.5.1).
+  `events`, and `minimum_valid_rt_s` at or above `duration_s`
+  (experiment.h).
 
 The harness compares, per trial: the state rows of `events.csv` (text,
 frame, `t_s`, `end_s`, code), the landing rows (`onset`, `offset`, `mark`,
@@ -118,19 +118,19 @@ and real (not `--sim`) runs.
 
 ## Decided points
 
-These were GAPs; the user or the coordinator decided them on 2026-11-12,
-and the model follows the decision: F40 (a timed exit, `after_s` or an
+The format did not decide these points; each is decided, and the model
+follows the decision: F40 (a timed exit, `after_s` or an
 until's `timeout_s`, lands on the later of its lead-rule frame and the
 frame after the entry frame); an until's timeout code is the count of the
 state's own, shared and added exits (F28); an until on a control that the
 state's exits name has a detect of its own (F3); a hit that an arm makes is
-taken before the frame's evaluate (F38). On 2026-11-13 the user decided
-after-before-entry ("Clamp to entry"): a timed exit's time is the later of
+taken before the frame's evaluate (F38). After-before-entry is decided
+("Clamp to entry"): a timed exit's time is the later of
 the entry frame's onset plus `after_s` and the state's entry time; the model
 clamps an until's `timeout_s` to the wait's entry time the same way.
 
-Reading (2026-11-13; 3.11 rules 2, 4 and 5, D20 rule 4, sig.md "End a
-step on a hold"): a hold whose end is at or before the time up to which all
+Reading (3.11 rules 2, 4 and 5, D20 rule 4, sig.md "End a step on a
+hold"): a hold whose end is at or before the time up to which all
 input is fed (the drained input's time in the poll, the frame's onset at
 the frame) has fired at its end, and competes with the timed exits by time.
 A hold that ends after the frame's onset has not fired at that frame, so a
@@ -149,11 +149,11 @@ difference at a GAP is a question for the format, not a player bug.
 | `future-arm-hit`: an arm after the frame's onset whose test is true at once | The hit is taken in that frame |
 | `future-arm-hold`: an arm after the frame's onset that starts a hold (its test true) | The hold counts from the arm's time (sig.md) |
 | `refound-in-frame`: a hold armed by a state that a frame's hit started, which ends before that frame's onset | The frame finds it, and its next state starts on the same frame |
-| `response-before-entry`: a response that becomes final in a state entered after the response's time | The exit's time is the later of the response's time and the state's entry (a reading of 2026-11-12) |
+| `response-before-entry`: a response that becomes final in a state entered after the response's time | The exit's time is the later of the response's time and the state's entry (a reading) |
 | `at-after-until`: `at_s` after an `until` in a state | From the until's hit (rule 9: the steps after it are the next state), not the state's entry (rule 6) |
 | `tie-steps-end`: a steps' end and an exit at one time | The last steps' end of a state with no authored exits first; else the exit first |
 | `release-time`, `release-after-deadline`: a response that ends at its key's release | The release is the exit's time; the deadline waits for it |
 | F40 for an until's timeout: "the state's entry frame" | The wait's entry frame (the wait is a state of its own, 3.11 rule 9) |
 | The outcome column with no response in an events template | `done` |
-| A sample and a press at one time | Not a GAP since 2026-11-14: their exits fire at one time, so D20 rule 4's list order decides (the sample is fed first) |
+| A sample and a press at one time | Not a GAP: their exits fire at one time, so D20 rule 4's list order decides (the sample is fed first) |
 | The deadline of F34 rule 2 | A deadline with no response sets `timeout` |
