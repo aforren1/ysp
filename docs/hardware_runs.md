@@ -1306,7 +1306,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Measurements", the "Reading a variable" table, "What a loopback must measure", "Not done"; eye.h LIMITS; docs/player.md "Results" and "Not verified"; docs/status.md eye row; README status word for eye |
 | 8 | `signals.<role>.late_s`; the `tcp` option | docs/eye.md "What a device run must verify" (answer each item), "Measurements", "Not done"; the width limits in eye.h if the run changes them; docs/status.md eye row |
 | 9 | none | docs/eye.md "Measurements" and "Not done" |
-| 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Results" and "Open questions"; dpx.h LIMITS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
+| 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Measurements" and "Open questions"; dpx.h LIMITS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
 
 ## Reference: missing tools
 
