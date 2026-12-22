@@ -1561,8 +1561,9 @@
  *   - The timings vary by tens of percent between runs, so the
  *     frame-budget trial counts are an order of magnitude. Run
  *     examples/aep/bench.c on the rig.
- *   - Run on x86-64 only. The async layer has run on Linux and Windows,
- *     not on macOS.
+ *   - The tests, the async layer's included, run on x86-64 (Linux,
+ *     Windows, CI's macOS), on an M2 Mac mini (arm64) and under
+ *     Emscripten. The costs come from x86-64 only.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING

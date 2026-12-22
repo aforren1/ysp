@@ -357,7 +357,8 @@
  *   - The header measures no time and makes no timing claim.
  *   - A -DYST_API=static build needs a translation unit that calls every
  *     function, or -Wno-unused-function.
- *   - Run on x86-64 only (Linux and Windows, and under Emscripten).
+ *   - The tests run on x86-64 (Linux, Windows, CI's macOS), on an M2 Mac
+ *     mini (arm64) and under Emscripten.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING

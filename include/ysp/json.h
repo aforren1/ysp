@@ -170,11 +170,11 @@
  *   ---------------------------------------------------------------------
  *   No streaming (SAX) reader: the reader parses a document whole, up to
  *   opts.max_bytes. No JSON5, comments or other extensions. The source
- *   order of an object's members is not kept. MSVC /fp:fast is not supported: the
- *   reader's own checks fail (a signed zero, values near 10^300); the
- *   formatter uses no floating point. Not run on a big-endian host. The
- *   fuzz target (tests/fuzz/json_fuzz.c) is not in CI. Measurements and
- *   decisions: docs/json.md.
+ *   order of an object's members is not kept. MSVC /fp:fast is not
+ *   supported: the reader's own checks fail (a signed zero, values near
+ *   10^300); the formatter uses no floating point. Not run on a
+ *   big-endian host. The fuzz target (tests/fuzz/json_fuzz.c) is not in
+ *   CI. Measurements and decisions: docs/json.md.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, except the RYU SECTION (the shortest

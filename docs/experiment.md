@@ -525,7 +525,10 @@ another job was using the machine during the run.
   list because it reads files; the compile check is.
 - Version 2 is lowered and run on `--sim` by the player 0.3.0
   ([player.md](player.md), "Format version 2"); its readings are F19 to
-  F33 above. A real run with a signal role waits for G18.
-- No host has `sigrole()`: the rig profile has no adapter block (G18).
+  F33 above. A real run with a signal role needs the device's adapter in
+  the rig profile's `signals`: raw mice and eye trackers have one; an
+  absolute device's map (a pen) is not built (G18).
+- The player's host supplies `sigrole()` from the rig profile's
+  `signals`; on `--sim` it checks only the roles a profile has.
 - G14 to G17 are closed (ysp/gfx.h 0.20.0, ysp/trials.h 0.8.1, ysp/sig.h
   0.4.1); G18 to G20 are open.

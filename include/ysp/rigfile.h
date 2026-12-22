@@ -234,8 +234,8 @@
  *   change the camera saw.
  *   pulse_s of a dpx role is desc.trigger_width_ns, 100 ns to
  *   4.294967295 s (ydpx_out_pulse()'s range; ydpx_open() refuses
- *   another). A bind to dpx from another family drops the
- *   buttons and a pulse outside that range. latency and bounds
+ *   another, with ysp/dpx.h 0.2.0 or later). A bind to dpx from another
+ *   family drops the buttons and a pulse outside that range. latency and bounds
  *   keep their shapes and loopback files: an eye tracker's latency is a
  *   mark's (the tracker's time of a yeye_mark() minus its t_ns), its
  *   bounds a sample's t minus the light change the camera saw; a dpx
@@ -1003,7 +1003,7 @@ static inline int yrig_dpx_desc(const yrig_profile* p, const char* role, ydpx_de
         return YRIG_ERR_ARG;
     }
     /* a width set in memory skips the load's check; ydpx_open() refuses it
-     * too, but this message names the field */
+     * too (ysp/dpx.h 0.2.0 or later), but this message names the field */
     if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) {
         if (err && cap) snprintf(err, cap, "roles.%s.pulse_s: a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)", r->name);
         return YRIG_ERR_FORMAT;
@@ -1913,8 +1913,8 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     if (YRIG__EYE(ro->family_id) && yjs_get(o, "pulse_s"))
         return yrig__bad(r, yjs_get(o, "pulse_s"), f, "family %s has no pulse", ro->family);
     if ((rc = yrig__secs(r, o, "pulse_s", f, &ro->pulse_ns, 1, (int64_t)10000000000LL, false)) != YRIG_OK) return rc;
-    /* checked here too, though ydpx_open() refuses it: the load names
-     * the field and the line */
+    /* checked here too, though ydpx_open() refuses it (ysp/dpx.h 0.2.0 or
+     * later): the load names the field and the line */
     if (ro->family_id == YRIG_FAMILY_DPX && ro->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(ro->pulse_ns))
         return yrig__bad(r, yjs_get(o, "pulse_s"), f, "a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)");
     opt = yjs_get(o, "options");

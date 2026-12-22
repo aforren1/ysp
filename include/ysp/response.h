@@ -258,9 +258,10 @@
  *   ---------------------------------------------------------------------
  *   DATA
  *   ---------------------------------------------------------------------
- *   With ysp/trials.h 0.7.0 or later included first: YRSP_DATA_COLS, YRSP_N_DATA_COLS
- *   (12) columns for its data writer, and yrsp_data_set(w, &r), which
- *   sets each one the file has from a result, for the next
+ *   With ysp/trials.h 0.7.0 or later included first: YRSP_DATA_COLS,
+ *   YRSP_N_DATA_COLS (12) columns for its data writer, and
+ *   yrsp_data_set(w, &r), which sets each one the file has from a result,
+ *   for the next
  *   ytr_data_write(). Columns (an empty field where the result has none);
  *   a column of seconds ends in _s (ysp/trials.h DATA FILE): jsPsych
  *   writes rt in ms and PsychoPy in s, and the suffix says which:

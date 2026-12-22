@@ -300,7 +300,7 @@ Options measured and kept or reversed. Each row links to its reasons.
 | A buffered data file that writes at session end | It would save about 11 us a row: 15 us a row with the write to the OS, 4 us to format (gcc, Iris Xe laptop) | Not added: one OS write per row ([data writer](#v04-the-data-writer)) |
 | `fsync()` for `YTR_FLUSH_SYNC` on macOS | 26 to 29 us a row, because it does not reach the drive's cache; `F_FULLFSYNC` 2.99 ms median (Apple M2 Mac mini, APFS) | Reversed: `fcntl(F_FULLFSYNC)`, `fsync()` only on a volume that refuses it ([F_FULLFSYNC](#v061-f_fullfsync-on-macos)) |
 | 64 data columns, names in the per-column struct | A row's pass read 112 bytes a column | 256 columns; a row reads 40 bytes a column ([256 columns](#256-columns-g10)) |
-| A walk's box diagonal by squares | Overflowed at a box of 1e200 (any step accepted), underflowed at 1e-200 (every step refused) | Reversed: `hypot()` ([a walk](#v08-a-walk)) |
+| A walk's box diagonal by squares | Computed in IEEE double (any machine): overflowed at a box of 1e200 (any step accepted), underflowed at 1e-200 (every step refused) | Reversed: `hypot()` ([a walk](#v08-a-walk)) |
 
 ### Tracks are opaque
 

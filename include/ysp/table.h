@@ -231,14 +231,16 @@
  *   ---------------------------------------------------------------------
  *   LIMITS
  *   ---------------------------------------------------------------------
- *   Not taken: missing-value tokens such as n/a (BIDS writes n/a; the pack
- *   tool converts them), decimal commas, inf and nan (CSV DIALECT).
+ *   Not taken: missing-value tokens such as n/a (BIDS writes n/a; neither
+ *   this header nor the pack tool converts them: write empty cells with
+ *   desc.allow_empty), decimal commas, inf and nan (CSV DIALECT).
  *   A big-endian host refuses to parse or view (THE BLOCK).
  *   The hash finds corruption, not forgery: a block from an untrusted
  *   source is checked for memory safety, not authenticity.
  *   The number parser is compared bit for bit with the strtod() of
- *   mingw-w64, the UCRT and glibc. macOS runs the tests in CI only; no
- *   cost was measured there (docs/table.md, "Cost").
+ *   mingw-w64, the UCRT and glibc. The tests run on x86-64 (Linux,
+ *   Windows, CI's macOS), on an M2 Mac mini (arm64) and under
+ *   Emscripten; the costs come from x86-64 only (docs/table.md, "Cost").
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -269,7 +271,7 @@ extern "C" {
 #define YTB_API extern
 #endif
 
-#define YTB_MAX_COLUMNS 256     /* a trial row with many recorded stimuli passes 64 */
+#define YTB_MAX_COLUMNS 256     /* a wide trial row passes 64 */
 #define YTB_MAX_ROWS    32767   /* row and level numbers are 16-bit       */
 #define YTB_MAX_FIELD   4096    /* bytes in one field after unquoting     */
 #define YTB_MAX_NAME    63      /* bytes in a column name                 */

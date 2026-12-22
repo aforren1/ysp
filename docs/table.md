@@ -257,8 +257,10 @@ table_test.c` pins the first two rows of the table.
 
 - No big-endian host: parse and view refuse with a message. No supported
   platform is big-endian.
-- No run on macOS.
+- No cost measured off x86-64. The tests run on an M2 Mac mini (arm64)
+  and on CI's macOS.
 - The hash finds corruption, not forgery; a pack from an untrusted source
   is checked for memory safety, not authenticity.
-- No `n/a` or other missing-value tokens (BIDS writes `n/a`): the pack
-  tool converts them.
+- No `n/a` or other missing-value tokens (BIDS writes `n/a`). The pack
+  tool does not convert them either (docs/pack.md lists BIDS `n/a` cells
+  as not built): write empty cells and set `allow_empty`.

@@ -110,10 +110,7 @@ Why:
 | A text line | At most 94 characters; printable ASCII only; an overlong line or a control byte drops the whole line | The rest of an overlong line must not read as a line of its own |
 | Encoders | One function, `ybox_encode()`, with an op; capabilities in `ybox_caps()` | The device layer asks what a family can do (who ends a pulse, lines or bytes) instead of naming families |
 | Output-only families | `ybox_init()` takes them; every byte is garbage | One decoder path for every instance; a TriggerBox that reports its inputs cannot be mistaken for frames |
-| Left out | XID 1's `ah` outputs, the BioSemi USB-C pulse-length command, BBTK TTL modules, the TriggerBox's input byte | See "Outputs (v0.2.0)", "Left out" |
-| A broken XID frame, and the baud | Resync by one byte (pyxid2 flushes); no baud probe (pyxid2 tries five rates) | See "XID input layout: checked again (v0.2.0)" |
-| A fuzz target | None: `box_test.c` decodes 200,000 random bytes per family against a counting model | See "One identity line per call (v0.3.1)" |
-| The output reserve | One entry of each array, not two | Mutant `box-11` was equivalent with a reserve of 2, which showed its reason was wrong. See "Verification" |
+| The output reserve | One entry of each array, not two | With a reserve of 2, mutant `box-11` (one entry less) passed every check (MSVC 19.44 and MinGW gcc 16.1): the second entry was never needed. With 1, the mutant writes past the array and the test catches it. See "Verification" |
 
 ## Init and widths in nanoseconds (v0.3.0)
 
@@ -214,6 +211,9 @@ Not checked:
   come from open-source drivers, not from Neurospec's manual.
 - The firmware on a board: not flashed, not run.
 - XID1 devices, which have no timer query and use `ah` for outputs.
+- A fuzz target: none. `box_test.c` decodes 200,000 random bytes per
+  family against a counting model instead (see "One identity line per
+  call (v0.3.1)").
 
 ## Bindings
 

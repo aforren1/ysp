@@ -3925,9 +3925,9 @@ static bool ytr__check_constraint(ytr_trials* t, const ytr_desc* d, int ci, int 
     return true;
 }
 
-/* FNV-1a 64 over the format 2 arrays the handle does not keep (weights, the order
- * list, the group list), so a snapshot can check that load() was given the
- * same ones. */
+/* FNV-1a 64 over the format 2 arrays the handle does not keep (weights,
+ * the order list, the group list), so a snapshot can check that load() was
+ * given the same ones. */
 static uint64_t ytr__mix_in(uint64_t h, uint64_t v) {
     int i;
     for (i = 0; i < 8; i++) {

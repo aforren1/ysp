@@ -532,6 +532,9 @@
  *   The likelihood table is float; the posterior, every accumulator, the
  *   entropies and every public number are double; the psychometric function is
  *   evaluated in double. LAYOUT says why the table is the one narrow thing.
+ *   Through the float table the decomposed selection score is within
+ *   5.3e-8 bits of the same score in double: the rounding of the tabulated
+ *   cell entropy to float, below the table's own error.
  *   Two ways of narrowing the rest were implemented, measured and then taken
  *   out again. The numbers are here so nobody has to do it twice.
  *
@@ -807,17 +810,21 @@
  *   ---------------------------------------------------------------------
  *   LIMITS
  *   ---------------------------------------------------------------------
- *   - No fit off the grid and no confidence interval: the estimates are
- *     posterior summaries on the parameter grid. A quantile is a grid
- *     point, not an interpolation.
- *   - desc.no_table and a qCSF-size table do not fit a 16 ms frame (FRAME
- *     BUDGET). Use desc.subset_size, a coarser grid or ASYNC.
+ *   - No fit off the grid: the estimates and the posterior intervals
+ *     (yqst_quantile(), yqst_sd()) are summaries on the parameter grid.
+ *     A quantile is a grid point, not an interpolation.
+ *   - desc.no_table on the Psi-marginal grid takes 17.9 ms, more than a
+ *     16 ms frame (FRAME BUDGET); a qCSF-size grid is estimated at 20 ms
+ *     with a table, not measured. Use desc.subset_size, a coarser grid or
+ *     ASYNC.
  *   - The cost numbers come from one x86-64 laptop. Run
  *     examples/quest/bench.c on the rig.
  *   - Not compared with Psychtoolbox's Quest, the one reference
  *     implementation not run.
- *   - Run on x86-64 only. The header has no intrinsics, so vectorization
- *     on other platforms is the compiler's, but it is not tested on ARM.
+ *   - The tests, the async layer's included, run on x86-64 (Linux,
+ *     Windows, CI's macOS), on an M2 Mac mini (arm64) and under
+ *     Emscripten. The costs come from x86-64 only; the header has no
+ *     intrinsics, so vectorization elsewhere is the compiler's.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING

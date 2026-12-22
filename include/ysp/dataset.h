@@ -84,8 +84,8 @@
  *   returns (YTR_FLUSH_ROW, the default), so a crash, an abort() or a
  *   killed process keeps every row written; YTR_FLUSH_SYNC (desc.flush)
  *   also waits for the disk on every row of every table, so a power cut
- *   keeps them too, at milliseconds a row (docs/dataset.md). A failed open removes
- *   what it made.
+ *   keeps them too, at milliseconds a row (docs/dataset.md). A failed open
+ *   removes what it made.
  *
  *   ---------------------------------------------------------------------
  *   SESSION.JSON

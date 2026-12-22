@@ -248,7 +248,7 @@ back onto it for run 1b.
 **Prerequisites:**
 
 1. arduino-cli with the Teensy core. (The firmware was compiled with
-   Teensy core 1.62.0 and RP2040 core 6.3.0, docs/box.md:201.)
+   Teensy core 1.62.0 and RP2040 core 6.3.0, docs/box.md:205.)
 2. PJRC's udev rule.
 3. Find the USB type option of your core:
    `arduino-cli board details -b teensy:avr:teensy40`. Use USB type
@@ -293,7 +293,7 @@ back onto it for run 1b.
    of the 400 changes to an edge of board A (docs/device.md:254-286).
 7. Check the profile: `build/linux/rigfile_profile`. The `photo` role
    shows its bounds with the check `ok`. The role in `profile.json` has
-   this form (rigfile.h:41-85). `--store` writes the numbers. `n` is the
+   this form (rigfile.h:41-84). `--store` writes the numbers. `n` is the
    number of matched changes, up to 400 (bounds.c:635):
    ```json
    "photo": {
@@ -573,7 +573,7 @@ if you have one. A divider or a level shifter for 5 V outputs.
    into `<WORK_DIR>`. Put your box's family in the `trig` role's `family`
    list. The definition's `pulse_s` is 0.002. For BioSemi and MMBT-S
    switch P, the profile's `pulse_s` 0.008 from step 2 replaces it: the
-   rig's width wins (player/lower.c:1991, rigfile.h:3285). Do not edit
+   rig's width wins (player/lower.c:1991, rigfile.h:3105). Do not edit
    the definition. Then run:
    ```sh
    <REPO>/build/linux/pack/ypak build pack.json -o oddball.ysppak
@@ -1122,7 +1122,7 @@ device (docs/dpx.md:72-88). It listens on 0.0.0.0:9827: on a shared
 network, block that port (docs/dpx.md:79-80). If libdpx is not in the
 install's place, give the file in `YSP_DPX_PATH`.
 
-**Warning:** `ydpx_close()` restores nothing (dpx.h:2298-2330). Pixel
+**Warning:** `ydpx_close()` restores nothing (dpx.h:2253-2285). Pixel
 Mode and the sequencer stay as the last program set them. If Pixel Mode
 stays on, each frame's top-left pixel goes out on DOUT. An EEG amplifier
 on DOUT then records stray codes. Do step 8 after the run.
@@ -1187,7 +1187,7 @@ on DOUT then records stray codes. Do step 8 after the run.
    ```
    Use the period that `dpx_info` printed. Do it again with
    `d.Seq.QUAD12X` and `--n 12`. Put the photodiode on the projected image
-   for each slot (items 1 to 8 of docs/dpx.md:783-804).
+   for each slot (items 1 to 8 of docs/dpx.md:792-813).
 7. Record the device's settings before step 8: `dpx_info --seconds 5`
    prints the video mode and the sequencer.
 8. Put the device back. Turn Pixel Mode off and set the sequencer to
@@ -1225,7 +1225,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 - Step 8: `video()` shows `seq` `RGB`.
 - The repository sets no numeric limit. Design limits: the fit refuses
   pairs wider than 1.3 ms (dpx.h:121-122). screen.h warns when the
-  period is more than 200 ppm off (docs/dpx.md:424-427).
+  period is more than 200 ppm off (docs/dpx.md:433-436).
 
 ## After each run
 
@@ -1248,8 +1248,8 @@ on DOUT then records stray codes. Do step 8 after the run.
 
 | Run | Open item | Source |
 |---|---|---|
-| 1 | "NO BYTE FROM OR TO A VENDOR DEVICE has been exchanged ... no board has run it here" (the ysp_line part) | box.h:215-219 |
-| 1 | The firmware is not flashed and not run | docs/box.md:211; docs/device.md:1136; docs/status.md, box row |
+| 1 | "No family here has been checked on its device ... no board has run it" (the ysp_line part) | box.h, LIMITS |
+| 1 | The firmware is not flashed and not run | docs/box.md:215; docs/device.md:1136; docs/status.md, box row |
 | 1 | "The device clock fit: no real device has fed it" | docs/status.md, rt row |
 | 1 | device.h inputs are tier UNKNOWN; a line role with `bounds` gets tier 1 | device.h:149-150; docs/device.md:285 |
 | 1b | "DRAFT. Not compiled, not flashed and not run" | ysp_hid_echo.ino:4 |
@@ -1261,7 +1261,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 2 | Tiers from OS times only: GLX_OML flip tier 1, copy tier 2; METAL "tier 1 waits for a photodiode"; the Windows table | screen.h:476-479, 717-722; docs/screen.md:686-697 |
 | 2b | "desc.onset_offset_ns stays 0 until tests/loopback/audio_loopback.c --line runs" | audio.h:1597-1600 |
 | 2b | "No loopback cable; `--line` is built, not run"; every Linux path is tier 3 | docs/audio.md:3770-3784, 3093-3094; audio.h:260-265 |
-| 3 | "No family here has been checked on its device." | box.h:177 |
+| 3 | "No family here has been checked on its device." | box.h, LIMITS |
 | 3 | "No vendor box, line board, parallel port or FTDI bridge has been opened." | device.h:477-479 |
 | 3 | "Not measured: a real TriggerBox, BioSemi, MMBT-S, XID box or line board ... the parallel port ... an FTDI or other bridge" | docs/device.md:1186-1188, 1690-1696 |
 | 3 | "none of these paths has sent a code to a trigger box or a recorder yet" | docs/triggers.md:9-14 |
@@ -1269,7 +1269,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 3 | "Not measured: FTDI and other bridges, RS-232" | serial.h:176-177 |
 | 4 | The input calls of parallel.h never ran on a port | parallel.h:659-664, 716-721 |
 | 5 | XID: "No box" | docs/devices_spec.md:513 |
-| 5 | No Cedrus byte | docs/box.md:203-212; box.h:177 |
+| 5 | No Cedrus byte | docs/box.md:207-216; box.h, LIMITS |
 | 6 | "no loopback has checked an LSL source" (tier UNKNOWN) | net.h:182; docs/net.md:147 |
 | 6 | The LabStreamer; `net_labstreamer_flip` not run; the clock offset between two machines | docs/net.md:540-549 |
 | 7 | "No tracker was attached." | docs/eye.md:12 |
@@ -1287,8 +1287,8 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 9 | "Webcam: what a camera run must measure" | docs/eye.md:1744-1775 |
 | 10 | "No VPixx device was attached during this work." | docs/dpx.md:13 |
 | 10 | "None has run against a VPixx device" | info.c:27-28 |
-| 10 | "What a loopback must measure"; "What a PROPixx and a photodiode must measure", items 1 to 8 | docs/dpx.md:768-804 |
-| 10 | The open questions | docs/dpx.md:850-860 |
+| 10 | "What a loopback must measure"; "What a PROPixx and a photodiode must measure", items 1 to 8 | docs/dpx.md:777-813 |
+| 10 | The open questions | docs/dpx.md:859-869 |
 | 10 | No tool measures `latency` or `bounds` for a dpx role | docs/device.md:602 |
 
 ## Reference: where to record the results
@@ -1306,7 +1306,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table (:676-754), "What a loopback must measure", "Not done" (:1777); a STATUS entry in eye.h; docs/player.md "Results" ("Gaze roles on a rig (0.19.0)", :1717) and "Not verified" (:2779); docs/status.md eye row; README status word for eye |
 | 8 | `signals.<role>.late_s`; the `tcp` option | docs/eye.md "What a device run must verify" (answer each item), "Measurements", "Not done"; the width limits in eye.h if the run changes them; docs/status.md eye row |
 | 9 | none | docs/eye.md "Webcam: results" (:1601) and "Not done" |
-| 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Results" (:806) and the open questions (:850); dpx.h STATUS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
+| 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Results" (:815) and the open questions (:859); dpx.h LIMITS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
 
 ## Reference: missing tools
 
@@ -1320,13 +1320,13 @@ These gaps do not stop a first run. They limit what a run can measure.
 | 2 | `screen_loopback` reads YBOX_PHOTO frames, not ysp_line, though docs/device.md offers it as another way | docs/device.md:294; screen_loopback.c:13-35 |
 | 2b | `audio_loopback --line` passes when it finds one click. audio.h:615 names a TTL option on `audio_loopback_latency` that does not exist | audio_loopback.c:703, 717; audio.h:615 |
 | 3 | `device_trigger_flip` runs on the simulated display only | trigger_flip.c:7-8 |
-| 3 | `ftdi_latency_s` in the profile is stored but not given to the device layer | rigfile.h:2055, 2784 |
-| 4 | No program polls or times the status lines. `YBOX_PARALLEL` is output only | box.h:446 |
+| 3 | `ftdi_latency_s` in the profile is stored but not given to the device layer | rigfile.h:1875, 2604 |
+| 4 | No program polls or times the status lines. `YBOX_PARALLEL` is output only | box.h:418 |
 | 5 | A StimTracker's light sensor cannot be checked against the display. `photodiode_check --family xid` opens the device as kind BOX, and the window test keeps only SYNC edges | photodiode_check.c:192, 254, 284 |
 | 6 | No program compares the clocks of two machines against a shared event. No pylsl script is in the repository | docs/net.md:548-549 |
 | 7 | No program draws calibration targets from `yeye_cal_poll()` | examples/eye/; example.py draws nothing |
 | 7 | No tool measures the sample time against light (an LED or an artificial eye switched on the rig clock) | docs/eye.md:831-837 |
 | 8 | No example pack has a gaze role in `device` units for a Pupil tracker | tests/player/gaze/experiment.json |
 | 9 | `eye_webcam` has no flash mode and no ring, so the flash item cannot run | docs/eye.md:1754-1759 |
-| 10 | No program times DIN against a reference or DOUT against the MARK record. No tool writes a dpx role's `latency` or `bounds` | docs/dpx.md:835-838; docs/device.md:602 |
-| 10 | `gfx_subframes` draws a moving disc. The script that puts one code in one sub-frame at a time does not exist | docs/dpx.md:783-785 |
+| 10 | No program times DIN against a reference or DOUT against the MARK record. No tool writes a dpx role's `latency` or `bounds` | docs/dpx.md:844-847; docs/device.md:602 |
+| 10 | `gfx_subframes` draws a moving disc. The script that puts one code in one sub-frame at a time does not exist | docs/dpx.md:792-794 |

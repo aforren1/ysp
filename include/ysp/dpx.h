@@ -283,10 +283,11 @@
  *   DPxUpdateRegCache() (a fixed bias of the map), whether a vsync write
  *   blocks the next round trip, and whether the ceiling and rear flips
  *   change the quadrant order. Pixel Mode RGB and GB on the DATAPixx2,
- *   DATAPixx3 and PROPixx controller are TRY. Not built: analog input, outputs after pixel sync, the L48
- *   encoder, the GREY3X and GREY720 layouts, a DOUT edge at sub-frame k,
- *   an expected model in ydpx_desc. Not checked on a big-endian host or
- *   with clang: the M16 word order there comes from a run-time test.
+ *   DATAPixx3 and PROPixx controller are TRY. Not built: analog input,
+ *   outputs after pixel sync, the L48 encoder, the GREY3X and GREY720
+ *   layouts, a DOUT edge at sub-frame k, an expected model in ydpx_desc.
+ *   Not run on a big-endian host: the M16 word order there comes from a
+ *   run-time test.
  *   Not run with a real libdpx on Windows or macOS (docs/dpx.md).
  *
  *   ---------------------------------------------------------------------
