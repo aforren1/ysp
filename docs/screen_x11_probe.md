@@ -229,7 +229,7 @@ after 10 swaps and a fresh vblank anchor. Runs:
 | `oml_k1`, `oml_k2`, `oml_k3` | `glXSwapBuffersMscOML(target = last shown + k)`, then `glXWaitForSbcOML` | Does a target MSC hold a frame exactly? This is the scheduling primitive that `yscr_flip_at()` needs |
 | `swap_wait` | `glXSwapBuffers`, swap interval 1, then wait | The depth: on which vblank does an unscheduled swap show? |
 | `swap_pipe` | `glXSwapBuffers` with no wait | The queue the driver allows, the swap call's blocking, and latency without a wait |
-| `sleep_k2` | Sleep until 1 ms after vblank target-1, then swap | The method DXGI_FLIP uses (screen.md, "Holding a frame"), for EGL where no target MSC exists |
+| `sleep_k2` | Sleep until 1 ms after vblank target-1, then swap | The method DXGI_FLIP uses (screen.md, "Holding a frame for a later vblank"), for EGL where no target MSC exists |
 | `vblwait_k2` | Wait for a PresentNotifyMSC event at target-1, then swap | The same hold with the server's vblank event as the wake |
 | `oml_k1_late` | `oml_k1`, and every 30th frame spins 1.25 periods before its swap | Does the reported onset move with a late frame (an observation, tier 1) or stay on the plan (tier 3)? Are late frames flagged and no others? |
 

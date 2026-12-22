@@ -1,21 +1,19 @@
 # The experiment definition
 
-Status: design decided 2026-10-14 (proposed 2026-10-13). Built:
-ysp/experiment.h reads format versions 1 and 2 (v0.1.0 version 1, v0.3.0
-version 2; v0.5.3 now), and the player lowers and runs both
-([player.md](player.md); [status.md](status.md#yspexperimenth)). This page designs the file that the player interprets (rig_spec
-6): the EXPERIMENT entry of a pack. Each decision gives the options, the
-evidence and the choice. The user decided D1 to D15 on 2026-10-14; D4
-changed from the proposal. The user decided D16 to D19, for continuous
-tasks, on 2026-11-09; format version 2 holds them (part 3). The user decided D20 on the same day. Part 1 is
-explanation; part 2 is reference, with four worked examples checked
-against the C examples. Part 3 (2026-11-11) is the reference for
-format version 2, with two worked examples that are the acceptance tests
-of its loader and player; its decisions are D21 to D41 (1.5), which the
-user decided on 2026-11-11. ysp/experiment.h 0.3.0 and later read version 2
-(its changelog lists the keys), the pack tool 0.9.0 builds it and the
-player 0.3.0 and later lower it (the note at the start of part 3). Where this page and rig_spec 6 or 14.5 to 14.6
-disagree about the definition, this page is newer.
+Status: design decided (D1 to D41). Built: ysp/experiment.h reads format
+versions 1 and 2, the pack tool builds both, and the player lowers and
+runs both ([player.md](player.md);
+[status.md](status.md#yspexperimenth)). This page designs the file that
+the player interprets (rig_spec 6): the EXPERIMENT entry of a pack. Each
+decision gives the options, the evidence and the choice. D1 to D15 were
+decided on 2026-10-14; D4 changed from the proposal. D16 to D19, for
+continuous tasks, and D20 were decided on 2026-11-09; format version 2
+holds them (part 3). Part 1 is explanation; part 2 is reference, with
+four worked examples checked against the C examples. Part 3 is the
+reference for format version 2, with two worked examples that are the
+acceptance tests of its loader and player; its decisions are D21 to D41
+(1.5), decided on 2026-11-11. Where this page and rig_spec 6 or 14.5 to
+14.6 disagree about the definition, this page wins.
 
 ## Part 1: Explanation
 
@@ -950,7 +948,7 @@ learn").
   A designer learns nothing new: the chart behaves as drawn. Needed by
   both acceptance tasks.
 
-**D36. A trial's outcome with states. DECIDED (2026-11-11), amended by the user.**
+**D36. A trial's outcome with states. DECIDED (2026-11-11), amended.**
 - Options: (a) the outcome of the exit that reached `end`, else version
   1's rule from the response, else `"done"`; (b) an outcome required on
   every exit to `end`; (c) `"done"` always; (d) the latest outcome that
@@ -971,8 +969,7 @@ learn").
   runs it again (`ytr_requeue()`). Else `ytr_update()` gets the
   template's `outcome` (2.5), 1 by default with `states` and no
   `key_answer`. This keeps D20 rules 2 and 12 as written. 3.11.
-- DECIDED (2026-11-11, the user accepted the loader's reading F16 of
-  experiment.md): the levels of `$outcome` in a template with states, or
+- DECIDED (2026-11-11, the loader's reading F16 of experiment.md): the levels of `$outcome` in a template with states, or
   with an `until` that has `timeout_s`, are every outcome an exit or an
   `over` can set (a literal's text, a variable's or a lookup's levels),
   `"timeout"` of an `until` with `timeout_s`, and, only where a trial can
@@ -2134,7 +2131,7 @@ D20's rules 1 to 12 hold as written, with the user's amendment of rule 5
    report restores, and an at-once row or derived event handed out
    between two reports can change (docs/sig.md, "The batch").
    Checked (2026-11-15, sig.h at 77e070b, Linux desktop, i5-14500):
-   - The reviewer's oracle with `SIG_ORACLE_FEEDN=1`, seeds 20261115,
+   - The reference oracle (`tests/adapt/sig_arm_ref.c`) with `SIG_ORACLE_FEEDN=1`, seeds 20261115,
      20261123 and 20261124, late generator on and off, 1,000 cases each:
      at 2dc806c, 131 cases where a batch lost its run again (`late_full`,
      "the batch did not fit") and one `late_far`; the fix (77e070b):
@@ -2142,7 +2139,7 @@ D20's rules 1 to 12 hold as written, with the user's amendment of rule 5
    - The model harness, the player with `--test-feed-each` against
      batches, 60 and 500 Hz, 0 and 10 ms late, 1,000 cases each: the
      data files and the `sig_arms` counts equal in every case.
-   - The examples (2d52faa, docs/player.md "Measured"): equal but for 4
+   - The examples (docs/player.md, "Format 3.11 rule 4"): equal but for 4
      `late_frames` more fed one by one, in the bimanual example at 60 Hz,
      10 ms late.
 5. **A hit that a frame finds** (a `rate` frame test, a hold that a still

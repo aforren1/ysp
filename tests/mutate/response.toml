@@ -48,7 +48,7 @@ replace = 'now_ns >= c->t_arm + c->duration_ns) {'
 id = "w-06"
 name = "negative duration accepted"
 test = "response"
-why = "v0.3.0: desc durations are int64_t ns from the caller; a negative one must be refused at open (the seconds rounding moved to the script layer)."
+why = "Desc durations are int64_t ns from the caller; a negative one must be refused at open (the seconds rounding moved to the script layer)."
 find = '    if (ns < 0 || ns > YRT_S(1e6))'
 replace = '    if (ns > YRT_S(1e6))'
 
@@ -718,7 +718,7 @@ replace = '''        ch->rx = ch->x;'''
 id = "v8-10"
 name = "cursor sums floats"
 test = "response"
-why = "B2: placing again at every sample is the v0.7 float sum; at gain 0.1 it leaves the count grid."
+why = "B2: placing again at every sample is a float sum; at gain 0.1 it leaves the count grid."
 find = '''    if (*x != yrsp__cursor_at(*o, g, *n)) { *o = *x; *n = 0; }'''
 replace = '''    { *o = *x; *n = 0; }'''
 

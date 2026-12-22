@@ -323,6 +323,6 @@ replace = '        if (d->lifetime_ns > (int64_t)1000000000 * 1000000000)'
 id = "pv-01"
 name = "values on a float"
 test = "rdk"
-why = "v0.3.0: values belong to enum rows only; a loader would take names for the speed."
+why = "Values belong to enum rows only; a loader would take names for the speed."
 find = '(uint32_t)offsetof(yrdk_field, speed), NULL },'
 replace = '(uint32_t)offsetof(yrdk_field, speed), "fast=1" },'

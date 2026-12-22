@@ -212,7 +212,7 @@ replace = '''        if (c == '"' || c == '\\') {'''
 id = "j-24"
 name = "a negative int64 written without its sign"
 test = "json"
-why = "The int64 path is a fast path beside the respelling (v0.2.0); it must spell what the respelling spells. (Until v0.1.1 this mutant skipped the path, which since v0.2.0 changes no byte.)"
+why = "The int64 path is a fast path beside the respelling; it must spell what the respelling spells."
 find = '''            if (v->i < 0) *--s = '-';'''
 replace = '''            (void)s;'''
 
@@ -320,7 +320,7 @@ name = "an odd mantissa's upper bound kept"
 test = "json"
 why = "A decimal on the upper midpoint of an odd mantissa reads back to the next double (ties to even)."
 expect = "survived"
-note = "Equivalent for doubles. The branch runs for e2 in -1..-3 (2^51 to 2^54), where the upper midpoint is v + 1/4, v + 1/2 or v + 1; worked through, the excluded and the included bound give the same quotients by 10 at every step, so the digits do not change. Measured 2026-10-21: the mutant gave Python's text for 300,000 random odd mantissas at biased exponents 1073 to 1077. Ryu keeps the line for its proof; this list keeps it as a control."
+note = "Equivalent for doubles. The branch runs for e2 in -1..-3 (2^51 to 2^54), where the upper midpoint is v + 1/4, v + 1/2 or v + 1; worked through, the excluded and the included bound give the same quotients by 10 at every step, so the digits do not change. Measured: the mutant gave Python's text for 300,000 random odd mantissas at biased exponents 1073 to 1077. Ryu keeps the line for its proof; this list keeps it as a control."
 find = '''            else vp--;'''
 replace = '''            else {}'''
 

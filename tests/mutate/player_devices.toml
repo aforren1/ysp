@@ -127,7 +127,7 @@ replace = '''        if (x && x->has_held && x->held.t_ns <= before) {'''
 id = "dv-12"
 name = "no mouse family"
 test = "devices"
-why = "0.17.0: a rig's mouse role opens ysp/eye.h's mouse emulation; without the row it is not an eye role and does not open."
+why = "A rig's mouse role opens ysp/eye.h's mouse emulation; without the row it is not an eye role and does not open."
 find = '''    { "mouse",      PL_X_EYE },   /* gaze from the screen's mouse (pl_xdev_input()) */
 '''
 replace = ''''''
@@ -308,7 +308,7 @@ replace = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dp
 id = "dv-27"
 name = "a mark's text is a row"
 test = "devices"
-why = "The out row has the mark's code; a text row for every mark doubles the marks in events.csv (0.24.0: the mark's text is joined for its numbers, with no row)."
+why = "The out row has the mark's code; a text row for every mark doubles the marks in events.csv (the mark's text is joined for its numbers, with no row)."
 find = '''    if (s->mark || !p->ds_open) return 0;'''
 replace = '''    if (!p->ds_open) return 0;'''
 
@@ -316,7 +316,7 @@ replace = '''    if (!p->ds_open) return 0;'''
 id = "dv-28"
 name = "a TEXT record's pieces are not joined"
 test = "devices"
-why = "A command of 240 characters would be 8 rows (0.24.0: of 33)."
+why = "A command of 240 characters would be 8 rows, not one."
 find = '''    return piece == room ? 0 : pl_xdev_log_text_out(p, r, s);'''
 replace = '''    return pl_xdev_log_text_out(p, r, s);'''
 
@@ -324,7 +324,7 @@ replace = '''    return pl_xdev_log_text_out(p, r, s);'''
 id = "dv-29"
 name = "records of two numbers are joined"
 test = "devices"
-why = "0.24.0: the open, the reader, the connect helper and the close write texts, so two texts' records can interleave; joined by place, one row would hold both halves."
+why = "The open, the reader, the connect helper and the close write texts, so two texts' records can interleave; joined by place, one row would hold both halves."
 find = '''        if (x->log[i].n && x->log[i].no == no) s = &x->log[i];'''
 replace = '''        if (x->log[i].n) s = &x->log[i];'''
 
@@ -377,7 +377,7 @@ replace = '''        x->eye_open = false;
 id = "dv-36"
 name = "another record of the role ends its text"
 test = "devices"
-why = "0.24.0: another thread's record (a DROP, a MARK) can come between a text's records; ending the text there splits it into two rows flagged 2."
+why = "Another thread's record (a DROP, a MARK) can come between a text's records; ending the text there splits it into two rows flagged 2."
 find = '''    if (e->kind == YEYE_REC_MARK) return 0;'''
 replace = '''    if (pl_xdev_log_end_older(p, r, 0, PL_EYE_TEXT_SLOTS) < 0) return -1;
     if (e->kind == YEYE_REC_MARK) return 0;'''
@@ -386,7 +386,7 @@ replace = '''    if (pl_xdev_log_end_older(p, r, 0, PL_EYE_TEXT_SLOTS) < 0) retu
 id = "dv-37"
 name = "the clocks' stream name is on the stack"
 test = "check"
-why = "pl_check() keeps each stream's name for the later names' checks: a name in a block that has ended is read after its scope (the review of 376cf227)."
+why = "pl_check() keeps each stream's name for the later names' checks: a name in a block that has ended is read after its scope."
 find = '''            snprintf(r->clock_name, sizeof r->clock_name, "%s_clocks", r->def->name);
             if ((r->clock_stream = pl_stream(p, r->clock_name,'''
 replace = '''            char name[YDS_MAX_NAME + 8];
@@ -397,7 +397,7 @@ replace = '''            char name[YDS_MAX_NAME + 8];
 id = "dv-38"
 name = "a label with a space ends at its first word"
 test = "devices"
-why = "ysp/eye.h's \"no eye events\" leaves 25 characters a piece, not 34: a long error would be rows that do not join (the review of 376cf227)."
+why = "ysp/eye.h's \"no eye events\" leaves 25 characters a piece, not 34: a long error would be rows that do not join."
 find = '''        if (n >= m && memcmp(t, spaced[i], m) == 0 && (n == m || t[m] == ' ')) w = m;'''
 replace = '''        (void)m;'''
 
@@ -619,7 +619,7 @@ replace = ''''''
 id = "dv-68"
 name = "a box record's room is v0.8.0's"
 test = "devices"
-why = "ysp/device.h 0.9.0 keeps two bytes for the numbers: a full record of 33 characters for \"key\" would end its text."
+why = "ysp/device.h keeps two bytes for the numbers: a full record of 33 characters for \"key\" would end its text."
 find = '''    room = (size_t)CAP - 4 - w;
     if (x->n && x->no == no'''
 replace = '''    room = (size_t)CAP - 2 - w;
@@ -707,7 +707,7 @@ replace = ''''''
 id = "dv-78"
 name = "an eye record's room is v0.10.0's"
 test = "devices"
-why = "ysp/eye.h 0.11.0 keeps two bytes for the numbers: a full record of 33 characters for \"cmd\" would end its text."
+why = "ysp/eye.h keeps two bytes for the numbers: a full record of 33 characters for \"cmd\" would end its text."
 find = '''    room = (size_t)CAP - 4 - w;
     for (i = 0; i < PL_EYE_TEXT_SLOTS; i++)'''
 replace = '''    room = (size_t)CAP - 2 - w;

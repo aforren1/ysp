@@ -6,7 +6,8 @@
  * libinput (its own path context on the node, as Xorg's libinput driver
  * has), at the X server (XI2 raw button events, through SDL's X11 hook)
  * and in SDL's event stream. A fullscreen ysp/screen.h GLX_OML window
- * takes the clicks. docs/screen.md, "Fast clicks" has the results.
+ * takes the clicks. docs/screen.md, "Fast clicks on Linux X11" has the
+ * results.
  *
  *   cc -O2 -std=c11 -D_GNU_SOURCE -Iinclude -I$SDL3/include \
  *      tests/probe/input_evdev/click_debounce.c -o click_debounce \

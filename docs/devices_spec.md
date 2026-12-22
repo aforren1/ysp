@@ -600,9 +600,9 @@ each family's identify step, and refuses to start when a required role
 is unbound, fails identify, or is below `min_tier`. The refusal names the
 role and what was found.
 
-#### The rig profile file (decided 2026-10-09, user; built)
+#### The rig profile file (decided 2026-10-09; built)
 
-Proposed in step 3; the user accepted it on 2026-10-09. Built as
+Proposed in step 3; accepted on 2026-10-09. Built as
 `ysp/rigfile.h` v0.1.0 on `ysp/json.h` v0.1.0 (docs/device.md, "The rig
 profile"; docs/json.md). The format of the experiment definition is not
 decided (rig_spec 6); the profile should use the same syntax.
@@ -675,10 +675,10 @@ What the build settled (2026-10-09):
 
 #### The signal block (G18; proposed 2026-11-16; the profile's part built)
 
-Status: the user decided three of its choices on 2026-11-16 (a mouse is
-bound by a click at the start, not by a stored key; an adapter is a
-named preset, not a node list; display units convert by the `view`
-block) and accepted the rest the same day. Built the same day: (1)
+Status: decided 2026-11-16: three of its choices (a mouse is bound by a
+click at the start, not by a stored key; an adapter is a named preset,
+not a node list; display units convert by the `view` block) and the rest
+as proposed. Built: (1)
 ysp/rigfile.h 0.6.0 (docs/device.md, "The signal adapters"); (2) the
 player 0.13.0 and (3) its real runs on uinput mice (docs/player.md,
 "Signal roles on a rig"). The real runs changed two points: a click
@@ -768,7 +768,7 @@ window asks again, as `trial_bimanual.c` does. Shift+Esc ends the
 session. On `--sim`, the scripted participant's devices bind in role
 order, with no click.
 
-**A mouse removed during a session** (decided by the user 2026-11-16).
+**A mouse removed during a session** (decided 2026-11-16).
 Its role gets no more samples, and plugged in again it gets a new id
 (X can give it the removed one's). The player asks for a click at once,
 for each role whose mouse is gone, in role order, with the rules above;
@@ -1022,8 +1022,8 @@ After these, in order:
 
 ## 16. Decisions (2026-10-08)
 
-The user answered questions 4, 5 and 9. The coordinator's recommendations
-for the others are defaults: adopt unless the user changes them.
+Rows with the status "User" record the rig owner's answer. Rows with the
+status "Default" take the recommended answer.
 
 | # | Question | Decision | Status |
 |---|---|---|---|
@@ -1034,7 +1034,7 @@ for the others are defaults: adopt unless the user changes them.
 | 5 | Parts on hand | A USB-serial adapter and Arduino, Teensy and RP2040 boards | User |
 | 6 | Threads or processes for vendor libraries | Threads first. A helper process only if a measurement shows interference | Default |
 | 7 | Vendor glue | Headers that load the vendor library at run time (the ANGLE pattern); player modules later | Default |
-| 8 | The rig profile | A file on the rig, outside the pack, in `yrt_user_dir(YRT_DIR_CONFIG, "rig")` (`ysp/rt.h` v0.7.0, added 2026-10-08). Its format (11.2): accepted by the user on 2026-10-09, built as `ysp/rigfile.h` v0.1.0 | Default; format: user |
+| 8 | The rig profile | A file on the rig, outside the pack, in `yrt_user_dir(YRT_DIR_CONFIG, "rig")` (`ysp/rt.h` v0.7.0, added 2026-10-08). Its format (11.2): accepted on 2026-10-09, built as `ysp/rigfile.h` v0.1.0 | Default; format: user |
 | 9 | Devices first in hardware | About three response devices, Cedrus among them: the XID decoder first; the user names the other two | User |
 | 10 | Names | `ysp/device.h` (`ydev_`), `ysp/box.h` (`ybox_`) | Default |
 | 11 | `ysp/screen.h` device record | Add the Raw Input path and the match key, in a later step | Default |

@@ -44,12 +44,10 @@
 
 #include <math.h>
 
-/* The distribution's version is the header's, plus a fourth component that
- * counts changes to this binding alone (0.4.0.1: times in seconds), so such
- * a change gets a new version without naming a header that does not exist.
- * When the header's version moves, drop the suffix here and in
- * pyproject.toml; tests/test_parallel.py checks that the two agree. */
-#define PP_VERSION YPAR_VERSION_STRING   /* a binding-only change adds a fourth number (docs/bindings.md, "Versions") */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_parallel.py checks it against
+ * pyproject.toml. */
+#define PP_VERSION YPAR_VERSION_STRING
 
 /* An OS mutex, not PyThread_type_lock: the PyThread_* functions are listed
  * in the stable ABI, but python3.dll did not export them before CPython 3.10
@@ -593,8 +591,8 @@ PyMODINIT_FUNC PyInit_parallel(void) {
     }
 
     /* The enum classes; Policy is ysp.rt's (an older ysp-rt without it fails
-     * here, at the import). The flat BACKEND_*, STATUS_*, CONTROL_* and
-     * ASYNC_* constants are gone (docs/bindings.md, "One way: enums"). LPT1
+     * here, at the import). No flat BACKEND_*, STATUS_*, CONTROL_* or
+     * ASYNC_* constants (docs/bindings.md, "One way: enums"). LPT1
      * to LPT3 stay ints: base_addr takes any address. */
     {
         PyObject* enum_mod = PyImport_ImportModule("enum");

@@ -59,12 +59,8 @@
 #include "../../tests/adapt/dpx_fake.h"
 #include "../python/ysp_dpx/ysp_dpx_bind.h"
 
-/* The binding's own version; the second output of 'version' is the header's. */
-/* 2.1.0: 'stats' has flips, flips_failed, out_err and out_err_out (ysp/dpx.h v0.2.0). */
-/* 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
- * 'constants' only for the events' numbers; no 'strerror', 'seq_name', no
- * *_name fields; 'subframes' takes rear and ceiling, as 'orient'.
- * 1.0.1: constants ORIENT_REAR, ORIENT_CEILING */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define DX_BINDING_VERSION "2.1.0"
 #define DX_QUEUE_DEFAULT 1024u
 #define DX_QUEUE_MAX (1u << 20)

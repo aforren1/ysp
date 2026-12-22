@@ -632,7 +632,7 @@ stores them (pack.md 18). The decisions are the user's of 2026-11-18
     outline's control-point box is cut into it: each contour clipped to
     the four half-planes, the parts outside replaced by the boundary
     line, then resolved; a box that does not cut adds nothing.
-  - The paint is a **paint record** of texels (gfx.md, "Paint records"):
+  - The paint is a **paint record** of texels (ysp/gfx.h, PAINT RECORDS):
     a solid; a linear gradient as an affine function t of the em point
     (COLRv1's p0, p1 and the normal to p2 - p0, through the inverse of
     the gradient's own transform); a radial gradient as a 2x3 matrix to
@@ -677,7 +677,7 @@ stores them (pack.md 18). The decisions are the user's of 2026-11-18
 
 ### The default emoji font
 
-Twemoji Mozilla v0.7.0 (the user's decision, 2026-11-18): COLR version 0,
+Twemoji Mozilla v0.7.0: COLR version 0,
 3,689 color glyphs, no gradients and no transforms, so every glyph draws
 exactly (0 refused; 33,179 layers, no layer glyph of its own), and the
 smallest pack of the fonts measured (pack.md 18). "Default" means:

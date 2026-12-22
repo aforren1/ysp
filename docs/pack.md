@@ -2573,7 +2573,7 @@ stores and refuses. ysp/gfx.h draws the layers (gfx.md, "v0.22.0").
   or rebuild the pack". `ypak verify` checks that the manifest's version
   equals the comment's.
 - **CURVESET** (4.4), flag bit 1 `YPAK_CSET_COLOR`, em units only: texels
-  0 to P - 1 are paint records (gfx.md, "Paint records"), the curves
+  0 to P - 1 are paint records (ysp/gfx.h, PAINT RECORDS), the curves
   follow; the glyph table holds the font's glyphs and then the layer
   glyphs (a glyph under a baked transform, or cut by its clip box), G =
   font glyphs + layer glyphs. The curve set format stays version 1. The

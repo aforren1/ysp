@@ -47,29 +47,8 @@
 #include "ysp_box_enums.h"
 #include "../python/ysp_rigfile/ysp_rigfile_bind.h"
 
-/* 2.0.0: enums as names in and out (family, check, kind, tier, clock,
- * pixel_mode, model), no family_id, *_name or 'check_name'; 'desc' for eye
- * and dpx roles. 1.2.0: role eye and dpx, 'set_option' (ysp/rigfile.h
- * v0.7.0); 1.1.0: info.signals (v0.6.0). 2.1.0: kinds 'user+1' to 'user+7'
- * in and out (the caller's 9 to 15). 2.2.0: families 'mouse' and 'webcam'
- * (ysp/rigfile.h v0.8.0); role eye has camera, camera_size, threads,
- * workers, cpus; 'desc' of a mouse role has no address, of a webcam role
- * is refused (ysp_eye opens no webcam). 2.3.0: 'desc' of a webcam role,
- * with a cam struct of what the rig names (ysp_eye 2.2.0 opens it). 2.4.0
- * (ysp/rigfile.h v0.9.0): role eye has edf, false when the program opens
- * no data file on an EyeLink Host PC. 2.4.1 (v0.10.0): the bind message
- * gives the lsl key rule. 2.4.2 (v0.10.1): a ' binds in any key that the
- * load takes; the message names control characters and UTF-8. 2.5.0
- * (v0.11.0): role eye has commands and restore, cell rows; 'desc' of an
- * eye role carries them for ysp_eye('open') (ysp_eye 2.4.0); 'set_option'
- * takes a cell array of strings as a JSON list. 3.0.0 (v0.11.1): 'desc' of
- * an eyelink role names the restore list eyelink_restore, the field of
- * ysp_eye 3.0.0's open; role eye keeps restore, the profile's option.
- * 3.1.0 (v0.12.0): info.signals has tracker and eye, the eye adapter's
- * role and eye ('left', 'right', 'both'; '' for a raw mouse); an eye
- * signal's per_count and device are empty. 3.2.0 (v0.13.0): info.audio
- * and info.monitor, the sound device and the display the program opens;
- * 'set_audio', 'clear_audio', 'set_monitor' and 'clear_monitor'. */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define RM_BINDING_VERSION "3.2.0"
 
 static void rm_destroy(void* p) { free(p); }

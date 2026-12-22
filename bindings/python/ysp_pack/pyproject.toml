@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-pack"
-version = "0.5.0.3"  # binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.5.0.2: ysp/pack.h v0.5.0 (pack format 2), binding change 2 (Verify and Kind as members only, Entry.flags gone, the stub; .1 was the CPython 3.10 floor); tests/test_pack.py checks it against __version__
+version = "0.5.0.3"  # ysp/pack.h's version; a fourth number counts binding-only changes (docs/bindings.md, "Versions"); tests/test_pack.py checks it against __version__
 description = "Read and verify ysp packs: store-only zip, 4 KiB aligned entries, XXH64 chunk hashes, SHA-256 manifest"
 readme = "README.md"
 requires-python = ">=3.11"

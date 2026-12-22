@@ -241,7 +241,7 @@ again, the fourth 10-minute MATLAB windowed run in a row to do so.
 
 ### Disturbances
 
-The machine was shared: other workers' editors, agents and builds ran
+The machine was shared: other editors, builds and tests ran
 between the runs, and the guard checks the load only when a run starts.
 Several runs show another window over the stimulus window (OCCLUDED
 records with `begin()` waits of 65 to 300 ms: C fullscreen N = 10,

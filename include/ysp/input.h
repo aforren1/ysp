@@ -112,8 +112,8 @@
  *   ysp/response.h's result copies the responding source's tier, bounds
  *   and partial flag next to the onset's tier; it computes no combined
  *   uncertainty, because the two rest on different evidence.
- *   Measured on one Windows 11 machine (docs/response.md and
- *   docs/screen.md have the tables): SDL 3.4's raw keyboard path stamped
+ *   Measured on one Windows 11 machine (docs/screen.md, "Input
+ *   timestamps", has the table): SDL 3.4's raw keyboard path stamped
  *   keys sent with SendInput 0.16 to 0.67 ms after the call; the message
  *   path 6.2 ms before to 12.1 ms after. Mouse, touch and pen
  *   events are stamped with the message time (read in SDL 3.4's source),
@@ -126,7 +126,8 @@
  *   NSEvent.timestamp itself (ctx.os_stamps, ctx.t_os); with that,
  *   keys posted with CGEventPost or CGEventPostToPid were stamped after
  *   the post as yin_sdl_source() states (host part only).
- *   Linux X11 (one Debian 12 desktop, SDL 3.4.18):
+ *   Linux X11 (one Debian 12 desktop, SDL 3.4.18; docs/input.md,
+ *   "Decisions"):
  *   SDL stamps a mouse button, motion, touch or pen event with
  *   SDL_GetTicksNS() when its pump reads the X event, not with the X
  *   server's time (X11_GetEventTimestamp(), read in its source): a poll,

@@ -217,7 +217,7 @@ replace = '''        p->events_end = p->q.t;'''
 id = "r-24"
 name = "a yield frame draws the stimuli"
 test = "player"
-why = "Round 2 item 4: t_r2_yield_draws_nothing."
+why = "A yield frame draws nothing (t_r2_yield_draws_nothing)."
 find = '''    drawn = p->in_trial;'''
 replace = '''    drawn = true;'''
 
@@ -322,7 +322,7 @@ replace = ''''''
 id = "r-37"
 name = "a stimulus left on has no offset"
 test = "player"
-why = "Round 2 low item: its offset is the trial's end (t_r2_low)."
+why = "A stimulus left on has its offset at the trial's end (t_r2_low)."
 find = '''        if (rec->index == end_frame) st->offset_ns = rec->onset ? rec->onset : rec->planned;'''
 replace = ''''''
 
@@ -330,7 +330,7 @@ replace = ''''''
 id = "r-38"
 name = "a held key's release goes to the running collector"
 test = "player"
-why = "Round 2 item 3: t_r2_release_other_template."
+why = "A held key's release belongs to the template that took the press (t_r2_release_other_template)."
 find = '''        if (p->release_due) { yrsp_feed(p->release_to, &p->release_ev); p->release_due = false; }'''
 replace = '''        if (p->release_due) { yrsp_feed(t->collector, &p->release_ev); p->release_due = false; }'''
 
@@ -338,7 +338,7 @@ replace = '''        if (p->release_due) { yrsp_feed(t->collector, &p->release_e
 id = "r-39"
 name = "a vars name read as another leaf's table column"
 test = "player"
-why = "Round 2 low item: t_r2_low's shared column."
+why = "A vars name must not read another leaf's table column (t_r2_low's shared column)."
 find = '''                            is_var = 1;
                         }'''
 replace = '''                        }'''
@@ -347,7 +347,7 @@ replace = '''                        }'''
 id = "r-20"
 name = "flushed steps renumbered from 0"
 test = "player"
-why = "Round 3: a flushed stream equals an unflushed one (t_fix_rdk_limit)."
+why = "A flushed stream equals an unflushed one (t_fix_rdk_limit)."
 find = '''        sr.update = s->n_flushed + k;'''
 replace = '''        sr.update = k;'''
 
@@ -355,7 +355,7 @@ replace = '''        sr.update = k;'''
 id = "r-26"
 name = "leaf runs past the seed log not counted"
 test = "player"
-why = "Round 3: node_seeds_unlogged (t_fix_walk_budget)."
+why = "Leaf runs past the seed log are counted (node_seeds_unlogged, t_fix_walk_budget)."
 find = '''        p->n_seeds_unlogged++;'''
 replace = ''''''
 
@@ -363,7 +363,7 @@ replace = ''''''
 id = "r-40"
 name = "the updates column misses the flushed steps"
 test = "player"
-why = "Round 3: _updates equal flushed or not."
+why = "_updates is equal flushed or not."
 find = '''v = p->stims[p->csrc[i].ref].n_flushed + p->stims[p->csrc[i].ref].n_steps;'''
 replace = '''v = p->stims[p->csrc[i].ref].n_steps;'''
 
@@ -371,7 +371,7 @@ replace = '''v = p->stims[p->csrc[i].ref].n_steps;'''
 id = "r-41"
 name = "a full buffer drops its steps"
 test = "player"
-why = "Round 3: a full buffer goes to the stream."
+why = "A full buffer goes to the stream."
 find = '''                if (s->n_steps >= s->max_steps && pl_rdk_flush(p, s) < 0) return -1;'''
 replace = '''                if (s->n_steps >= s->max_steps) s->n_steps = 0;'''
 
@@ -379,7 +379,7 @@ replace = '''                if (s->n_steps >= s->max_steps) s->n_steps = 0;'''
 id = "r-42"
 name = "the flushed count carries into the next trial"
 test = "player"
-why = "Round 3: every step is in the stream once."
+why = "Every step is in the stream once."
 find = '''            s->n_steps = 0;
             s->n_flushed = 0;'''
 replace = '''            s->n_steps = 0;'''
@@ -388,7 +388,7 @@ replace = '''            s->n_steps = 0;'''
 id = "r-43"
 name = "a leaf loop pass with no trials loops on"
 test = "player"
-why = "Round 4: a done track spun the loop (t_r4_leaf_loop_done_track)."
+why = "A done track spins the loop (t_r4_leaf_loop_done_track)."
 find = ''' && p->leaf_pass_trials > 0) {'''
 replace = ''') {'''
 
@@ -398,7 +398,7 @@ name = "a leaf reopen does not yield"
 test = "player"
 expect = "survived"
 note = "A second guard: with the empty-pass rule (r-43) every reopen follows a pass that gave trials, so a frame never reaches the budget through reopens alone."
-why = "Round 4."
+why = "A leaf reopen yields."
 find = '''                    if (p->walk_frame_steps > PL_WALK_PER_FRAME) return 2;
                     continue;'''
 replace = '''                    continue;'''
@@ -407,7 +407,7 @@ replace = '''                    continue;'''
 id = "r-45"
 name = "a full requeue history stops without its name"
 test = "player"
-why = "Round 4: the stop names the trial and the requeues (t_r4_requeue_full)."
+why = "The stop names the trial and the requeues (t_r4_requeue_full)."
 find = '''        if (r == YTR_ERR_FULL) {'''
 replace = '''        if (0) {'''
 
@@ -623,7 +623,7 @@ replace = '''    if (p->out_tail[k] - p->out_head[k] > PL_OUT_PENDING) pl_out_ex
 id = "r-v2-01"
 name = "version 2's scripted participant reads the next trial's row"
 test = "player"
-why = "Found in the second review's round: version 2 counts the trial before its plan (mut_test.c case_v2_outcome)."
+why = "Version 2 counts the trial before its plan (mut_test.c case_v2_outcome)."
 find = '''            pl_participant_plan(p, p->global_trial - 1);'''
 replace = '''            pl_participant_plan(p, p->global_trial);'''
 
@@ -632,8 +632,8 @@ id = "r-v2-02"
 name = "a hit's state's frame not in the stimulus's counts"
 test = "player"
 expect = "survived"
-note = "Not reached since player 0.10.0: rv7's hold (sample rate) is found by the settle at the frame's onset, before the first evaluate, so b's table lands there. The second evaluate now follows only hits that ysig_frame() finds (frame-rate tests, views); no test has one that starts a state with a stimulus. Killed by rv7_frames before."
-why = "Review item 7 (rv7): the frame's visibility read before the second evaluate."
+note = "Not reached: rv7's hold (sample rate) is found by the settle at the frame's onset, before the first evaluate, so b's table lands there. The second evaluate follows only hits that ysig_frame() finds (frame-rate tests, views); no test has one that starts a state with a stimulus."
+why = "The frame's visibility must be read before the second evaluate (rv7)."
 find = '''        if (p->tmpl->v2) {
             YRT_ZONE(zg, "pl.v2_frame");
             rc = pl_v2_frame_eval(p, f);
@@ -653,7 +653,7 @@ replace = '''        pl_frame_vis(p, f);
 id = "r-v2-03"
 name = "an events template's response does not build after"
 test = "player"
-why = "Review item 3 (rv3)."
+why = "An events template's response builds its after (rv3)."
 find = '''                if (pl_v2_events_response(p, bt) < 0) return -1;'''
 replace = ''''''
 
@@ -661,7 +661,7 @@ replace = ''''''
 id = "r-v2-04"
 name = "the timed exits not taken after the collector"
 test = "player"
-why = "Third re-review 10: the timed exits moved after the response's collector."
+why = "The timed exits moved after the response's collector."
 find = '''    if (p->in_trial && p->tmpl->v2 && pl_v2_frame_timed(p, f) < 0) return -1;'''
 replace = ''''''
 
@@ -669,7 +669,7 @@ replace = ''''''
 id = "r-v2-05"
 name = "the key response's collector after the hits"
 test = "player"
-why = "Final review 8 (rv5_n10_0.29): a press 5 ms before a hit wins."
+why = "A press 5 ms before a hit wins (rv5_n10_0.29)."
 find = '''    key_first = p->v2s && p->in_trial && p->tmpl && p->tmpl->v2 && p->tmpl->collector && p->tmpl->def->response &&'''
 replace = '''    key_first = 0 && p->v2s && p->in_trial && p->tmpl && p->tmpl->v2 && p->tmpl->collector && p->tmpl->def->response &&'''
 
@@ -677,7 +677,7 @@ replace = '''    key_first = 0 && p->v2s && p->in_trial && p->tmpl && p->tmpl->v
 id = "r-v2-06"
 name = "F37's run-time check removed"
 test = "player"
-why = "Final review 7 (rv5_f37_sess_v1, _v2): a session's duration_s of 0 refused by name."
+why = "A session's duration_s of 0 is refused by name (rv5_f37_sess_v1, _v2)."
 find = '''    if (!r || r->signal_choices || r->ends_trial || r->max_responses > 0 || dur > 0) return 0;'''
 replace = '''    return 0;'''
 
@@ -685,7 +685,7 @@ replace = '''    return 0;'''
 id = "r-v2-07"
 name = "version 1 skips F37's run-time check"
 test = "player"
-why = "Final review 7 (rv5_f37_sess_v1)."
+why = "Version 1 runs F37's check too (rv5_f37_sess_v1)."
 find = '''            if (pl_window_check(p, d, dur, minrt) < 0) return -1;'''
 replace = ''''''
 
@@ -735,7 +735,7 @@ replace = '''             0)) {'''
 id = "r-v2-13"
 name = "the script's overlap check in double seconds"
 test = "player"
-why = "The model's finding 2 (vm_two_exact): 0.603333344 + 0.02 rounds past 0.623333344 in doubles."
+why = "0.603333344 + 0.02 rounds past 0.623333344 in doubles (vm_two_exact)."
 find = '''             llround(rt * 1e9) < llround(p->script[p->n_script - 1].rt_s * 1e9) + llround(p->script[p->n_script - 1].hold_s * 1e9))) {'''
 replace = '''             rt < p->script[p->n_script - 1].rt_s + p->script[p->n_script - 1].hold_s)) {'''
 
@@ -842,7 +842,7 @@ id = "rr-23"
 env = { YPL_REAL_CASES = "devices" }
 name = "the session's end does not copy the tracker's file"
 test = "real"
-why = "The EDF would stay on the Host PC after every session (0.18.0); pl_close() copies only after an error."
+why = "The EDF would stay on the Host PC after every session; pl_close() copies only after an error."
 find = '''    if (!p->args.sim) (void)pl_xdev_edf(p);'''
 replace = ''''''
 
@@ -913,7 +913,7 @@ id = "rr-30"
 env = { YPL_REAL_CASES = "oddball" }
 name = "a box's TEXT records are dropped"
 test = "real"
-why = "Player 0.23.0: the role and port records of the TriggerBox are device_text rows of events.csv (real_test.py, check_identity())."
+why = "The role and port records of the TriggerBox are device_text rows of events.csv (real_test.py, check_identity())."
 find = '''        if (rc == 0) rc = pl_dev_log(p, r);'''
 replace = ''''''
 
@@ -922,7 +922,7 @@ id = "rr-31"
 env = { YPL_REAL_CASES = "oddball" }
 name = "session.json's box row has no port or identity"
 test = "real"
-why = "Player 0.23.0: the devices row names the port and which device (real_test.py, check_identity())."
+why = "The devices row names the port and which device (real_test.py, check_identity())."
 find = '''                pl_dev_session(r, &a, o);   /* a box: its port and which device (devices.c) */'''
 replace = ''''''
 

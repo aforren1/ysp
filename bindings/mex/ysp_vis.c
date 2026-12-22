@@ -348,8 +348,8 @@ static mxArray* vx_records(const yscr_record* r, int n, const yscr_screen* scr) 
 
 /* Records as one n x 16 double matrix (the open option frame='row'): index,
  * target, planned, onset, residual (s), dropped, path, tier, flags, then the
- * seven phases (s; NaN unknown; 1.5.0 added the extension phase). One array: a struct of records cost 3.5 us
- * a record in MATLAB and 94 us in Octave (bench_frame.m, 2026-10-27). */
+ * seven phases (s; NaN unknown). One array: a struct of records cost 3.5 us
+ * a record in MATLAB and 94 us in Octave (bench_frame.m). */
 #define VX_REC_COLS (9 + YSCR_N_PHASES)
 static mxArray* vx_records_matrix(const yscr_record* r, int n) {
     mxArray* m = mxCreateDoubleMatrix((size_t)(n > 0 ? n : 0), VX_REC_COLS, mxREAL);

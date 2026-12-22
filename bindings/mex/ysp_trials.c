@@ -57,7 +57,9 @@
 #include "../python/ysp_trials/ysp_trials_bind.h"
 #include "ysp_mex_enum.h"
 
-#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out (2026-12-14) */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
+#define MEX_BINDING_VERSION "2.0.0"
 
 struct tn;
 typedef struct tn_track {
@@ -288,9 +290,10 @@ static char* t_dup(const mxArray* a, const char* what) {
 
 /* Element e of a jitter struct array into j. Strings go to str[4] (name,
  * lo, hi, scale column; malloc'd, the caller frees), values to vals. The
- * struct holds seconds; the header takes nanoseconds since v0.3.0, and
- * ytr__s_ns() converts the way v0.2.1 read seconds (-1 ns, which the header
- * refuses by name, for a value outside [0, 1e6] s). */
+ * struct holds seconds; the header takes nanoseconds, and ytr__s_ns()
+ * converts them as the header converts a column's seconds, so a value
+ * gives the same nanosecond either way (-1 ns, which the header refuses by
+ * name, for a value outside [0, 1e6] s). */
 static void t_jitter_desc(const mxArray* s, size_t e, ytr_jitter_desc* j, char** str, int64_t* vals) {
     const mxArray* f;
     int k;

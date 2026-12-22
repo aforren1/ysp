@@ -61,9 +61,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The distribution's version is the header's (docs/bindings.md, Versions);
- * tests/test_dataset.py checks that this and pyproject.toml agree. */
-#define DS_VERSION YDS_VERSION_STRING ".2"   /* .2: the CPython 3.11 floor (2026-12-15); .1: ColType, members only (binding change 1, 2026-12-14) */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_dataset.py checks it against
+ * pyproject.toml. */
+#define DS_VERSION YDS_VERSION_STRING ".2"
 
 static PyObject* DsError;
 static ysp_penum ds_pe_col_type;   /* ColType (ysp_dataset_bind.h): a column's type */

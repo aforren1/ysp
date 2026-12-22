@@ -56,9 +56,9 @@
 
 #include <stddef.h>
 
-/* The binding's own version (README.md, "Versions"); the second output of
- * 'version' is the header's. */
-#define TLM_VERSION "3.1.0"   /* 3.1.0: 'periodic', the periodic op, 'value_at', 'periodic_info' (header 0.9.0, 2026-12-15); 3.0.0: a user kind is 'user+n', not a number (2026-12-14); 2.0.0: enums as names only, 'constants' (2026-12-14); 1.1.0: the shared table, 'pins', busy */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
+#define TLM_VERSION "3.1.0"
 #define TLM_S_MAX 4611686018.0
 
 enum { TLM_TIMELINE = 1, TLM_SEQ = 2 };

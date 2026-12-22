@@ -76,13 +76,8 @@
 #include "../python/ysp_serial/ysp_serial_bind.h"
 #include "ysp_mex_enum.h"
 
-/* The binding's own version, apart from ysp/serial.h's: 2.0.0 moved every
- * time to seconds (v1 took ms and us) and added the async reader; 2.1.0
- * adds the min_hold setting of ysp/serial.h v0.6.0; 2.2.0 adds the port's
- * driver and rts_via_dtr ('info', 'list', 'find') of v0.6.1; 3.0.0 takes
- * and gives the names of ysp_serial_bind.h's tables in any case, and
- * 'lines' gives a cell of the asserted lines' names (the mask and the
- * logical fields are gone). */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define PS_BINDING_VERSION "3.0.0"
 
 #if defined(_WIN32)

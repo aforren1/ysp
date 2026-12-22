@@ -839,7 +839,7 @@ replace = '''            if (n_names > YTR_DATA_MAX_COLS)
 id = "x-17"
 name = "the header line from the row buffer"
 test = "trials"
-why = "G10: before v0.6 the header went through the 8 KB buffer; 256 long names must still all be written."
+why = "G10: the header line must not go through the 8 KB buffer; 256 long names must still all be written."
 find = '''    for (i = 0; i < n_names; i++) {
         if (i > 0) ytr__dputc(w, ',');'''
 replace = '''    for (i = 0; i < n_names && i < 100; i++) {
@@ -851,7 +851,7 @@ replace = '''    for (i = 0; i < n_names && i < 100; i++) {
 id = "x-18"
 name = "no trial_seed in the data line"
 test = "trials"
-why = "A data file must give each trial's stimulus seed without the D8 hash re-run (the user, 2026-10-21)."
+why = "A data file must give each trial's stimulus seed without the D8 hash re-run."
 find = 'if (t->v6) ytr__cat(&s, ",x%016llx", (unsigned long long)ytr_trial_seed(t, i));'
 replace = 'if (0) ytr__cat(&s, ",x%016llx", (unsigned long long)ytr_trial_seed(t, i));'
 
@@ -879,8 +879,8 @@ why = "The header and the rows would have different column counts."
 find = 'if (k == 0 && t->v6) return "trial_seed";'
 replace = 'if (0) return "trial_seed";'
 
-# v0.6.1: YTR_FLUSH_SYNC on macOS (docs/trials.md, "F_FULLFSYNC on
-# macOS"). The code exists on macOS only, so these run there; elsewhere the
+# v0.6.1: YTR_FLUSH_SYNC on macOS (docs/trials.md, "v0.6.1: F_FULLFSYNC
+# on macOS"). The code exists on macOS only, so these run there; elsewhere the
 # anchor matches and the test cannot see the change.
 
 [[mutant]]
@@ -1141,7 +1141,7 @@ replace = '''    if (t->walk_at[j] >= 0) {
 id = "v081-01"
 name = "walk: the diagonal by sqrt of squares"
 test = "trials"
-why = "Review 5: a box of 1e200 overflows to an infinite diagonal and takes any step; a box of 1e-200 underflows to 0."
+why = "A box of 1e200 overflows to an infinite diagonal and takes any step; a box of 1e-200 underflows to 0."
 find = '    if (!(s->step > 0) || !(2.0 * s->step < hypot(dx, dy)))'
 replace = '    if (!(s->step > 0) || !(2.0 * s->step < sqrt(dx * dx + dy * dy)))'
 
@@ -1149,7 +1149,7 @@ replace = '    if (!(s->step > 0) || !(2.0 * s->step < sqrt(dx * dx + dy * dy)))
 id = "v081-02"
 name = "walk: a snapshot's from point outside the box loads"
 test = "trials"
-why = "Review 6: a corrupt from point (1e300) would give a wrong from and deg."
+why = "A corrupt from point (1e300) would give a wrong from and deg."
 find = '                                       : !(q[2] >= bx[1] && q[2] <= bx[2] && q[3] >= bx[3] && q[3] <= bx[4]))'
 replace = '                                       : 0)'
 
@@ -1157,7 +1157,7 @@ replace = '                                       : 0)'
 id = "v081-03"
 name = "walk: a snapshot's point not a step from its from point loads"
 test = "trials"
-why = "Review 6: a point in the box but off the walk would continue another walk."
+why = "A point in the box but off the walk would continue another walk."
 find = '                else if (!(fabs(hypot(q[0] - q[2], q[1] - q[3]) - bx[0]) <= 8.0 * 2.220446049250313e-16 * mag))'
 replace = '                else if (0)'
 
@@ -1165,7 +1165,7 @@ replace = '                else if (0)'
 id = "v081-04"
 name = "walk: trial 0's from point not checked against the start"
 test = "trials"
-why = "Review 6: trial 0 moves from the start, exactly."
+why = "Trial 0 moves from the start, exactly."
 find = '                if (t->walk_at[j] == 0 ? !(q[2] == bx[5] && q[3] == bx[6])'
 replace = '                if (t->walk_at[j] == 0 ? 0'
 
@@ -1173,7 +1173,7 @@ replace = '                if (t->walk_at[j] == 0 ? 0'
 id = "v081-05"
 name = "walk: deg -180 kept"
 test = "trials"
-why = "Review 8: the documented range is (-180, 180]."
+why = "The documented range is (-180, 180]."
 find = '    if (out[4] <= -180.0) out[4] += 360.0;'
 replace = '    (void)0;'
 
@@ -1181,7 +1181,7 @@ replace = '    (void)0;'
 id = "v081-06"
 name = "walk: deg -0 kept"
 test = "trials"
-why = "Review 8: -0 writes as -0 in the data line."
+why = "-0 writes as -0 in the data line."
 find = '    if (out[4] == 0.0) out[4] = 0.0;'
 replace = '    (void)0;'
 
@@ -1189,6 +1189,6 @@ replace = '    (void)0;'
 id = "v081-07"
 name = "walk: restore() writes over the walk's message"
 test = "trials"
-why = "Review 7: the session's error must name the walk."
+why = "The session's error must name the walk."
 find = '    return ytr__note_walk(t, ytr__restore(t, outcomes, records, n), 0, "ytr_restore");'
 replace = '    return ytr__note(t, ytr__restore(t, outcomes, records, n), 0, "ytr_restore");'

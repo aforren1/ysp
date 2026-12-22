@@ -710,7 +710,7 @@ replace = '''
 id = "v07-03"
 name = "a channel tween returns with the same ease"
 test = "timeline"
-why = "ytl_tween()'s return key carries the reverse ease (the v0.6.0 rule)."
+why = "ytl_tween()'s return key carries the reverse ease."
 find = '        c->ik[1].ease = (uint8_t)ytl__ease_rev(p->ease);'
 replace = '        c->ik[1].ease = (uint8_t)p->ease;'
 

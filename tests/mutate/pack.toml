@@ -15,7 +15,7 @@ timeout = 300
 id = "c-01"
 name = "format 3 read as 2"
 test = "pack"
-why = "An unknown format version must be refused, not parsed as the known one (v0.5.0: 1 and 2 are known)."
+why = "An unknown format version must be refused, not parsed as a known one."
 find = 'if (v < YPAK_FORMAT_MIN || v > YPAK_FORMAT)'
 replace = 'if (v < YPAK_FORMAT_MIN || v > YPAK_FORMAT + 1)'
 
@@ -23,7 +23,7 @@ replace = 'if (v < YPAK_FORMAT_MIN || v > YPAK_FORMAT + 1)'
 id = "c-01b"
 name = "format 0 read"
 test = "pack"
-why = "v0.5.0: below the oldest format is unknown too."
+why = "Below the oldest format is unknown too."
 find = 'if (v < YPAK_FORMAT_MIN || v > YPAK_FORMAT)'
 replace = 'if (v > YPAK_FORMAT)'
 
@@ -31,7 +31,7 @@ replace = 'if (v > YPAK_FORMAT)'
 id = "c-01c"
 name = "format 2 refused"
 test = "pack"
-why = "v0.5.0: a pack with color glyphs is format 2; this reader must open it."
+why = "A pack with color glyphs is format 2; this reader must open it."
 find = 'if (v < YPAK_FORMAT_MIN || v > YPAK_FORMAT)'
 replace = 'if (v < YPAK_FORMAT_MIN || v > YPAK_FORMAT_MIN)'
 

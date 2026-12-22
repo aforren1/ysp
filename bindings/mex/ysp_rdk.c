@@ -30,9 +30,9 @@
 #define PM_MOD "ysp_rdk"
 #include "ysp_mex_util.h"
 
-/* The MEX function's own version (docs/bindings.md, Versions); the
- * header's is the second output of 'version'. */
-#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only (2026-12-14) */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
+#define MEX_BINDING_VERSION "2.0.0"
 
 #define YSP_RDK_IMPLEMENTATION
 #include "ysp/rdk.h"

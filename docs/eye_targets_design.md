@@ -561,7 +561,7 @@ camera run.
    `--sim`; the rows of section 5; the recording stop and restart; the
    operator key; `do: check`.
 5. **An EyeLink run** (section 8).
-6. **A webcam role in the player** (player.md "Not done": the camera
+6. **A webcam role in the player** (player.md, "What a real-window run needs next": the camera
    feed), then a camera run of the 13-point procedure with the onset.
 7. **Path calibration** (3.4) on the webcam and the mouse, and
    `calibrate_path` in the format, if the camera run shows a gain.

@@ -71,10 +71,10 @@
 #include <string.h>
 
 
-/* The distribution's version is the header's; a change to this binding
- * alone adds a fourth number. tests/test_timeline.py checks this against
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_timeline.py checks it against
  * pyproject.toml. */
-#define TL_VERSION YTL_VERSION_STRING        /* 0.9.0: Seq.periodic(), Op.PERIODIC, Wave, value_at(), periodic_info(); 0.8.2.3: the CPython 3.11 floor, samples read in place (2026-12-15); .2: Kind.USER and Kind.user(n), no int kinds (2026-12-14); .1: enums as members only (2026-12-14); 0.8.1.1 the shared table, 0.8.1.2 the CPython 3.10 floor */
+#define TL_VERSION YTL_VERSION_STRING
 
 /* Seconds at or above this are refused: the header's range is |t| < 2^62
  * ns (TIME), and 4611686018 s is the largest whole second below it. */

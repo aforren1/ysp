@@ -15,7 +15,7 @@ timeout = 120
 id = "in-01"
 name = "the OS time ignored"
 test = "input"
-why = "ctx.t_os is the event's own OS time (NSEvent.timestamp on macOS); SDL 3.4's stamp there is late by a per-process offset (v0.5.0)."
+why = "ctx.t_os is the event's own OS time (NSEvent.timestamp on macOS); SDL 3.4's stamp there is late by a per-process offset."
 find = '    in.t = ctx && ctx->t_os ? ctx->t_os : t_rt;'
 replace = '    in.t = t_rt;'
 
@@ -23,7 +23,7 @@ replace = '    in.t = t_rt;'
 id = "in-02"
 name = "the fallback not flagged"
 test = "input"
-why = "With OS stamps on, a key or button without one carries SDL's biased stamp and must say so (tier 3) (v0.5.0)."
+why = "With OS stamps on, a key or button without one carries SDL's biased stamp and must say so (tier 3)."
 find = '    bool fallback = ctx && ctx->os_stamps && !ctx->t_os;'
 replace = '    bool fallback = false;'
 
@@ -31,7 +31,7 @@ replace = '    bool fallback = false;'
 id = "in-03"
 name = "the macOS source entry ignores the OS stamps"
 test = "input"
-why = "The measured bounds belong to NSEvent stamps; SDL's own Cocoa stamps are tier 3 with their own bounds (v0.5.0)."
+why = "The measured bounds belong to NSEvent stamps; SDL's own Cocoa stamps are tier 3 with their own bounds."
 find = '    if ((kind == YIN_KIND_KEYBOARD || kind == YIN_KIND_MOUSE) && ctx && ctx->os_stamps) {'
 replace = '    if ((kind == YIN_KIND_KEYBOARD || kind == YIN_KIND_MOUSE) && ctx && !ctx->os_stamps) {'
 
@@ -40,7 +40,7 @@ replace = '    if ((kind == YIN_KIND_KEYBOARD || kind == YIN_KIND_MOUSE) && ctx 
 id = "in-04"
 name = "macOS gets Windows' raw mouse note"
 test = "input"
-why = "On macOS the stamp is the HID driver's, 55 us (minimum) to 122 us (median) before the read, not Windows' read time with injected input (v0.5.1)."
+why = "On macOS the stamp is the HID driver's, 55 us (minimum) to 122 us (median) before the read, not Windows' read time with injected input."
 find = '''#if defined(__APPLE__)
     s.note = "ysp_screen raw mice (macOS)'''
 replace = '''#if 0
@@ -53,7 +53,7 @@ replace = '''#if 0
 id = "in-05"
 name = "pen motion without pen_state"
 test = "input"
-why = "A consumer reads whether the pen draws from pen_state's DOWN bit on each sample (v0.6.0)."
+why = "A consumer reads whether the pen draws from pen_state's DOWN bit on each sample."
 find = "        in.code = (uint32_t)ev->pmotion.pen_state;"
 replace = ""
 
@@ -61,7 +61,7 @@ replace = ""
 id = "in-06"
 name = "the eraser on down and up only"
 test = "input"
-why = "A sample or an axis from the eraser end must say so, or the eraser's strokes read as ink (v0.6.0)."
+why = "A sample or an axis from the eraser end must say so, or the eraser's strokes read as ink."
 find = "    return (uint8_t)((pen_state & SDL_PEN_INPUT_ERASER_TIP) ? YIN_ERASER : 0u);"
 replace = "    return (uint8_t)(pen_state & 0u);"
 
@@ -69,7 +69,7 @@ replace = "    return (uint8_t)(pen_state & 0u);"
 id = "in-07"
 name = "Linux raw mice get Windows' note"
 test = "input"
-why = "On Linux the stamp is the kernel's evdev time, not the read time measured on Windows (v0.6.0)."
+why = "On Linux the stamp is the kernel's evdev time, not the read time measured on Windows."
 find = """#elif defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
     s.note = "ysp_screen raw mice (Linux)"""
 replace = """#elif 0
@@ -79,7 +79,7 @@ replace = """#elif 0
 id = "in-08"
 name = "SDL's X11 mouse stamps not tier 3"
 test = "input"
-why = "SDL 3.4 stamps X11 mouse events at its pump, once a frame: 1.5 to 16.6 ms after XTEST clicks (v0.6.0)."
+why = "SDL 3.4 stamps X11 mouse events at its pump, once a frame: 1.5 to 16.6 ms after XTEST clicks."
 find = """ if (kind == YIN_KIND_MOUSE) {
         s.tier = (uint8_t)YIN_TIER_3;
         s.partial = 1;
@@ -93,7 +93,7 @@ replace = """ if (kind == YIN_KIND_MOUSE) {
 id = "in-09"
 name = "proximity without pen_state"
 test = "input"
-why = "SDL 3.4.16 gives proximity events the pen's state, the eraser among it (v0.6.0)."
+why = "SDL 3.4.16 gives proximity events the pen's state, the eraser among it."
 find = "        in.code = (uint32_t)ev->pproximity.pen_state;"
 replace = ""
 
@@ -103,7 +103,7 @@ replace = ""
 id = "in-10"
 name = "Linux keys with the kernel's time get tier 3"
 test = "input"
-why = "A key with the kernel's evdev time is not a tick or a poll; tier 3 hid the stamp ysp/screen.h measured inside the write() (v0.7.0)."
+why = "A key with the kernel's evdev time is not a tick or a poll; tier 3 hid the stamp ysp/screen.h measured inside the write()."
 find = """    if (kind == YIN_KIND_KEYBOARD && ctx && ctx->os_stamps) {
         s.tier = (uint8_t)YIN_TIER_UNKNOWN;"""
 replace = """    if (kind == YIN_KIND_KEYBOARD && ctx && ctx->os_stamps) {
@@ -113,6 +113,6 @@ replace = """    if (kind == YIN_KIND_KEYBOARD && ctx && ctx->os_stamps) {
 id = "in-11"
 name = "Linux keys with the X server's time get the kernel's entry"
 test = "input"
-why = "The X server's time is a ms tick, 0.96 to 1.99 ms behind the kernel's: tier 3 (v0.7.0)."
+why = "The X server's time is a ms tick, 0.96 to 1.99 ms behind the kernel's: tier 3."
 find = """    if (kind == YIN_KIND_KEYBOARD && ctx && ctx->os_stamps) {"""
 replace = """    if (kind == YIN_KIND_KEYBOARD) {"""

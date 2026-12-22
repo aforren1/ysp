@@ -18,10 +18,9 @@ ysp/stair.h 0.1.1, ysp/quest.h 0.4.1 and ysp/aep.h 0.13.1. Every GP-model
 and psychometric-model row comes from ysp/aep.h 0.13.1. The staircase and
 QUEST+ rows come from the first run, because those headers did not change.
 [What changed between ysp/aep.h 0.4.1 and 0.13.1](#what-changed-between-yspaeph-041-and-0131)
-compares the two runs. The current headers are ysp/stair.h 0.1.2,
-ysp/quest.h 0.5.2 and ysp/aep.h 0.14.0. By their CHANGELOGs, none of the
-later versions changes what a default configuration computes, so the
-tables hold for them.
+compares the two runs. By the headers' git history, no version up to
+ysp/stair.h 0.1.2, ysp/quest.h 0.5.2 and ysp/aep.h 0.14.0 changes what a
+default configuration computes, so the tables hold for them.
 
 ### The problems
 

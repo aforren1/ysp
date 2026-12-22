@@ -43,9 +43,9 @@
 #include "ysp_rt_enums.h"
 #include "../python/ysp_quest/ysp_quest_bind.h"
 
-/* The MEX function's own version (docs/bindings.md, Versions); the
- * header's is the second output of 'version'. */
-#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out (2026-12-14) */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
+#define MEX_BINDING_VERSION "2.0.0"
 
 typedef struct qn {
     yqst_quest q;

@@ -34,10 +34,8 @@
 #include "../python/ysp_rt/ysp_rt_bind.h"
 #include "ysp_mex_enum.h"
 
-/* The binding's own version (README.md); the second output of 'version'
- * is the header's. 2.0.0: names only for the mode and the kind (no number);
- * 'constants' gives FitFlag, the bits of 'fit_add', as a struct. 2.1.0:
- * 'fit_open' takes 'quantum' (ysp/rt.h 0.12.0). */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define RT_BINDING_VERSION "2.1.0"
 
 static void rt_destroy(void* obj) { free(obj); }

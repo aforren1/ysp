@@ -127,7 +127,7 @@ replace = '''            *cursor += dt;'''
 id = "pl-12"
 name = "a to moves the trial's end"
 test = "player"
-why = "Round 2 item 1: only then moves time; fix_at3 and fix_to_response."
+why = "Only a to moves time (fix_at3, fix_to_response)."
 find = '''            if (s->op == YEXP_THEN) {
                 *cursor += delay + dur;
                 if (*cursor > p->ops_latest) p->ops_latest = *cursor;
@@ -197,7 +197,7 @@ replace = '''            v->flags = 0;'''
 id = "pl-19"
 name = "then does not move time"
 test = "player"
-why = "Round 2 item 1: fix_then."
+why = "then does not move time (fix_then)."
 find = '''                *cursor += delay + dur;
                 if (*cursor > p->ops_latest) p->ops_latest = *cursor;'''
 replace = '''                if (*cursor > p->ops_latest) p->ops_latest = *cursor;'''
@@ -206,7 +206,7 @@ replace = '''                if (*cursor > p->ops_latest) p->ops_latest = *curso
 id = "pl-23"
 name = "a tree with no runnable leaf not refused"
 test = "player"
-why = "Round 2 item 6: refused at load, not yielded forever (t_fix_walk_budget)."
+why = "A tree with no runnable leaf is refused at load, not yielded forever (t_fix_walk_budget)."
 find = '''    if (!pl_runnable(p, p->def->timeline, p->def->n_timeline)) {'''
 replace = '''    if (0) {'''
 
@@ -214,7 +214,7 @@ replace = '''    if (0) {'''
 id = "pl-26"
 name = "the text limit not checked"
 test = "player"
-why = "Round 2 item 6: a 5,000-byte value is refused at load."
+why = "A 5,000-byte value is refused at load."
 find = '''    if (m > PL_MAX_TEXT) {'''
 replace = '''    if (0) {'''
 
@@ -222,7 +222,7 @@ replace = '''    if (0) {'''
 id = "pl-27"
 name = "the text buffers not sized from the longest value"
 test = "player"
-why = "Round 2 item 6: a 300-byte value is written whole."
+why = "A 300-byte value is written whole."
 find = '''    p->max_text = m;'''
 replace = '''    p->max_text = 64;'''
 
@@ -230,7 +230,7 @@ replace = '''    p->max_text = 64;'''
 id = "pl-28"
 name = "vars and data of one name on one node accepted"
 test = "player"
-why = "Round 2 low item: refused at load (t_r2_low)."
+why = "vars and data of one name on one node are refused at load (t_r2_low)."
 find = '''                if (strcmp(n[i].vars[a].key, n[i].data[b].key) == 0) {'''
 replace = '''                if (0) {'''
 
@@ -238,7 +238,7 @@ replace = '''                if (0) {'''
 id = "pl-29"
 name = "the container-start limit not checked"
 test = "player"
-why = "Round 3 item 2: 2e12 starts are refused at load (t_fix_walk_budget)."
+why = "2e12 container starts are refused at load (t_fix_walk_budget)."
 find = '''        if (visits > PL_MAX_CONTAINER_VISITS) {'''
 replace = '''        if (0) {'''
 
@@ -246,7 +246,7 @@ replace = '''        if (0) {'''
 id = "pl-30"
 name = "nested container starts not counted"
 test = "player"
-why = "Round 3 item 2: the bound multiplies down the tree."
+why = "The bound multiplies down the tree."
 find = '''        sum += starts + starts * pl_container_visits(p, n[i].children, n[i].n_children);'''
 replace = '''        sum += starts;'''
 
@@ -254,7 +254,7 @@ replace = '''        sum += starts;'''
 id = "pl-31"
 name = "a quest with more than one stimulus axis lowered"
 test = "player"
-why = "Round 3 fuzz finding: the update read past one value (t_method_update)."
+why = "A fuzz finding: the update read past one value (t_method_update)."
 find = '''        if (stim->value->n != 1) {'''
 replace = '''        if (0) {'''
 
@@ -402,7 +402,7 @@ name = "ON and OFF ops not checked for room after the selector ops"
 test = "player"
 expect = "survived"
 note = "A guard: the table is sized at load from pl_ops_bound() x 4 for version 2 (pl_v2_ops_bound()), which no definition here fills; the loader bounds the steps."
-why = "Review item 16."
+why = "ON and OFF ops after the selector ops need their room checked too."
 find = '''                if (c + 2 > cap) { pl_fail(p, "the op table is full"); return -1; }'''
 replace = ''''''
 
@@ -573,7 +573,7 @@ replace = '''            if (p->check_cal) memcpy(&p->cal, p->check_cal, sizeof 
 id = "ck-20"
 name = "the string participant check skipped"
 test = "check"
-why = "A string participant with '@participant' in a node's rules is refused by the node (the check reads the definition's leaves; 0.13.2 read p->leaves before they were set and ended the process)."
+why = "A string participant with '@participant' in a node's rules is refused by the node (the check reads the definition's leaves; read before they are set, it ends the process)."
 find = '''                for (i = 0; p->def_leaves && p->def_leaves[i]; i++)'''
 replace = '''                for (i = 0; p->def_leaves && p->def_leaves[i] && 0; i++)'''
 
@@ -677,7 +677,7 @@ id = "pl-33"
 name = "a parallel role gets no transport"
 test = "player"
 env = { YPL_ONLY = "t_parallel" }
-why = "ysp/device.h opens YBOX_PARALLEL only through ydev_parallel_transport(); without it a parallel role is refused at open (the player before 0.21.0)."
+why = "ysp/device.h opens YBOX_PARALLEL only through ydev_parallel_transport(); without it a parallel role is refused at open."
 find = '''        base.transport = ydev_parallel_transport(port);'''
 replace = ''''''
 
@@ -759,7 +759,7 @@ replace = '''    if (!drain ||'''
 id = "pl-42"
 name = "an early end with no tracker leaves the boxes' records"
 test = "devices"
-why = "Player 0.23.0 (the review of 9e3636be): the ring's last records and the texts joining reach events.csv after an error too (devices_test.c seam_cases())."
+why = "The ring's last records and the texts joining reach events.csv after an error too (devices_test.c seam_cases())."
 find = '''        if (p->ds_open && !p->ds.finished) pl_close_ring(p);'''
 replace = ''''''
 
@@ -789,7 +789,7 @@ id = "pl-45"
 name = "an early end with no tracker writes no devices_end"
 test = "real"
 env = { YPL_REAL_CASES = "dpx_error" }
-why = "The review of 559aaa51: a VPixx device's counts after an error, as at a normal end."
+why = "A VPixx device's counts are written after an error, as at a normal end."
 find = '''    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
     (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
 replace = '''    (void)xs;
@@ -800,7 +800,7 @@ id = "pl-46"
 name = "the early end drains the ring only with a box role"
 test = "real"
 env = { YPL_REAL_CASES = "dpx_error" }
-why = "The review of 559aaa51 (L4): a VPixx-only session also writes to the ring; its rows and device_ring_lost were left out."
+why = "A VPixx-only session also writes to the ring; its rows and device_ring_lost must not be left out (L4)."
 find = '''static void pl_close_ring(pl_player* p) {
     if (!p->ring_open || !p->dev_recs) return;'''
 replace = '''static void pl_close_ring(pl_player* p) {

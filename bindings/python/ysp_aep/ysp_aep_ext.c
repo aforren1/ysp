@@ -2045,8 +2045,7 @@ PyMODINIT_FUNC PyInit_aep(void) {
 
     /* From the compiled header, not a copy: the drift test compares it with
      * pyproject.toml. */
-    /* .2: the CPython 3.11 floor, buffers read in place (binding change 2, 2026-12-15);
-     * .1: one way for enums, the classes and the stub (binding change 1, 2026-12-14) */
+    /* the fourth number counts changes of the binding alone (docs/bindings.md, "Versions") */
     if (PyModule_AddStringConstant(m, "__version__", YAEP_VERSION_STRING ".2") < 0) goto fail;
 
     {

@@ -720,7 +720,7 @@ logical CPUs, Debian 12, kernel 6.11 Liquorix), Firefox 128.3.1esr
 headless, isolated by headers from a local server, onnxruntime-web 1.31.1
 in its proxy worker. The input was the clip `face768.rgb` (768 x 576, 25
 frames in a loop) drawn to a canvas at 25 fps; the canvas stream gave
-14.6 to 14.8 frames a second. Other agents' jobs ran on the machine (load
+14.6 to 14.8 frames a second. Other jobs ran on the machine (load
 average 2 to 6). One run of 90 s per row (two at 4 threads), stage times
 from `yeye_cam_stats_get()`, p50 in ms:
 
@@ -905,7 +905,7 @@ camera, `?auto=25`, two instances and two workers, the page's default),
 one run per row, rows one at a time, 2026-12-14; "Desktop, Intel GPU" is
 all 20 CPUs and the default threads with the Intel GPU; float16 rows marked
 "auto" gave no `?model`, the page chose it. p50 / p99 in ms; load average
-before and after each run (another agent's builds ran during the later
+before and after each run (other builds ran during the later
 rows, and a remote-desktop streaming server, Sunshine, ran throughout):
 
 | Machine | Model | Landmarks | Embedding | Total | Gaze rate | Frames dropped of fed | Display: long, dropped of frames | Load average |

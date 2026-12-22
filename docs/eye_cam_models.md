@@ -45,7 +45,7 @@ calibration, not gaze accuracy: see "Gaze drift".
   `yeye__cam_net_open()`, `yeye__cam_embed()` and `yeye__cam_frame()`, so
   the time is what the backend's worker sees. Each run is pinned with
   `taskset -c 2,4` (two P-cores, one thread of each).
-- Load: other agents ran builds and browser tests on the machine. The
+- Load: other builds and browser tests ran on the machine. The
   load average (1 minute) is given for each timed run. The timed process
   itself adds about 2 to it. Runs at a load of 1.1 to 2.2 (3 runs of each
   main variant, interleaved) agree within 0.1 ms in the median; all `fp32`
@@ -284,7 +284,7 @@ outputs on 204 real face crops and 16 random inputs are equal bit for bit.
 Times: the whole pipeline (`cam_run frames`, 823 frames, one run per
 variant; landmark variants in VIDEO mode, detector variants in IMAGE mode
 so the detector runs on every frame). The machine's load was 2.7 to 4.9
-(another agent's browser tests), so the p99 values are noisy; the medians
+(other browser tests), so the p99 values are noisy; the medians
 of `fp32` and `fp16w` match the reference runs at a load of 0.3 to 1.0
 (landmarks 8.4 ms, detector 1.25 to 1.33 ms).
 
@@ -412,7 +412,7 @@ What the build means for eye.h:
   120 % of the embedding's time.
 - Build cost on this machine: the source 834 MB (shallow clone), the
   build tree 1.3 GB for both configurations, 564 s (`MinSizeRel`) and
-  616 s (`Release`) on the 8 E-cores at `nice 19` while other agents used
+  616 s (`Release`) on the 8 E-cores at `nice 19` while other jobs used
   the P-cores. The dependencies (protobuf, abseil, onnx and others) are
   downloaded by CMake at configure time.
 - Windows and macOS were not built. Estimate, not measured: if the
@@ -680,7 +680,7 @@ are applied in eye.h v0.5.0 (next section).
 follows. The measurements ran on 2026-12-14 on the machine of
 "Conditions", with ONNX Runtime 1.32.0 and `cam_run` pinned with
 `taskset -c 2,4` (one thread of each of two P-cores), 2 intra-op threads.
-Other agents built and tested on the machine during the work; each
+Other builds and tests ran on the machine during the work; each
 timing gives the 1-minute load average.
 
 | Item | Status | What changed |
@@ -755,7 +755,7 @@ Not built here, for two reasons:
 
 - The build took 564 to 616 s on 8 cores, with an 834 MB source tree
   and a 1.3 GB build tree ("A reduced-operator build"), per platform.
-  Three other agents were building and measuring on this machine.
+  Three other jobs were building and measuring on this machine.
 - The ORT format models are not the same bytes on each run. Two runs of
   `convert_onnx_models_to_ort` with onnxruntime 1.32.0, onnx 1.23.2 and
   flatbuffers 26.12.11 pinned gave a different SHA-256 for each of the

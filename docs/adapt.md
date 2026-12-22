@@ -1446,7 +1446,7 @@ way on MSVC: ysp/gfx.h's implementation brings the SDK headers in before
 ysp/aep.h. Two tests had worked around it with `#undef hyper`; a user's
 file had no such fix.
 
-The user's decision (2026-11-11): rename everywhere, so that C, the
+The decision: rename everywhere, so that C, the
 experiment format, the bindings and the documents use one name. Old AEP
 definitions and scripts that use `hyper` break.
 

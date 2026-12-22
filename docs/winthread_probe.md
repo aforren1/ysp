@@ -557,7 +557,7 @@ section 3.3.
 
 ## 6. Static SDL3
 
-The user chose a static SDL3 for ysp-av (av_probe.md section 5: a module
+ysp-av links SDL3 statically (av_probe.md section 5: a module
 that imports `SDL3.dll` takes any `SDL3.dll` already in the process).
 
 Source: the release tarball

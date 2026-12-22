@@ -30,9 +30,8 @@
 #include "../python/ysp_pack/ysp_pack_bind.h"
 #include "ysp_mex_enum.h"
 
-/* This MEX function's own version (docs/bindings.md, Versions). 2.0.0: the
- * verify policy by name only (no number); an entry's 'flags' field is gone
- * ('stream' says it). 1.1.0: verify of one entry under 'none'. */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define PK_MEX_VERSION "2.0.0"
 
 typedef struct pk_handle {

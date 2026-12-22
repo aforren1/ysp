@@ -363,7 +363,7 @@ find = '''    if (!ds) return code;
     ds->error_code = code;'''
 replace = '''    if (!ds) return code;'''
 
-# v0.2.1: F_FULLFSYNC on macOS (docs/dataset.md, "F_FULLFSYNC on macOS").
+# v0.2.1: F_FULLFSYNC on macOS (docs/dataset.md, "macOS").
 # The code exists on macOS only, so these run there.
 
 [[mutant]]
@@ -478,7 +478,7 @@ replace = ''''''
 id = "dk-07"
 name = "yds_stream()'s refusal keeps no code"
 test = "dataset"
-why = "ds.error_code is the YDS_ERR_* of the last failure, a stream's refusal too (v0.2.0)."
+why = "ds.error_code is the YDS_ERR_* of the last failure, a stream's refusal too."
 find = '''    if (rc < 0) {
         ds->error_code = rc;
         return rc;

@@ -44,12 +44,8 @@
 #include "../python/ysp_device/ysp_device_bind.h"
 #include "ysp_mex_enum.h"
 
-/* The binding's own version; the second output of 'version' is the header's.
- * 2.0.0: enums are names in and out (numbers refused), the *_name twins and
- * the 'family' command are gone, 'constants' has only the event sets.
- * 2.1.0: kinds 'user+1' to 'user+7' in and out (the caller's 9 to 15).
- * 2.2.0: 'stats' gives port_key, serial_number, location and pin
- * (ysp/device.h 0.8.0). */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
 #define DM_BINDING_VERSION "2.2.0"
 #define DM_QUEUE_DEFAULT 1024u
 #define DM_QUEUE_MAX (1u << 20)

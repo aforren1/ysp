@@ -717,7 +717,7 @@ sample) to `ygfx_end()`'s return, per frame, on the real clock
 (`yrt_real_ns()`), 60 s a run of `--sim` (null gfx backend: the
 timeline's work and gfx's CPU side, no GL driver, no GPU), Release
 `-O3`, pinned with `taskset`, 3 rounds a row. Load average (1 minute)
-1.41 to 1.45 before each run; other agents' builds ran on the machine.
+1.41 to 1.45 before each run; other builds ran on the machine.
 
 | Mode | Frames a run | P-core (CPU 2) mean, us | P-core p99, us | E-core (CPU 16) mean, us | E-core p99, us |
 |---|---|---|---|---|---|

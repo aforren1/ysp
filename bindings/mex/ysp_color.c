@@ -41,9 +41,9 @@
 #include "../python/ysp_color/ysp_color_bind.h"
 #include "ysp_mex_enum.h"
 
-/* The binding's own version (README.md); the header's is the second output
- * of 'version'. */
-#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out; symmetric a logical (2026-12-14) */
+/* The MEX function's own version (docs/bindings.md, "Versions"); the
+ * second output of 'version' is the header's. */
+#define MEX_BINDING_VERSION "2.0.0"
 
 /* A handle: the calibration and the lum record live beside the context that
  * points at them, so they cannot go away under it. */

@@ -43,10 +43,9 @@
 
 #include <string.h>
 
-/* The distribution's version: the header's, and a fourth number for a
- * change of the binding alone (.1: Space and Cones as IntEnum members; .2:
- * every other set as members, the flat constants gone; .3: the CPython 3.11
- * floor, buffers read in place). */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_color.py checks it against
+ * pyproject.toml. */
 #define COL_VERSION YCOL_VERSION_STRING ".3"
 
 static PyObject* ColError;

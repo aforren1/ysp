@@ -77,14 +77,9 @@
 #include <math.h>
 #include <string.h>
 
-/* The header's version and a fourth number for the binding's change on it
- * (docs/bindings.md, "Versions"). .1 (2026-12-14): the webcam (cam=,
- * cam_feed, cam_stats, cam_lost, Backend.WEBCAM, PixelFormat). .2
- * (2026-12-15): the CPython 3.11 floor, cam_feed reads frames in place. .3
- * (2026-12-15): a wait that the exit's close ends does not return. From
- * ysp/eye.h v0.6.0 (cal_shown) the header's version alone; on v0.11.0,
- * .1 (2026-12-21): wait_running()'s last slice by the clock before it.
- * From v0.12.0 the header's version alone. */
+/* The header's version and a fourth number for a change of the binding
+ * alone (docs/bindings.md, "Versions"); tests/test_eye.py checks it against
+ * pyproject.toml. */
 #define EY_VERSION YEYE_VERSION_STRING
 
 static PyObject* EyError;
@@ -372,7 +367,7 @@ static void ey_nap_nogil(int64_t ns) {
  * finalizes; threading prints the traceback, and a write to stderr that
  * holds the stream's lock when finalization starts stops the thread there,
  * so the flush of stderr at the end aborts the process ("Fatal Python
- * error: _enter_buffered_busy", CI on macOS, 2026-12-15). So the thread
+ * error: _enter_buffered_busy", CI on macOS). So the thread
  * stays here without the GIL until the process ends, as CPython itself
  * stops a daemon thread that asks for the GIL after finalization starts. */
 static void ey_park_at_exit(void) {

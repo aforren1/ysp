@@ -590,7 +590,7 @@ replace = 'if (0) x = yol__phantom_x(f, cg, depth + 1);'
 id = "68"
 name = "no generic message"
 test = "outline"
-why = "v0.3: a call on a context that fails without a specific message gets a generic one, so yol_error() belongs to the last failure."
+why = "A call on a context that fails without a specific message gets a generic one, so yol_error() belongs to the last failure."
 find = '    if (c && rc < 0 && c->n_err == n0) yol__err(c, rc, "%s: %s", what, yol_strerror(rc));'
 replace = '    (void)n0; (void)what;'
 
@@ -598,7 +598,7 @@ replace = '    (void)n0; (void)what;'
 id = "69"
 name = "cset close keeps its pointers"
 test = "outline"
-why = "v0.3: yol_cset_close() must empty the set, so a second close does not free the same block twice."
+why = "yol_cset_close() must empty the set, so a second close does not free the same block twice."
 find = '''
         if (s->words) yol__realloc(s->ctx, s->words, 0);
         memset(s, 0, sizeof *s);'''
@@ -609,7 +609,7 @@ replace = '''
 id = "70"
 name = "strip-bottom xs not reconciled"
 test = "outline"
-why = "v0.3.1: a nearly horizontal edge's x at a crossing is off by |dx/dy| times y's rounding; unreconciled, the grids with float-rounded starts do not close."
+why = "A nearly horizontal edge's x at a crossing is off by |dx/dy| times y's rounding; unreconciled, the grids with float-rounded starts do not close."
 find = '        yol__order_xb(&w, act, nlive, yb);'
 replace = '        (void)yol__order_xb;'
 
@@ -617,7 +617,7 @@ replace = '        (void)yol__order_xb;'
 id = "71"
 name = "close neighbors in order not met"
 test = "outline"
-why = "v0.3.1: two pieces that crossed within the noise but kept their order would cross again, unseen, inside the next strip."
+why = "Two pieces that crossed within the noise but kept their order would cross again, unseen, inside the next strip."
 find = '            if (gap > fmax(ta, tb)) continue;'
 replace = '            if (gap > 0) continue;'
 
@@ -625,7 +625,7 @@ replace = '            if (gap > 0) continue;'
 id = "72"
 name = "the piece that goes on moves"
 test = "outline"
-why = "v0.3.1: moving the piece that continues past the line, not the one that ends there, shifts its next run: a sliver of area along a whole stem."
+why = "Moving the piece that continues past the line, not the one that ends there, shifts its next run: a sliver of area along a whole stem."
 find = '        if (ea != eb) v = ea ? b->xb : a->xb;'
 replace = '        if (ea != eb) v = ea ? a->xb : b->xb;'
 
@@ -635,7 +635,7 @@ replace = '        if (ea != eb) v = ea ? a->xb : b->xb;'
 id = "pv-01"
 name = "stroke mode values off by one"
 test = "outline"
-why = "v0.4.0: \"inset\" must be YOL_INSET (2); a loader would ask for a mode that does not exist."
+why = "\"inset\" must be YOL_INSET (2); a loader would ask for a mode that does not exist."
 find = '"stroke=0,bold=1,inset=2" },'
 replace = '"stroke=0,bold=1,inset=3" },'
 
@@ -643,7 +643,7 @@ replace = '"stroke=0,bold=1,inset=3" },'
 id = "pv-02"
 name = "miter_limit's default 3"
 test = "outline"
-why = "v0.4.0: a zero miter_limit is 4 (SVG's); a designer writing 3 would bevel corners that a zero field miters."
+why = "A zero miter_limit is 4 (SVG's); a designer writing 3 would bevel corners that a zero field miters."
 find = '{ "miter_limit", "f64", 1, 1e9, 4, "",'
 replace = '{ "miter_limit", "f64", 1, 1e9, 3, "",'
 
@@ -651,7 +651,7 @@ replace = '{ "miter_limit", "f64", 1, 1e9, 3, "",'
 id = "pv-03"
 name = "format without values"
 test = "outline"
-why = "v0.4.0: an enum row without values leaves the names in the doc text only."
+why = "An enum row without values leaves the names in the doc text only."
 find = '"u8=0,u16=1,f32=2,f64=3" },'
 replace = 'NULL },'
 
@@ -661,7 +661,7 @@ replace = 'NULL },'
 id = "tx-01"
 name = "texels not counted"
 test = "outline"
-why = "v0.5.0: the records must take their room; uncounted, the next glyph's curves overwrite them."
+why = "The records must take their room; uncounted, the next glyph's curves overwrite them."
 find = "    s->n_texels += n;\n    return (int)at;"
 replace = "    return (int)at;"
 
@@ -669,7 +669,7 @@ replace = "    return (int)at;"
 id = "tx-02"
 name = "a value that is not finite accepted"
 test = "outline"
-why = "v0.5.0: a NaN in a paint record would draw nothing, or garbage, where ygfx_cset_check() refuses the whole set."
+why = "A NaN in a paint record would draw nothing, or garbage, where ygfx_cset_check() refuses the whole set."
 find = 'if (!yol__finite((double)t[i])) return yol__err(s->ctx, YOL_ERR_ARG, "curve set: texel %u is not finite", i / 4);'
 replace = 'if (0) return yol__err(s->ctx, YOL_ERR_ARG, "curve set: texel %u is not finite", i / 4);'
 
@@ -677,6 +677,6 @@ replace = 'if (0) return yol__err(s->ctx, YOL_ERR_ARG, "curve set: texel %u is n
 id = "tx-03"
 name = "the index of the texel after"
 test = "outline"
-why = "v0.5.0: callers store the returned index as the record's address."
+why = "Callers store the returned index as the record's address."
 find = "    return (int)at;\n}"
 replace = "    return (int)at + 1;\n}"

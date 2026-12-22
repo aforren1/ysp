@@ -168,7 +168,7 @@ id = "v04-14"
 name = "primaries matrix in the wrong order"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.4 video", YGFX_TEST_DEVICES = "hardware" }
-why = "Source primaries go to XYZ and then to the display's RGB; the product in the other order is a different matrix. The code moved from ysp/gfx.h to ysp/color.h (ycol__src_matrix) in ysp_gfx v0.5."
+why = "Source primaries go to XYZ and then to the display's RGB; the product in the other order is a different matrix. The code is in ysp/color.h (ycol__src_matrix)."
 file = "ysp/color.h"
 find = '            ycol__mm3(x2d, src, m);'
 replace = '            ycol__mm3(src, x2d, m);'
@@ -267,7 +267,7 @@ id = "v04-24"
 name = "CRC not sealed by derive"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "derive() must seal the calibration's CRC, or a calibration made by the manual's recipe fails its check. The code moved from ysp/gfx.h to ysp/color.h (ycol_cal_derive) in ysp_gfx v0.5. Caught after the check compared the CRC itself."
+why = "derive() must seal the calibration's CRC, or a calibration made by the manual's recipe fails its check. The code is in ysp/color.h (ycol_cal_derive). Caught after the check compared the CRC itself."
 file = "ysp/color.h"
 find = '        if (rc >= 0) c->crc = ycol__crc32(c, offsetof(ycol_cal, crc));'
 replace = '        (void)0;'
@@ -349,7 +349,7 @@ id = "v04-33"
 name = "dots with the zero default as a 0 x 0 RECT"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.4 fixes", YGFX_TEST_DEVICES = "hardware" }
-why = "A dot field with the zero-default aperture must not be a 0 x 0 RECT that culls every dot (a v0.1 bug found by a mutant)."
+why = "A dot field with the zero-default aperture must not be a 0 x 0 RECT that culls every dot."
 find = '((d->aperture == YGFX_RECT && d->w > 0.0f) || d->aperture == YGFX_CIRCLE ?'
 replace = '(d->aperture == YGFX_RECT || d->aperture == YGFX_CIRCLE ?'
 
@@ -465,7 +465,7 @@ id = "v06-10"
 name = "a run's local y axis without the pass's sign"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.6 text", YGFX_TEST_DEVICES = "hardware" }
-why = "A target's rows run the other way in GL's axes: a run drawn into one must not flip. (v0.6.1: the text program works in px with y down and flips only the scene's quad.)"
+why = "A target's rows run the other way in GL's axes: a run drawn into one must not flip. The text program works in px with y down and flips only the scene's quad."
 find = '''    "    if (ysp_axes.x < 0.0) w.y = ysp_target.y - w.y;\n"'''
 replace = '''    "    if (ysp_axes.x > 0.0) w.y = ysp_target.y - w.y;\n"'''
 
@@ -631,7 +631,7 @@ why = "The CPU winding must follow the shader's rule, or a hit test disagrees wi
 find = '        if (fall && rise) return 0;'
 replace = ''
 
-# v0.6.1 (docs/gfx.md, "v0.6.1 mutations")
+# v0.6.1 (docs/gfx.md, "v0.7 mutations")
 
 [[mutant]]
 id = "v06-29"
@@ -661,7 +661,7 @@ find = '        sum += p2 * c * c;'
 replace = '        sum += 0.5 * p2 * c * c;'
 
 # The kind-specialized vector programs (the kinds worker's five, run on the
-# Iris Xe here; docs/gfx.md, "Kind-specialized vector programs").
+# Iris Xe here; docs/gfx.md, "v0.7: kind-specialized vector programs").
 
 [[mutant]]
 id = "v07-00"
@@ -889,7 +889,7 @@ id = "v10-07"
 name = "the wrapper's text changes without a new contract version"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "v0.10.3: the test pins the wrapper's text per mode, so a change to it cannot ship without a decision on YGFX_SHADER_CONTRACT (packs record the version)."
+why = "The test pins the wrapper's text per mode, so a change to it cannot ship without a decision on YGFX_SHADER_CONTRACT (packs record the version)."
 find = '''    ygfx__sb_add(&b, "#line 1\n");'''
 replace = '''    ygfx__sb_add(&b, "#line 1 \n");'''
 
@@ -898,7 +898,7 @@ id = "v10-08"
 name = "a user stimulus's tex not bound"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.10 user tex", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.10.4: stim.tex is the body's ysp_tex0; unbound, the body reads what the previous draw left on unit 0, and the feedback check cannot see its own target."
+why = "stim.tex is the body's ysp_tex0; unbound, the body reads what the previous draw left on unit 0, and the feedback check cannot see its own target."
 find = '''
             if (r->format == YGFX_R16UI) cmd->tex[3] = r->bid; else cmd->tex[0] = r->bid;
         }
@@ -914,7 +914,7 @@ id = "v10-09"
 name = "ygfx_user() drops desc.tex"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.10 user tex", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.10.4: the constructor must carry the desc's texture into the stimulus."
+why = "The constructor must carry the desc's texture into the stimulus."
 find = '''
     s.tex = d->tex;
     return s;'''
@@ -926,7 +926,7 @@ id = "v10-10"
 name = "an encoding on a gray texture refused"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.4 video", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.10.5: a pack stores an 8-bit gray PNG as sRGB codes on R8; refused, the documented load path fails for the common case."
+why = "A pack stores an 8-bit gray PNG as sRGB codes on R8; refused, the documented load path fails for the common case."
 find = 'int gray = format == YGFX_R8 || format == YGFX_RG8;'
 replace = 'int gray = 0;'
 
@@ -935,7 +935,7 @@ id = "v10-11"
 name = "other primaries on a gray texture taken"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.4 video", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.10.5: gray has no chromaticity of its own; BT.709 on gray would tint it to D65 through the calibration, or fail later with a message about calibrations."
+why = "Gray has no chromaticity of its own; BT.709 on gray would tint it to D65 through the calibration, or fail later with a message about calibrations."
 find = 'else if (gray && e->primaries != YGFX_PRIM_DEVICE)'
 replace = 'else if (0)'
 
@@ -944,7 +944,7 @@ id = "v10-12"
 name = "a gray texture's level not spread to rgb"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.4 video", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.10.5: an R8 texture samples as (r, 0, 0, 1); without the spread an encoded gray image draws red."
+why = "An R8 texture samples as (r, 0, 0, 1); without the spread an encoded gray image draws red."
 find = 'vec4 v = ch == 1 ? vec4(y.rrr, 1.0) : (ch == 2 ? vec4(y.rrr, y.g) : y);'
 replace = 'vec4 v = y;'
 
@@ -953,7 +953,7 @@ id = "v10-13"
 name = "an RG8 texture's alpha dropped"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.4 video", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.10.5: gray and alpha PNGs arrive as RG8; alpha is in g."
+why = "Gray and alpha PNGs arrive as RG8; alpha is in g."
 find = '(ch == 2 ? vec4(y.rrr, y.g) : y)'
 replace = '(ch == 2 ? vec4(y.rrr, 1.0) : y)'
 
@@ -962,7 +962,7 @@ id = "pr-01"
 name = "prime skips the caller's pipelines"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.11 prime", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.11: a user pipeline's first trial frame would pay ANGLE's first draw (2.5 to 12.9 ms of CPU measured per kind)."
+why = "A user pipeline's first trial frame would pay ANGLE's first draw (2.5 to 12.9 ms of CPU measured per kind)."
 find = '        if (g->pipe[i].used && g->pipe[i].bid) { inst[n] = 0; ids[n++] = g->pipe[i].bid; }'
 replace = ''
 
@@ -971,7 +971,7 @@ id = "pr-02"
 name = "prime inside a frame"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.11 prime", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.11: a prime inside a frame would overwrite the frame's uniform block and draw into the scene mid-frame."
+why = "A prime inside a frame would overwrite the frame's uniform block and draw into the scene mid-frame."
 find = '''
     if (g->in_frame) {
         ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: prime inside'''
@@ -984,7 +984,7 @@ id = "pr-03"
 name = "prime skips the instanced programs"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.11 prime", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.11: the instanced programs had the largest first draws (14 to 27 ms with no program cache)."
+why = "The instanced programs had the largest first draws (14 to 27 ms with no program cache)."
 find = '    for (i = 0; i < YGFX__N_BUILTIN + 5; i++) if (g->inst_pipe[i]) { inst[n] = 1; ids[n++] = g->inst_pipe[i]; }'
 replace = ''
 
@@ -996,7 +996,7 @@ id = "os-01"
 name = "the start submits nothing"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.11.1 start", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.11.1: the compiles would start only after yscr_open(), as before (2.0 s lost in a window, measured)."
+why = "The compiles would start only after yscr_open(), as before (2.0 s lost in a window, measured)."
 find = "    if (g->caps.parallel_compile) {"
 replace = "    if (0) {"
 
@@ -1005,7 +1005,7 @@ id = "os-02"
 name = "the start ignores the extension"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.11.1 start", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.11.1: without parallel compile, a submit in the hook compiles there and holds the settle loop."
+why = "Without parallel compile, a submit in the hook compiles there and holds the settle loop."
 find = "    if (g->caps.parallel_compile) {"
 replace = "    if (1) {"
 
@@ -1014,7 +1014,7 @@ id = "os-03"
 name = "the GL backend always claims parallel compile"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.11.1 start", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.11.1: the fallback depends on GL_KHR_parallel_shader_compile in the extension string."
+why = "The fallback depends on GL_KHR_parallel_shader_compile in the extension string."
 find = '    caps->parallel_compile = ygfx__gl_ext(gl, "GL_KHR_parallel_shader_compile") != 0 && !ygfx__test_serial;'
 replace = "    caps->parallel_compile = true;"
 
@@ -1023,7 +1023,7 @@ id = "os-04"
 name = "the handle is open between start and finish"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.11.1 start", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.11.1: a draw or prime before ygfx_open() would use programs whose link status nobody asked for."
+why = "A draw or prime before ygfx_open() would use programs whose link status nobody asked for."
 find = "    g->open = 0;   /* nothing but ygfx_open() and ygfx_close() until it finishes */"
 replace = ""
 
@@ -1032,7 +1032,7 @@ id = "os-05"
 name = "the serial finish takes the caller's desc"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.11.1: the start's desc is the one that counts; the finish's may be NULL or another."
+why = "The start's desc is the one that counts; the finish's may be NULL or another."
 find = "        if (st == YGFX__START_SERIAL && !ygfx__open_b(g, &g->sdesc)) return false;"
 replace = "        if (st == YGFX__START_SERIAL && !ygfx__open_b(g, d ? d : &g->sdesc)) return false;"
 
@@ -1041,7 +1041,7 @@ id = "os-06"
 name = "the finish does not see a closed screen"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.11.1: yscr_open() can fail after its hook; the finish would then call GL in a context that is gone."
+why = "yscr_open() can fail after its hook; the finish would then call GL in a context that is gone."
 find = "        if (g->screen && (!yscr_is_open(g->screen) || yscr_gl_generation(g->screen) != g->generation)) {"
 replace = "        if (0) {"
 
@@ -1050,7 +1050,7 @@ id = "os-07"
 name = "close deletes in a context that is gone"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.11.1: after a failed yscr_open() the GL objects went with the context; deleting their names is a call into a dead context."
+why = "After a failed yscr_open() the GL objects went with the context; deleting their names is a call into a dead context."
 find = "        gone = g->screen && (!yscr_is_open(g->screen) || yscr_gl_generation(g->screen) != g->generation);"
 replace = "        gone = 0;"
 
@@ -1059,7 +1059,7 @@ id = "os-08"
 name = "close skips a started handle"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.11.1: a handle closed between start and finish still owns its buffers, textures and programs."
+why = "A handle closed between start and finish still owns its buffers, textures and programs."
 find = "    if ((g->open || g->started) && g->be) {"
 replace = "    if (g->open && g->be) {"
 
@@ -1068,7 +1068,7 @@ id = "os-09"
 name = "the describe line hides the fallback"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.11.1: a data file's header must say whether the compiles overlapped settling."
+why = "A data file's header must say whether the compiles overlapped settling."
 find = '''                    : g->start_mode == YGFX__START_SERIAL ? ", open_start=serial(no GL_KHR_parallel_shader_compile)" : "", more);'''
 replace = '''                    : "", more);'''
 
@@ -1077,7 +1077,7 @@ id = "cv-01"
 name = "a failure that wrote nothing stays silent"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.12.0: every call on a gfx that fails writes ygfx_error(); a draw outside begin..end returned its code with an older message."
+why = "Every call on a gfx that fails writes ygfx_error(); a draw outside begin..end returned its code with an older message."
 find = '        if (!g->error[0]) ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: %s: %s", what, ygfx_strerror(rc));'
 replace = '        (void)what;'
 
@@ -1086,7 +1086,7 @@ id = "cv-02"
 name = "a success drops the last failure's message"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.12.0: the message belongs to the last failure; a successful call must put it back."
+why = "The message belongs to the last failure; a successful call must put it back."
 find = '        g->error[0] = c0;'
 replace = '        (void)c0;'
 
@@ -1095,7 +1095,7 @@ id = "cp-01"
 name = "pack buffer left bound after a copy"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.12 capture", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.13: with the pack buffer still bound, a later ygfx_read_output() writes into it, not into the caller's memory."
+why = "With the pack buffer still bound, a later ygfx_read_output() writes into it, not into the caller's memory."
 find = '''
     /* unbound at once: a later ygfx_read_output() reads into client memory */
     gl->f.BindBuffer(YGFX__GL_PIXEL_PACK_BUFFER, 0);
@@ -1109,7 +1109,7 @@ id = "cp-02"
 name = "GL's bottom-up rows handed on as top first"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.12 capture", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.13: a headless context keeps GL's row order; a captured frame must come out upright, as ygfx_read_output() gives it."
+why = "A headless context keeps GL's row order; a captured frame must come out upright, as ygfx_read_output() gives it."
 find = '    if (!c->top_first) { fr.rgba = s->data + (size_t)(c->h - 1) * (size_t)c->w * 4; fr.stride = -fr.stride; }'
 replace = ''
 
@@ -1118,7 +1118,7 @@ id = "cp-03"
 name = "a drop is not counted"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: a chosen frame with every slot busy is not read; the count is the only trace of it."
+why = "A chosen frame with every slot busy is not read; the count is the only trace of it."
 find = '        c->st.dropped++;'
 replace = ''
 
@@ -1127,7 +1127,7 @@ id = "cp-04"
 name = "a flip record goes to the wrong frame"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: each captured frame carries its own flip record, matched by frame index."
+why = "Each captured frame carries its own flip record, matched by frame index."
 find = '            if ((s->state == YGFX__CS_READING || s->state == YGFX__CS_MAPPED) && !s->has_record && s->index == r->index) {'
 replace = '            if ((s->state == YGFX__CS_READING || s->state == YGFX__CS_MAPPED) && !s->has_record) {'
 
@@ -1136,7 +1136,7 @@ id = "cp-05"
 name = "a frame is written before its record came"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: the writer must wait for the flip record (up to 30 frames) so the file carries it."
+why = "The writer must wait for the flip record (up to 30 frames) so the file carries it."
 find = '        if (!(s->has_record || s->no_wait || final || g->frames - s->frame_no > YGFX__CAP_RECORD_FRAMES)) continue;'
 replace = ''
 
@@ -1145,7 +1145,7 @@ id = "cp-06"
 name = "a mark is not cleared"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: a mark captures one frame, not every frame after it."
+why = "A mark captures one frame, not every frame after it."
 find = '    c->mark = 0;'
 replace = ''
 
@@ -1154,7 +1154,7 @@ id = "cp-10"
 name = "stop leaves frames without records unwritten"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: stop writes every copy, with or without its record; a trial's last frames are not lost."
+why = "Stop writes every copy, with or without its record; a trial's last frames are not lost."
 find = '        ygfx__cap_hand(g, c, 1, 0);'
 replace = '        ygfx__cap_hand(g, c, 0, 0);'
 
@@ -1163,7 +1163,7 @@ id = "cp-11"
 name = "a written buffer is not unmapped"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: a slot stays mapped, so its next copy fails and the ring shrinks."
+why = "A slot stays mapped, so its next copy fails and the ring shrinks."
 find = '    if (gl_ok) g->be->capture_unmap(g->bctx, i);'
 replace = ''
 
@@ -1172,7 +1172,7 @@ id = "cp-12"
 name = "a frame filled by hand waits for a record"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: a frame not from yscr_begin() gets no flip record; waiting for one holds its slot for 30 frames."
+why = "A frame not from yscr_begin() gets no flip record; waiting for one holds its slot for 30 frames."
 find = '    c->slot[i].no_wait = !c->has_screen || !g->frame.done;'
 replace = '    c->slot[i].no_wait = !c->has_screen;'
 
@@ -1181,7 +1181,7 @@ id = "cp-13"
 name = "every Nth off by one"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: every = N captures the frames whose index is a multiple of N, frame 0 first."
+why = "Every = N captures the frames whose index is a multiple of N, frame 0 first."
 find = '    int chosen = c->mark || (c->every > 0 && g->frame.index % c->every == 0);'
 replace = '    int chosen = c->mark || (c->every > 0 && g->frame.index % c->every == 1);'
 
@@ -1190,7 +1190,7 @@ id = "cp-14"
 name = "begin() takes no records"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: the flip records come with yscr_begin()'s frame; without them every file says record: none."
+why = "The flip records come with yscr_begin()'s frame; without them every file says record: none."
 find = '    if (g->cap) ygfx__cap_records(g->cap, f);'
 replace = ''
 
@@ -1199,7 +1199,7 @@ id = "cp-15"
 name = "capture_mark's specific message lost"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: a capture call that fails says why (README.md, Conventions); the generic text does not say that no capture is on."
+why = "A capture call that fails says why (README.md, Conventions); the generic text does not say that no capture is on."
 find = '''        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: capture_mark: %s",
                         !g->cap ? "no capture is on" : "only between begin() and end() of a frame");'''
 replace = ''
@@ -1209,7 +1209,7 @@ id = "cp-16"
 name = "image_write leaves err empty"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.13: a call without a handle writes its message into the caller's buffer (README.md, Conventions)."
+why = "A call without a handle writes its message into the caller's buffer (README.md, Conventions)."
 find = '''        ygfx__set_error(err, cap, "ysp_gfx: image_write: cannot create '%s' (errno %d)", path, errno);'''
 replace = ''
 
@@ -1218,7 +1218,7 @@ id = "cp-17"
 name = "a comment's second line not a comment"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
-why = "v0.14: each line of a PPM comment needs its '#'; a reader takes the second line of a two-line comment for the image size."
+why = "Each line of a PPM comment needs its '#'; a reader takes the second line of a two-line comment for the image size."
 find = """            if (*c == '\\n') { ygfx__img_put(&s, "\\n# ", 3); continue; }"""
 replace = """            if (*c == '\\n') { ygfx__img_put(&s, "\\n", 1); continue; }"""
 
@@ -1351,7 +1351,7 @@ id = "pv-01"
 name = "output without the Bits# modes"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "v0.17.0: the values are the C enum; open() refusing a value does not take it out of the list."
+why = "The values are the C enum; open() refusing a value does not take it out of the list."
 find = '"out_8=0,out_10=1,out_mono_pp=2,out_color_pp=3" },'
 replace = '"out_8=0,out_10=1" },'
 
@@ -1360,7 +1360,7 @@ id = "pv-02"
 name = "max_draws's default 512"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "v0.17.0: a zero max_draws is 1024 draws a frame; a designer writing 512 would refuse half of them."
+why = "A zero max_draws is 1024 draws a frame; a designer writing 512 would refuse half of them."
 find = '{ "max_draws", "i32", 0, 65536, 1024, "",'
 replace = '{ "max_draws", "i32", 0, 65536, 512, "",'
 
@@ -1371,7 +1371,7 @@ id = "tp-01"
 name = "a cut font path opened"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "v0.17.1: a path cut to its 511-byte buffer names another file, which must not open."
+why = "A path cut to its 511-byte buffer names another file, which must not open."
 find = 'if (pn > 0 && (size_t)pn < sizeof path) bytes = ygfx__read_file(path, &nbytes);'
 replace = 'bytes = ygfx__read_file(path, &nbytes);'
 
@@ -1380,7 +1380,7 @@ id = "tp-02"
 name = "a cut tried path not marked"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "v0.17.1: the error must not show a cut path as a whole one."
+why = "The error must not show a cut path as a whole one."
 find = '        memcpy(list + u + m, "...", 4);'
 replace = '        list[u + m] = 0;'
 
@@ -1389,7 +1389,7 @@ id = "cp-18"
 name = "the writer's frames are never reclaimed"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "2026-10-22: the threaded capture case runs frames until 10 are written; slots the writer finished must come back, or it fails at 4000 frames."
+why = "The threaded capture case runs frames until 10 are written; slots the writer finished must come back, or it fails at 4000 frames."
 find = '    done = yrt_pump_done_seq(&c->pump);'
 replace = '    done = 0;'
 
@@ -1398,7 +1398,7 @@ id = "cp-19"
 name = "a slot reclaimed before the writer is done"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "2026-10-22: a slot freed while the writer still has it is copied over; the frames written must match the frames retired."
+why = "A slot freed while the writer still has it is copied over; the frames written must match the frames retired."
 find = '        if (s->state == YGFX__CS_QUEUED && done >= s->seq) ygfx__cap_retire(g, c, i, s->result, gl_ok);'
 replace = '        if (s->state == YGFX__CS_QUEUED) ygfx__cap_retire(g, c, i, s->result, gl_ok);'
 
@@ -1407,7 +1407,7 @@ id = "tb-00"
 name = "a run's item count not in its block"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.6 text", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.17.2: the vertex stage finds each instance's run by the runs' item counts; without them it reads another block."
+why = "The vertex stage finds each instance's run by the runs' item counts; without them it reads another block."
 find = 'b[19] = (float)s->count;'
 replace = 'b[19] = 0.0f;'
 
@@ -1416,7 +1416,7 @@ id = "tb-01"
 name = "a run without a palette takes 3 blocks"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.6 text", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.17.2: 1024 runs must fit the default max_draws, and only runs of one block batch."
+why = "1024 runs must fit the default max_draws, and only runs of one block batch."
 find = 'cmd->nblk = (f & YGFX_I_COLOR) ? 3u : 1u;'
 replace = 'cmd->nblk = 3u;'
 
@@ -1425,7 +1425,7 @@ id = "tb-02"
 name = "runs batched whose items are not one after another"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.6 text", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.17.2: a batch reads its items as one array; runs from a buffer with gaps must not share a draw."
+why = "A batch reads its items as one array; runs from a buffer with gaps must not share a draw."
 find = '            b->inst_off != p->inst_off + p->count * (uint32_t)sizeof(ygfx_citem) || memcmp'
 replace = '            memcmp'
 
@@ -1434,7 +1434,7 @@ id = "tb-03"
 name = "runs batched across the aliased flag"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.6 text", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.17.2: the fragment stage reads the aliased flag from the draw's first block; an aliased run after a smooth one must not share its draw."
+why = "The fragment stage reads the aliased flag from the draw's first block; an aliased run after a smooth one must not share its draw."
 find = '''memcmp(a->tex, b->tex, sizeof a->tex) != 0 ||
             bb[11] != ba[11])'''
 replace = '''memcmp(a->tex, b->tex, sizeof a->tex) != 0)'''
@@ -1444,7 +1444,7 @@ id = "tb-04"
 name = "a batch draws the first run's items only"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.6 text", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.17.2: a batch's instance count is every run's items."
+why = "A batch's instance count is every run's items."
 find = 'more ? (int)n_text : (c->inst'
 replace = '(c->inst'
 
@@ -1453,7 +1453,7 @@ id = "tb-05"
 name = "the vertex stage stays on the first run's block"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.6 text", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.17.2: each instance takes its own run's placement, size and color."
+why = "Each instance takes its own run's placement, size and color."
 find = '"        ii -= nj; r += 16;\n"'
 replace = '"        ii -= nj;\n"'
 
@@ -1462,7 +1462,7 @@ id = "tb-06"
 name = "a batch past 16 runs"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "v0.6 text", YGFX_TEST_DEVICES = "hardware" }
-why = "v0.17.2: the stim range holds 16 blocks and the vertex stage searches 16 runs; max_batch 1 must also give one draw a run."
+why = "The stim range holds 16 blocks and the vertex stage searches 16 runs; max_batch 1 must also give one draw a run."
 find = 'int more = ygfx__text_batch(g, i, sg->end, g->max_batch, &n_text);'
 replace = 'int more = ygfx__text_batch(g, i, sg->end, 64, &n_text);'
 
@@ -1480,7 +1480,7 @@ env_default = { YSCR_ANGLE_DIR = "/Users/brainworks/ysp-deps/angle-electron-43.8
 id = "mo-01"
 name = "METAL's rows taken bottom-up"
 test = "metal"
-why = "ANGLE's IOSurface pbuffer on METAL puts GL's row 0 at the top of the drawable, as the D3D client buffer does; the output stage must write rows top-down there (v0.17.3)."
+why = "ANGLE's IOSurface pbuffer on METAL puts GL's row 0 at the top of the drawable, as the D3D client buffer does; the output stage must write rows top-down there."
 find = '''        g->origin_top = sc.backend == YSCR_BACKEND_DXGI_FLIP || sc.backend == YSCR_BACKEND_COMPOSITION ||
                         sc.backend == YSCR_BACKEND_METAL;'''
 replace = '''        g->origin_top = sc.backend == YSCR_BACKEND_DXGI_FLIP || sc.backend == YSCR_BACKEND_COMPOSITION;'''
@@ -1501,7 +1501,7 @@ id = "pa-01"
 name = "a repeated point packed"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.3 kinds", YGFX_TEST_DEVICES = "mesa" }
-why = "A zero-length segment has no direction: a MITER join or a SQUARE cap beside it normalizes a zero vector (v0.18.0, B5)."
+why = "A zero-length segment has no direction: a MITER join or a SQUARE cap beside it normalizes a zero vector (B5)."
 find = "                    if (l == 0.0) continue;\n"
 replace = ""
 
@@ -1519,7 +1519,7 @@ id = "pa-03"
 name = "the quad about the stimulus center"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.18 paths", YGFX_TEST_DEVICES = "mesa" }
-why = "A path off to one side drew a quad twice its box (10.6 against 5.1 ms of GPU for 224 points): the quad, the bounds and the draw order's box are the path's box (v0.18.0, F11)."
+why = "A path off to one side drew a quad twice its box (10.6 against 5.1 ms of GPU for 224 points): the quad, the bounds and the draw order's box are the path's box (F11)."
 find = "if (!(s->inst && s->n_inst)) { sh2[0] = 0.5 * (x0 + x1); sh2[1] = 0.5 * (y0 + y1); }"
 replace = "if (0) { sh2[0] = 0.5 * (x0 + x1); sh2[1] = 0.5 * (y0 + y1); }"
 
@@ -1588,7 +1588,7 @@ id = "pa-10"
 name = "SIM at 800 x 600 whatever the window"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "A --sim run lays a trial out at the window's size, as its window run does (v0.18.0, F12)."
+why = "A --sim run lays a trial out at the window's size, as its window run does (F12)."
 find = """    if (c.d.width <= 0 && d.window_w > 0) c.d.width = d.window_w;
     if (c.d.height <= 0 && d.window_h > 0) c.d.height = d.window_h;
 """
@@ -1609,7 +1609,7 @@ id = "tr-01"
 name = "desc.trim_set not passed on"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "A trim animated up from 0 showed the whole path on its first frame; the desc's switch is the fix (v0.19.0, F17)."
+why = "A trim animated up from 0 shows the whole path on its first frame without the desc's switch (F17)."
 find = "    if (d->trim_set) s.flags |= YGFX_STIM_TRIM;\n"
 replace = ""
 
@@ -1618,7 +1618,7 @@ id = "tr-02"
 name = "(0, 0) the whole path with the flag"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.3 kinds", YGFX_TEST_DEVICES = "mesa" }
-why = "With YGFX_STIM_TRIM, (0, 0) is a trim of zero length: nothing with BUTT (v0.19.0, F17)."
+why = "With YGFX_STIM_TRIM, (0, 0) is a trim of zero length: nothing with BUTT (F17)."
 find = "     (((s)->flags & YGFX_STIM_TRIM) || !((s)->trim[0] == 0.0f && (s)->trim[1] == 0.0f)))"
 replace = "     (!((s)->trim[0] == 0.0f && (s)->trim[1] == 0.0f)))"
 
@@ -1627,7 +1627,7 @@ id = "tr-03"
 name = "the enum row trim_set sets another flag"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "none", YGFX_TEST_DEVICES = "none" }
-why = "Bindings set the flag by the row's name; the row must reach YGFX_STIM_TRIM (v0.19.0, F17)."
+why = "Bindings set the flag by the row's name; the row must reach YGFX_STIM_TRIM (F17)."
 find = "    YGFX_STIM_ALIASED, YGFX_STIM_RAYS, YGFX_STIM_TRIM\n"
 replace = "    YGFX_STIM_ALIASED, YGFX_STIM_RAYS, YGFX_STIM_RAYS\n"
 
@@ -1716,7 +1716,7 @@ id = "rs-04"
 name = "AUTO taken as bottom first"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.21 rows+shared", YGFX_TEST_DEVICES = "mesa" }
-why = "A zeroed import desc keeps v0.20's meaning: rows top first."
+why = "A zeroed import desc keeps its meaning for callers that set no direction: rows top first."
 find = '''    r->w = d->w; r->h = d->h; r->format = d->format;
     if (d->rows == YGFX_ROWS_BOTTOM_UP) r->flags |= YGFX__RES_ROWS_UP;'''
 replace = '''    r->w = d->w; r->h = d->h; r->format = d->format;
@@ -1869,7 +1869,7 @@ id = "rs-20"
 name = "the rows programs not chosen"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.21 rows+shared", YGFX_TEST_DEVICES = "mesa" }
-why = "Only the YSP_ROWS_UP programs turn rows; the others keep v0.20's code (a turn in every program cost 4 to 10 % of a linear 1080p image)."
+why = "Only the YSP_ROWS_UP programs turn rows; the others keep the code without a turn (a turn in every program cost 4 to 10 % of a linear 1080p image)."
 find = "            pipe = ygfx__rows_of(g, pipe);\n"
 replace = ""
 
@@ -2236,7 +2236,7 @@ id = "sf-24"
 name = "no bounds check on the segment array"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
-why = "A write past the array is memory corruption (the review's finding)."
+why = "A write past the array is memory corruption."
 find = "    if (g->n_segs >= (int32_t)(sizeof g->segs / sizeof g->segs[0])) {\n"
 replace = "    if (0) {\n"
 expect = "survived"
@@ -2305,7 +2305,7 @@ why = "Half floats hold 11 bits near 1: 64 consecutive codes from 0.9 collapse t
 find = "    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F\n                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);\n"
 replace = "    g->scene_format = ygfx__test_scene32 ? YGFX_RGBA32F : YGFX_RGBA16F;\n"
 
-# v0.23.1 (docs/gfx.md, "v0.23.1: the 32-bit scene's cost"): sf-31 took
+# v0.23.1 (docs/gfx.md, "v0.23.1: the cost of the 32-bit scene"): sf-31 took
 # the new scene choice as its anchor.
 [[mutant]]
 id = "sf-32"
