@@ -384,7 +384,7 @@ replace = "        return duplex"
 id = "conv-17"
 name = "an ALSA DUPLEX half counts as shared when its desc is"
 test = "audio"
-why = "A DUPLEX device on ALSA is always hw: (the output's share mode); the capture desc's exclusive is normally false, and the shared advice would be false."
+why = "No open path reaches (ALSA, duplex, not exclusive): yau_open() and the DUPLEX open refuse ALSA shared first. A DUPLEX device on ALSA is hw:, and the pin keeps its advice true if a path ever reaches it."
 find = "        if (!excl && !duplex)"
 replace = "        if (!excl)"
 
@@ -393,8 +393,24 @@ id = "conv-18"
 name = "a DUPLEX capture desc at another rate opens the device"
 test = "audio"
 why = "Both halves run at the output's rate on every backend, so the refusal comes after the open, after a sound server was suspended for nothing."
-find = "    if (d.capture && d.capture->desc.format.rate != d.format.rate) {"
-replace = "    if (0) {"
+find = "    if (d.capture && d.capture->desc.format.rate != d.format.rate && d.backend != YAU_BACKEND_PULSE"
+replace = "    if (0"
+
+[[mutant]]
+id = "conv-19"
+name = "the DUPLEX rate refusal comes before PulseAudio's DUPLEX refusal"
+test = "audio"
+why = "The open refuses DUPLEX on PulseAudio at any rate: a caller who fixed the rate would get a second refusal."
+find = "    if (d.capture && d.capture->desc.format.rate != d.format.rate && d.backend != YAU_BACKEND_PULSE"
+replace = "    if (d.capture && d.capture->desc.format.rate != d.format.rate"
+
+[[mutant]]
+id = "conv-20"
+name = "the DUPLEX rate refusal comes before ALSA shared mode's DUPLEX refusal"
+test = "audio"
+why = "On Linux the open refuses DUPLEX on ALSA shared at any rate: a caller who fixed the rate would get a second refusal."
+find = "        && !(YAU__LINUX && d.backend == YAU_BACKEND_ALSA && !d.exclusive)) {"
+replace = "        ) {"
 
 # PulseAudio's position source. These need a running PulseAudio server,
 # the test_audio_pulse program, and YSP_MINIAUDIO set to the folder that
@@ -565,7 +581,7 @@ replace = "    if (0 && d->pContext->backend == ma_backend_alsa && d->capture.sh
 id = "alsa-70"
 name = "ALSA shared mode asks for the project rate"
 test = "audio_alsa"
-why = "PulseAudio's plugin takes any rate and the server converts it unseen: a 44100 Hz project would open on a sink at 48000 Hz."
+why = "PulseAudio's plugin takes any rate and the server converts it unseen: asked for it, a 22050 Hz project opened on a sink at 44100 Hz, which PulseAudio converted."
 find = "    dc.sampleRate = is_null || (m->backend == ma_backend_alsa && excl) ? in->format->rate : 0;"
 replace = "    dc.sampleRate = is_null || m->backend == ma_backend_alsa ? in->format->rate : 0;"
 

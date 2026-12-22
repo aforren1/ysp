@@ -1444,6 +1444,23 @@ static void test_strict_open(void) {
         CHECK(!yau_open(&g_au, &d));
         CHECK(strstr(yau_error(&g_au), "DUPLEX input runs at the output's rate, 44100 Hz; the capture desc asks "
                                        "for 48000 Hz") != NULL);
+        CHECK(strstr(yau_error(&g_au), "(0 is 48000)") != NULL);
+        cd.format.rate = 96000;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK(strstr(yau_error(&g_au), "asks for 96000 Hz. Give") != NULL);
+        /* where the open refuses DUPLEX itself, that refusal comes first
+         * (here, with no miniaudio, the build's) */
+        d.backend = YAU_BACKEND_PULSE;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK(strstr(yau_error(&g_au), "DUPLEX input runs") == NULL);
+        d.backend = YAU_BACKEND_ALSA;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK((strstr(yau_error(&g_au), "DUPLEX input runs") == NULL) == (YAU__LINUX != 0));
+        d.exclusive = true;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK(strstr(yau_error(&g_au), "DUPLEX input runs") != NULL);
+        d.exclusive = false;
+        d.backend = YAU_BACKEND_NULL;
         cd.format.rate = 44100;
         CHECK(!yau_open(&g_au, &d));
         CHECK(strstr(yau_error(&g_au), "DUPLEX") == NULL && strstr(yau_error(&g_au), "YAU_NO_MINIAUDIO") != NULL);

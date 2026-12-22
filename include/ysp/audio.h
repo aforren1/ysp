@@ -368,8 +368,8 @@
  *   is no fallback.
  *
  *   A known limit: ALSA shared mode through a sound server's plugin
- *   (ALSA's "default" on a desktop) takes any rate, and the server
- *   converts it to the sink's rate where the header cannot see it.
+ *   (ALSA's "default" on a desktop) takes any rate, and the server can
+ *   convert it to the sink's rate where the header cannot see it.
  *   STRICT OPEN checks the plugin's rate, not the sink's, so it does not
  *   hold there. AUTO (ALSA exclusive) and YAU_BACKEND_PULSE run at the
  *   device's own rate.
@@ -831,13 +831,14 @@
  *     refuses ("The card does not offer the project rate"). Shared asks
  *     for none, so miniaudio's ALSA open asks for 48000 Hz and ALSA picks
  *     the nearest rate the device offers. PulseAudio's plugin (the
- *     "default" here) takes any rate: with the sink idle, PulseAudio
- *     moved the sink to the stream's 48000 Hz; with another stream
- *     holding it at 44100 Hz, the 48000 Hz stream opened and PulseAudio
- *     converted it unseen (STRICT OPEN, the known limit). Asked for the
- *     project rate, the plugin would open every rate the same way, so
- *     shared mode does not ask. For the device's own rate, use AUTO or
- *     YAU_BACKEND_PULSE.
+ *     "default" here) takes any rate. With the sink idle, PulseAudio
+ *     moved the sink to the stream's 48000 Hz (an idle sink moves only to
+ *     its default or alternate rate, 44100 or 48000 here); with another
+ *     stream holding it at 44100 Hz, the 48000 Hz stream opened and
+ *     PulseAudio converted it unseen (STRICT OPEN, the known limit).
+ *     Asked for the project rate, the plugin would open every rate the
+ *     same way, so shared mode does not ask. For the device's own rate,
+ *     use AUTO or YAU_BACKEND_PULSE.
  *     A sound server holds the card on a desktop: when the open
  *     says busy, open() suspends PulseAudio's sinks and sources on that
  *     card (their alsa.card property; Psychtoolbox's PsychPortAudio
@@ -7459,11 +7460,13 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
     /* A DUPLEX device runs both halves at the output's rate on every
      * backend that opens one (a converter between them is refused), so
      * another capture rate is refused here, before the open suspends a
-     * sound server */
-    if (d.capture && d.capture->desc.format.rate != d.format.rate) {
-        yau__err(au, "ysp_audio: a DUPLEX input runs at the output's rate, %u Hz; the capture desc asks for %u Hz "
-                 "(0 is 48000). Give the capture desc the output's rate", (unsigned)d.format.rate,
-                 (unsigned)d.capture->desc.format.rate);
+     * sound server. Not where the open refuses DUPLEX itself (PulseAudio,
+     * ALSA shared): that refusal is the one to fix first. */
+    if (d.capture && d.capture->desc.format.rate != d.format.rate && d.backend != YAU_BACKEND_PULSE
+        && !(YAU__LINUX && d.backend == YAU_BACKEND_ALSA && !d.exclusive)) {
+        yau__err(au, "ysp_audio: a DUPLEX input runs at the output's rate, %u Hz; the capture desc asks for %u Hz%s. "
+                 "Give the capture desc the output's rate", (unsigned)d.format.rate,
+                 (unsigned)d.capture->desc.format.rate, d.capture_desc->format.rate ? "" : " (0 is 48000)");
         return false;
     }
     au->desc = d;

@@ -1716,14 +1716,17 @@ In shared mode the open asks for no rate, so miniaudio's ALSA open asks
 for its default of 48000 Hz and ALSA picks the nearest rate the device
 offers. On the Linux desktop `"default"` is PulseAudio's plugin, which
 offers every rate from 1 to 384000 Hz with resampling off. What
-PulseAudio does with the stream depends on the sink. With the sink idle,
-it moved the sink and the card to the stream's 48000 Hz, and nothing
-converted. With another stream holding the sink at 44100 Hz, the 48000 Hz
-stream opened and PulseAudio converted it to 44100 Hz. The strict open
-sees only the plugin's rate, so it cannot see that conversion: this is a
-known limit of ALSA shared mode through a sound server (the header's
-PROJECT FORMAT). Asked for the project rate, the plugin opened 22050 Hz
-on a sink at 44100 Hz the same way, so shared mode does not ask, and its
+PulseAudio does with the stream depends on the sink and the rate. An
+idle sink moves only to its `default-sample-rate` or
+`alternate-sample-rate` (44100 and 48000 Hz here): with the sink idle,
+PulseAudio moved the sink and the card to the stream's 48000 Hz, and
+nothing converted. With another stream holding the sink at 44100 Hz, the
+48000 Hz stream opened and PulseAudio converted it to 44100 Hz. The
+strict open sees only the plugin's rate, so it cannot see that
+conversion: this is a known limit of ALSA shared mode through a sound
+server (the header's PROJECT FORMAT). Asked for the project rate, the
+plugin opened 22050 Hz on an idle sink at 44100 Hz, which did not move,
+and PulseAudio converted it. So shared mode does not ask, and its
 refusal names AUTO and `YAU_BACKEND_PULSE`, which run at the device's
 own rate, instead of a project rate to change to
 ([Measured: the ALSA rate](#measured-the-alsa-rate)).
@@ -1731,7 +1734,8 @@ own rate, instead of a project rate to change to
 DUPLEX runs both halves at the output's rate on every backend: a
 converter between them is refused. So `yau_open()` refuses a capture
 desc at another rate before it opens the device, and the sound server
-is not suspended for an open that fails.
+is not suspended for this refusal. Where the open refuses DUPLEX itself
+(PulseAudio, ALSA shared), that refusal comes first, whatever the rate.
 
 On Linux the device thread also takes ysp/rt.h's ladder at its first
 callback (SCHED_FIFO 1 under the rtprio grant of 50): miniaudio's
