@@ -1552,7 +1552,7 @@ yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a) {
         pl_xdev* x = r->x;
         yjs_value* o;
         if (r->dev) {
-            /* a box: its texts whose records all went */
+            /* a box: its texts whose records all went (0.23.0) */
             if (!arr) arr = yjs_new(a, YJS_ARRAY);
             o = yjs_new(a, YJS_OBJECT);
             yjs_set(a, o, "role", yjs_new_stringz(a, r->def->name));
