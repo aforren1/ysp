@@ -317,7 +317,7 @@ An EyeLink answers a time request in whole ms of a ns clock, and
 on the bracket ends: the edge of the lower hull of each bucket's least
 late end. A reply that truncates to 1 ms puts a point up to 1 ms late, so
 the edge's slope can be far off when the slope turns on at 5 s. In
-`test_eye` (docs/eye.md, "Map error"), a slope 45 ppm off made samples 76
+`test_eye` (docs/eye.md, "The map's error"), a slope 45 ppm off made samples 76
 to 111.6 us early from 5.1 s, and an ubuntu-latest run gave p1 -127.8 us.
 
 ### Method

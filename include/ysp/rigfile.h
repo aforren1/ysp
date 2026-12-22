@@ -402,7 +402,7 @@
  *   device clocks ysp/eye.h and ysp/dpx.h map by BRACKET fits), as
  *   ysp/input.h defines tier 1; else the device's own source with
  *   YIN_TIER_UNKNOWN. Not webcam: its t is SDL's capture stamp moved by
- *   one offset, not a fit (docs/eye.md, "Webcam: decisions"). A mouse
+ *   one offset, not a fit (docs/eye.md, "Decisions: the webcam"). A mouse
  *   role keeps its source's YIN_TIER_SIM (yeye_source()), which says
  *   that no eye was measured. yrig_source_role() is the same rule by role name,
  *   for an instance of another header (an LSL inlet's
@@ -3320,7 +3320,7 @@ static yin_source yrig__tier(const yrig_role* r, int fam, yin_source s) {
      * the device's clock, mapped by ysp/eye.h's and ysp/dpx.h's fits. Not
      * mouse (synthetic gaze, tier SIM at the source) and not webcam (SDL's
      * capture stamp moved by one offset, no fit; on three of SDL's paths
-     * the acquisition time: docs/eye.md, "Webcam: decisions") */
+     * the acquisition time: docs/eye.md, "Decisions: the webcam") */
     bool clock = (YRIG__XFAM(fam) && fam != YRIG_FAMILY_MOUSE && fam != YRIG_FAMILY_WEBCAM) ||
                  (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));
     /* the emulation's own tier: UNKNOWN would hide that no eye was measured */

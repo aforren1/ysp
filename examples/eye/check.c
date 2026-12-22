@@ -84,7 +84,7 @@ static void text_flush(void) {
 /* COMMAND records and the TEXT records that name them; a long text spans
  * several TEXT records of one number (ysp/eye.h v0.11.0), joined here.
  * Only adjacent records are joined: the records of two texts can
- * interleave (docs/eye.md, "Text numbers"), which a reader for a data
+ * interleave (docs/eye.md, "TEXT records"), which a reader for a data
  * file must handle; a command's texts here come from one thread. */
 static void print_records(yrt_ring* ring) {
     int n, k;

@@ -430,7 +430,7 @@ static int64_t prefix_ms(int64_t late_ns) { return late_ns > 0 ? (late_ns + 5000
  * SCHED_OTHER here, lost the CPU after each 2 ms of its time slice and
  * waited 6 to 13 ms in the run queue, and a 5 ms bound failed 1 of 23
  * runs. The fake's empty reads (one per step) tell such a wait from a
- * reader that skipped a drain (docs/eye.md, "Marks and commands"). */
+ * reader that skipped a drain (docs/eye.md, "Marks under load"). */
 #define MARK_IN_STEP_NS YRT_MS(5)
 static void check_due_mark(int i, const char* want, int64_t t_lo, int64_t t_hi, int64_t q0, int64_t q1, int e0) {
     int late = -1, k, e1 = FAKE_LD(&F->n_empty), after = 0;
@@ -2102,7 +2102,7 @@ static void fm_wait(int at) {
  * call. A state read that wrote the caller's text (0.12.0's first
  * version) would race the main thread's calls, but ThreadSanitizer did
  * not report that scratch mutant here: the main thread's locked calls
- * order the accesses (docs/eye.md, "Sanitizers") */
+ * order the accesses (docs/eye.md, "ThreadSanitizer") */
 static volatile int g_fm_stop;
 static volatile int g_fm_seen;
 #if defined(_WIN32)

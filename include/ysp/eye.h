@@ -259,7 +259,7 @@
  *   Core's pupil time, float seconds rounded to ns, negative too) and
  *   unc_us. Two fits of ysp/rt.h (DEVICE CLOCK FIT), both fed every
  *   probe_ns (20 ms, plus a random 0 to 10 ms; every 100 ms left the map
- *   three times later at p99 on the fake, docs/eye.md "Results"):
+ *   three times later at p99 on the fake, docs/eye.md "The map's error"):
  *     BRACKET  the tracker's clock read by a round trip (EyeLink:
  *              eyelink_request_time() at t0, eyelink_read_time() answered
  *              at t1; Neon: a Time Echo request at t0, its reply, in whole
@@ -1861,9 +1861,9 @@ static int64_t yeye__now(const yeye_tracker* e) { return e->d.now ? e->d.now(e->
 static int64_t yeye__after(int64_t t, int64_t d) { return d > 0 && t > INT64_MAX - d ? INT64_MAX : t + d; }
 
 /* A sleep with no spin: yrt_sleep_ns() spins its last 200 us, which at a
- * 500 us poll kept 40 % of a core busy (docs/eye.md, "Results"). On the
- * real counter, never ysp/rt.h's virtual clock: there a sleep
- * off the driver waits for the driver to move the clock, so a yeye_close()
+ * 500 us poll kept 40 % of a core busy (docs/eye.md, "Decisions: the
+ * clock fits"). On the real counter, never ysp/rt.h's virtual clock:
+ * there a sleep off the driver waits for the driver to move the clock, so a yeye_close()
  * on the driver would join a reader that never wakes, and a sleep on the
  * driver jumps the clock, so a wait's naps would run its time out at once.
  * On the real

@@ -733,7 +733,7 @@ from `yeye_cam_stats_get()`, p50 in ms:
 
 The 1-thread embedding is the onnxruntime-web run's p50; the stage's p50
 was past the histogram's 102.4 ms. Against the native pipeline
-([eye.md](eye.md#webcam-results), ONNX Runtime 1.32.0, the same machine
+([eye.md](eye.md#webcam-stage-times), ONNX Runtime 1.32.0, the same machine
 pinned and quieter): the landmarks cost about the same (7.5 to 9.8 ms
 native), the detector 4 times as much (1.5 ms native), and the embedding
 4.7 times as much at 4 threads (13.9 ms native) and 5.8 times at 1 thread
@@ -807,7 +807,7 @@ models could run beside it, so the page evaluates the JSEP bundle twice:
 two instances, each with its own proxy worker and WebAssembly module,
 the face models on one and the embedding on the other. `ysp/eye.h`
 v0.4.0's two workers then overlap a frame's embedding with the next
-frame's face models ([eye.md](eye.md#webcam-decisions), "Threads"). With
+frame's face models ([eye.md](eye.md#decisions-the-webcam), "Threads"). With
 every model on the CPU the overlap measured no faster (below), so the
 wasm-only build keeps one instance.
 
