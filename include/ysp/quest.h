@@ -603,7 +603,7 @@
  *   definitions. The comparison with mQUESTPlus's
  *   qpQuestPlusPaperSimpleExamplesDemo runs through the MEX binding, in
  *   tests/compare/compare_quest_mquestplus.m. docs/adapt.md,
- *   "Verification", has its result and the other comparisons.
+ *   "Comparisons", has its result and the other comparisons.
  *
  *   ---------------------------------------------------------------------
  *   SNAPSHOTS

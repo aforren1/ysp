@@ -98,7 +98,7 @@
  *       has counted two wrongs, and here only at the next wrong, because the
  *       right reset the count. The two agree whenever n_up or n_down is 1,
  *       which is every 1-up-N-down and N-up-1-down rule (docs/adapt.md,
- *       "Verification", has the replay against PAL_AMUD).
+ *       "Comparisons", has the replay against PAL_AMUD).
  *       1-up-1-down converges on 50%,
  *       1-up-2-down on 70.7%, 1-up-3-down on 79.4%, 1-up-4-down on 84.1%
  *       (Levitt 1971, Table 1; the value is 0.5^(1/n_down) for n_up = 1).

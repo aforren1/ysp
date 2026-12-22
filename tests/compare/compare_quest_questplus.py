@@ -4,7 +4,7 @@ the same simulated observer, and report per-trial stimulus agreement and the
 largest posterior difference.
 
 Not part of CI. This is the acceptance test for ysp/quest.h that
-docs/adapt.md ("Verification") reports.
+docs/adapt.md ("Comparisons") reports.
 
     uv pip install ./bindings/python/ysp_quest numpy questplus
     python tests/compare/compare_quest_questplus.py

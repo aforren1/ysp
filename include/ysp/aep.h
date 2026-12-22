@@ -297,7 +297,7 @@
  *       needs no optimizer. For a probit likelihood on a few hundred
  *       binary trials the two agree to within the noise of the trials
  *       themselves: fitted to the same trials, the two models' fields
- *       differ by 0.016 (docs/adapt.md, "Verification"). Laplace
+ *       differ by 0.016 (docs/adapt.md, "Comparisons"). Laplace
  *       underestimates the variance where
  *       the posterior is skewed, that is, early and at the edges;
  *       docs/adapt.md has the caveats.
@@ -1373,7 +1373,7 @@
  *   a known threshold curve and prints the error of yaep_threshold() per
  *   trial. tests/compare/compare_gp_aepsych.py runs the comparison with
  *   AEPsych on the same kind of observer, through the Python binding, in one
- *   process, on one response stream; docs/adapt.md, "Verification", has
+ *   process, on one response stream; docs/adapt.md, "Comparisons", has
  *   its result. tests/adapt/aep_test.c is the self-checking test;
  *   examples/aep/bench.c is where the cost numbers come from.
  *
