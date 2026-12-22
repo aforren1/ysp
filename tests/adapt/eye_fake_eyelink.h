@@ -98,6 +98,14 @@ typedef struct fake_el {
     volatile int wrong_link;     /* open returns -202                  */
     volatile int quiet;          /* recording, but no samples          */
     volatile int open_block_ms;  /* an open that blocks this long      */
+    /* with open_hold, open k (from 0) returns once open_release > k, or
+     * after 10 s: a test that moves the clock itself ends the open when it
+     * has moved it. The bound is for a test thread starved that long; an
+     * open for which open_hold_on() gives 0 is not held, as an open on
+     * the test's own thread (a connect on the caller's thread) would wait
+     * for itself */
+    volatile int open_hold, open_release;
+    int (*open_hold_on)(void);
     volatile int events;         /* fixations and saccades            */
     volatile int loss_every;     /* every n-th sample: right eye missing; 0 none */
     volatile int record_delay_ms;
@@ -160,6 +168,9 @@ typedef struct fake_el {
      * answers, and a read takes it (NO_REPLY after) */
     volatile int var_delay_ms;
     volatile int var_naive;
+    /* while set, no reply lands (each lands at its time once it clears): a
+     * read that must time out does under any load */
+    volatile int var_hold;
     int      var_n, var_reads, var_serial, var_ready;
     char     var_name[16][64], var_val[16][200];
     char     var_reply[200], var_last[64];
@@ -340,8 +351,10 @@ static void fake_el__generate(void) {
         f->mode = 4;
         f->next_sample_us = 0;
     }
-    /* the simulation: record mode, no samples (libeyelink_core 2.0.0.548) */
-    if (!f->recording || FAKE_LD(&f->quiet) || f->dummy) return;
+    /* the simulation: record mode, no samples (libeyelink_core 2.0.0.548).
+     * recording atomic: a test starts the operator's recording while the
+     * reader polls */
+    if (!FAKE_LD(&f->recording) || FAKE_LD(&f->quiet) || f->dummy) return;
     now_us = fake_el_tracker_us(fake_el__host());
     step = 1e6 / (double)f->rate_hz;
     if (f->next_sample_us == 0) f->next_sample_us = (int64_t)(now_us / step + 1.0) * (int64_t)step;
@@ -488,6 +501,11 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_eyelink_connection)(int16_t mode) {
     FAKE_ST(&f->open_calls, k + 1);   /* a test waits for it */
     if (k < 32) f->open_t0[k] = fake_el__host();
     if (f->open_block_ms) fake_el__sleep_ms(f->open_block_ms);
+    {
+        int w;
+        int hold = FAKE_LD(&f->open_hold) && (!f->open_hold_on || f->open_hold_on());
+        for (w = 0; w < 10000 && hold && FAKE_LD(&f->open_release) <= k; w++) fake_el__sleep_ms(1);
+    }
     f->rtprio_seen = -1;
     f->open_policy = fake_el__policy();
 #if defined(__linux__) && defined(RLIMIT_RTPRIO)
@@ -688,7 +706,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_current_mode)(void) {
     FAKE_ENTER();
     fake_el__generate();
     if (f->setup_at && fake_el__host() >= f->setup_at) { f->setup_at = 0; f->mode = 2; }
-    m = (int16_t)f->mode;
+    m = (int16_t)FAKE_LD(&f->mode);   /* a test sets it while the reader polls */
     FAKE_LEAVE();
     return m;
 }
@@ -803,7 +821,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_read_request)(char* text) {
     fake_el* f = &fake_el_s;
     FAKE_ENTER();
     if (strlen(text) + 1 > 244) { FAKE_LEAVE(); return -1; }
-    f->var_reads++;
+    FAKE_ST(&f->var_reads, f->var_reads + 1);   /* a test waits for it */
     fake_el__copy(f->var_last, sizeof f->var_last, text);
     f->var_serial++;
     if (!f->var_naive) f->var_ready = 0;
@@ -824,7 +842,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_read_reply)(char* buf) {
     FAKE_ENTER();
     now = fake_el__host();
     while (k < f->var_fly_n) {
-        if (f->var_fly[k].at > now) { k++; continue; }
+        if (f->var_fly[k].at > now || FAKE_LD(&f->var_hold)) { k++; continue; }
         if (f->var_naive || f->var_fly[k].serial == f->var_serial) {
             fake_el__copy(f->var_reply, sizeof f->var_reply, f->var_fly[k].text);
             f->var_ready = 1;

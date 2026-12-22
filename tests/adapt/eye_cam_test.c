@@ -2789,6 +2789,141 @@ static void unit_stall_order(void) {
     yeye__lock_free(yeye__mx(e));
 }
 
+/* v0.12.3: the wait for the last target's frames (phase 2) ends at a
+ * clock read after the reader's read of the results. A reader stalled
+ * between the two ended it without the frames that the worker put in the
+ * ring in the stall. The worker here is slow on the last target: its
+ * frames come only in the stall, at the clock read of the poll that finds
+ * the wait's second gone (round 1). With the old order the target has no
+ * rows. The same stall with nothing in the ring ends the wait at that poll
+ * (round 2). A worker that puts one frame in the ring at every clock read
+ * from the stall on, so that each poll finds one unread, delays the end by
+ * one step only (round 3). */
+static yeye_tracker g_cw;
+static int g_cw_mode, g_cw_left;
+static void cw_push(yeye__camb_t* b, int64_t tc, float gx, float gy, uint32_t* rng) {
+    yeye__cam_res* r = &b->ring[b->r_head % YEYE__CAM_RING];
+    memset(r, 0, sizeof *r);
+    r->t_ns = tc;
+    r->fed_ns = r->taken_ns = tc + YRT_MS(5);
+    r->done_ns = g_fake_t;
+    r->seq = ++b->wseq;
+    r->face = 1;
+    r->strip_ok = 1;
+    r->presence = 0.9f;
+    r->cal_weight = 0.8f;
+    cal_emb(gx, gy, rng, r->emb);
+    yeye__st(&b->r_head, b->r_head + 1u);
+}
+static int64_t cw_now(void* ctx) {
+    yeye__camb_t* b = yeye__camb(&g_cw);
+    const yeye__cam_proc* p = &b->proc;
+    float gx = p->grid ? p->grid[2 * (p->n - 1)] : 0.5f, gy = p->grid ? p->grid[2 * (p->n - 1) + 1] : 0.5f;
+    uint32_t rng = 777u;
+    (void)ctx;
+    if (g_cw_mode == 1 || g_cw_mode == 2) {
+        /* the last window's 20 frames, 10 ms apart, or none */
+        if (g_cw_mode == 1)
+            for (g_cw_left = 0; g_cw_left < 20; g_cw_left++)
+                cw_push(b, p->cap0[p->n - 1] + (int64_t)g_cw_left * YRT_MS(10), gx, gy, &rng);
+        g_cw_left = 0;
+        g_cw_mode = 0;
+        g_fake_t += YRT_S(2);
+    } else if (g_cw_mode == 3) {
+        /* the first call: the stall; then one frame a call */
+        if (g_cw_left == 20) g_fake_t += YRT_S(2);
+        cw_push(b, p->cap0[p->n - 1] + (int64_t)(20 - g_cw_left) * YRT_MS(10), gx, gy, &rng);
+        if (--g_cw_left == 0) g_cw_mode = 0;
+    }
+    return g_fake_t;
+}
+
+static void unit_cal_wait_order(void) {
+    yeye_tracker* e = &g_cw;
+    yeye__camb_t* b;
+    yeye__item items[YEYE__CAM_RING];
+    uint32_t rng = 4321u;
+    int round, i, k, step;
+    memset(e, 0, sizeof *e);
+    e->be = &yeye__webcam;
+    e->d.now = cw_now;
+    e->d.screen_w = 1000;
+    e->d.screen_h = 500;
+    yeye__lock_init(yeye__mx(e));
+    b = yeye__camb(e);
+    b->cd.settle_ns = YRT_MS(100);
+    b->cd.capture_ns = YRT_MS(200);
+    b->cd.lambda = 3.0f;
+    b->cd.max_rows = 512;
+    b->mem = (unsigned char*)calloc(1, 512 * (128 + 4) * sizeof(float) + 512 * (sizeof(int) + sizeof(double)) +
+                                           (128 * 128 + 5 * 128) * sizeof(double));
+    b->row_e = (float*)(void*)b->mem;
+    b->row_w = b->row_e + 512 * 128;
+    b->row_tx = b->row_w + 512;
+    b->row_ty = b->row_tx + 512;
+    b->scratch = (double*)(void*)(b->row_ty + 512);
+    b->row_wd = b->scratch + 128 * 128 + 5 * 128;
+    b->row_pt = (int*)(void*)(b->row_wd + 512);
+    g_fake_t = YRT_S(100);
+    for (round = 1; round <= 3; round++) {
+        static const char* const what[4] = { "", "the last target's frames in the reader's stall",
+                                              "no frame in the reader's stall", "a frame at every clock read" };
+        yeye__cam_proc* p = &b->proc;
+        int stalled = 0, polls_after = 0;
+        yeye_cal c;
+        CHECK(yeye__cam_cal(e, YEYE__CAL_START, YEYE_CAL_CALIBRATE, 0, 0) == YEYE_OK);
+        for (step = 0; step < 1000 && (p->phase == 1 || p->phase == 2); step++) {
+            int64_t tc = g_fake_t - YRT_MS(30);
+            memset(&c, 0, sizeof c);
+            /* the reader's read, then its poll */
+            (void)yeye__cam_read(e, items, YEYE__CAM_RING);
+            if (p->phase == 2) {
+                if (!stalled) {
+                    g_cw_mode = round;
+                    g_cw_left = 20;
+                }
+                polls_after += stalled;
+                stalled = 1;
+                (void)yeye__cam_cal_poll(e, &c);
+                continue;
+            }
+            (void)yeye__cam_cal_poll(e, &c);
+            g_fake_t += YRT_MS(10);
+            /* the frame captured 30 ms ago; none from the last target's
+             * window on (the stall brings that window's) */
+            k = yeye__cam_point_of(b, tc);
+            if (p->phase == 1 && !(p->idx == p->n - 1 && tc >= p->cap0[p->n - 1]))
+                cw_push(b, tc, k >= 0 ? p->grid[2 * k] : 0.5f, k >= 0 ? p->grid[2 * k + 1] : 0.5f, &rng);
+        }
+        for (i = 0, k = 0; i < 12; i++) k += p->pt_rows[i] == 20;
+        printf("unit: %s: the last target's rows %d, the wait ended %d polls after the stall's\n", what[round],
+               p->pt_rows[12], polls_after);
+        CHECK(stalled && p->phase == 4 && k == 12);
+        if (round == 1) {
+            /* the frames that came in the stall are the last target's rows */
+            CHECK(polls_after == 1 && p->pt_rows[12] == 20 && p->rows == 13 * 20);
+        } else if (round == 2) {
+            /* nothing in the ring: the stall ends the wait at once */
+            CHECK(polls_after == 0 && p->pt_rows[12] == 0 && p->rows == 12 * 20);
+        } else {
+            /* the stall's frame, read in the next step, whose poll ends
+             * the wait though the read's and the poll's own clock reads
+             * each brought one more */
+            CHECK(polls_after == 1 && p->pt_rows[12] == 1);
+        }
+        g_cw_mode = 0;
+        yeye__cam_fit_run(e);
+        memset(&c, 0, sizeof c);
+        (void)yeye__cam_cal_poll(e, &c);
+        CHECK(c.state == YEYE_CAL_RESULT);
+        CHECK(yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0) == YEYE_OK);
+        /* what the worker put in the ring after the end */
+        (void)yeye__cam_read(e, items, YEYE__CAM_RING);
+    }
+    free(b->mem);
+    yeye__lock_free(yeye__mx(e));
+}
+
 static void unit_cal(void) {
     static cal_log lg[4000];
     yeye_tracker* e = &g_ce;
@@ -3972,6 +4107,7 @@ int main(int argc, char** argv) {
         unit_smooth();
         unit_stall_order();
         unit_cal();
+        unit_cal_wait_order();
         unit_park();
         unit_affinity();
         unit_ort_fakes();

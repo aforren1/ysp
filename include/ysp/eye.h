@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.12.2 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.12.3 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -802,6 +802,18 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.12.3 - The webcam's wait for the last calibration target's frames
+ *          looks once more past its end (v0.10.0's rule for the waits).
+ *          The reader read the results, then the calibration poll read
+ *          the clock and ended the wait 1 s after the last window: a
+ *          reader stalled between the two ended it without the frames
+ *          that the worker put in the ring in the stall, and the last
+ *          target lost its rows. Now a poll past the end that finds
+ *          results unread ends the wait at the next step's poll, after
+ *          that step's read. The webcam workers' own waits and EyeLink's
+ *          command wait on the connect helper already decided from a look
+ *          after the clock; the command wait has its first test. No API
+ *          or layout change.
  *   v0.12.2 - The Pupil backends' socket wait gives poll() each socket
  *          once. Neon over TCP put its connection in three slots; macOS's
  *          poll() runs on kqueue, which keeps one registration per socket
@@ -1250,8 +1262,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 12
-#define YEYE_VERSION_PATCH 2
-#define YEYE_VERSION_STRING "0.12.2"
+#define YEYE_VERSION_PATCH 3
+#define YEYE_VERSION_STRING "0.12.3"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -9684,6 +9696,7 @@ typedef struct yeye__cam_proc {
     float    new_dx, new_dy;        /* DRIFT: the offset it found              */
     int64_t  wait_until, last_t;
     uint32_t seq;
+    int      late;                  /* phase 2: past wait_until, results unread */
     int      rows;
     int      pt_rows[YEYE__CAM_PTS];
     double   vsx[YEYE__CAM_PTS], vsy[YEYE__CAM_PTS];
@@ -10829,7 +10842,18 @@ static int yeye__cam_cal_poll(yeye_tracker* e, yeye_cal* c) {
             p->seq++;
         }
     }
-    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns || now >= p->wait_until)) yeye__cam_finish(e);
+    if (p->phase == 2) {
+        if (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns) {
+            yeye__cam_finish(e);
+        } else if (now >= p->wait_until) {
+            /* past the end, one more look: results in the ring came before
+             * the clock read, and the next step's read takes them first. A
+             * reader stalled between its read and this clock read ended
+             * the wait without the last target's frames (v0.12.3) */
+            if (!p->late && yeye__ld(&b->r_head) != b->r_tail) p->late = 1;
+            else yeye__cam_finish(e);
+        }
+    }
     yeye__cam_fit_take(e);
     if (p->phase == 1 || p->phase == 2 || p->phase == 4) {
         c->state = YEYE_CAL_TARGET;
