@@ -101,11 +101,11 @@
  *   header's parameter table; rules() runs ytr_rules() and a dry open;
  *   check_ops() runs ytl_check_ops() on a template; sigrole() checks a
  *   signal role (version 2) against the rig: an adapter for it, its type and
- *   units as ysig_open() takes them, its device. The rig profile has no
- *   adapter block yet (format G18), so no host supplies sigrole() today and
- *   a definition with signal roles records YEXP_CHECK_SIGROLES as skipped; a
- *   definition without any records neither bit. The pack tool, the
- *   player and the designer each supply what they have. report.run and
+ *   units as ysig_open() takes them, its device. The player supplies it
+ *   from the rig profile's signals; with no sigrole(), a definition with
+ *   signal roles records YEXP_CHECK_SIGROLES as skipped, and a definition
+ *   without any records neither bit. The pack tool, the player and the
+ *   designer each supply what they have. report.run and
  *   report.skipped say which checks ran (YEXP_CHECK_*). When column() is
  *   NULL and a table is in scope, a variable that names no other thing
  *   is taken to be a column of that table. A column's type (yexp_column)
@@ -151,110 +151,15 @@
  *   frame loop: a definition is read once per session.
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.5.3 - no behavior change (2026-11-16): a uniform's width is
- *          tested finite by comparisons, not isfinite(), whose
- *          MinGW-w64 macro fails -Wfloat-conversion on a double.
- *   v0.5.2 - no behavior change (2026-11-16): the cycle check no longer
- *          keeps an SCC size it only counted (clang's
- *          -Wunused-but-set-variable, an error in CI's clang build).
- *   v0.5.1 - a reading of 2.6 that follows ysp/response.h (2026-11-12): a
- *          response whose minimum_valid_rt_s is at or past its duration_s
- *          (above 0, in ns after rounding) leaves no time, and the
- *          collector refuses that window; refused by name, both versions,
- *          key and signal responses, literals at load, one variable by its
- *          leaf's known levels (two variables or a session field: the
- *          player, before the trial). No struct change; no file in the
- *          repository is refused.
- *   v0.5.0 - F26 by one rule (2026-11-12): a wait, an `on` exit or an
- *          until on a control, is SURE or MAYBE. MAYBE: a signal_lost; a
- *          region whose stay_s is left out or rounds to 0 ns; a region whose
- *          stay_s is not a literal, unless every leaf of the template knows
- *          every value of it at load and each rounds above 0 ns (a session
- *          field, a jitter or another run-time value is MAYBE). Every cycle
- *          of states with no SURE wait is refused by name with the MAYBE
- *          wait's reason (an SCC pass), so the player needs no trial-start
- *          check. F37: a variable duration_s with a known level that rounds
- *          to 0 ns is refused in the leaf that has it. Files that loaded can
- *          be refused (a session-field stay_s on such a cycle); the private
- *          f26_ arrays replace stay_cycle_ (a struct change). Files that
- *          load keep their bytes and IDs.
- *   v0.4.0 - F37, decided 2026-11-12, in both format versions: a key
- *          response with response_ends_trial false, no duration_s and
- *          max_responses 0 is refused by name (nothing ends it); a file
- *          that loaded can be refused, so a minor bump. F26 completed: a
- *          signal_lost, and a region whose stay_s rounds to 0 ns, do not
- *          wait; a region whose stay_s variable a cycle needs is kept in
- *          the template (stay_cycle_, a struct change) and a leaf whose
- *          levels for it hold 0 is refused. Files that load keep their
- *          bytes and IDs.
- *   v0.3.3 - format finding F26, decided 2026-11-12 (D20 rule 6): an `on`
- *          exit, own or shared, or an until, on a region with stay_s 0
- *          does not wait; a cycle with no other waiting exit is refused by
- *          name, telling the author to give the region stay_s above 0. The
- *          cycle walk runs first without those edges, so a cycle that
- *          never waits keeps its message. No struct change.
- *   v0.3.2 - comment only: STATUS says that a version 2 file with no signal
- *          role runs in a real window too. No code change.
- *   v0.3.1 - a walk2d's step against half the box's diagonal by hypot(), as
- *          ysp/trials.h 0.8.1: a box of 1e-200 refused every step, and one
- *          of 1e200 overflowed to accept any. No struct change.
- *   v0.3.0 - format version 2 (docs/experiment_format.md part 3, D16 to D41):
- *          YEXP_FORMAT_VERSION is 2. Signal roles, top-level and template
- *          controls (the eight kinds of 3.7), states, exits, shared exits,
- *          max_visits and over, flags, requeue_outcomes, the steps until,
- *          recenter and flag, the value forms signal and when (3.10), the
- *          column forms hit, time, signal and when (3.15), signal choices in
- *          a response (3.13), the vars uniform and walk2d (3.14),
- *          display.units "cm"; the checks and refusals of 3.9, 3.11 and 3.16
- *          that need only the file; yexp_defaults(2) (3.17); the canonical
- *          bytes and ID of version 2; yexp_migrated() (3.2). A version 1 file
- *          loads as before: the same form, bytes and ID. Struct changes:
- *          new value kinds, step ops and fields, yexp_template's and
- *          yexp_def's version 2 parts, yexp_host.sigrole and
- *          YEXP_CHECK_SIGROLES. Nothing lowers version 2 yet. A review's
- *          fix round, before release: a rule of a literal holds through a
- *          variable (above 0, a point, an outcome's type), $outcome follows
- *          D36 (finding F16), and the closure of top-level controls, the
- *          shared exits' states and requeue_outcomes cost linear work.
- *   v0.2.0 - the AEP method's keys hyper.*, hyper_min.* and hyper_max.* are
- *          hyperparams.*, hyperparams_min.* and hyperparams_max.*, as the
- *          fields of ysp/aep.h 0.17.0. The loader refuses the old keys
- *          (unknown key). The format stays version 1
- *          (docs/experiment_format.md, 2.11). No struct changes.
- *   v0.1.3 - the levels of $outcome follow key_answer: "correct" and
- *          "wrong" with one, "responded" without one, and "timeout" when
- *          the response can time out. A lookup by $outcome on a template
- *          with no key_answer needs a "responded" key; that entry is read
- *          only after a press. No struct changes.
- *   v0.1.2 - valid definitions that v0.1.1 refused: a value read only on a
- *          trial with a response (outcome, method_value, the steps of
- *          {"if": "$responded"} or {"if": "$correct"}, a lookup's entry
- *          for a pressed key, "true" of $responded or $correct, "correct"
- *          or "wrong" of $outcome) can read $rt_s in a number key, and a
- *          lookup by $response, $responded or $outcome there needs no key
- *          for a timeout. $rt_s is valid in a number key when the response
- *          has no deadline. A value read only on a track trial
- *          (method_value, a lookup by $method's entry for a method's name)
- *          can read $level in a number key, and a lookup by $method there
- *          needs no "" key. No struct changes.
- *   v0.1.1 - refusals the player's lowering needs (docs/experiment.md, gaps):
- *          a leaf with tracks on a template with no response or no
- *          key_answer; a non-integer outcome; $rt_s, and $level on a leaf
- *          with both tracks and a table, in a numeric key; a bare $response
- *          as a trigger code. Levels: the empty string is a level of
- *          $response when the response can time out, and of $method on a
- *          leaf with both tracks and a table; a lookup by $response needs
- *          choices. No struct changes.
- *   v0.1.0 - first version: the loader for format version 1, its defaults
- *          table, the host interface and the canonical writer.
- *
- *   STATUS: v0.5.3 (2026-11-16). Tested; the player (docs/player.md) uses
- *   it for both versions. A version 2 file with a signal role runs on --sim
- *   only (the rig profile has no adapter block, G18); one with none runs in
- *   a real window too.
- *   docs/experiment.md has the decisions and the test results.
+ *   The header checks a definition and writes its bytes; it lowers and
+ *   runs nothing (the player does). The checks that need the rig, a table
+ *   or another header run only through THE HOST; a NULL function skips
+ *   its check. Where format part 3 is not exact, the loader takes one
+ *   reading (docs/experiment.md, "Explanation: gaps found in the format").
+ *   The unit test reads files, so it does not run under emcc; only the
+ *   compile check does. Decisions and measurements: docs/experiment.md.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0; the text is at the end of the file.
@@ -5220,7 +5125,7 @@ static int64_t yexp__lit_ns(const yexp_value* v) {
     return (int64_t)llround(v->num * 1e9);
 }
 
-/* A reading of 2.6 that follows ysp/response.h (2026-11-12): a window
+/* A reading of 2.6 that follows ysp/response.h: a window
  * whose minimum rt is at or past its deadline leaves no time, and the
  * collector refuses it ("min_rt_ns leaves no time"); a run would stop
  * or wait without end. Both literal: refused here. */
@@ -5349,7 +5254,7 @@ static void yexp__parse_response(yexp__ctx* c, const yjs_value* src, const char*
     r->max_responses = yexp__int_field(c, yexp__slotv(c, s, YEXP__S_RESPONSE, "max_responses"), elem, "max_responses", 0, INT32_MAX, 0);
     r->allow_held_key = yexp__v_bool(yexp__slotv(c, s, YEXP__S_RESPONSE, "allow_held_key"), false);
     r->wait_for_key_release = yexp__v_bool(yexp__slotv(c, s, YEXP__S_RESPONSE, "wait_for_key_release"), false);
-    /* F37 (decided 2026-11-12, both versions): a window that a press does
+    /* F37 (both versions): a window that a press does
      * not end, with no deadline and no count, has nothing that ends it */
     if (!r->ends_trial && r->max_responses == 0 && (!r->duration || (r->duration->kind == YEXP_V_NUMBER && yexp__ns0(r->duration))))
         yexp__err(c, src->pos, "%s: nothing ends this response: response_ends_trial is false, with no duration_s and max_responses 0; give duration_s, max_responses, or response_ends_trial true (F37)", elem);
@@ -5536,7 +5441,7 @@ static bool yexp__str_arrays_equal(const char* const* a, int na, const char* con
 }
 
 /* A column that holds seconds ends in _s (D4), and only such a column
- * does (3.15; C12 of the fix round). */
+ * does (3.15). */
 static void yexp__check_column_name(yexp__ctx* c, const yjs_member* m, const yexp_value* v, const char* elem) {
     if (v->kind == YEXP_V_VAR && yexp__ends_s(v->str) && !yexp__ends_s(m->key))
         yexp__err(c, m->key_pos, "%s: column '%s' holds seconds ('$%s'), so its name ends in '_s' (D4)", elem, m->key, v->str);
@@ -7183,7 +7088,7 @@ static void yexp__check_exit_vars(yexp__ctx* c, yexp__scope* s, const yexp_exit*
     }
 }
 
-/* Format finding F26 (decided 2026-11-12; the rule of 2026-11-12): a
+/* Format finding F26: a
  * waiting edge, an `on` exit or an until on a control, is SURE when it
  * cannot be met at its arm on any trial, else MAYBE: a signal_lost; a
  * region whose stay_s is left out or rounds to 0 ns; a region whose stay_s
@@ -7515,7 +7420,7 @@ static void yexp__check_leaf(yexp__ctx* c, yexp__scope* s) {
         const yexp_response* r = t->response;
         yexp__check_value(c, s, r->duration, YEXP__PH_TRIAL, YEXP__W_NONNEG, elem, "duration_s");
         if (!r->signal_choices && !r->ends_trial && r->max_responses == 0 && r->duration && r->duration->kind != YEXP_V_NUMBER) {
-            /* F37 (its rule of 2026-11-12): a duration_s that is not a
+            /* F37: a duration_s that is not a
              * literal ends the window only when no value it takes in this
              * leaf rounds to 0 ns; a value known only at run time (a
              * session field) is the player's to refuse before the trial */
