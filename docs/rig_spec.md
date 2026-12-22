@@ -76,7 +76,7 @@ produces packs and talks to the player.
 | Emscripten | Accepted, for the web player | Required by SDL3's web backend. `ysp/rt.h` already has the branch. |
 | zig cc | Accepted, for the eject path and custom modules | One directory, cross-compiles to Windows and Linux with a pinned glibc. Driven as a compiler, version pinned, shipped with the designer. |
 | glslang, SPIRV-Cross | Accepted, in the tool only | Compile the user shader contract offline. Both have WebAssembly builds, so the designer runs them in the browser. Never in the runtime. |
-| FFmpeg | Accepted, opt-in, as a video backend on Linux and as the tool's transcoder | The tool shells out to the command line. The Linux backend (`YVID_FFMPEG`, off by default) compiles against FFmpeg's headers and loads its libraries at run time. Changed 2026-11-05 from "links the libraries": linking charged every program 15 ms and 24 MB at start and stopped it on a machine without FFmpeg (docs/video.md, "Linux (v0.8.0)"). |
+| FFmpeg | Accepted, opt-in, as a video backend on Linux and as the tool's transcoder | The tool shells out to the command line. The Linux backend (`YVID_FFMPEG`, off by default) compiles against FFmpeg's headers and loads its libraries at run time. Changed 2026-11-05 from "links the libraries": linking charged every program 15 ms and 24 MB at start and stopped it on a machine without FFmpeg (docs/video.md, "Linux"). |
 | pl_mpeg | Accepted, as the zero-install compressed video backend | Single header, MPEG-1 and MP2. |
 | QOI | Accepted, for lossless frame and texture compression | Single header, fast, exact. |
 | bgfx | Rejected | Hides the swap chain, runs a render thread, precompiled shaders per backend for every user, heavy build. |
@@ -1579,7 +1579,7 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   WebGPU through Dawn.
 - Early flips of `ysp/video.h` in a window on DXGI_FLIP (found
   2026-10-06; measured again 2026-10-09 on `ysp/screen.h` v0.4.3,
-  docs/video.md, "Rerun: the early flips"). Not the grid. When the
+  docs/video.md, "Early flips in the composed window"). Not the grid. When the
   system moves a foreground window from the composed path to an overlay
   plane (1.7 to 1.9 s after the start here), presents show at depth 1
   but the path report says composed for 5 more flips. v0.4.3's learner
