@@ -557,9 +557,10 @@ With WebGPU, the JSEP build in place of the wasm-only build:
 
 Whether GitHub Pages compresses `.onnx` and `.wasm` files was not checked.
 
-Against the same demos built from main at 7316129 with the same emsdk, the
-input stamps, the touch choices and the priming added 1.7 to 4.1 KB of
-wasm a demo.
+Against the same demos built with the same emsdk from the sources of
+2026-10-12, which had no input stamps, touch choices or priming, the
+demos of 2026-10-13 with those three were 1.7 to 4.1 KB of wasm larger a
+demo.
 
 ## Explanation
 

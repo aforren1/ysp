@@ -1764,7 +1764,7 @@ open.
 | A role's `min_tier` | Not measured: a design rule | A real start is refused, naming each role, when a bound role's tier is worse than its `min_tier`; UNKNOWN counts as worse. The check runs before any device or the display opens. The tier is the rig profile's rule (`yrig_source_role()`), so a keyboard and every output role are UNKNOWN today (How-to: give a keyboard a tier). `--allow-below-tier ROLE[,ROLE]` starts anyway for those roles only and `session.json` says so. `--sim` writes a line on stderr only |
 | The response kind in a real run | Not measured: a design rule | The binding's: a device role's choices are its `buttons` (box events, control = the button's code); a keyboard role's are key names. `--sim` keeps the first family's kind |
 | An any-key response in a real run | Not measured: a correctness rule | Hears its role's kind only (`yrsp_desc.kinds`): a click that brings the window to the front is no response |
-| A response's `trigger` on a device role | The Linux desktop, a real run, 2026-11-10 (commit 6d0e4e6f, [A real window](#a-real-window)): the oddball's response on a LINE board emulated on a pty pair, 16 trials, Release, GLX_OML full screen: write start minus the press, p50 37.1 us, max 90.1 us. An earlier draft run the same day: p50 66.5 us, max 93.9 us; a run with the pty pair's copy in Python: p50 79.8 us, max 110.4 us | A `ydev_rule` on the role's reader thread, its output the trigger role's device. Its codes are fixed when the device opens: the code must be a number or a lookup by `$response` of numbers, and every template that responds on the role with a trigger must give the same choices and codes, in any order, and the same fires a trial (`response_ends_trial`, `max_responses`); else the start stops, naming both, before any device or the screen opens. A template on the role with no `trigger` runs with the rule disarmed, so its presses send nothing; the rule is disarmed at each trial's end. A rule's record goes to the trial whose arm its press follows. |
+| A response's `trigger` on a device role | The Linux desktop, a real run, 2026-11-10 ([A real window](#a-real-window)): the oddball's response on a LINE board emulated on a pty pair, 16 trials, Release, GLX_OML full screen: write start minus the press, p50 37.1 us, max 90.1 us. An earlier draft run the same day: p50 66.5 us, max 93.9 us; a run with the pty pair's copy in Python: p50 79.8 us, max 110.4 us | A `ydev_rule` on the role's reader thread, its output the trigger role's device. Its codes are fixed when the device opens: the code must be a number or a lookup by `$response` of numbers, and every template that responds on the role with a trigger must give the same choices and codes, in any order, and the same fires a trial (`response_ends_trial`, `max_responses`); else the start stops, naming both, before any device or the screen opens. A template on the role with no `trigger` runs with the rule disarmed, so its presses send nothing; the rule is disarmed at each trial's end. A rule's record goes to the trial whose arm its press follows. |
 | A response's `trigger` on a keyboard role | The Linux desktop, a real run, 2026-11-10: the write on the frame thread took 2.7 to 8.9 us on the pty TriggerBox (28 writes). No XID was measured | `ydev_out_mark()` from the frame loop when it sees the response, up to a frame after the press (2.6). The write runs on the frame thread; ysp/device.h says an XID output can wait up to 2 ms for a timer query, which a 16.7 ms frame holds. No XID was measured |
 | When a response ends | `ended_early.c`, a 60 Hz probe of ysp/response.h in the player's frame order, machine not recorded, 2026-11-10: with a landing a frame late and a press 5 ms after the plan, a window that ends against the plan's onset ends with no response (ENDED_EARLY); a window that waits for the flip record keeps it open and the press is EARLY ([Decisions: the wait for the flip record](#decisions-the-wait-for-the-flip-record)) | Only once the landing frame's flip record is in, shown or not (`yrsp_set_wait_final()`, ysp/response.h), for every response; a safety net of 1 s from the onset if no record comes. The row's response columns are the final result's. If the live result `after` was built from named another response (a box's report read late with an earlier stamp, or the safety net), `rsp_flags` has 0x8000 (`PL_RSP_AFTER_LIVE`, the player's bit) |
 | The collectors | Not measured: a correctness rule | One array, one collector per template with a response; `yrsp_feed_screen()` gives every one every input, between trials too, so none misses a release |
@@ -1920,7 +1920,8 @@ Starting the command line on rdk or stroop
 ### Refusal sites on the check's path
 
 The static call graph of [Refusals the check does not reach](#refusals-the-check-does-not-reach),
-on the sources of commit 78b7487c (2026-11-18): 206 of 328 refusal sites
+on the sources of 2026-11-18 in which `pl_check()` refuses what a real
+run refuses from the definition: 206 of 328 refusal sites
 were on the check's path. The sources of 2026-12-22 have 360 `pl_fail()`
 call sites by `grep`, not classified.
 
@@ -1985,7 +1986,7 @@ or six RDKs; 64 steps keep a flush under 50 us an RDK.
 
 ### A real window
 
-2026-11-10 (commit 6d0e4e6f), a build that read format version 1 only
+2026-11-10, a build that read format version 1 only
 and had no eye tracker, VPixx or signal roles. The Linux desktop with
 Xfwm4's compositor off, Release, GLX_OML full screen, the desktop open,
 no other job running, one run at a time. `tests/player/real_test.py`
@@ -2009,9 +2010,11 @@ pair.
   timeout. The columns of `trials.csv`, `frames.csv` and `events.csv` are
   those of a `--sim` run of the same definition.
 - The 2AFC's 403 us frame was frame 93, early in the run. In the first
-  run of that day (commit bd3d6777) the largest frame was an early one of
-  each run (index 93 to 183), and SDL's pump with the collectors took 197
-  to 279 us of it.
+  run of that day the largest frame was an early one of each run (index
+  93 to 183), and SDL's pump with the collectors took 197 to 279 us of
+  it. That run's build had no wait for the flip record, and its frame
+  thread woke the writer through the writer's lock
+  (`yrt_worker_submit()`).
 - A response's code from the frame loop (keyboard role): about 6 ms after
   the press (first run of the day). The rule's codes: see the row "A
   response's `trigger` on a device role" in
@@ -2033,8 +2036,8 @@ pair.
 
 ### Late input: exit lag and agreement
 
-2026-11-15 (commit fcabbb55), the build with the wait for complete input.
-The Linux desktop, GCC 12.2, Release, `--sim`.
+2026-11-15, the day's last build, with the wait for complete input and
+the later fixes. The Linux desktop, GCC 12.2, Release, `--sim`.
 
 Exit lag (`session.json` `exit_lag`), mean and max over the sessions of
 the model's harness (`--no-shrink --jobs 6`, exact compare, 1,000 cases
@@ -2056,8 +2059,12 @@ stop in any run.
 
 ### Frame work of the version 2 examples
 
-2026-11-15 (commits 9c863995 and fcabbb55), the build with the wait for
-complete input, `--sim`, Release.
+2026-11-15, `--sim`, Release. The 500 Hz runs used the day's last
+build, with the wait for complete input and the later fixes. The 60 Hz
+runs used an earlier build of that day. That build had the wait, but not the day's later changes: the
+fixes for the guard's stops under late input, a movement's origin at the
+trial's onset, a signal column read at the end frame's onset, and
+ysp/sig.h's changes to late calls.
 
 Frame work at 500 Hz (`--measure`, in-place writes left out, CPU 2, one
 run at a time, load 1.71 to 1.98 at each start; the pack and the C
@@ -2094,7 +2101,8 @@ its largest frames were those writes (649 to 658 and 1,901 to 1,958 us).
 
 ### The 17 ms frame
 
-2026-11-15 (commit 8c3cb20f), `--sim`. The bimanual example at 500 Hz, 10 ms late, showed one frame of 16.9 to
+2026-11-15, `--sim`, three builds of that day during the work on late
+input, whose `--measure` counted the in-place writes in the frame work. The bimanual example at 500 Hz, 10 ms late, showed one frame of 16.9 to
 17.7 ms in some runs, at a different frame each time (frames 294,695,
 292,946 and 293,469, 1 run in 2 or 3). Tracy (the player at CPU 2, the
 capture at CPU 4, load 1.5):
@@ -2120,7 +2128,9 @@ so the capture cannot place a frame of that size.
 
 ### Fed one event at a time
 
-2026-11-15, the build with the wait for complete input, `--sim`: each
+2026-11-15, `--sim`, an earlier build of that day than the 60 Hz frame
+work's above: it had the wait for complete input, but none of the
+day's later fixes, and its `--measure` counted the in-place writes. Each
 example with `--test-feed-each` against batches, 60 and 500 Hz, with 0
 and 10 ms late (`--test-sample-late` on every role). `trials.csv`,
 `events.csv`, `frames.csv`, the streams and `session.json` (less its
@@ -2137,7 +2147,7 @@ value after the part, not after each run again). Open.
 
 ### Where a frame's time goes
 
-2026-11-11 (commit 08cb744d), `--sim`, a build without sig.h's window,
+2026-11-11, `--sim`, a build without sig.h's window,
 the settle and the wait for complete input (the window and the settle
 add about 10 % to a run's user time:
 [Decisions: late input and arms in the past](#decisions-late-input-and-arms-in-the-past)).
@@ -2197,7 +2207,7 @@ The data of every build and option above (`--measure`, `--profile`, both
 instrumentation modes) is byte-identical to the default build's, apart
 from `profile.csv`.
 
-Bimanual at 500 Hz, 2026-11-14 (commit a1c27176), a build with the
+Bimanual at 500 Hz, 2026-11-14, a build with the
 limits as times and without the wait for complete input. The largest
 frame at 60 and 500 Hz is a trial's end. Tracy 0.15.0 (`tracy-capture`
 and `tracy-csvexport -u`; a scratch build with zones on 16 of sig.h's
@@ -2223,7 +2233,7 @@ trial end are in
 
 ### Limits in frames against limits as times
 
-2026-11-14 (commit a1c27176), `--sim`, Release. The build had sig.h's
+2026-11-14, `--sim`, Release. The build had sig.h's
 window of 4 frames and placed no late report at its time. "Limits in
 frames" is the same build with the limits of
 [Decisions: limits counted in frames](#decisions-limits-counted-in-frames)
@@ -2292,7 +2302,7 @@ trial's end ([Where a frame's time goes](#where-a-frames-time-goes)).
 
 ### Two hands
 
-2026-11-14 (commit 0524771d), `--sim`, Release, with sig.h's pending
+2026-11-14, `--sim`, Release, with sig.h's pending
 groups. The evidence for [Decisions: two hands](#decisions-two-hands).
 
 | Check | 60 Hz | 500 Hz |
@@ -2321,15 +2331,15 @@ run; the evidence for each choice is in
 
 | Run | Result |
 |---|---|
-| 2026-11-13 (commit b780c7cf), with sig.h's window and the settle; the model without the settle's reading. Seeds 0 to 19,999; `GEN_MULTI=1`, seeds 0 to 4,999 | 131 mismatches (30 at a GAP); 33 (10 at a GAP). The model takes a timed exit (phase T) before a hold that ended by the frame's onset, which it finds only after the evaluate (phase F); the player takes the hold first (rule 4). With the window and no settle in the player: 3 mismatches, all at a GAP |
+| 2026-11-13, with sig.h's window and the settle; the model without the settle's reading. Seeds 0 to 19,999; `GEN_MULTI=1`, seeds 0 to 4,999 | 131 mismatches (30 at a GAP); 33 (10 at a GAP). The model takes a timed exit (phase T) before a hold that ended by the frame's onset, which it finds only after the evaluate (phase F); the player takes the hold first (rule 4). With the window and no settle in the player: 3 mismatches, all at a GAP |
 | The same, with the settle's reading in the model (in `resolve()`: phases T and F add holds met by the onset as candidates, phase P holds met by a response's time) | 20,000 cases: 5 mismatches, all at a GAP (`arm-order`, `tie-steps-end`, `future-arm-hit`, `future-arm-hold`); 5,000 multi-press cases: 0 |
 | `sig_arms` over the harness (25,000 cases, the settle's reading) | 18,325 arms run again, 66 superseded hits, 0 retracted, 0 rows or derived events stale, 0 fallbacks, no guard stop |
 | `compare.py`, the six examples, the same build | Visuomotor and bimanual: 176 arms run again, all else 0 |
-| 2026-11-14 (commit f274c857), the guard on `unverified`. Seeds 72001 to 82000; `GEN_MULTI=1`, 29001 to 34000 | 57 and 22 mismatches, all at a GAP, with and without the guard's exception. Without it: `unverified` above 0 in 4 of 4,878 sessions (41 arms) and 3 of 2,394 (16 arms). With it: 0 in all 7,272 sessions |
+| 2026-11-14, the guard on `unverified`. Seeds 72001 to 82000; `GEN_MULTI=1`, 29001 to 34000 | 57 and 22 mismatches, all at a GAP, with and without the guard's exception. Without it: `unverified` above 0 in 4 of 4,878 sessions (41 arms) and 3 of 2,394 (16 arms). With it: 0 in all 7,272 sessions |
 
 ### Signal roles on a rig, measured
 
-2026-11-18 (commit b7c26978), the build with the wait for complete input
+2026-11-18, the build with the wait for complete input
 and signal roles on a rig. The Linux desktop at 60 Hz, real runs.
 
 #### A raw mouse's lateness
@@ -2337,7 +2347,7 @@ and signal roles on a rig. The Linux desktop at 60 Hz, real runs.
 The player's `late_seen_s` per role (`session.json`) is the largest
 `P' - t` of a sample, where `P'` is the poll before the one that read
 it. Two uinput mice at 1 kHz each for 60 s, 2026-11-16 (the date in
-`V2_RAW_MOUSE_LATE_NS`'s comment; the commit is of 2026-11-18):
+`V2_RAW_MOUSE_LATE_NS`'s comment; the build is of 2026-11-18):
 
 | Load | `late_seen_s` | Reports past the 4 ms bound |
 |---|---|---|
@@ -2375,7 +2385,8 @@ rotation.
 
 ### Gaze roles on the mouse emulation
 
-2026-12-17 (commit 738a166a), real runs on the Linux desktop at 60 Hz.
+2026-12-17, a build without the display's onset offset, real runs on
+the Linux desktop at 60 Hz.
 
 `real_test.py gaze`: the example (`tests/player/gaze`) on the mouse
 emulation, 1 kHz, eye `both`, a uinput absolute pointer on a path.
@@ -2428,7 +2439,7 @@ real tracker, and a 500 Hz display (8 events a frame).
 
 ### Onset offset runs
 
-2026-12-17 (commit 376cf227). No photodiode is attached: the offset is a
+2026-12-17. No photodiode is attached: the offset is a
 made-up value, 0.012345679 s.
 
 - `--sim`, two profiles, one with the offset and one without: every
@@ -2457,8 +2468,10 @@ made-up value, 0.012345679 s.
 
 ### Device roles on the fakes
 
-2026-12-14 to 2026-12-18 (commits b0cf4f64, 376cf227 and d80db9e2), real
-runs on the Linux desktop at 60 Hz. No tracker, VPixx device or parallel
+2026-12-14 to 2026-12-18, real runs on the Linux desktop at 60 Hz; each
+item gives its date. The build of 2026-12-14 had no display onset offset
+and no tracker's log rows; the build of 2026-12-17 had no parallel
+roles. No tracker, VPixx device or parallel
 port is attached: the runs use the fakes of tests/adapt, the EyeLink
 library at 1000 Hz (its tracker's file is 4096 bytes) and libdpx with its
 own 120 Hz syncs.
@@ -2470,8 +2483,8 @@ own 120 Hz syncs.
   `streams/eye.csv` over 28.5 s (1000 a second), 0 dropped; 85
   RESPONSEPixx rows, 457 tracker events.
 - The marker times: from 0.54 ms before to 2.8 ms after the flip over
-  five runs. The fake's syncs are not the display's, so this is the phase
-  between two clocks, not a latency.
+  five runs (2026-12-14). The fake's syncs are not the display's, so
+  this is the phase between two clocks, not a latency.
 - Frame work, p50 (p99): 29.9 us (60.2 us), max 361 us, in a `devices`
   run (2026-12-17); 32.1 us (60.3 us) in an `oddball` run, load average
   0.8 (2026-12-14); 0 frames over the period. Under a load average of 7

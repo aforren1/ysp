@@ -883,8 +883,11 @@ file. Parameters:
   30`). The derivation's `by` is the first line of `ffmpeg -version`, and
   `command` is the vector with `{source}` and `{output}` for the paths, so
   the manifest names no path of the machine. The same text is the index's
-  note. `ypak --ffmpeg PATH` names the program; the default is `ffmpeg` on
-  the PATH.
+  note. A first line (without its copyright) of 256 bytes or more is not
+  cut: the tool takes it as an ffmpeg that does not run, so a build stops
+  and a rebuild takes the pack's output (5.3). A cut line could equal
+  another version's. `ypak --ffmpeg PATH` names the program; the default
+  is `ffmpeg` on the PATH.
 - `threads`: the encode's thread count N, an integer from 1
   to 64, with `ffmpeg` only. Default: the building machine's logical
   processors (`GetActiveProcessorCount()`, `sysconf(_SC_NPROCESSORS_ONLN)`),
@@ -2013,6 +2016,8 @@ and the conditions), and the decision. The laptop is the i7-1360P
 | ffmpeg's bytes on another CPU (open question 12): (a) leave the arguments alone; (b) the tool adds `info=0` for libx265 and `-flags +bitexact -dct int -idct simple` for the MPEG encoders; (c) also limit libx264's `asm=` | libx265's info SEI holds the build's OS, compiler and CPU flags; the MPEG encoders gave other bytes with every SIMD path off unless the three flags were set; with the flags, the tool's entries were the same with SIMD off and in a WSL2 rebuild. The flags cost at most 0.4 s on 10 s of 1080p film, `info=0` nothing (laptop, 2026-10-20) | (b). The author's contrary settings are refused, and the command records the flags. (c) costs speed and is not proven: x264's AVX-512 code and differences between vendors could not be measured on the laptop |
 | libx264 | Its AVX2 and AVX code gave different bytes at every N, and no x264 option removes the difference (laptop, 2026-10-20) | Documented: a libx264 entry rebuilds byte for byte only on a CPU with the same instruction-set path. For a pack that any machine rebuilds, use mpeg1video or libx265 |
 | mpeg2video | Its output, packed with the forced flags, could not be indexed: pl_mpeg reads MPEG-1 only and misread it ("GOP length changes") (laptop, 2026-10-20) | Refused before the encode runs, so the step does not fail after the encode |
+| A rebuild where ffmpeg is another version or does not run: (a) stop; (b) run the step anyway; (c) take the recorded output | Not measured: with (a), a pack with an ffmpeg entry rebuilds only where the same ffmpeg version is installed; (b) would compare bytes from an ffmpeg the manifest does not name | (c). The video entry's bytes come from the pack, checked by their hashes; the report prints a `note:` line; the index and everything made from the entry are made again. The step runs again only when `ffmpeg -version`'s first line equals the derivation's `by` |
+| ffmpeg's version line past 255 bytes: (a) cut it; (b) refuse it | Not measured: a cut line could equal another version's, and a rebuild would then run the step with another ffmpeg | (b). The tool takes such a program as an ffmpeg that does not run (4.10) |
 
 ### Decisions: the experiment's glyph runs
 
@@ -2025,11 +2030,13 @@ and the conditions), and the decision. The laptop is the i7-1360P
 | A text the tool cannot know: (a) a warning, and the player lays it out at run time; (b) an error at build | Not measured: D14 | (b). D14: the player lays out text at run time only for a script, and version 1 has no scripts. A warning would let a pack build that stops at load or mid-session; every refusal names the stimulus and the way out |
 | A layout key from a variable (`"size": "$size"`): (a) lay out the cross product of its values and the texts; (b) refuse | Not measured: no worked example needs it | (b): the key would have to carry the style. Open |
 | Definition bytes that do not parse: (a) opaque, as any experiment; (b) refuse | Not measured: a typo would drop every run silently | (b) when the bytes contain `"ysp-experiment"`, with the line and column; (a) otherwise |
+| The message for a character that the block's fonts lack: (a) a count of glyph 0s; (b) the characters that no font of the list maps | Not measured: (a) also counts characters that a font of the list has, so its message can ask for a font that would not help | (b), by `ylay_missing_chars()`: the characters grouped by their runs' scripts, with codepoints, at most 8, then a count. A glyph 0 for a character that a font maps gets its own message, which asks for no font ([Font fallback past the script](#font-fallback-past-the-script)) |
 
 ### Decisions: the definition and its lookups
 
 | Option | Measured | Decision |
 |---|---|---|
+| Who checks a definition at build: (a) the tool's own checks; (b) ysp/experiment.h's loader (`yexp_load()`) | Not measured: the player loads the same entry with `yexp_load()` | (b). A definition that the loader refuses stops the build with the loader's message, line and column; the entry is `yexp_canonical()`'s bytes. The tool gives the loader its entries, its tables' columns and levels and `ytr_rules()`; the rig's roles, the parameter tables and `ytl_check_ops()` are skipped: the tool has no rig (5.4) |
 | What the pack stores: (a) the source's bytes; (b) the canonical bytes; (c) both, the source text in a second entry | A respelled Stroop source (compact, keys in another order, `7.2e1` for `72`, `\u0052ED` for `RED`) at the same path gave the same pack file (the laptop, 2026-10-22; [Canonical bytes](#canonical-bytes)) | (b). D2: "The pack tool writes the canonical bytes into the pack and records `"op": "canonical"` in the entry's derivation, so the entry's SHA-256 in the manifest is the experiment ID." (c) puts the source's hash in the manifest, so the pack ID depends on the layout again. The canonical form loses no value (D1, D3, json.md); it drops layout, key order, number spelling and escapes. The author's text stays in the sources folder, which `ypak rebuild` reads; a diff of canonical bytes (one member per line, keys in a fixed order) shows changes of value only |
 | The last byte: none (`yjs_write()`'s output) or one LF | Not measured: a convention | One LF, as the manifest, the rig profile (`yrig_write()`) and `session.json` end. The experiment ID covers it; a loader that hashes `yjs_write()`'s output adds the LF |
 | The source's SHA-256 in the manifest: (a) the file's; (b) its canonical bytes' | Not measured: (a) gives a reformatted source another manifest | (b). With (a) a reformatted source gives another manifest, so another pack ID, which D2 rules out. The cost: `sha256sum` of the source file matches the manifest only when the source is canonical, as the designer writes it (experiment_format.md 2.12). `ypak rebuild` hashes the canonical bytes of a source whose entry has `"op": "canonical"`, and its message says so |
