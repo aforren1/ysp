@@ -214,10 +214,11 @@
  *   - No drawing tablet or touch screen was tested: pen positions,
  *     pressure, tilt, the eraser and their stamps (docs/input.md, "Not
  *     verified").
- *   - The raw mouse entries rest on one mouse on one machine per platform,
- *     so they state no bounds.
- *   - Linux Wayland and other platforms: yin_sdl_source() gives UNKNOWN
- *     with no bounds.
+ *   - The raw mouse entries rest on one machine per platform, and only
+ *     macOS used a mouse (a Dell MS116); Windows used SendInput and Linux
+ *     uinput. So they state no bounds.
+ *   - Linux under Wayland gets the X11 entries, not measured there. Other
+ *     platforms: yin_sdl_source() gives UNKNOWN with no bounds.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.

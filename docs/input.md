@@ -57,7 +57,7 @@ ticks".
 
 ## Decisions
 
-| Question | Decision | Why |
+| Option | Decision | Why |
 |---|---|---|
 | Prefix | `yin_`, `YIN_` | One prefix per header. The old names stay in `ysp/response.h` as aliases. |
 | Implementation section | None | Types and inline functions only: nothing to link. |
@@ -67,8 +67,8 @@ ticks".
 | The cursor (`yrsp_cursor`) | Stays in `ysp/response.h` | A consumer's integration of events, with the design's gain. |
 | `unc_us` as `int64_t unc_ns` | Rejected: `unc_us` stays a `uint16_t` in us | MinGW-w64 gcc 16.1, x64: an `int64_t` at the end makes the event 56 bytes and `ysp/screen.h`'s input slot 72, past one 64-byte cache line ([Bounds in ns](#bounds-in-ns-and-why-unc_us-stays-v040)). |
 | macOS keys and buttons: SDL's stamp or `NSEvent.timestamp` | `NSEvent.timestamp` through `ctx.t_os`; SDL's stamp gets tier 3 | SDL 3.4's stamp is late by the shortest read delay of the process, 3.8 ms on a first key, then down to 0.2 ms. The corrected stamp matched `NSEvent.timestamp` to the ns in 1600 of 1600 (Apple M2 Mac mini, macOS 27.0.1; [macOS: NSEvent stamps](#macos-nsevent-stamps-v050)). |
-| Raw mouse entries: bounds | None stated, tier UNKNOWN, `partial` | One mouse on one machine per platform: macOS 55 us to 486 us from the HID stamp to the read (one Dell MS116, 125 Hz, 1159 values); Linux inside the uinput `write()` in 20 of 20 ([Raw mice on macOS](#raw-mice-on-macos-v051), [v0.6.0](#v060-pens-linux-sources-raw-mouse-order)). |
-| Linux X11 mouse entry | Tier 3, 1.498 to 16.646 ms | SDL stamps at its pump: 100 XTEST clicks in five runs, one poll per 60 Hz frame, Debian 12, SDL 3.4.18 ([v0.6.0](#v060-pens-linux-sources-raw-mouse-order)). |
+| Raw mouse entries: bounds | None stated, tier UNKNOWN, `partial` | One machine per platform, and only macOS used a mouse; Windows used `SendInput` and Linux `uinput`. macOS 55 us to 486 us from the HID stamp to the read (one Dell MS116, 125 Hz, 1159 values); Linux inside the uinput `write()` in 20 of 20 ([Raw mice on macOS](#raw-mice-on-macos-v051), [Pens, Linux sources, raw mouse order](#v060-pens-linux-sources-raw-mouse-order)). |
+| Linux X11 mouse entry | Tier 3, 1.498 to 16.646 ms | SDL stamps at its pump: 100 XTEST clicks in five runs, one poll per 60 Hz frame, Debian 12, SDL 3.4.18 ([Pens, Linux sources, raw mouse order](#v060-pens-linux-sources-raw-mouse-order)). |
 | Linux X11 keys: one entry or one per stamp | One per stamp: kernel evdev time UNKNOWN, 101 to 18183 ns; X server time tier 3, -1.99 to -0.96 ms | The kernel's stamp is within 18.2 us of the uinput `write()` (100 keys, five runs); the X server's ms clock runs about 1 ms behind it. One entry for both gave tier 3 to the better stamp ([Linux keys by their stamp](#v070-linux-keys-by-their-stamp)). |
 | The kernel's key stamp as tier 1 or 2 | Rejected: UNKNOWN, host part | No device clock is fit (tier 1), and no run from a key press to the stamp with a photodiode or line-in was made (tier 2). |
 
