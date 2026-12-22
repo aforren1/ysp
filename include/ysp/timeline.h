@@ -651,7 +651,9 @@
  *     as in a report. out may be NULL with cap 0, to count.
  *     It is the look-ahead for sound. An evaluate fires an event on the
  *     frame that shows it, at most lead x period early, and ysp/audio.h
- *     needs an onset 43.5 to 54.5 ms before its time (docs/audio.md).
+ *     needs a sound 40 ms before its time at its default queue of 2
+ *     (WASAPI shared, 10 ms periods, one Windows laptop; docs/audio.md,
+ *     "Shortest safe lead").
  *     The audio path peeks [last to_rt, now + its lead) each frame and
  *     schedules by id: half-open windows that follow each other neither
  *     overlap nor leave a gap. The event still fires on its frame, and
