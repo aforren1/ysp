@@ -137,7 +137,7 @@
  *     be refused no matter how it is installed, and there is no maintained
  *     drop-in replacement.
  *
- *     What IS exercised on Windows is the timing underneath: since v0.3 the
+ *     What IS exercised on Windows is the timing underneath: the
  *     waits and the trailing-edge worker are ysp/rt.h's, and
  *     examples/rt/jitter.c measures those on Windows 11. The register writes
  *     on top of them are the part that has never reached hardware.
@@ -154,7 +154,7 @@
  *   backend other than ppdev, rather than open the default port; see
  *   ypar_desc. A desc that names no port opens the only port the system
  *   lists, and fails, naming each one found, when there are none or
- *   several (v0.6.0). Most rigs have one port, so a zeroed desc works
+ *   several. Most rigs have one port, so a zeroed desc works
  *   there; a rig with two names the one to use.
  *
  *   ---------------------------------------------------------------------
@@ -261,7 +261,7 @@
  *
  *   Link -pthread on Linux for the async worker; Windows needs no extra
  *   library. ysp/rt.h BUILDING carries the rest of the POSIX link line,
- *   since it is now the header that reads the clock and raises the thread.
+ *   since it is the header that reads the clock and raises the thread.
  *
  *   YPAR_NO_THREADS drops threading and ypar_pulse_async entirely, and
  *   defines YRT_NO_THREADS for you so ysp/rt.h's worker goes with it. The
@@ -302,89 +302,21 @@
  *   the ysp repository under bindings/python/ysp_parallel and bindings/mex.
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.6.1 - ypar_open() copies a listed port's name with "%.63s": GCC 13
- *          could not bound "%s" from a list entry and failed the build
- *          under -Werror=format-truncation (CI, Headers ubuntu-latest).
- *   v0.6.0 - A desc that names no port (device NULL, base_addr 0) opens
- *          the only port the system lists, and fails when it lists none
- *          or several; the message names each port found, with its base,
- *          and the field to give. Before, it opened /dev/parport0 (ppdev)
- *          or wrote to 0x378 (direct, inpout), a guess. ppdev takes
- *          ypar_list_ports() (the nodes this user can read and write),
- *          direct the bases in /proc/sys/dev/parport, inpout the LPT ports
- *          Windows lists with an I/O base. A zeroed desc that opened
- *          before can now fail (no port, or two); a named port opens as
- *          before. New ypar_port.name, what was opened (ppdev's path,
- *          Windows' LPTn); ypar_port.base_addr is also /proc's base of a
- *          ppdev device. ypar_list_ports() fills base_addr: Linux from
- *          /proc/sys/dev/parport, Windows from the port's allocated I/O
- *          range (CfgMgr32, loaded at run time; not yet run on a machine
- *          with a port). A 32-bit process on 64-bit Windows gets no base
- *          (WOW64), and the refusal says so. ypar_port grew 64 bytes.
- *   v0.5.0 - ypar_open() refuses a set ypar_desc field that the backend
- *          does not read: base_addr with ppdev, device or exclusive with
- *          direct or inpout. The error names the field to use. Before, the
- *          field was dropped and the open drove the default port of the
- *          other field: base_addr 0x378 on Linux opened /dev/parport0, and
- *          device "LPT2" on Windows wrote to 0x378. A desc that opened
- *          before can now fail; zero fields keep their defaults. A ppdev
- *          handle's base_addr is 0 (unknown), not YPAR_LPT1. Windows
- *          ypar_list_ports() names are for display only.
- *   v0.4.1 - A pulse width near INT64_MAX: the trailing edge's deadline
- *          is the onset write's time plus the width, saturated at
- *          INT64_MAX. ypar_pulse_async() then holds the value until the
- *          next write or ypar_close(), and ypar_pulse() waits without end.
- *          The plain sum overflowed (undefined behavior) and in practice
- *          wrote the 0 at once. New tests/adapt/parallel_test.c, on a
- *          handle with stand-in Out32 and Inp32 (Windows; the deadline
- *          alone elsewhere). No API change.
- *   v0.4.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          ypar_pulse() and ypar_pulse_async() take int64_t width_ns
- *          instead of uint32_t usec. ypar_write_data(),
- *          ypar_set_data_dir(), ypar_pulse(), ypar_pulse_async(),
- *          ypar_write_control() and ypar_set_control_bit() return 0 or a
- *          negative YPAR_ERR_* code instead of bool; ypar_read_data(),
- *          ypar_read_status() and ypar_read_control() return the byte
- *          (0..255) or a YPAR_ERR_* code instead of a uint8_t with the
- *          failure only in the message; ypar_get_status_bit() returns 1, 0
- *          or a YPAR_ERR_* code, so a failed read is not "line low". New
- *          ypar_strerror(). A failing call writes ypar_error(); a call that
- *          succeeds no longer clears it, so the message belongs to the last
- *          failure. YPAR_VERSION_* macros.
- *   v0.3 - Depends on ysp/rt.h, and its own copies of the monotonic clock,
- *          the sleep-until, the SCHED_DEADLINE/FIFO ladder, the Windows
- *          waitable timers and the worker thread are gone. All three ysp
- *          headers now time against one implementation instead of three.
- *          ypar_sched_deadline is a typedef of yrt_sched_deadline and
- *          ypar_async_policy of yrt_policy. The YPAR_ASYNC_* and
- *          YPAR_DEFAULT_RT_* names survive as aliases, but the policy
- *          VALUES changed: yrt_policy carries a macOS rung
- *          (YRT_POLICY_TIME_CONSTRAINT = 2) that this header never
- *          returns, so FIFO, TIME_CRITICAL and NORMAL each moved up by one.
- *          Code comparing names is unaffected; code that stored, indexed or
- *          wire-formatted the integers must be rebuilt. YPAR_NO_THREADS now
- *          implies YRT_NO_THREADS. ypar_open() validates desc.sched on
- *          Windows too, where it used to be ignored.
- *          On YPAR_BACKEND_DIRECT the worker thread's own ioperm()/iopl()
- *          grant runs from yrt_worker_desc.on_start (ysp/rt.h v0.2), which
- *          executes on the worker thread before yrt_worker_start()
- *          returns. A refused grant therefore fails ypar_open() as it did in
- *          v0.2, instead of waiting to show up as async_write_failed on the
- *          first trailing edge. (An earlier v0.3 draft, before ysp/rt.h had
- *          that hook, did the latter.)
- *   v0.2 - ypar_open() forces the data direction to forward on every
- *          backend, so a port left in reverse mode by a previous client no
- *          longer makes every trigger float. New ypar_desc.dll_path lets a
- *          binding name the inpout DLL explicitly (the loader searches the
- *          EXECUTABLE's directory, which is python.exe or MATLAB for the
- *          bindings). New ypar_port.async_write_failed reports a failed
- *          trailing-edge write from the async worker. The DIRECT backend's
- *          per-thread I/O permission is now granted on the worker thread
- *          itself, and the per-thread rules are documented. Windows creates
- *          ypar_pulse()'s waitable timer in ypar_open(), not on first pulse.
- *   v0.1 - first release.
+ *   - No backend has driven a real port. ppdev and direct ran on Linux
+ *     only against stand-in files and lists; InpOut ran on Windows only
+ *     with stand-in Out32 and Inp32, no driver.
+ *   - The Windows port lookup (CfgMgr32) has not run on a machine with an
+ *     LPT port. That the first allocated I/O range is the SPP base comes
+ *     from the documentation, not from a card: compare the base found with
+ *     Device Manager before you trigger.
+ *   - A 32-bit process on 64-bit Windows gets no base from the lookup
+ *     (WOW64); give desc.base_addr.
+ *   - No macOS backend. USB-to-parallel printer adapters are not supported
+ *     on any platform.
+ *   - Trigger timing on a port has not been measured with a scope or a
+ *     recorder; only ysp/rt.h's waits are measured (examples/rt/jitter.c).
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -523,11 +455,10 @@ typedef yrt_sched_deadline ypar_sched_deadline;
  * and log it next to your timing data; jitter numbers without it are
  * unlabeled.
  *
- * The YPAR_ASYNC_* spellings below are kept so v0.2 code still compiles. They
- * name the same rungs, but their VALUES changed in v0.3: yrt_policy has a
- * macOS rung at 2 that this header, being Windows and Linux only, never
- * returns. Compare the names, not the integers, and rebuild anything that
- * stored the old ones. */
+ * The YPAR_ASYNC_* spellings below are aliases of the yrt_policy rungs, so
+ * their values are yrt_policy's, which has a macOS rung at 2 that this
+ * header, being Windows and Linux only, never returns. Compare the names,
+ * not the integers. */
 typedef yrt_policy ypar_async_policy;
 
 #define YPAR_ASYNC_NONE          YRT_POLICY_NONE          /* no worker      */
@@ -538,17 +469,16 @@ typedef yrt_policy ypar_async_policy;
 
 /* Open description. Zero-initialize it and only set what you need. device,
  * base_addr and exclusive each belong to some backends only, and
- * ypar_open() FAILS if one is set for a backend that does not read it
- * (v0.5.0): a port named in a field the backend ignores used to open the
- * default port instead, in silence.
+ * ypar_open() FAILS if one is set for a backend that does not read it:
+ * opening another port than the one named would lose triggers in silence.
  *   ppdev:          device, exclusive. base_addr 0.
  *   direct, inpout: base_addr. device NULL, exclusive false.
- * No port named (device NULL, base_addr 0; v0.6.0): ypar_open() opens the
+ * No port named (device NULL, base_addr 0): ypar_open() opens the
  * ONLY port the system lists, and fails when it lists none or several;
  * ypar_error() then names each one found with the value to give. ppdev
  * takes the list of ypar_list_ports(), direct the ports with a base in
  * /proc/sys/dev/parport, inpout the entries of ypar_list_ports() with a
- * base. Before, the default was a guess: /dev/parport0, or 0x378. */
+ * base. A fixed default (/dev/parport0, 0x378) would be a guess. */
 typedef struct ypar_desc {
     ypar_backend backend;   /* default: YPAR_BACKEND_DEFAULT          */
     const char*  device;    /* ppdev only: path; NULL: the only one listed */
@@ -569,11 +499,11 @@ typedef struct ypar_desc {
 typedef struct ypar_port {
     ypar_backend backend;
     /* The I/O base the handle drives (direct, inpout), or the one the
-     * system gives its device (ppdev: /proc/sys/dev/parport, v0.6.0); 0 when
+     * system gives its device (ppdev: /proc/sys/dev/parport); 0 when
      * not known. */
     uint16_t     base_addr;
     bool         is_open;
-    /* The port as the system names it (v0.6.0), as in ypar_port_info.name:
+    /* The port as the system names it, as in ypar_port_info.name:
      * ppdev's device path; on Windows "LPTn" when an empty desc took the
      * base from the list; "" when not known (a base given, or direct). A
      * longer path is cut to 63 bytes here; the open used it whole. */
@@ -624,10 +554,10 @@ typedef struct ypar_port_info {
  *            lists those this user can read and write; entries carry the
  *            device path and YPAR_BACKEND_PPDEV, and the base from
  *            /proc/sys/dev/parport/parport<N>/base-addr when parport_pc
- *            made it (v0.6.0), else 0.
+ *            made it, else 0.
  *   Windows: lists the Ports class devices whose PortName is LPTn, with
  *            the first I/O range Windows allocated them (CfgMgr32, loaded
- *            at run time; v0.6.0), then any other LPT* DOS device
+ *            at run time), then any other LPT* DOS device
  *            (QueryDosDevice) with base_addr 0. Entries carry YPAR_BACKEND_
  *            INPOUT. The name does not open the port: ypar_open() refuses it
  *            as desc.device; give base_addr. A 32-bit process on 64-bit
@@ -869,12 +799,12 @@ static bool ypar__set_sched(ypar_port* p, const ypar_desc* d) {
 }
 
 /* Refuse a set desc field that backend b does not read, and take
- * p->base_addr. Until v0.5.0 such a field was dropped and the open drove the
- * other field's default port: base_addr 0x378 on ppdev opened /dev/parport0,
- * device "LPT2" on inpout wrote to 0x378. A trigger on the wrong port is
- * missing from the recording with nothing to show why, so the open fails
- * instead. A zero base stays 0: the open takes the only port listed
- * (ypar__pick). Both platforms share it, so a Linux test can run the inpout
+ * p->base_addr. Dropping such a field would drive the other field's
+ * default port (base_addr 0x378 on ppdev would open /dev/parport0). A
+ * trigger on the wrong port is missing from the recording with nothing to
+ * show why, so the open fails instead. A zero base stays 0: the open takes
+ * the only port listed (ypar__pick). Both platforms share it, so a Linux
+ * test can run the inpout
  * rule. An unknown backend passes, and the caller names it. */
 static bool ypar__check_desc(ypar_port* p, ypar_backend b, const ypar_desc* d) {
     const char* name = b == YPAR_BACKEND_DIRECT ? "direct" : "inpout";
@@ -926,7 +856,7 @@ static void ypar__cat(char* buf, size_t cap, size_t* at, const char* s) {
     buf[*at] = '\0';
 }
 
-/* An empty desc's port (v0.6.0): the only usable entry of v, n as the list
+/* An empty desc's port: the only usable entry of v, n as the list
  * returned it (it may pass YPAR__LIST_MAX). ppdev opens any listed device;
  * direct and inpout drive a base, so an entry without one does not count.
  * None or several fail, naming each entry found and the field to give: the
@@ -1179,7 +1109,7 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
     if (p->backend == YPAR_BACKEND_DIRECT) {
 #if defined(YPAR__HAVE_IOPORT)
         if (!p->base_addr) {
-            /* Not 0x378 (v0.5.0's default): as root, raw port I/O writes to
+            /* Not 0x378, a guess: as root, raw port I/O writes to
              * whatever device owns a wrong base. A base the kernel's parport
              * driver found is a port. */
             ypar_port_info v[YPAR__LIST_MAX];
@@ -1538,7 +1468,7 @@ int ypar_write_control(ypar_port* p, uint8_t value) {
     return 0;
 }
 
-/* CfgMgr32 (v0.6.0), loaded at run time so the link line stays as it was,
+/* CfgMgr32, loaded at run time so the link line needs no new library,
  * with RegQueryValueExA and RegCloseKey from advapi32 for the same reason.
  * The signatures and values are cfgmgr32.h's, written out so that no SDK
  * header is needed (MinGW's lacks some of the Windows 7 values). */
