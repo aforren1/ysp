@@ -341,7 +341,7 @@ heavy shader. Compare its late frames and grid residuals with pass 1.
    where Present is absent.
 5. **Depth and slack.** `swap_wait`'s MSC steps give the depth; the
    slack columns give the deadline before a vblank for the evidence
-   rule of screen.md ("Depth on a backend that holds frames").
+   rule of screen.md ("The learner: kept, opt-in").
 6. **Two-screen design.** Whether the backend opens its own X
    connection per screen (`desc.x_display`) or SDL3 can do it
    (section 8). Whether an untimed operator screen is safe beside a
@@ -474,8 +474,8 @@ with `--skip-egl --skip-vk` and SDL 3.4.18 on the library path:
 5. **Depth and slack.** `swap_wait` showed MSC step 1 on 599 of 599:
    depth 1. The smallest on-time slack was 15.45 ms (`sleep_k2`), the
    largest late slack -3.78 ms, so the deadline before a vblank is between
-   them; the core's slack evidence (screen.md, "Depth on a backend that
-   holds frames") learns it.
+   them; the core's slack evidence (screen.md, "The learner: kept,
+   opt-in") learns it.
 6. **Two-screen design (run 2): one process per X screen.** Both screens
    timed at once lost nothing, and an untimed screen swapping 28,410
    times a second beside a timed one cost it nothing but grid residual

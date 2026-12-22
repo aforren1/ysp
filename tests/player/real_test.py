@@ -725,7 +725,7 @@ def check_data(name, sim_dir, d, plan, sent, frm, duration, min_rt):
         t = round(float(e["t_s"]) * 1e9)
         rt = float(row["rt_s"])
         # the kernel's time of the key is inside the write() that sent it
-        # (to its 1 us truncation): docs/screen.md, "Linux key tiers by stamp"
+        # (to its 1 us truncation): docs/screen.md, "Key tiers by stamp"
         check(s["t0"] - 1000 <= t <= s["t1"] + 1000,
               "%s trial %d: the response's time is %.1f us from the write() [0, %.1f]" % (name, i, (t - s["t0"]) / 1e3, (s["t1"] - s["t0"]) / 1e3))
         check(row["response"] == s["name"], "%s trial %d: response '%s', key sent '%s' (%s)" % (name, i, row["response"], s["key"], s["name"]))

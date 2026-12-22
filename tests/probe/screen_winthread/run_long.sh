@@ -1,6 +1,6 @@
 # Part 1 measurements on ysp/screen.h 0.10.0 (the real header), window thread
 # OFF (0) and ON (1) from one binary per host, back to back per condition.
-# One guard session per run (docs/screen.md, "Measured on v0.10.0").
+# One guard session per run (docs/screen.md, "Windows: the window thread against OFF").
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:-$HERE/out}            # logs and CSVs (git ignores out/)
 BIN=${BIN:?BIN: the C and Python bundle (probe_c.exe, ysp_av_probe.pyd, ANGLE)}

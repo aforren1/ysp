@@ -4,7 +4,7 @@
 cause of the GRID_UNSTABLE records after a wait between trials, the
 vblank sources the system has during a gap, and the fix of v0.10.1
 before and after. It gives the tables of
-[docs/screen.md](../../../docs/screen.md#the-grid-after-a-gap-v0101).
+[docs/screen.md](../../../docs/screen.md#the-grid-after-a-gap).
 Windows only.
 
 | File | What it is |

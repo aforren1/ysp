@@ -4798,7 +4798,7 @@ emoji with the most layers at 600 px; the same window, the same run with
 
 The design is [dpx.md](dpx.md#sub-frames-in-yspgfxh), approved
 2026-12-13. The manual is the header's SUB-FRAMES and OUTPUT STAGE; the
-screen's side is [screen.md](screen.md#sub-frames-v0210). No PROPixx was
+screen's side is [screen.md](screen.md#sub-frames). No PROPixx was
 attached: everything below ran on the Linux desktop's GPUs, and the light
 of a sub-frame is not measured (see [dpx.md](dpx.md#what-a-propixx-and-a-photodiode-must-measure)).
 How to tag objects or regions at a frequency in sub-frames (each

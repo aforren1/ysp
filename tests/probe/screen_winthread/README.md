@@ -3,7 +3,7 @@
 This harness measures `ysp/screen.h`'s window thread (v0.10.0) against
 the frame thread's own window (`desc.window_thread` OFF, the v0.9.0
 path) in C, Python, MATLAB and Octave. It gives the tables of
-[docs/screen.md](../../../docs/screen.md#measured-on-v0100-the-window-thread-against-v090s-path).
+[docs/screen.md](../../../docs/screen.md#windows-the-window-thread-against-off).
 It is the window-thread probe's harness (`docs/winthread_probe.md`,
 branch `probe-winthread`), built against `include/` of this repository
 in place of the probe's copy of the header. Windows only.

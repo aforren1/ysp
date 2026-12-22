@@ -316,7 +316,7 @@ B6, F14, D2, D6):
 
 | Kind | Tier | Bounds (stamp minus event) | From |
 |---|---|---|---|
-| mouse | 3, host part | 1.498 to 16.646 ms | SDL stamps X11 buttons and motion with `SDL_GetTicksNS()` at its pump (read in its source). `ysp/screen.h` v0.18.0's `test_screen_glx` clicked through XTEST, one poll per 60 Hz frame: 100 clicks in five runs ([screen.md](screen.md#input-from-the-task-examples-v0180)). The upper bound is a frame: a loop that polls less often stamps later |
+| mouse | 3, host part | 1.498 to 16.646 ms | SDL stamps X11 buttons and motion with `SDL_GetTicksNS()` at its pump (read in its source). `ysp/screen.h` v0.18.0's `test_screen_glx` clicked through XTEST, one poll per 60 Hz frame: 100 clicks in five runs ([screen.md](screen.md#synthetic-events-and-the-callers-time)). The upper bound is a frame: a loop that polls less often stamps later |
 | touch, pen | 3 | none | the same pump time (read in SDL's source); no tablet or touch screen here |
 | keyboard | 3, host part | none | through `ysp/screen.h`, the X server's ms time or the kernel's evdev time ([screen.md, "Kernel key times"](screen.md#kernel-key-times)); without it, SDL's pump. Two stamps with different bounds, so the entry gives none. `yscr_event_input()` marks X11 keys tier 3 on the event (`caps.raw_keyboard` is false on Linux). v0.7.0 gives each stamp its own entry (below) |
 
@@ -332,7 +332,7 @@ entry covers buttons that come with a device's id.
 `yin_sdl_source()` gave keys one entry, tier 3, and `yscr_event_input()`
 marked every X11 key tier 3, also a key with the kernel's evdev time.
 `ysp/screen.h` gives a key one of three times
-([screen.md, "Linux key tiers by stamp"](screen.md#linux-key-tiers-by-stamp-v0190)).
+([screen.md, "Key tiers by stamp"](screen.md#key-tiers-by-stamp)).
 The tier now follows the stamp, as on macOS (v0.5.0):
 
 | Stamp | `ctx` from `ysp/screen.h` | Tier on the event | Entry: tier, bounds (stamp minus event) |

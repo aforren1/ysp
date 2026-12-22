@@ -627,7 +627,7 @@ initializer. Mutants `conv-01` (an open that takes a zero tick) and
 The examples' `--sim` runs compared their records with a script on the
 real clock. On a loaded CI runner the simulated display dropped whole
 frames, a check failed, and the fix each time was a wider check (seven
-examples by 2026-10-13; [screen.md](screen.md#sim-on-a-virtual-clock-v080)
+examples by 2026-10-13; [screen.md](screen.md#sim-on-a-virtual-clock)
 lists them). v0.9.0 gives the process a virtual clock, so a `--sim` run is
 a function of its seed. Decisions:
 

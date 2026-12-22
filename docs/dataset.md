@@ -175,7 +175,7 @@ list: 45 killed, `ds-06`, `ds-07` and `ds-35` survive on POSIX and
 ### frames.csv's extension_s (v0.3.0, 2026-11-18)
 
 ysp/screen.h 0.20.0 adds `YSCR_PHASE_EXTENSION`, a renderer extension's
-CPU time on the frame thread ([screen.md](screen.md#an-extension-phase-v0200)).
+CPU time on the frame thread ([screen.md](screen.md#an-extension-phase)).
 frames.csv gains `extension_s` as its last column (`yds_frame.extension_ns`,
 appended; `YDS_FRAME_COLS` 18), so the other columns keep their names and
 places for a reader by position. `yds_frame_from_screen()` copies it;
