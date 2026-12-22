@@ -10,7 +10,6 @@
 # pyzmq: about 30 s).
 # The mouse- mutants: "mouse" runs eye_mouse_test (the test clock, then
 # 8 s of real threads: about 10 s).
-# docs/eye.md lists the results.
 header = "ysp/eye.h"
 
 [test.eye]
@@ -583,7 +582,7 @@ find = """    e->st.last_result = rc;
 replace = """    e->st.last_result = rc;
 """
 
-# v0.6.2: on ysp/rt.h's virtual clock yrt_now_ns() stands still while the
+# The waits on the virtual clock: there yrt_now_ns() stands still while the
 # driver waits. Each mutant reads it again in one of the waits'
 # real-time bounds; test_virtual_clock (eye) and unit_virtual_send
 # (pupil) then hang until their 20 s watchdog, or end at once and fail
@@ -641,9 +640,10 @@ find = """            t = yrt_real_ns();
 replace = """            t = yrt_now_ns();
             if (t0 == 0) t0 = t;"""
 
-# v0.6.3: the header's threads and the waits' naps sleep on the real
-# counter; without desc.now every wait gives up on it too; the costs read
-# it. Each mutant puts one of them back as v0.6.2 had it. On the virtual
+# The sleeps and costs on the real counter: the header's threads and the
+# waits' naps sleep on it; without desc.now every wait gives up on it too;
+# the costs read it. Each mutant puts one of them back on yrt_now_ns() or
+# on a sleep that waits for the virtual clock's driver. On the virtual
 # clock test_virtual_clock (eye) then hangs until its 20 s watchdog or
 # fails a bound; on the real clock no other test sees them.
 
@@ -1206,7 +1206,7 @@ find = '''    if (now >= r->keepalive_at) {
 replace = '''    if (0) {
         char m[512];'''
 
-# v0.2.0: yeye_info.serial.
+# yeye_info.serial and desc.serial.
 
 [[mutant]]
 id = "pupil-39"
@@ -2292,7 +2292,9 @@ why = "info.model names the embedding model, saccade.js's formatModelIdentity."
 find = "    yeye__cam_model_name(nt->sha[2], info->model, sizeof info->model);"
 replace = "    yeye__cam_model_name(nt->sha[1], info->model, sizeof info->model);"
 
-# cam-59 and later: the review's fixes and the paths the first list missed.
+# cam-59 and later: the workers' policy and the pools' spinning, the
+# feed's and the geometry's checks, the result ring, the runtime's
+# statuses, the feed gate, stalls, a camera that is gone and the CPU set.
 # cam-60 needs the api run's default of 2 threads (a pool thread to spin).
 
 [[mutant]]
@@ -2754,7 +2756,7 @@ why = "The last bucket has no top; a fixed one clamps p99 under the mean, as 102
 find = "    /* the last bucket has no top: the largest time bounds it */\n    return (double)h->max_ns / 1e6;"
 replace = "    return 562.2;"
 
-# cam-116 and later: v0.4.1, the float16 embedding's name.
+# cam-116 and later: the float16 embedding's name.
 
 [[mutant]]
 id = "cam-116"
@@ -2780,7 +2782,7 @@ why = "saccade.js's formatModelIdentity gives sha256: and 12 hex digits; records
 find = "        yeye__cam_hex(sha, 6, hex);"
 replace = "        yeye__cam_hex(sha, 5, hex);"
 
-# cam-119 and later: v0.4.2, a stall's GAP from the feed's capture times.
+# cam-119 and later: a stall's GAP from the feed's capture times.
 
 [[mutant]]
 id = "cam-119"
@@ -2846,7 +2848,7 @@ why = "The reader's stall is longer than desc.silent_ns; the feed's gap must agr
 find = "t - b->feed_last_t > b->stall_ns) {"
 replace = "t - b->feed_last_t >= b->stall_ns) {"
 
-# cam-127 and later: v0.5.0, the model bundle and the float16-storage
+# cam-127 and later: the model bundle and the float16-storage
 # embedding's name.
 
 [[mutant]]
@@ -3130,13 +3132,14 @@ replace = """    case YEYE__CAL_STOP:
         if (p->phase == 3 && p->what == YEYE_CAL_DRIFT && p->result == 0) { b->off_x = p->new_dx; b->off_y = p->new_dy; }
         p->phase = 0;"""
 
-# v0.6.3: the webcam's costs on the real counter; test_eye_cam unit's
+# The webcam's costs on the real counter; test_eye_cam unit's
 # virtual-clock part (a faked runtime, no face: the detector's stage, the
 # wait and the total) and the fit's own time on the virtual clock. A stage
 # timed from a virtual read to a real one is the host's uptime, so its
 # upper bound kills a mutant of either end. The landmarks', strip's,
 # embedding's and queue's times and the workers' pacing need a face: no
-# unit test has one (docs/eye.md, "Mutants").
+# unit test has one (docs/eye.md, "Decisions", row "Costs on the virtual
+# clock", has the one run with a face).
 
 [[mutant]]
 id = "cam-161"
@@ -3698,9 +3701,9 @@ why = "Due marks wait a step at random. test_run queues 5 marks, each 100 us aft
 find = '    if (e->state == YEYE_RUNNING) yeye__drain_queue(e);'
 replace = '    { static unsigned yeye__skip; if (e->state == YEYE_RUNNING && (++yeye__skip & 1u)) yeye__drain_queue(e); }'
 
-# v0.12.0, a FAILED tracker's reason (eye_test.c, test_fail_message): each
-# mutant puts back one way v0.11.0 lost the connect's reason or let another
-# thread write the caller's text. Not here: the wait's look and its
+# A FAILED tracker's reason (eye_test.c, test_fail_message): each mutant
+# loses the connect's reason one way or lets another thread write the
+# caller's text. Not here: the wait's look and its
 # message in two holds of the lock, and yeye_error()'s look outside the
 # lock, which no test can stop between; a state read that writes the
 # caller's text (ThreadSanitizer did not flag that scratch mutant with
@@ -3746,7 +3749,7 @@ why = "The reader no longer writes a failed try's reason into yeye_error(); with
 find = '''                     yeye_state_name(s), why[0] ? ": " : "", why);'''
 replace = '''                     yeye_state_name(s), "", "");'''
 
-# v0.12.1: the clock before the look. Each mutant puts back the old order
+# The clock before the look. Each mutant puts the other order back
 # at one place: a look, then a clock read that decides. The tests stall the
 # code at that clock read (a seam or desc.now) while the data comes.
 
@@ -3879,7 +3882,9 @@ find = '''            if (left <= 0) {
 replace = '''            if (left <= 0) return YEYE__PL_E_TIMEOUT;
             got = yeye__pl_recv(r->ctl, r->in + r->in_n, sizeof r->in - r->in_n, left);'''
 
-# v0.12.1 review: the branches the first tests left open.
+# The clock before the look: the branches of the second look and of the
+# webcam's second clock read; the clamp's and the retries' bounds under
+# load.
 
 [[mutant]]
 id = "eye-145"
@@ -3932,7 +3937,7 @@ find = '''    return yeye__after(yeye__now(e), d);
 replace = '''    return yeye__after(yeye__now(e), d + YRT_MS(60));
 }'''
 
-# v0.12.2: one poll() entry per socket.
+# One poll() entry per socket.
 
 [[mutant]]
 id = "pupil-65"
@@ -3942,7 +3947,8 @@ why = "macOS's poll() runs on kqueue and gives revents to the last entry of a so
 find = '''        for (j = 0; j < k && pf[j].fd != fds[i]; j++) {}'''
 replace = '''        j = k;'''
 
-# v0.12.3: the waits' order, the tests they never had.
+# The order of the webcam calibration's last wait and of EyeLink's
+# command wait on the connect helper.
 
 [[mutant]]
 id = "eye-148"
