@@ -480,7 +480,7 @@
  *     Under Emscripten, WEB. On Windows, COMPOSITION where it opens and
  *     the presentation factory reports independent flip for the window's
  *     output (Windows 11 x64), else DXGI_FLIP: 10-minute runs showed
- *     COMPOSITION no worse (docs/screen.md, "AUTO, decided"). The describe line
+ *     COMPOSITION no worse (docs/screen.md, "AUTO"). The describe line
  *     says backend=composition(auto), or backend=dxgi_flip(auto,
  *     composition-refused:"why"), and YSCR_EV_MODE's u.i32[5] is
  *     YSCR_AUTO_NAMED, _COMPOSITION or _FALLBACK. A backend named in
@@ -1407,7 +1407,7 @@
  *   callback 55 us after the stamp at the least, 122 us at the median,
  *   266 us at p99 and 486 us at most (1159 values kept, 719 empty, 0
  *   stale). The USB poll (up to 8 ms here) comes before the stamp and is
- *   in no number above (docs/screen.md, "Raw mice").
+ *   in no number above (docs/screen.md, "Raw mice on macOS").
  *   The input bridge. One loop for every input: a producer on any
  *   thread (desc.raw_mice's reader, a response-box reader, an eye tracker)
  *   calls yscr_push_input(&e) with a ysp/input.h event stamped on the
@@ -15587,7 +15587,7 @@ YSCR_API bool yscr_open(yscr_screen* s, const yscr_desc* desc) {
     if (s->backend == YSCR_BACKEND_AUTO) {
 #if defined(YSCR__DXGI)
         /* COMPOSITION, from the 10-minute runs (BACKENDS; docs/screen.md,
-         * "AUTO, decided"); DXGI_FLIP where it does not open */
+         * "AUTO"); DXGI_FLIP where it does not open */
         s->backend = YSCR_BACKEND_COMPOSITION;
         s->auto_pick = YSCR_AUTO_COMPOSITION;
 #elif defined(YSCR__WEB)

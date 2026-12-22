@@ -1,5 +1,6 @@
-# The cause (docs/screen.md, "The cause"): the grid's period after 2 s and after
-# 60 s of frames, and where the OS's times fall after a gap.
+# The cause (docs/screen.md, "The cause of the drift after a gap"): the
+# grid's period after 2 s and after 60 s of frames, and where the OS's
+# times fall after a gap.
 #   run_cause.sh OUTDIR GAPDIAG_EXE TAG   (a build of the header before v0.10.1)
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:?usage: OUTDIR GAPDIAG_EXE TAG}; EXE=${2:?usage: OUTDIR GAPDIAG_EXE TAG}; V=${3:?usage: OUTDIR GAPDIAG_EXE TAG}

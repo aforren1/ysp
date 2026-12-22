@@ -409,7 +409,7 @@ selected), and maps the tracker's device-clock times with `ydpx_map()`.
 
 Built in ysp/gfx.h 0.23.0 and ysp/screen.h 0.21.0 (2026-12-13; design
 notes and measurements in [gfx.md](gfx.md#sub-frames)
-and [screen.md](screen.md#sub-frames-v0210)). What the build changed
+and [screen.md](screen.md#sub-frames)). What the build changed
 from the plan below:
 
 - A scissor and an offset in each stimulus's placement, not a viewport:

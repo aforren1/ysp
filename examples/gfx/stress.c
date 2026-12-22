@@ -18,7 +18,7 @@
  * After the ramp, the start load runs 600 frames: whether the screen comes
  * back to one frame per vblank. Past the knee, frames
  * the GPU makes late with the present on time are the case that raises the
- * screen's depth (docs/screen.md, "Depth on a backend that holds frames");
+ * screen's depth (docs/screen.md, "The learner: kept, opt-in");
  * --hold N runs one load for a while to see that.
  *
  * Usage: gfx_stress [--kind gabors|noise] [--start N] [--max N] [--frames F]

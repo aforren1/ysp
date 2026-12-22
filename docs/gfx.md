@@ -1999,7 +1999,7 @@ name from a number.
 
 The design is [dpx.md](dpx.md#sub-frames-in-yspgfxh). The manual is the
 header's SUB-FRAMES and OUTPUT STAGE; the screen's side is
-[screen.md](screen.md#sub-frames-v0210). No PROPixx was attached:
+[screen.md](screen.md#sub-frames). No PROPixx was attached:
 everything below ran on the Linux desktop's GPUs, and the light of a
 sub-frame is not measured (see
 [dpx.md](dpx.md#what-a-propixx-and-a-photodiode-must-measure)). How to tag

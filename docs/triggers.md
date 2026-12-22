@@ -68,7 +68,7 @@ Windows 11 laptop (i7-1360P), from the doc named.
 
 | Path | What | Conditions | Result | Source |
 |---|---|---|---|---|
-| screen.h trigger channel | Callback fire time minus its deadline, p99 | AC, worker on E-cores, fullscreen and window, 1 minute each | 1.0 to 3.2 us; 1 to 15 triggers a minute over 200 us, the largest 0.35 to 43 ms | docs/screen.md, "Before and after" |
+| screen.h trigger channel | Callback fire time minus its deadline, p99 | AC, worker on E-cores, fullscreen and window, 1 minute each | 1.0 to 3.2 us; 1 to 15 triggers a minute over 200 us, the largest 0.35 to 43 ms | docs/screen.md, "Windows: triggers" |
 | screen.h trigger channel | The same, p99 | AC, worker on P-cores | 29 and 31 us fullscreen, 32 to 169 us in a window | docs/screen.md, "Decisions" |
 | device.h | Host-timed 2 ms pulse width minus 2 ms | fake transport, MSVC, timing guard, AC | p50 +0.7 to +1.3 us, p99 +3.3 to +13.4 us, max +15.6 to +454 us | docs/device.md, Measurements |
 | device.h | Cost of `ydev_out_pulse()` to the caller | the same | p50 5.3 to 8.7 us, p99 28 to 60 us | docs/device.md, Measurements |

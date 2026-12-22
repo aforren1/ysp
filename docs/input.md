@@ -164,7 +164,7 @@ arrives.
 
 | Kind | Tier | Bounds (stamp minus event) | From |
 |---|---|---|---|
-| mouse | 3, host part | 1.498 to 16.646 ms | SDL stamps X11 buttons and motion with `SDL_GetTicksNS()` at its pump (read in its source). `ysp/screen.h`'s `test_screen_glx` clicked through XTEST, one poll per 60 Hz frame: 100 clicks in five runs (docs/screen.md, "Input from the task examples"). The upper bound is a frame: a loop that polls less often stamps later |
+| mouse | 3, host part | 1.498 to 16.646 ms | SDL stamps X11 buttons and motion with `SDL_GetTicksNS()` at its pump (read in its source). `ysp/screen.h`'s `test_screen_glx` clicked through XTEST, one poll per 60 Hz frame: 100 clicks in five runs (docs/screen.md, "X11 mouse button stamps"). The upper bound is a frame: a loop that polls less often stamps later |
 | touch, pen | 3 | none | the same pump time (read in SDL's source); no tablet or touch screen here |
 | keyboard | by the stamp, below | by the stamp | through `ysp/screen.h` (docs/screen.md, "Kernel key times") |
 
@@ -174,8 +174,8 @@ frame after the click. XTEST's buttons come with `which` 0, so the
 adapter marks them tier 3 on the event (`yin_sdl_mouse_stamp()`); the
 entry covers buttons that come with a device's id.
 
-`ysp/screen.h` gives a key one of three times (docs/screen.md, "Linux key
-tiers by stamp"), and the tier follows the stamp, as on macOS:
+`ysp/screen.h` gives a key one of three times (docs/screen.md, "Key tiers
+by stamp"), and the tier follows the stamp, as on macOS:
 
 | Stamp | `ctx` from `ysp/screen.h` | Tier on the event | Entry: tier, bounds (stamp minus event) |
 |---|---|---|---|
@@ -399,8 +399,8 @@ Debian 12 desktop with SDL 3.4.18: clicks through XTEST stamped 1.498 to
 16.646 ms after the injection (100 clicks in five runs, one poll per
 60 Hz frame); uinput keys with the kernel's time, 101 to 18183 ns after
 the start of the `write()` (100 keys in five runs); the X server's time
--1.99 to -0.96 ms against the kernel's. docs/screen.md, "Input from the
-task examples" and "Kernel key times", has the runs.
+-1.99 to -0.96 ms against the kernel's. docs/screen.md, "X11 mouse
+button stamps" and "Kernel key times", has the runs.
 
 ## What the tests do not reach
 

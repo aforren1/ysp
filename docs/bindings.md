@@ -868,7 +868,7 @@ skipped): no report.
 
 SDL numbers the displays anew at each start of its video. A display keeps
 the id of its first list for the process
-([Display ids that hold](screen.md#display-ids-that-hold-v0240)): 40
+([Display ids](screen.md#display-ids)): 40
 lists give the same ids, and `Screen(display=id)` opens the first list's
 display (`test_window.py`, `test_display_ids_hold`). A map of an old id
 through the last 16 displays listed is not enough: on the 2-display Linux

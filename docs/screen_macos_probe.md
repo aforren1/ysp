@@ -842,7 +842,7 @@ both passes. Times in us; "post" is the mach time before the
   CVDisplayLink, the later opens from CADisplayLink. The link's callbacks
   did come in the first open; its first timestamp was off the grid (15.8
   to 25.2 ms before the second, 5 of 5 processes; docs/screen.md, "The
-  first open's period"). Fixed in `ysp/screen.h` v0.14.1.
+  period from CADisplayLink"). Fixed in `ysp/screen.h` v0.14.1.
 
 ### 6.11 CAMetalDisplayLink (`link`)
 
