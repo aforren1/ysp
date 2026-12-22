@@ -1590,7 +1590,7 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   8 runs. To decide in `ysp/screen.h` (docs/screen.md, "Not measured").
   Answered in part later: v0.4.4 lowers the depth on a flip that showed
   early, and v0.5.0 settles a window at open (docs/screen.md, "Early
-  flips lower the depth (DXGI_FLIP)" and "Settling at open (v0.5.0)");
+  flips lower the depth (DXGI_FLIP)" and "Settling at open");
   under decode load, not measured again.
 - Whether a driver setting that forces vsync off (AMD Software "Wait for
   Vertical Refresh: Always off", NVIDIA "Vertical sync: Off", Intel

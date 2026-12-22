@@ -316,7 +316,7 @@ B6, F14, D2, D6):
 
 | Kind | Tier | Bounds (stamp minus event) | From |
 |---|---|---|---|
-| mouse | 3, host part | 1.498 to 16.646 ms | SDL stamps X11 buttons and motion with `SDL_GetTicksNS()` at its pump (read in its source). `ysp/screen.h` v0.18.0's `test_screen_glx` clicked through XTEST, one poll per 60 Hz frame: 100 clicks in five runs ([screen.md](screen.md#synthetic-events-and-the-callers-time)). The upper bound is a frame: a loop that polls less often stamps later |
+| mouse | 3, host part | 1.498 to 16.646 ms | SDL stamps X11 buttons and motion with `SDL_GetTicksNS()` at its pump (read in its source). `ysp/screen.h` v0.18.0's `test_screen_glx` clicked through XTEST, one poll per 60 Hz frame: 100 clicks in five runs ([screen.md](screen.md#x11-mouse-button-stamps)). The upper bound is a frame: a loop that polls less often stamps later |
 | touch, pen | 3 | none | the same pump time (read in SDL's source); no tablet or touch screen here |
 | keyboard | 3, host part | none | through `ysp/screen.h`, the X server's ms time or the kernel's evdev time ([screen.md, "Kernel key times"](screen.md#kernel-key-times)); without it, SDL's pump. Two stamps with different bounds, so the entry gives none. `yscr_event_input()` marks X11 keys tier 3 on the event (`caps.raw_keyboard` is false on Linux). v0.7.0 gives each stamp its own entry (below) |
 

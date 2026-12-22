@@ -531,7 +531,9 @@ The overlay entry (2) rests on 2 of 2 COMPOSITION overlay frames that
 showed on the vblank after next at depth 1 (see [Windows: latency](#windows-latency)). On
 a backend that holds frames a depth too large costs latency only and one
 too small drops every frame, so 2 is the safe side. In the windowed
-COMPOSITION runs below, the path went to overlay for 2 or 3 frames at the
+COMPOSITION runs of
+[Windows: held frames under stress](#windows-held-frames-under-stress),
+the path went to overlay for 2 or 3 frames at the
 start and came back; the depth followed it both ways, with no drop.
 
 ### Early flips lower the depth (DXGI_FLIP)
@@ -3649,11 +3651,6 @@ The design comes from the X11 probe ([screen_x11_probe.md](screen_x11_probe.md),
 section 5.6). This section records what the backend itself does and
 what was measured with it. The window thread is off on X11.
 
-The timing runs in this section ran on the backend's code without
-settling, the foreground, the messages, the web backend, the window
-thread and macOS in the header. No timing run was repeated with them;
-`test_screen_glx` passed with them.
-
 The machine: an i5-14500 with Debian 12, kernel 6.11.5-liquorix, Xorg 21.1 with the
 amdgpu DDX, Mesa 22.3.6 (radeonsi) on an AMD RX 6600, one 1920 x 1080
 output at 60.000000 Hz (dot clock), Xfwm4 with its compositor off,
@@ -4293,8 +4290,9 @@ structs of `ysp_screen('constants')`. One table per set, in
 ### The frame in MATLAB and Octave
 
 A record is a struct of 17 fields, and each field is an array that
-MATLAB and Octave allocate. So `'begin'` returns the frame without its
-records (`done`, and the newest record again, `last`); the records come as
+MATLAB and Octave allocate. So `'begin'` returns the frame without the
+fields `done` (the records) and `last` (the newest record again); the
+records come as
 a third output when asked for (`[f, quit, done] = ...`) or from
 `'records'` once per trial. A screen opened with `'frame', 'row'` gives
 the frame as one row, `[onset period index vblank n_done done_lost]`, and
@@ -4371,6 +4369,7 @@ The sections linked give the full runs.
 | The depth from misses (three misses in a row raise it) | Iris Xe laptop: after a short run of misses it moved the depth twice, and the frames after showed early (DXGI_FLIP: 30 early in 1200) or a vblank apart (COMPOSITION: 29); with GPU work near a period it dropped 1 to 6 frames in 600 where the path rule dropped 3 to 57 ([The learner: kept, opt-in](#the-learner-kept-opt-in)). Linux desktop: a depth raised by misses never came down, and the loop ran at half rate ([GPU-late frames and the depth](#gpu-late-frames-and-the-depth)) | The depth comes from the path; a miss is a drop. The miss rule stays opt-in as `desc.depth_learn` |
 | Depth 2 on GLX_OML's copy path (DWM's composed depth) | Linux desktop, a window: 33.7 ms from present to onset at depth 2; at depth 1, 17.0 ms and 600 of 600 on time ([GPU-late frames and the depth](#gpu-late-frames-and-the-depth)) | Depth 1: X11's Present copies on the next vblank |
 | AUTO stays DXGI_FLIP | Iris Xe laptop, 10 minutes per run, idle, AC: prediction p99 1.92 against 1.88 us fullscreen and 1.82 against 1.78 us in a window; 0 and 1 drops on both; no early flip against 4. COMPOSITION's present call: 463 against 222 us mean ([AUTO](#auto)) | AUTO picks COMPOSITION where it opens with independent flip, else DXGI_FLIP |
+| The depth rules, and ysp/rt.h's P-core steering, EcoQoS and timer opt-outs, against the prediction | Iris Xe laptop, AC, quiet, fullscreen, DXGI_FLIP, 3600 frames: prediction p99 2.33 us against 2.32 us for a control build without them; on a loaded machine the fullscreen p99 was 75 to 110 us ([Windows: the prediction under load](#windows-the-prediction-under-load)) | Kept: they do not move the prediction. Prediction runs are made on a quiet machine |
 | COMPOSITION's targets and times as interrupt time | Iris Xe laptop: interrupt time ran 20.03 ms behind QPC; targets in it put every frame 1.2 periods early, and displayed times read as it sat 3.4 ms off the vblank ([Clock](#clock)) | QPC time in 100 ns units |
 | No waiter on the vblank event (COMPOSITION) | Iris Xe laptop: the first present after 67 ms or more without one showed a vblank late, 72 of 72 (DXGI_FLIP: 0 of 54). With a thread in `D3DKMTWaitForVerticalBlankEvent`: 0 of 36. Keep-alive frames, a warm frame or a later plan also worked, at a cost to the caller ([The mitigation](#the-mitigation)) | A waiter thread on COMPOSITION (IDLE WAKE) |
 | Settle on 3 clean flips | 120 opens in front on the Iris Xe laptop, simulated: 3 in a row settled 14 of 20 COMPOSITION window opens before a path flap; 6 or more never settled before a bad flip. The interval spread in front: SD at most 13.5 us, mean within 6.7 us. A window moves to an overlay plane at 1.7 to 1.9 s under decode load ([The rule](#the-rule)) | 6 clean flips; SD at most 50 us and mean within 10 us; 2.5 s minimum in a window |
@@ -4379,8 +4378,8 @@ The sections linked give the full runs.
 | Honor the OS's foreground policy fullscreen | Iris Xe laptop, launches from the background: the OS refused 20 of 21, `open()` settled anyway, and the keys went to the other program; a forced raise got the foreground 25 of 25. After close, the program that had it lost it in 9 of 9 forced runs ([The foreground](#the-foreground)) | AUTO forces the raise fullscreen and honors the OS in a window; `close()` gives the foreground back after a forced raise |
 | No `AllowSetForegroundWindow` at close | Iris Xe laptop, window thread ON, screens one after another in one process: every screen after the first refused in a window (7 of 7 in C, 4 of 4 in Python); with the call, granted (8 of 8, 6 of 6) ([The next screen's raise](#the-next-screens-raise)) | `close()` keeps the right for the process while the screen has the foreground |
 | The frame thread owns the window on Windows | Iris Xe laptop: a host that waited between trials had its window marked hung after 4.2 to 4.6 s, and 2 to 20 frames after the wait went wrong. With a window thread no window was marked hung, the first frame after 5 to 30 s was on time, and the frame loop's misses, residuals, paths and tiers did not change ([The window thread](#the-window-thread)) | A window thread of the header's own (AUTO: ON for DXGI_FLIP and COMPOSITION). OFF stays |
-| `SDL_PollEvent()` and SDL's strings on the frame thread | Iris Xe laptop, 500 characters typed into a window: 2.00 SDL allocations stayed per character; with `SDL_CleanupTLS()` at the next `begin()`: 0.01 ([Decisions](#rules-and-their-reasons), item 7) | `yscr_poll()` uses `SDL_PeepEvents()`; the next `begin()` or `close()` frees SDL's strings |
-| A window call for the two flags the frame thread reads per frame | Iris Xe laptop: a window call cost 6.5 and 11.4 us median, 27 and 44 us p99 ([Decisions](#rules-and-their-reasons), item 9) | The frame thread reads `SDL_TextInputActive()` and the relative mouse mode itself |
+| `SDL_PollEvent()` and SDL's strings on the frame thread | Iris Xe laptop, 500 characters typed into a window: 2.00 SDL allocations stayed per character; with `SDL_CleanupTLS()` at the next `begin()`: 0.01 ([Rules and their reasons](#rules-and-their-reasons), item 7) | `yscr_poll()` uses `SDL_PeepEvents()`; the next `begin()` or `close()` frees SDL's strings |
+| A window call for the two flags the frame thread reads per frame | Iris Xe laptop: a window call cost 6.5 and 11.4 us median, 27 and 44 us p99 ([Rules and their reasons](#rules-and-their-reasons), item 9) | The frame thread reads `SDL_TextInputActive()` and the relative mouse mode itself |
 | The panic ends the process also when the window thread answers | Iris Xe laptop: the release (windows minimized, cursor shown, gamma ramps back) took 7.7 ms, the process lived, and its next `begin()` reported 0x21 with 3 presses ([The panic's release](#the-panics-release)) | Release the display while the window thread answers; end the process only when it does not |
 | The panic waits 1 s for its release | Iris Xe laptop: in a switched mode, minimizing put the desktop mode back first, 1.2 to 1.4 s, so the release did not end in 1 s and the process was ended ([The panic's release](#the-panics-release)) | Wait 1 s for the release to begin and 5 s for it to end |
 | The watchdog puts back the display mode (`ChangeDisplaySettingsExW`) | Iris Xe laptop: it waited more than 1 s on the hung window, and the mode came back no sooner; Windows puts it back as the process ends, 1.2 s after press 3 ([The panic watchdog](#the-panic-watchdog)) | Not called ([Left out on purpose](#left-out-on-purpose)) |
@@ -4393,12 +4392,11 @@ The sections linked give the full runs.
 | SDL's stamp for X11 keys | Linux desktop, keys by XTEST: SDL's stamp 8.6 to 16.6 ms after the injection (the next pump); the X server's time 1.0 to 2.0 ms before it; through uinput, the kernel's time inside the `write()` ([X11 key times](#x11-key-times), [Kernel key times](#kernel-key-times)) | The kernel's time where the evdev node is readable, else the X server's |
 | SDL's stamp for macOS keys and buttons | M2: SDL 3.4 adds a per-process offset to `NSEvent.timestamp` (3.8 ms on a process's first key); the monitor's stamp equaled `NSEvent.timestamp` in 1600 of 1600 ([Keys and mouse buttons: NSEvent.timestamp](#keys-and-mouse-buttons-nseventtimestamp)) | `NSEvent.timestamp` from a local monitor |
 | Every IOKit value callback as a raw mouse report (macOS) | M2, a Dell MS116 by hand: relative elements' 0s came dated their last change, up to 44 s old ([Raw mice on macOS](#raw-mice-on-macos)) | Drop relative 0s (empty) and values dated before the newest stamp from the device (stale); count both |
-| `RIDEV_INPUTSINK` for raw mice (Windows) | Worked in the prototype; it takes clicks made on other programs ([Raw mice](#raw-mice)) | Not used: reports come only while the process is in front |
 | The sync guard's threshold | Iris Xe laptop, DXGI_FLIP with load, misses and held frames: at most 3 of 64 flips had evidence; COMPOSITION none; a forced-off driver gives evidence on nearly every flip ([On this laptop](#on-this-laptop)) | Fire at 32 of the last 64 flips, or more presents than refreshes plus 8 |
 | A ROW code by `UpdateSubresource` | Iris Xe laptop, fullscreen, 8 pixels: 5.31 us mean against 3.82 us with one `ClearView` per pixel ([Codes](#codes)) | `ClearView` per pixel up to 8 pixels, `UpdateSubresource` above |
 | Read the OS gamma ramp every frame | Iris Xe laptop: one `GetDeviceGammaRamp` 0.8 ms ([The OS gamma ramp](#the-os-gamma-ramp)) | Read at open only |
 | The trigger worker where ysp/rt.h puts it (P-cores) | Iris Xe laptop (i7-1360P), AC: the vblank DPC, 50 to 400 us from about 75 us before the vblank, ran on the worker's P-core; trigger p99 29 and 31 us fullscreen, 32 to 169 us in a window. A hard E-core mask: 1.6 to 2.6 us fullscreen, 1.0 to 3.2 us in a window. A soft E-core preference still ran on P-cores; a pinned worker was up to 48 ms late ([Where the trigger worker runs](#where-the-trigger-worker-runs-the-rule-and-this-machine)) | Windows, hybrid CPU: a hard mask of the E-cores by default. This machine's answer, not a rule |
-| A submit to the trigger worker for each trigger | Iris Xe laptop, AC, fullscreen, one trigger a frame, 3600 frames: `yscr.trigarm` 3.83 us mean (DXGI_FLIP) and 4.08 us (COMPOSITION), 3.3 us of it the submit's wake-up; with the worker re-armed 50 us early (and on the E-cores), 0.73 to 0.94 us and 0.64 to 1.16 us ([The trigger tail](#the-trigger-tail)) | The worker re-arms itself 50 us before the next deadline (`YSCR__SPEC_EARLY_NS`); the frame thread submits only for an earlier wake |
+| A submit to the trigger worker for each trigger | Iris Xe laptop, AC, fullscreen, one trigger a frame, 3600 frames: `yscr.trigarm` 3.83 us mean (DXGI_FLIP) and 4.08 us (COMPOSITION), 3.3 us of it the submit's wake-up; with the worker re-armed 50 us early (and on the E-cores), 0.73 to 0.94 us and 0.64 to 1.16 us. In a window (COMPOSITION's kept on top), quiet machine, 3600 frames: 7.88 to 11.7 us (DXGI_FLIP) and 4.03 to 10.7 us (COMPOSITION) with the submit; 1.17 to 1.46 us and 0.62 to 0.69 us re-armed ([The trigger tail](#the-trigger-tail)) | The worker re-arms itself 50 us before the next deadline (`YSCR__SPEC_EARLY_NS`); the frame thread submits only for an earlier wake |
 | `desc.trigger_fence` on by default | Iris Xe laptop, 3 frames of 25 ms GPU work every 300: without it 72 of 72 triggers fired a frame early; with it 140 of 142 moved in time, 0 in error, no move in 10800 idle frames ([Triggers](#triggers)) | Off by default until it runs on more than one GPU |
 | Leave the shown buffer bound after a COMPOSITION present | Iris Xe laptop, in front: a prime or a clear and read of framebuffer 0 after `flip()` waited more than 90 s (4 of 4); with a free buffer bound, 0.7 to 102 ms; the bind costs 13 to 16 us p50 after the present call ([Between frames](#between-frames)) | `flip()` binds a buffer no present holds. A bind in `yscr_bind()` only: rejected, GL between frames without it still waits |
 | METAL: target a quarter period before the planned vblank | M2, the probe at 59.9505, 120 and 144 Hz: a drawable shows at the first `presentedTime` vblank at or after its target; targets 0.9 to 0.95 period before a vblank up to it showed on it, 2155 of 2160 ([The constants, measured](#the-constants-measured)) | The planned vblank minus half a period |
@@ -4423,10 +4421,10 @@ The sections linked give the full runs.
 | ysp/gfx.h's compiles after `yscr_open()` returns (one after the other) | Iris Xe laptop, AC, no program cache, 10 opens each: gfx ready at 2900 ms median fullscreen and 4683 ms in a window; with the compiles submitted during settling, 2700 and 2730 ms ([Compiles during settling](#compiles-during-settling)) | `desc.on_context`: the compiles run during settling |
 | The window thread lives on after the last close, so the next screen's window has the foreground right | Iris Xe laptop, AC, `seq.c` (three 1280 x 720 windows, 120 frames each, window thread ON), two runs: screens 2 and 3 granted, 0 OCCLUDED, as with `AllowSetForegroundWindow` at close; without either, refused, 119 of 119 records OCCLUDED and PATH_UNKNOWN ([The next screen's raise](#the-next-screens-raise)) | Not taken: it keeps a thread and a hidden window, and a MEX file that a host unloads would have to stop it. `close()` calls `AllowSetForegroundWindow` |
 | Key a display entry by the bounds of its first list only | Random display-id test, Linux desktop (GCC 12.2): 925 failures of invariant (d) in 3,000 seeds | Rejected: the entry takes the bounds of its last list made while no screen was open, and `open()` holds its entry |
-| Two keys per display entry (the first list's bounds and the last list's) instead of the hold | Random display-id test: (d) still failed | Rejected: `open()` holds the entry |
-| Freeze only the held display's entry during a mode switch | A display that the OS moved for the switch got a new id after the close and the next start (random test) | Rejected: while any screen is open, no list moves any entry |
+| Two keys per display entry (the first list's bounds and the last list's) instead of the hold | Random display-id test, Linux desktop (GCC 12.2), 3,000 seeds: invariant (d) still failed; a list made while a screen with a mode switch was open moved the last key to the mode's bounds | Rejected: `open()` holds the entry |
+| Freeze only the held display's entry during a mode switch | Random display-id test, Linux desktop (GCC 12.2), 3,000 seeds: a display that the OS moved for the switch got a new id after the close and the next start | Rejected: while any screen is open, no list moves any entry |
 | METAL: the core's margin before a vblank, at most 1 ms | M2, the probe: a commit needs a period plus 0.65 to 1.18 ms before its vblank; the present call (encode and commit) p99 0.45 ms, max 0.93 ms | 2 ms (`YSCR__MTL_MARGIN_NS`, stated in `caps.margin_ns`) |
-| macOS raw mice: the stale rule alone | Two more hand runs, 5 s each: a relative 0 with the newest stamp was kept and arrived up to a pause later (kept values' callback minus stamp p99 8.16 ms, max 72.2 ms) | Also drop a relative element's 0 first, as empty |
+| macOS raw mice: the stale rule alone | M2, a Dell MS116 moved by hand, two runs of 5 s each: a relative 0 with the newest stamp was kept and arrived up to a pause later (kept values' callback minus stamp p99 8.16 ms, max 72.2 ms) | Also drop a relative element's 0 first, as empty |
 | MEX `'begin'` returns the frame with its records (`done`) and the newest record again (`last`) | Iris Xe laptop, Windows 11, AC, the measurement lock, 2026-10-27, one record a frame, us per call: MATLAB R2023a 22.5 (frame struct without records 9.3, frame row 3.8); Octave 10.1 191.0 (55.0, 13.5) | The frame without records; the records as a third output or from `'records'`; `'frame', 'row'` for one row |
 | Open without settling | Iris Xe laptop, 2026-10-09, 20 opens in front per configuration: `yscr_open()` returned at a median of 306 to 460 ms (max 562 ms), but after open DXGI_FLIP windows gave 96 bad records in 20 opens and 1 path and 1 depth change per open, and COMPOSITION windows 8 to 12 path and depth changes per open ([Windows: settling at open](#windows-settling-at-open)) | Settle at open: 0 of 6020 bad records after open in every configuration; open takes a median of 562 to 2508 ms |
 
@@ -4437,7 +4435,7 @@ The sections linked give the full runs.
 | One poll call or two | Not measured: ImGui and the rest must see one stream | One: `yscr_poll()` plus a decode call |
 | How a doorbell finds its record | Not measured: a doorbell decoded late, out of order or never must not shift any other | The sequence in `user.code`; the record in slot `seq % size`, checked on decode |
 | A full store | Not measured: a doorbell the caller never decodes would otherwise hold its slot for ever | The newest record overwrites the oldest; counted; its doorbell then decodes as lost |
-| SDL's queue full | SDL's queue holds 65,535 events (measured; 70,000 pushes without a poll: SDL refused 4465 doorbells) | The doorbell is counted and pushed again, oldest first, when SDL's queue is empty: the event arrives late, but it arrives |
+| SDL's queue full | Iris Xe laptop, AC, a 320 x 200 window, 2026-10-08: SDL's queue holds 65,535 events; 70,000 pushes without a poll: SDL refused 4465 doorbells | The doorbell is counted and pushed again, oldest first, when SDL's queue is empty: the event arrives late, but it arrives |
 | Timestamps | Not measured: SDL's push time says when an event was queued, not when it happened | The producer's ysp_rt stamp, kept as given |
 | Raw mice over the bridge | Not measured: one loop for every input | Over the bridge; `yscr_poll_mouse()` is deprecated and reads the store |
 | ysp/screen.h requires ysp/input.h | Not measured: the store holds `yin_event`s | Yes |
@@ -4447,9 +4445,9 @@ The sections linked give the full runs.
 | Option | Measured | Decision |
 |---|---|---|
 | Where to drop a key's second report | Not measured: `yscr_event_input()` is the one call that every consumer of the bridge makes. SDL's own event stream stays as it is: Dear ImGui and the abort watch read it | In `yscr_event_input()`, on keyboard events from SDL (raw and message paths) and from doorbells |
-| The rule | The largest measured gap was 34.2 ms in 518 taps, and the message path's stamp can come first (-0.1 ms) | A key-down of the same scancode within 50 ms of the last key-down kept, before or after it, from the same keyboard or with either device 0 (the rule R3 of `ysp/response.h`) |
+| The rule | Iris Xe laptop, AC, keys injected by virtual-key code with `SendInput`, 2026-10-07: the largest gap was 34.2 ms in 518 taps, and the message path's stamp can come first (-0.1 ms) | A key-down of the same scancode within 50 ms of the last key-down kept, before or after it, from the same keyboard or with either device 0 (the rule R3 of `ysp/response.h`) |
 | The key-up | Not measured: a consumer must see one key-down and one key-up per press | After a drop, the first key-up that finds no kept key-down still down is dropped too. The kept press's key-up passes, whichever report comes first |
-| OS repeats | SDL marks the second report of a held key (100 ms) as a repeat; a consumer's held-key rule reads the flag | Pass |
+| OS repeats | Iris Xe laptop, AC, a virtual key held 100 ms, 2026-10-07: SDL marks the second report as a repeat; a consumer's held-key rule reads the flag | Pass |
 | One event decoded twice | Not measured: two calls on one SDL event must not drop the event as its own second report | Passes (same time, device and key) |
 | State | Not measured: SDL's queue is one stream for every window, like the bridge's store | One table of the 16 keys pressed last, for the process |
 | What shows that the filter acted | Not measured: the data shows how often the filter acted, and the gaps show whether 50 ms still covers them | `yscr_input_stats.key_doubles` and `key_double_ups`; a `YSCR_EV_KEY_DOUBLE` ring record per dropped key-down, with the gap and both devices |
@@ -4461,10 +4459,10 @@ The sections linked give the full runs.
 | Option | Measured | Decision |
 |---|---|---|
 | Own reader or SDL's relative mode | Not measured: relative mode hides the cursor and keeps it in the window, which traps the operator's mouse and ImGui | Own reader |
-| `RIDEV_INPUTSINK` | It worked in the prototype, but it takes clicks made on other programs | Not used. Reports come only while this process is in front; an operator window of this process keeps it in front |
+| `RIDEV_INPUTSINK` | Iris Xe laptop, the prototype reader with the flag: it worked, but it took clicks made on other programs ([Raw mice](#raw-mice)) | Not used. Reports come only while this process is in front; an operator window of this process keeps it in front |
 | Device filter | Windows lists 3 mice on the Iris Xe laptop, the same 3 SDL lists (a count of 31 came from a probe bug). Device 0 is system-synthesized: a precision touchpad's cursor, injected input, remote desktop | SDL's list; others flagged: a report from an unlisted device gets `YSCR_MOUSE_UNLISTED` and one `YSCR_EV_DEVICE` record ("raw, not in SDL's list") |
-| Relative mode | Relative mode takes the registration, and its end removes it for the process | Refused at open; suspended and renewed later |
-| Guard cost | `SDL_GetWindowRelativeMouseMode()` 23 ns; `GetRegisteredRawInputDevices()` 0.4 to 11 us; 291 ns per frame on average | Relative mode every frame, the registration on a change and every 30th frame |
+| Relative mode | Iris Xe laptop, injected moves, 2026-10-08: relative mode takes the registration, and its end removes it for the process | Refused at open; suspended and renewed later |
+| Guard cost | Iris Xe laptop: `SDL_GetWindowRelativeMouseMode()` 23 ns; `GetRegisteredRawInputDevices()` 0.4 to 11 us; 291 ns per frame on average | Relative mode every frame, the registration on a change and every 30th frame |
 | Stamp | Not measured: SDL interpolates across a call; an interpolated time is a guess | One stamp per `GetRawInputBuffer()` call |
 
 ### The sync guard's rule
@@ -4473,8 +4471,8 @@ The sections linked give the full runs.
 |---|---|---|
 | Input | Not measured: an estimate has no time to test. A hidden window's presents may not be paced. open() may run composed while a window goes fullscreen | Each flip completion with an OS time, after open's black frames; not while the window is occluded |
 | Evidence | Not measured: under vsync each is impossible: a vblank shows one new frame, and a frame presented in a refresh flips at a later vblank | Same refresh: the count is not after the previous flip's, or the time is less than half a period after it. No wait: the count is not after the count at the present call, and the time is before the call. Torn: the time is more than a quarter period before the vblank its count names, on the grid the flip was planned with |
-| Every off-grid flip as evidence | Legitimate OS times go off the grid: DXGI's times of held frames, up to half a period either way, with the scanout's vblanks on the grid (409 of 3600 flips in the stress run; see [Held frames a vblank early](#held-frames-a-vblank-early)) | Only flips a quarter period early |
-| No wait on the count alone | `screen_flipstats --hold` on DXGI_FLIP fullscreen, 2026-10-09: 165 hits in 899 flips, because while the vblanks stretch, the grid's count at the call is one too high. With the time as well: 8 in 1800 | Count and time |
+| Every off-grid flip as evidence | Iris Xe laptop, DXGI_FLIP: legitimate OS times go off the grid. DXGI's times of held frames are up to half a period either way, with the scanout's vblanks on the grid (409 of 3600 flips in the stress run; see [Held frames a vblank early](#held-frames-a-vblank-early)) | Only flips a quarter period early |
+| No wait on the count alone | Iris Xe laptop, `screen_flipstats --hold` on DXGI_FLIP fullscreen, 2026-10-09: 165 hits in 899 flips, because while the vblanks stretch, the grid's count at the call is one too high. With the time as well: 8 in 1800 | Count and time |
 | Fire (FLIPS) | Not measured: a stale count or a jittered stamp is one flip; a forced-off driver gives evidence on nearly every flip | 32 of the last 64 flips with evidence |
 | Fire (RATE) | Not measured: a driver that discards frames without tearing leaves their statistics missing, so they complete as ESTIMATED and look shown. 8 is the frames in flight that begin() can estimate before they show | Over a block of at least 64 refreshes between flips with a time, more presents completed (shown, estimated or skipped) than the refreshes plus 8 |
 | Effect | Not measured: the onsets are not measurements. The run goes on, as for `desc.min_tier`: only the caller knows what to do with its trials | Once per open, until close: every record from the firing flip on gets YSCR_FLIP_UNSYNCED and tier 3; a YSCR_EV_UNSYNCED ring record; WARNING=not-vsynced in the describe line; `yscr_sync_check()` returns the rule, the frame, the evidence and a message that names the settings |
@@ -4484,10 +4482,10 @@ The sections linked give the full runs.
 
 | Option | Measured | Decision |
 |---|---|---|
-| Keep-alive frames | Fixes the late first frame if a frame goes out every vblank | Not taken: the caller's frame loop must run through setup |
-| A warm frame before the first real one | Fixes M0; the warm frame drops | Not taken: a frame of black, and the header cannot know the content |
-| Plan the first frame after a gap one vblank later | Fixes it | Not taken: a frame of latency after each gap, and a threshold that may differ elsewhere |
-| A thread waiting on the vblank event | Fixes it: 0 of 36 M0 late or dropped after gaps of 67 ms to 2 s, 0 of 30 with the other modes ([The mitigation](#the-mitigation)) | Taken, on COMPOSITION only (IDLE WAKE). Its cost: a thread that wakes 60 times a second while the screen is open |
+| Keep-alive frames | Iris Xe laptop, AC, COMPOSITION fullscreen, gaps of 0.5 and 2.5 s: with a black frame on every vblank, 0 of 8 first frames late; with one every 250 or 100 ms, 7 of 8 and 8 of 8 | Not taken: the caller's frame loop must run through setup |
+| A warm frame before the first real one | Iris Xe laptop, the same probe: with 1 or 2 black frames just before M0, 0 of 22 late; the first black frame dropped instead | Not taken: a frame of black, and the header cannot know the content |
+| Plan the first frame after a gap one vblank later | Iris Xe laptop, the same probe: M0 targeted one vblank later, 0 of 12 late | Not taken: a frame of latency after each gap, and a threshold that may differ elsewhere |
+| A thread waiting on the vblank event | Iris Xe laptop, AC, COMPOSITION fullscreen: 0 of 36 M0 late or dropped after gaps of 67 ms to 2 s, 0 of 30 with the other modes ([The mitigation](#the-mitigation)) | Taken, on COMPOSITION only (IDLE WAKE). Its cost: a thread that wakes 60 times a second while the screen is open |
 
 ### macOS: the panic's keys and raw mice
 
@@ -4495,9 +4493,9 @@ The sections linked give the full runs.
 |---|---|---|
 | The panic's keys from an `NSEvent` global or local monitor (main thread; Accessibility for a global one) | Not measured: it needs the main thread, which a hung frame loop holds | No |
 | The panic's keys from `IOHIDManager` on the keyboards (its own thread; Input Monitoring) | Not measured: it does not say which process the key goes to | No |
-| The panic's keys from a listen-only `CGEventTap` at the annotated session tap (its own thread; Input Monitoring) | Posted presses reached the tap with the hung child's pid after 1.5 s and after 7 s of a hang ([The panic on macOS](#the-panic-on-macos)) | Yes |
+| The panic's keys from a listen-only `CGEventTap` at the annotated session tap (its own thread; Input Monitoring) | M2: posted presses reached the tap with the hung child's pid after 1.5 s and after 7 s of a hang ([The panic on macOS](#the-panic-on-macos)) | Yes |
 | Raw mice from `NSEvent` deltas (no permission) | Not measured: one pointer, not one per device; `deltaX` is after acceleration; coalesced to the run loop, not at the device's rate | No |
-| Raw mice from `IOHIDManager` values on a thread of its own (Input Monitoring) | Per device (one `IOHIDDevice` each), the report's counts, one callback per report; the hand run's callbacks came 55 to 486 us after the driver's stamp ([Raw mice on macOS](#raw-mice-on-macos)) | Yes |
+| Raw mice from `IOHIDManager` values on a thread of its own (Input Monitoring) | M2, a Dell MS116 moved by hand for 5 s, 2026-11-05: per device (one `IOHIDDevice` each), the report's counts, one callback per report; the callbacks came 55 to 486 us after the driver's stamp ([Raw mice on macOS](#raw-mice-on-macos)) | Yes |
 
 ### The clock before the look: the rule
 
@@ -4509,7 +4507,7 @@ The sections linked give the full runs.
 | The probe's UST check | Not measured: a stall widens the bracket; it cannot fail it. A check of "now less the UST" grows with the stall. Without a stall the bounds are the same or wider | The UST must be between the clock before the swap (less 4 periods and 100 ms) and the clock after the event (plus 2 periods) |
 | The warm-up's last wait at open | Not measured: after it, the warm-up drops its pending flips. A statistic that comes later matches no present, with either order | Look first, then the clock, as it is |
 | METAL's display link wait at open, its acquire's wait for a slot, and the panic's last-words wait | Not measured: the display link wait's look is the run loop call, which runs the link's callbacks; the count it then reads changes only in that call. A display link does not replay the ticks it missed during a stall, so a look after the stall finds no more ticks than the clock-first order would. The acquire's wait and the last-words wait decide nothing from how they end: the acquire goes on, and the panic ends the process | Kept as they are |
-| The version step for the order | Not measured: no API or layout change | A patch version |
+| A switch for the order (a desc field or a call) | Not measured: the order changes no API, no struct layout and nothing a caller can count, so a caller has no reason to pick the other order | No switch: every wait reads the clock, then looks |
 
 ## Measurements
 
@@ -4517,9 +4515,12 @@ The sections linked give the full runs.
 
 `examples/screen/flipstats.c` made every table here, on the Iris Xe
 laptop, built with MSVC 19.4 /O2 in Release. It defines
-`YRT_TRACE_RING`, so the header's zones give the cost breakdown. The
-last row of the first table is a fullscreen run of the final build that
-checks the runs above it.
+`YRT_TRACE_RING`, so the header's zones give the cost breakdown. Every
+run here except the last row of the first table was measured on a build
+that converted DXGI times by a correlation with a 0.1 us width instead
+of `yrt_ticks_to_ns()`, ran a second event pump after `yscr_poll()` and
+read a GPU timer query. The last row of the first table is a fullscreen
+run of the current code and checks the runs above it.
 
 Prediction: the onset DXGI reported minus the onset `yscr_begin()`
 predicted, for frames the caller did not make late. Bar: 50 us at p99.
@@ -4529,7 +4530,7 @@ predicted, for frames the caller did not make late. Bar: 50 us at p99.
 | fullscreen, idle, patch on, 2 min | overlay | 7200 | 0.46 | 2.33 | 3.69 | 0 | 0 | 0 |
 | fullscreen, 8 threads spinning, 1 min | overlay | 3600 | 0.68 | 2.04 | 6.08 | 0 | 0 | 0 |
 | window 800 x 600, idle, 10 min | composed | 36000 | 1.30 | 5.72 | 22.52 | 0 | 0 | 1 |
-| fullscreen, final build, 30 s | overlay | 1800 | 0.32 | 2.56 | 6.58 | 0 | 1 | 0 |
+| fullscreen, current code, 30 s | overlay | 1800 | 0.32 | 2.56 | 6.58 | 0 | 1 | 0 |
 
 The one late target in the last run was the frame loop's own: a
 `SDL_PumpEvents()` call took 2.7 ms on that frame.
@@ -4699,14 +4700,22 @@ up, so the AC set takes the foreground (`--topmost`).
 
 The fullscreen p99 of 75 to 110 us in the COMPOSITION table was the
 machine's load, not the header. The same binaries on the quiet machine,
-the Iris Xe laptop:
+the Iris Xe laptop, fullscreen, beside a control build:
 
-| Power | Backend | Path | Frames | p50 us | p99 us | max us | Dropped |
-|---|---|---|---|---|---|---|---|
-| AC | DXGI_FLIP | overlay | 3600 | 0.48 | 2.33 | 4.15 | 0 |
-| AC | COMPOSITION | independent | 3600 | 0.45 | 2.36 | 8.36 | 0 |
-| not recorded | DXGI_FLIP | overlay | 3600 | 0.63 | 3.55 | 25.85 | 0 |
-| not recorded | COMPOSITION | independent | 3600 | 0.56 | 2.29 | 4.09 | 0 |
+| Power | Build | Backend | Path | Frames | p50 us | p99 us | max us | Dropped |
+|---|---|---|---|---|---|---|---|---|
+| AC | control | DXGI_FLIP | overlay | 3600 | 0.39 | 2.32 | 3.65 | 0 |
+| AC | header | DXGI_FLIP | overlay | 3600 | 0.48 | 2.33 | 4.15 | 0 |
+| AC | header | COMPOSITION | independent | 3600 | 0.45 | 2.36 | 8.36 | 0 |
+| battery | control | DXGI_FLIP | overlay | 3600 | 0.51 | 3.13 | 12.85 | 0 |
+| not recorded | header | DXGI_FLIP | overlay | 3600 | 0.63 | 3.55 | 25.85 | 0 |
+| not recorded | header | COMPOSITION | independent | 3600 | 0.56 | 2.29 | 4.09 | 0 |
+
+The control build is `screen_flipstats.c` with the tier lines taken
+out, built on a header without the depth rules of [Depth](#depth) and
+on a ysp/rt.h without the P-core steering and the EcoQoS and timer
+opt-outs. On AC the three agree to 0.04 us at p99, so neither the depth
+rules nor those ysp/rt.h features moved the prediction.
 
 The loaded runs ran beside spinning load threads and throttle probes on
 this laptop. Both the vblank time and the prediction come from the OS's
@@ -4717,7 +4726,7 @@ was logged, on the quiet machine.
 
 ### Windows: triggers
 
-The Iris Xe laptop, the header with the worker on the E-cores and armed
+The Iris Xe laptop, 2026-10-05, the header with the worker on the E-cores and armed
 50 us early ([Where the trigger worker runs](#where-the-trigger-worker-runs-the-rule-and-this-machine),
 [The trigger tail](#the-trigger-tail)). One trigger per frame, a no-op
 callback, the laptop panel, Balanced plan, `power: AC` on every run.
@@ -4828,8 +4837,10 @@ window's move to the overlay at the start.
 
 The runs of [Held frames a vblank early](#held-frames-a-vblank-early)
 with the depth from the path, without its early-flip rule (the windowed
-DXGI_FLIP runs with it are in that section), the same probe build with
-the scanout source, on the Iris Xe laptop. "Early" is by the scanout's
+DXGI_FLIP runs with it are in
+[Early flips lower the depth (DXGI_FLIP)](#early-flips-lower-the-depth-dxgi_flip)),
+the same probe build with
+the scanout source, on the Iris Xe laptop, 2026-10-09. "Early" is by the scanout's
 own vblanks (D3DKMTGetScanLine) on DXGI_FLIP and by the records on
 COMPOSITION, whose present waits for its target. "Window" is 800 x 600
 kept on top.
@@ -5139,8 +5150,14 @@ close they were `forced`, the records good.
 
 ### Linux X11: the frame loop
 
-`examples/screen/flipstats.c --backend glx`, one run at a time, nothing
-else on the machine:
+The Linux desktop (i5-14500, RX 6600, Debian 12; the machine of
+[Linux X11: GLX_OML](#linux-x11-glx_oml)), `examples/screen/flipstats.c
+--backend glx`, one run at a time, nothing else on the machine. These
+runs, and the GLX_OML timing numbers that have no date of their own,
+ran on the backend's code without settling, the foreground, the
+messages, the web backend, the window thread and macOS in the header.
+No timing run was repeated with them; `test_screen_glx` passed with
+them.
 
 | Run | Frames | Path | Late target | Dropped | Early | Estimated | Prediction p50 / p99 / max, us |
 |---|---|---|---|---|---|---|---|
@@ -5216,7 +5233,9 @@ the frame through the binding. 2026-10-27, 07:34 to 08:30.
 
 ### Bindings: 30 s without a call
 
-120 frames fullscreen, then 30 s with no call into the module (Python
+Windows only: the laptop of
+[Bindings: the minimal frame for 10 minutes](#bindings-the-minimal-frame-for-10-minutes)
+(the Iris Xe laptop), 2026-10-27. 120 frames fullscreen, then 30 s with no call into the module (Python
 `time.sleep`, MATLAB and Octave `pause`), then 120 frames; a watcher process
 polled `IsHungAppWindow()` and the foreground window's class every 50 ms
 (about 674 polls a run).
@@ -5316,8 +5335,9 @@ gap](#the-grid-after-a-gap)).
   and none on COMPOSITION, where it ran one frame each 4 vblanks. Every
   count is by DXGI's times and the scanout (`D3DKMTGetScanLine`), not by
   a photodiode.
-- The clock before the look: the COMPOSITION changes are not compiled
-  or run (no Windows build was made for them). They are the same shape: one more drain, or one more look
-  at the buffers, after a clock past the end. The settle's skipped second
+- The clock before the look: COMPOSITION's acquire and statistic wait
+  in this order (Windows code) are not compiled or run; no Windows build
+  was made with them. They have the shape of the other loops: one more
+  drain, or one more look at the buffers, after a clock past the end. The settle's skipped second
   slot wait is built but not run: it needs a slot wait that times out
   (DXGI, COMPOSITION), and the scripted display has none.
