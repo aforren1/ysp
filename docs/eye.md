@@ -742,7 +742,7 @@ the virtual clock repeats; a threaded run opens, runs and closes in
 bounded real time but does not repeat. The rows are in
 [Decisions: the virtual clock](#decisions-the-virtual-clock).
 
-### TEXT records
+### Text numbers
 
 A full ring refuses a record and counts it, and the next drain puts a
 LOSS record first. The LOSS record's place does not say which record was
@@ -752,7 +752,7 @@ records do, and a reader sees a lost middle or last piece. The player
 joins box texts and eye texts by one rule (docs/player.md, "The tracker's
 log"). The connect helper and the reader both write texts, so the number
 is an atomic fetch-add. The rows are in
-[Decisions: TEXT records](#decisions-text-records).
+[Decisions: text numbers](#decisions-text-numbers).
 
 ### A failed connect's reason
 
@@ -1329,7 +1329,7 @@ attached for any row.
 | Target records | Not measured: one record per target, so an analysis sees which frames each target took. The webcam's frames come 30 to 100 ms after their capture times, so a record at the target change would not have them. The record's time is the write time: the 40-byte payload has no room for the time the reader put the target up | `YEYE_REC_CAL_TARGET` (41), one per target, written when the target ended and its frames are in: the onset, the capture window, the position, `target_seq`, the frames, `YEYE_TGT_*` flags and the procedure in `u16[19]`'s top 4 bits. A queue of 16 holds targets whose frames are in flight; when it is full the oldest is written with `YEYE_TGT_PARTIAL`. A stop, a loss, a new procedure or `yeye_close()` ends the current target with `YEYE_TGT_CUT` and writes every queued target at once |
 | The calibration's snapshot at a start | The Linux desktop, `test_cal_race` (150 starts, each at a random 0 to 2 ms, the reader's clock 200 us a read): with the snapshot in a lock section of its own, 14 to 16 of 150 starts showed the last procedure's end, as a publish between the two put it back over the start | STARTING written in the request slot's lock, the reader's publish skips it while that request waits |
 
-### Decisions: TEXT records
+### Decisions: text numbers
 
 | Option | Measured | Decision |
 |---|---|---|

@@ -252,7 +252,7 @@ its text's last record, and its time is the text's.
 
 ysp/eye.h numbers each TEXT record: the text's number (the
 tracker's count of texts, modulo 256, from 0) and the record's index in
-the text (docs/eye.md, "TEXT records"). A full ring refuses
+the text (docs/eye.md, "Text numbers"). A full ring refuses
 records, and the LOSS record's place in a drain does not say which. The
 numbers do.
 
@@ -1825,7 +1825,7 @@ frame work (649 to 658 and 1,901 to 1,958 us).
 Linux desktop (Debian 12, GCC 12.2, i5-14500, load average under 1.1).
 No real tracker: the fake EyeLink library and made records.
 ysp/eye.h numbers its TEXT records as ysp/device.h does (docs/eye.md,
-"TEXT records"), and the player joins `eye_text` rows by those
+"Text numbers"), and the player joins `eye_text` rows by those
 numbers ("Text numbers" above).
 
 | Check | Result |
