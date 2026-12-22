@@ -1,6 +1,6 @@
 # ysp/json.h mutants: the grammar, UTF-8, duplicates, limits, numbers,
-# sorted objects, the builder, the writer and the arena. docs/json.md lists
-# the results.
+# sorted objects, the builder, the writer and the arena. docs/json.md has
+# the design.
 header = "ysp/json.h"
 
 [test.json]
@@ -248,7 +248,7 @@ why = "max_bytes refuses input before any work."
 find = '''    if (n > max_bytes || n > 0xFFFFFFFEu) return yjs__fail(&p, YJS_ERR_LIMIT, 0, "longer than the size limit");'''
 replace = '''    if (n > 0xFFFFFFFEu) return yjs__fail(&p, YJS_ERR_LIMIT, 0, "longer than the size limit");'''
 
-# --- canonical numbers (v0.2.0) -----------------------------------------------------
+# --- canonical numbers -----------------------------------------------------
 
 [[mutant]]
 id = "j-29"
