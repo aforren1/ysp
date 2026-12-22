@@ -1399,6 +1399,10 @@ static void test_strict_open(void) {
     s->rate = 44100;
     CHECK(!open_dev(s, NULL));
     CHECK(strstr(yau_error(&g_au), "44100") && strstr(yau_error(&g_au), "48000"));
+#if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 2)
+    /* the advice is the CUSTOM device's, not the Windows setting */
+    CHECK(strstr(yau_error(&g_au), "yau_desc.dev's open() gave this rate") && !strstr(yau_error(&g_au), "Windows"));
+#endif
     CHECK(s->closed);
     sd_default(s);
     s->channels = 6;
@@ -1427,6 +1431,73 @@ static void test_strict_open(void) {
     CHECK(!yau_open(&g_au, &d));   /* YAU_NO_MINIAUDIO */
     CHECK(!yau_open(&g_au, NULL));
 }
+
+#if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 2)
+/* A rate refusal's advice is the opening backend's: only WASAPI's rate is
+ * the Windows Default Format. Each fits the error buffer whole behind the
+ * longest message head: a 63-character name, a 10-digit device rate and
+ * the largest project rate. */
+static void test_rate_advice(void) {
+    static const yau_backend all[] = { YAU_BACKEND_AUTO, YAU_BACKEND_WASAPI, YAU_BACKEND_COREAUDIO, YAU_BACKEND_ALSA,
+                                       YAU_BACKEND_PULSE, YAU_BACKEND_WEB, YAU_BACKEND_NULL, YAU_BACKEND_CUSTOM };
+    char name[64], msg[sizeof g_au.error + 64];
+    size_t i;
+    int k, e, n;
+    memset(name, 'n', sizeof name - 1);
+    name[sizeof name - 1] = 0;
+    /* (backend, input, duplex, exclusive) */
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 0, 0, 0), "Default Format (Sound > the device > Properties") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 0, 1, 1), "Default Format (Sound > the device > Properties") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 1, 0, 1), "Sound > Recording") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 1, 1, 0), "Sound > Recording") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 1, 0, 0), "in exclusive mode too") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_COREAUDIO, 0, 0, 0), "Audio MIDI Setup") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_COREAUDIO, 1, 0, 0), "Audio MIDI Setup") != NULL);
+    /* ALSA: only an exclusive input of its own is asked for the project
+     * rate; the output and a DUPLEX input take miniaudio's 48000 Hz */
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 1), "48000 Hz") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 0, 0), "48000 Hz") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 1, 1), "48000 Hz") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 0, 1), "does not offer the project rate") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 0, 0, 0), "the sink's") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 1, 0, 0), "the source's") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 0, 0, 0), "default-sample-rate in PulseAudio's daemon.conf") != NULL);
+    /* Web: miniaudio names the rate of an output alone */
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WEB, 0, 0, 0), "was asked for the project rate") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WEB, 0, 1, 0), "browser picks") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WEB, 1, 0, 0), "browser picks") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_CUSTOM, 0, 0, 0), "yau_desc.dev") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_CUSTOM, 1, 0, 0), "yau_capture_desc.dev") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_NULL, 0, 0, 0), "system's sound settings") != NULL);
+#if defined(_WIN32)
+    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_WASAPI, 0, 0, 0));
+#elif defined(__APPLE__)
+    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_COREAUDIO, 0, 0, 0));
+#elif defined(__EMSCRIPTEN__)
+    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_WEB, 0, 0, 0));
+#else
+    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 0));
+    /* AUTO on Linux opens an input exclusive */
+    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 1, 0, 0) == yau__rate_why(YAU_BACKEND_ALSA, 1, 0, YAU__LINUX));
+#endif
+    for (i = 0; i < sizeof all / sizeof all[0]; i++)
+        for (k = 0; k < 4; k++)
+            for (e = 0; e < 2; e++) {
+                const char* why = yau__rate_why(all[i], k & 1, k >> 1, e);
+                yau_backend b = all[i];
+#if defined(_WIN32)
+                if (b == YAU_BACKEND_AUTO) b = YAU_BACKEND_WASAPI;
+#endif
+                CHECK((b == YAU_BACKEND_WASAPI) == (strstr(why, "Windows") != NULL));
+                n = snprintf(msg, sizeof msg, "ysp_audio: device '%s' runs at %u Hz; the project is %u Hz. %s",
+                             name, 4294967295u, 768000u, why);
+                CHECK(n > 0 && (size_t)n < sizeof g_au.error);
+                n = snprintf(msg, sizeof msg, "ysp_audio: input '%s' runs at %u Hz; the project is %u Hz. %s",
+                             name, 4294967295u, 768000u, why);
+                CHECK(n > 0 && (size_t)n < sizeof(((yau_capture*)0)->error));
+            }
+}
+#endif
 
 /* Output formats: one sound at unity gain reproduces 16- and 24-bit values
  * bit for bit. */
@@ -3482,6 +3553,9 @@ int main(int argc, char** argv) {
     test_ring();
     test_limits();
     test_strict_open();
+#if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 2)
+    test_rate_advice();
+#endif
     test_formats();
     test_synthesis();
     test_threads();
