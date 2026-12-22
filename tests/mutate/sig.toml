@@ -1,4 +1,4 @@
-# ysp/sig.h mutants (docs/sig.md, "Tests, fuzzing and mutations"). Mutant
+# ysp/sig.h mutants (docs/sig.md has the design). Mutant
 # 00 is a control with no effect; it must survive. The saturation mutants
 # (70, 71) run the test built with UBSan: without it an overflow is silent.
 header = "ysp/sig.h"
@@ -18,11 +18,10 @@ libs = ["-lm"]
 timeout = 60
 
 [test.sig_ref]
-# The reviewer's oracle as ctest runs it for 0.7.0 (CMakeLists.txt,
-# test_sig_arm_ref_late): late mode 4 with A's checks and the switches of
-# 2026-11-15 and SIG_ORACLE_BARCOUNT_KEY=1 (H1, 2026-11-16), 3,000 cases,
-# seed 20261115. Seed 20261114 with no switches
-# was 0.6.x's; mutant 330's test at seed 778001 went with the pending code.
+# The oracle as ctest runs it (CMakeLists.txt, test_sig_arm_ref_late):
+# late mode 4 with A's checks, the late-input switches and
+# SIG_ORACLE_BARCOUNT_KEY=1 (a raw mouse's count before the last
+# barrier), 3,000 cases, seed 20261115.
 source = "tests/adapt/sig_arm_ref_targets.c"
 compiler = "gcc"
 flags = ["-std=c99", "-O2", "-w", "-DSIG_ARM_REF_SPEC=1", "-DSIG_HAS_UNV=1", "-DSIG_HAS_LATE=1", "-DSIG_HAS_LATE_VOIDED=1",
@@ -33,10 +32,10 @@ env = { SIG_ORACLE_CASES = "3000", SIG_ORACLE_SEED = "20261115", SIG_ORACLE_R1 =
 
 [test.sig_ref_23off]
 # The same oracle at seed 20261123 with the late generator off (OFF=l),
-# 3,000 cases (V2SIG7, 2026-11-15): it kills 283 (case 493, wrong with no
-# count) and 285 (708 cases B cannot run, 707 counted), which survive the
-# seed above. The unmutated header passes it (the control). Since v0.8.1
-# built with YSIG_DEBUG_LATE_HINT (each scan from the late hint checked).
+# 3,000 cases: it kills 283 (case 493, wrong with no count) and 285 (708
+# cases B cannot run, 707 counted), which survive the seed above. The
+# unmutated header passes it (the control). Built with
+# YSIG_DEBUG_LATE_HINT (each scan from the late hint checked).
 source = "tests/adapt/sig_arm_ref_targets.c"
 compiler = "gcc"
 flags = ["-std=c99", "-O2", "-w", "-DYSIG_DEBUG_LATE_HINT", "-DSIG_ARM_REF_SPEC=1", "-DSIG_HAS_UNV=1", "-DSIG_HAS_LATE=1", "-DSIG_HAS_LATE_VOIDED=1",
@@ -46,13 +45,13 @@ timeout = 300
 env = { SIG_ORACLE_CASES = "3000", SIG_ORACLE_SEED = "20261123", SIG_ORACLE_OFF = "l", SIG_ORACLE_R1 = "1", SIG_ORACLE_GEN_TIE = "1", SIG_ORACLE_GEN_DISARM_AT = "1", SIG_ORACLE_GEN_EXIT = "1", SIG_ORACLE_DAX = "1", SIG_ORACLE_GEN_DRAIN_TO = "1", SIG_ORACLE_DERIVED_TO = "1", SIG_ORACLE_LATE = "4", SIG_ORACLE_LATE_A = "1", SIG_ORACLE_P2STRICT = "1", SIG_ORACLE_PRED = "1", SIG_ORACLE_BARCOUNT_KEY = "1" }
 
 [test.sig_ref_pt]
-# The oracle with SIG_ORACLE_PRED_TARGET=1 (the reviewer's rev2e, V2SIG8):
+# The oracle with SIG_ORACLE_PRED_TARGET=1:
 # a made group the text's predicate flags by condition 1 or 4 must have
 # an arm_unverified or late_unverified in its case ("FAIL line 4" of
 # sig_arm_ref_targets.c). Seed 20261115, late generator on, 3,000 cases,
-# ctest's switches. The unmutated header passes it (the control); since
-# V2SIG9 also at seed 20261124 (case 2107: condition 4 again at a cancel
-# by key). It does not tell 300, 314, 315 or 318 from the header.
+# ctest's switches. The unmutated header passes it (the control), also
+# at seed 20261124 (case 2107: condition 4 again at a cancel by key). It
+# does not tell 300, 314, 315 or 318 from the header.
 source = "tests/adapt/sig_arm_ref_targets.c"
 compiler = "gcc"
 flags = ["-std=c99", "-O2", "-w", "-DSIG_ARM_REF_SPEC=1", "-DSIG_HAS_UNV=1", "-DSIG_HAS_LATE=1", "-DSIG_HAS_LATE_VOIDED=1",
@@ -64,7 +63,7 @@ env = { SIG_ORACLE_CASES = "3000", SIG_ORACLE_SEED = "20261115", SIG_ORACLE_R1 =
 [test.sig_ref_feedn]
 # The oracle's ysig_feed_n() mode as ctest runs it (test_sig_arm_ref_feed_n,
 # 1,000 cases, seed 20261115): batches with late events against one
-# ysig_feed() each, where v0.8.1's late hint acts; built with
+# ysig_feed() each, where the late hint acts; built with
 # YSIG_DEBUG_LATE_HINT (each scan from the hint checked, abort if wrong).
 source = "tests/adapt/sig_arm_ref_targets.c"
 compiler = "gcc"
@@ -75,7 +74,7 @@ timeout = 300
 env = { SIG_ORACLE_CASES = "1000", SIG_ORACLE_SEED = "20261115", SIG_ORACLE_FEEDN = "1", SIG_ORACLE_R1 = "1", SIG_ORACLE_GEN_TIE = "1", SIG_ORACLE_GEN_DISARM_AT = "1", SIG_ORACLE_GEN_EXIT = "1", SIG_ORACLE_DAX = "1", SIG_ORACLE_GEN_DRAIN_TO = "1", SIG_ORACLE_DERIVED_TO = "1", SIG_ORACLE_LATE = "4", SIG_ORACLE_LATE_A = "1", SIG_ORACLE_P2STRICT = "1", SIG_ORACLE_PRED = "1", SIG_ORACLE_BARCOUNT_KEY = "1" }
 
 [test.sig_spec]
-# The reviewer's hand-derived cases (ctest test_sig_arm_spec).
+# The hand-derived cases (ctest test_sig_arm_spec).
 source = "tests/adapt/sig_arm_spec_cases.c"
 compiler = "gcc"
 flags = ["-std=c99", "-O2", "-w", "-DSIG_ARM_REF_SPEC=1", "-DSIG_SPEC_R1=1", "-DSIG_SPEC_X1=1"]
@@ -83,7 +82,7 @@ libs = ["-lm"]
 timeout = 60
 
 [test.sig_disarm_at]
-# The reviewer's ysig_disarm_at() cases (ctest test_sig_disarm_at).
+# The hand-derived ysig_disarm_at() cases (ctest test_sig_disarm_at).
 source = "tests/adapt/sig_disarm_at_cases.c"
 compiler = "gcc"
 flags = ["-std=c99", "-O2", "-w", "-DSIG_HAS_LATE_VOIDED=1", "-DSIG_SPEC_R1=1", "-DSIG_SPEC_X1=1"]
@@ -874,7 +873,7 @@ why = "Input 0 is a real node; an unused input left at 0 would wire every node t
 find = '(int16_t)(in1_), -1, -1 }'
 replace = '(int16_t)(in1_), 0, 0 }'
 
-# ---- v0.2.0: mux, latch, distance, peak, all, silent, reset_trial, recenter
+# ---- mux, latch, distance, peak, all, silent, reset_trial, recenter
 
 [[mutant]]
 id = "95"
@@ -1418,7 +1417,7 @@ why = "ysig_recenter names a role by its index in desc.roles; any other role's a
 find = "if (g->nd[i].op == YSIG_OP_ROLE && (int)g->nd[i].p[0] == role) { cur = g->nd[i].in[0]; break; }"
 replace = "if (g->nd[i].op == YSIG_OP_ROLE) { cur = g->nd[i].in[0]; break; }"
 
-# ---- v0.2.0, the independent review's fixes
+# ---- recenter time, peak, late stamps, an arm's fall and rise, hold times
 
 [[mutant]]
 id = "159"
@@ -1676,7 +1675,7 @@ why = "The guard is there for MSVC's C4724 only. ysig__ring_cap() gives 256 or 1
 find = '    if (r->cap <= 0) return;'
 replace = '    (void)0;'
 
-# v0.3.0: detect's entry now (G16).
+# A detect's entry now (G16).
 
 [[mutant]]
 id = "193"
@@ -1756,7 +1755,7 @@ replace = '''            s->ready = 0;
             if (n->p[7] == 0) s->armed = 0;
             return 1;'''
 
-# v0.4.0: ysig_set() recomputes stateless nodes (G17).
+# ysig_set() recomputes stateless nodes (G17).
 
 [[mutant]]
 id = "202"
@@ -1793,7 +1792,7 @@ why = "G17 covers stateless nodes: a stateful node's held value comes from its s
 find = '        if (m->op >= YSIG_OP_COUNT || !(ysig__ops[m->op].kind & YSIG__K_PURE) || !m->n_in) continue;'
 replace = '        if (m->op >= YSIG_OP_COUNT || !m->n_in) continue;'
 
-# v0.4.1: the phase-1 review's fixes.
+# ysig_set()'s ring entry and lanes, and a reset that arms.
 
 [[mutant]]
 id = "206"
