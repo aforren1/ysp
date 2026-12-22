@@ -2139,7 +2139,7 @@ D20's rules 1 to 12 hold as written, with the user's amendment of rule 5
    - The model harness, the player with `--test-feed-each` against
      batches, 60 and 500 Hz, 0 and 10 ms late, 1,000 cases each: the
      data files and the `sig_arms` counts equal in every case.
-   - The examples (2d52faa, docs/player.md "Measured"): equal but for 4
+   - The examples (docs/player.md, "Format 3.11 rule 4"): equal but for 4
      `late_frames` more fed one by one, in the bimanual example at 60 Hz,
      10 ms late.
 5. **A hit that a frame finds** (a `rate` frame test, a hold that a still

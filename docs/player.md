@@ -1,55 +1,19 @@
 # The player
 
-Status: v0.24.0, 2026-12-20 (0.24.0: an eye tracker's text records are
-joined into `eye_text` rows by ysp/eye.h 0.11.0's text numbers, with
-`flags` for a missing record and a lost text, and `devices_end` has each
-tracker's `texts_lost`, see [Text numbers](#text-numbers-0240);
-0.23.0: `session.json` names the physical
-device of each box role (its port key, serial number, location and pin),
-and the box's text records (role, port, key, ident, pin, refusals) are
-`device_text` rows of `events.csv`, see
-[Which device a role used](#which-device-a-role-used-0230);
-0.22.0: the rig profile's `monitor` names
-the display the session opens on, and its `audio.device` the sound
-device; `session.json` names the display and the sound device used, see
-[The display and the sound device](#the-display-and-the-sound-device-0220);
-0.21.0: a role of family `parallel` opens
-its port through ysp/parallel.h on Windows and Linux; after an error that
-stops the session, the trackers close before the data set does, so the
-tracker's log keeps its RESTORE and last state rows, see
-[The tracker's log](#the-trackers-log-0200);
-0.20.0: the rig profile's
-`display.onset_offset_s` goes to the screen, so every onset in the data
-set includes it, and `session.json` names it; an eye tracker's log
-(commands, restores, the file's operations, state changes, texts) is in
-`events.csv` and its clock checks in `streams/<role>_clocks.csv`, see
-[The tracker's log](#the-trackers-log-0200);
-0.19.0: a gaze role reads an eye tracker
-role through the rig profile's eye adapter, see
-[How-to: read gaze into a gaze role](#how-to-read-gaze-into-a-gaze-role);
-0.18.0: an EyeLink role's data file, the
-EDF, is opened on the Host PC, copied into the data set at the end and
-named with its SHA-256 in `session.json`; the rig profile's `"edf":
-false` turns it off. 0.17.0: the `mouse` family, ysp/eye.h's
-mouse emulation, and `webcam` refused when the role opens; 0.16.0: eye
-tracker and VPixx roles, see
-[How-to: use an eye tracker or a VPixx device](#how-to-use-an-eye-tracker-or-a-vpixx-device);
-0.15.0: `pl_check()` refuses what a real
-run refuses from the definition alone: a response trigger or a choice on
-a role that a rig can bind to a device, and the data set's streams;
-0.14.0: `pl_check()` for the designer,
-[Reference: pl_check()](#reference-pl_check); a string `participant`
-field no longer ends the process). It loads a pack, checks its experiment
-definition, lowers the definition onto the ysp headers and runs it: in a
-real window with the participant's keyboard, mice and the rig's devices,
-or on the simulated display (`--sim`). It is a program (`player/`, target
-`ysp_player`, option `YSP_BUILD_PLAYER`), not a single header. It reads
-format versions 1 and 2 ([experiment_format.md](experiment_format.md), D1
-to D15 and part 3). A version 2 signal role takes its adapter from the rig
-profile's `signals` (G18; raw mice, and gaze from an eye tracker role
-from 0.19.0). Real runs are measured on the
-Linux X11 desktop only (Results). The runner protocol and `ysp/app.h`'s
-loop (rig_spec 4.2.1) are not built.
+The player loads a pack, checks its experiment definition, lowers the
+definition onto the ysp headers and runs it: in a real window with the
+participant's keyboard, mice and the rig's devices, or on the simulated
+display (`--sim`). It is a program (`player/`, target `ysp_player`,
+option `YSP_BUILD_PLAYER`), not a single header. It reads format versions
+1 and 2 ([experiment_format.md](experiment_format.md), D1 to D15 and
+part 3). A version 2 signal role takes its adapter from the rig profile's
+`signals` (G18; raw mice, and gaze from an eye tracker role). The rig
+profile picks the display, the sound device and the onset offset; box,
+parallel, eye tracker and VPixx roles open their devices, and the data
+set names each device that a role used. `pl_check()` gives the designer
+the refusals that a real run gives from the definition alone. Real runs
+are measured on the Linux X11 desktop only (Results). The runner
+protocol and `ysp/app.h`'s loop (rig_spec 4.2.1) are not built.
 
 ## How-to: run a session
 
@@ -85,22 +49,22 @@ ysp_player PACK.ysppak --out DIR --seed 7 --field participant=1
    no byte to a trigger box either.
 4. It opens each bound device and waits up to 3 s for it to run. A device
    that does not answer as its family must stops the start. A role of
-   family `parallel` (0.21.0) opens the port of its key through
+   family `parallel` opens the port of its key through
    ysp/parallel.h: on Linux the device path, for example `"key":
    "parallel:/dev/parport0"`; on Windows the I/O base,
    `"key": "parallel:0x<BASE>"` (docs/device.md). With no port at the
    key, the start stops with `did not start` and the open's reason. A
    key of the other platform's form, or a name that is not an absolute
    path on Linux, stops the start at once with `ysp_device: desc.key:
-   ...` (ysp/device.h 0.7.0). ysp/parallel.h has ports for Windows and
+   ...` (ysp/device.h). ysp/parallel.h has ports for Windows and
    Linux only: on another system (macOS, for example) the start stops
    with the role's name.
 5. It opens the display that `YSCR_BACKEND_AUTO` picks (GLX_OML on X11),
    full screen, with the panic watchdog armed, and compiles the programs
    into the user's program cache (ysp/gfx.h, PROGRAM CACHE). The
-   display is the rig profile's `monitor` (0.22.0), else the primary;
+   display is the rig profile's `monitor`, else the primary;
    a pack with sounds opens the profile's `audio.device`, else the
-   default ([The display and the sound device](#the-display-and-the-sound-device-0220)).
+   default ([The display and the sound device](#the-display-and-the-sound-device)).
 6. It shows 30 blank frames (about 0.5 s). If the definition sets
    `display.min_tier` and these frames are of a worse tier, the start stops
    here, before the data set folder exists.
@@ -172,7 +136,7 @@ like a response box. Do these steps:
 
 1. In the definition, list the family in the role's `family`:
    `eyelink`, `pupil_neon` or `pupil_core` for an eye tracker, `mouse`
-   for ysp/eye.h's mouse emulation (0.17.0; the gaze is the mouse
+   for ysp/eye.h's mouse emulation (the gaze is the mouse
    position in the player's window), `dpx` for a VPixx device. Set `direction`: `out` for codes, `in` for events,
    `both` for the two.
 2. In the rig profile, bind the role to the device: its family and key
@@ -204,10 +168,10 @@ What the player does with the role:
 | Step | Eye tracker | VPixx device |
 |---|---|---|
 | Open | After the display (step 5), because EyeLink takes the display's size in pixels. It waits up to 10 s for the tracker to connect, then up to 2 s for the recording to start | Before the display (step 4), because a code at a flip needs the device's video period. A role with `direction` `out` needs a video period; the start stops without one |
-| A code at a flip (`"trigger"` in a trial) | A message `TRIG <code>` at the flip's time (`yeye_trigger_fn`): the tracker's file has the code at the flip | A DOUT pulse of `pulse_s` at the vertical sync. The write starts half a video period before the sync, and the device holds it until the sync. With the display's onset offset (0.20.0) the flip's onset is the sync plus the offset, so the pulse comes the offset before the light |
+| A code at a flip (`"trigger"` in a trial) | A message `TRIG <code>` at the flip's time (`yeye_trigger_fn`): the tracker's file has the code at the flip | A DOUT pulse of `pulse_s` at the vertical sync. The write starts half a video period before the sync, and the device holds it until the sync. With the display's onset offset the flip's onset is the sync plus the offset, so the pulse comes the offset before the light |
 | A response's code (`response.trigger`) | A message `TRIG <code>` at the press's time | A DOUT pulse of `pulse_s` at once (a set of the code when the role has no `pulse_s`). No response rule: the frame loop writes it, up to a frame after the press, as for a keyboard role |
 | Events | Fixations, saccades, blinks: rows of `events.csv`, `kind` `eye` | DIN changes: rows of `events.csv`, `kind` `box`, `control` the DIN bit + 1 |
-| A response on the role | Refused: a response takes keys or buttons. Gaze goes to a version 2 gaze role (0.19.0, [How-to: read gaze into a gaze role](#how-to-read-gaze-into-a-gaze-role)) | Its buttons, as a box's: the definition's `buttons` map `control` to a choice |
+| A response on the role | Refused: a response takes keys or buttons. Gaze goes to a version 2 gaze role ([How-to: read gaze into a gaze role](#how-to-read-gaze-into-a-gaze-role)) | Its buttons, as a box's: the definition's `buttons` map `control` to a choice |
 | Samples | Every sample, to `streams/<role>.csv`. The tracker records from the open to the end of the session. After a lost link and its reconnect, the player asks it to record again, at most once a second. A recording that the operator stops on the tracker stays stopped | None |
 | The tracker's file | EyeLink: the player opens a data file (EDF) on the Host PC before the recording starts. At the end it closes the file, copies it to `DIR/<role>.edf` and writes the name, the byte count and the SHA-256 in `session.json`. `"edf": false` in the rig profile turns this off. Pupil Labs: see the note below the table | None |
 | End | Stops the recording (up to 2 s), reads the last samples, closes. EyeLink: then copies the file (see "The tracker's file" below) | Closes |
@@ -225,7 +189,7 @@ from the Companion app or Pupil Cloud (Neon), or copy it from Pupil
 Capture's recordings folder (Core), after the session. The samples that
 the player received are in `streams/<role>.csv` in every case.
 
-### The tracker's file (EyeLink, 0.18.0)
+### The tracker's file (EyeLink)
 
 | Item | What the player does |
 |---|---|
@@ -234,7 +198,7 @@ the player received are in `streams/<role>.csv` in every case.
 | The copy | After every row of the data set is on disk. The player closes the file and copies it to `DIR/<role>.edf.part`. Then it reads the copy back, counts its bytes, computes its SHA-256, and renames it to `DIR/<role>.edf`. A copy that stops halfway never gets the final name. The player waits up to 600 s for the copy (`PL_EDF_RECEIVE_S`) |
 | `session.json` | `devices`: `edf_host_file` (the name, written at the start, so a session that crashes still names its file) or `edf_off: true`. `devices_end`: `edf` with `host_file`, `complete`, and `file`, `bytes`, `sha256` after a copy, or `error` after a failed one |
 | A failed copy | The player writes `the tracker's file <name> was not copied: <why>; it stays on the Host PC` (stderr) and in `edf.error`, and exits with code 1. Every other file of the data set is complete. No partial `.edf` stays in the folder |
-| Shift+Esc, or an error | Shift+Esc ends as a normal end: the copy runs, and the exit code is 3 (1 if the copy fails). After an error that stops the session, the player still stops the recording and copies the file before it closes the data set; `devices_end` then has the `edf` object. From 0.21.0 it also closes the tracker before the data set closes (see "The tracker's log"). A start that fails before the data set exists writes the file's name to stderr: the file stays on the Host PC. The panic exit (Shift+Esc three times, code 99) ends the process at once: the file stays on the Host PC |
+| Shift+Esc, or an error | Shift+Esc ends as a normal end: the copy runs, and the exit code is 3 (1 if the copy fails). After an error that stops the session, the player still stops the recording and copies the file before it closes the data set; `devices_end` then has the `edf` object. It also closes the tracker before the data set closes (see "The tracker's log"). A start that fails before the data set exists writes the file's name to stderr: the file stays on the Host PC. The panic exit (Shift+Esc three times, code 99) ends the process at once: the file stays on the Host PC |
 | A lost link | The disconnect closes the file on the Host PC. The player does not open another one, because a new file with the same name would overwrite it. At the end it copies the file, and `edf.complete` is `false`: the file ends at the loss. The samples after the reconnect are in `streams/<role>.csv` only |
 | During the copy | The display shows the last frame until the copy ends. The copy holds the tracker's reader thread; no samples arrive, but the recording has stopped already |
 
@@ -249,9 +213,9 @@ Not done, and why:
   [eye_targets_design.md](eye_targets_design.md).
 - A `webcam` role is refused by name when the role opens, before the
   display opens: the player does not feed camera frames to ysp/eye.h's
-  webcam backend yet. The `mouse` family (0.17.0) opens ysp/eye.h's MOUSE
+  webcam backend yet. The `mouse` family opens ysp/eye.h's MOUSE
   backend from the rig profile (`"key": "mouse:"`) and takes the
-  screen's mouse positions as gaze. From 0.19.0, when a gaze role reads
+  screen's mouse positions as gaze. When a gaze role reads
   the role, the right button held is a blink and the middle button held
   a lost track (`YEYE_FEED_BLINK`, `YEYE_FEED_LOST`), as in
   `examples/eye/mouse_gaze.c`: no gaze while held. Without a gaze role
@@ -259,11 +223,10 @@ Not done, and why:
 - The data set's `clock.csv` does not get the devices' clock fits, as for
   the other devices.
 
-### The tracker's log (0.20.0)
+### The tracker's log
 
 ysp/eye.h writes a record for each thing that the tracker connection does
-(docs/eye.md, RECORDS). From 0.20.0 the player keeps these records in the
-data set. Before 0.20.0 it kept the MARK records only, as `out` rows.
+(docs/eye.md, RECORDS). The player keeps these records in the data set.
 
 | Record | Where | Columns |
 |---|---|---|
@@ -275,9 +238,9 @@ data set. Before 0.20.0 it kept the MARK records only, as `out` rows.
 | FILE | `events.csv`, `kind` `eye_file` | `code` the result, `control` the operation, `value` the bytes, `text` `open`, `close` or `receive` |
 | DATA_GAP | `events.csv`, `kind` `eye_data_gap` | `ticks` the tracker's time of the gap flag, in ns |
 | DROP | `events.csv`, `kind` `eye_drop` | `value` the samples that the tracker's ring refused, in all |
-| TEXT | `events.csv`, `kind` `eye_text` | `text` the record's subject and its text, for example `cmd sample_rate = 1000` or `reply ok sample_rate = 1000`. eye.h 0.11.0 cuts a long text into numbered records of 36 minus the subject's length characters (33 for `cmd`). The player joins a text's records into one row by their number (0.24.0; see "Text numbers" below). `flags` is a sum, as for `device_text`: 1 (`PL_DEV_TEXT_CUT`), the text was longer than 295 bytes and is cut; 2 (`PL_DEV_TEXT_LOSS`), a record of the text is missing: its first, a middle one or its end; 4 (`PL_DEV_TEXT_BEFORE`), one or more texts of the role numbered before this one had not come when it came. The `mark` texts are not written: the `out` row has the code, and the tracker's file has the text |
+| TEXT | `events.csv`, `kind` `eye_text` | `text` the record's subject and its text, for example `cmd sample_rate = 1000` or `reply ok sample_rate = 1000`. eye.h cuts a long text into numbered records of 36 minus the subject's length characters (33 for `cmd`). The player joins a text's records into one row by their number (see "Text numbers" below). `flags` is a sum, as for `device_text`: 1 (`PL_DEV_TEXT_CUT`), the text was longer than 295 bytes and is cut; 2 (`PL_DEV_TEXT_LOSS`), a record of the text is missing: its first, a middle one or its end; 4 (`PL_DEV_TEXT_BEFORE`), one or more texts of the role numbered before this one had not come when it came. The `mark` texts are not written: the `out` row has the code, and the tracker's file has the text |
 | CLOCKS | `streams/<role>_clocks.csv`, once a second | `t_s`, `bracket_minus_sdk_s`, `bracket_width_s`, `sdk_spread_s`, `latency_s` (the newest sample's arrival minus its time), `bracket_pairs`, `probes_unanswered` |
-| MARK | `events.csv`, `kind` `out` (0.16.0) | See [Reference: data](#reference-data) |
+| MARK | `events.csv`, `kind` `out` | See [Reference: data](#reference-data) |
 | CAL, CAL_TARGET, CAM | Not written | The player starts no calibration and feeds no camera |
 
 Every row has the role in `role`. Its `trial_index` is the trial whose
@@ -285,9 +248,9 @@ first onset the record's time is at or after, as for the tracker's events.
 The rows come in the order of the records; an `eye_text` row comes at
 its text's last record, and its time is the text's.
 
-#### Text numbers (0.24.0)
+#### Text numbers
 
-ysp/eye.h 0.11.0 numbers each TEXT record: the text's number (the
+ysp/eye.h numbers each TEXT record: the text's number (the
 tracker's count of texts, modulo 256, from 0) and the record's index in
 the text (docs/eye.md, "Text numbers (v0.11.0)"). A full ring refuses
 records, and the LOSS record's place in a drain does not say which. The
@@ -301,7 +264,7 @@ numbers do.
 | A number that comes late | Not counted as lost; the higher text that came first keeps `flags` 4 | A writer takes its number, then pushes its records, so another thread's text can come between. The row was written before the late text came. A skipped number counts as lost when it is 128 numbers behind the newest, or at the end |
 | `mark` texts | Joined for their numbers, no row | Their numbers are among the others; without them each mark would count as a lost text |
 | Limits | Texts lost after the role's last text are not seen; 128 or more lost in a row count wrong | `device_ring_lost` above 0 says that a loss happened |
-| `texts_lost` at the end | Counted again after the trackers' close and the last drain, for every eye and box role in `devices_end` | The end writes `devices_end` before the close, so that a close that fails or is killed keeps it. The close writes texts (the file's copy, the restore list): a text it loses, or a skipped number that comes in its drain, changes the count after `devices_end` was written. Before 0.24.0 a box's `texts_lost` had the same gap |
+| `texts_lost` at the end | Counted again after the trackers' close and the last drain, for every eye and box role in `devices_end` | The end writes `devices_end` before the close, so that a close that fails or is killed keeps it. The close writes texts (the file's copy, the restore list): a text it loses, or a skipped number that comes in its drain, changes the count after `devices_end` was written. |
 
 The connect writes its rows before the first trial: a SAVE for each name
 of the rig profile's `restore` option, then a CONNECT for each command of
@@ -330,12 +293,11 @@ loses only the RESTORE rows and the last state rows. `device_ring_lost`
 is written again if the last records overfilled the ring.
 
 An error that stops the session after the data set opened (an early end)
-goes in the same order from 0.21.0: each recording stops (2 s at most)
+goes in the same order: each recording stops (2 s at most)
 and its last samples go to `streams/<role>.csv`, the file is copied,
 `devices_end` and `device_ring_lost` are written, the trackers close,
 and their last rows go to `events.csv`. Then the data set closes, and
-then the display. Before 0.21.0 the trackers closed after the data set,
-so these rows were missing. A failure in these steps does not replace
+then the display. A failure in these steps does not replace
 the error that stopped the session. A process that ends at once (the
 panic exit, code 99) writes none of this.
 
@@ -344,7 +306,7 @@ a tracker role open writes to `events.csv` the rows that the frame loop
 had queued when the error came (for example the failed trial's `onset`
 rows) and the device records since the last frame: box and VPixx rows,
 `out` rows, the tracker's events. An early end with no tracker role open
-does not write these rows, as before 0.21.0. So after an error, whether
+does not write these rows. So after an error, whether
 these rows are in the data set depends on whether the definition has a
 tracker role. These rows have the `trial_index` of the trial that ran at
 the error, which has no row in `trials.csv`: in `real_test.py
@@ -358,10 +320,9 @@ the display's input to stop (`PL_GATE_WAIT_NS`), then the tracker's
 close (about 3 s for the connect's helper and 500 ms a restore command).
 If a push does not end in the 1.5 s, the player writes a line on stderr
 and does not close that tracker before the data set: its last rows are
-not written. The display's close does not wait for that push again
-(0.21.0). Then that tracker closes after the display, as before 0.21.0,
-and that close has no time limit: `yeye_close()` waits for the reader
-thread, which is still in the push.
+not written. The display's close does not wait for that push again. Then
+that tracker closes after the display, and that close has no time limit:
+`yeye_close()` waits for the reader thread, which is still in the push.
 
 `session.json` `devices_end` has `commands_failed` for each tracker (the
 commands of the last connect that the tracker refused or did not answer
@@ -380,8 +341,8 @@ rows are missing.
 
 Each eye tracker role uses two of the data set's 16 streams
 (ysp/dataset.h, `YDS_MAX_STREAMS`): `<role>` and `<role>_clocks`. The
-player 0.19.0 took these set-ups, and 0.20.0 refuses them at load
-(`pl_check()` too), with the stream's name:
+player refuses these set-ups at load (`pl_check()` too), with the
+stream's name:
 
 - More than 8 eye tracker roles, or fewer when rdk stimuli and version 2
   traces also take streams (each takes one).
@@ -446,8 +407,8 @@ its time (`signal_bindings`), and the counts the player did not use
 
 ## How-to: read gaze into a gaze role
 
-A role of type `gaze` (experiment_format.md 3.5) reads an eye tracker
-from 0.19.0. `tests/player/gaze/` is signal_spec.md 15.5's
+A role of type `gaze` (experiment_format.md 3.5) reads an eye tracker.
+`tests/player/gaze/` is signal_spec.md 15.5's
 gaze-contingent window: a window that follows the gaze, hidden while the
 track is lost (`signal_lost`), after a fixation on a point.
 
@@ -534,7 +495,7 @@ ysp_player PACK.ysppak --out DIR --sim --seed 3 --field participant=1 \
 1. Write the samples file as CSV with the header `t_s,role,x,y`. Each row
    is one report of a raw mouse (`x` and `y` are counts) or of a pen (`x`
    and `y` are positions). `t_s` is seconds from the first frame's onset.
-   Rows are in time order. An optional fifth column, `arr_s` (0.13.2), is
+   Rows are in time order. An optional fifth column, `arr_s`, is
    when the report reaches the player, at or after `t_s` (tests: one late
    report among on-time ones, as two mice of a `device` `any` role give).
 2. Give `--sim-gain ROLE=UNITS` for each relative role
@@ -587,14 +548,14 @@ Two more test options, `--sim` only:
   the role's `arr_s` values.
 - `--test-live-cap N` (a real run) makes one poll hold N raw mouse
   samples, not 8,192, so a test can fill it: the session stops.
-- `--test-eye-mouse-hz N` (a real run, 0.19.0) sets the mouse
+- `--test-eye-mouse-hz N` (a real run) sets the mouse
   emulation's sample rate, 1 to 2000 (default 1000), so a 2 kHz
   tracker's load is measured with no tracker.
-- `--test-eye-split S` (a real run, 0.19.0) moves each gaze sample's
+- `--test-eye-split S` (a real run) moves each gaze sample's
   stamp S seconds early, as a tracker's clock map does, and holds a
   poll's last right-eye sample to the next poll: a test of `both`'s
   pairing across two polls.
-- `--test-stall S` (a real run, 0.19.0) makes the frame loop sleep S
+- `--test-stall S` (a real run) makes the frame loop sleep S
   seconds once, at the first trial's tenth frame: a test of the input
   bridge's loss.
 
@@ -697,35 +658,36 @@ differ:
 | Item | Real run | `--sim` |
 |---|---|---|
 | `events.csv` `onset`, `offset` and `set` rows | The timeline's landing: `t_s` the planned onset of the landing frame, `residual_s` the landing's residual. Not the flip record: the measured onset of a stimulus is its `<name>_onset_s` in `trials.csv`, and `rt_s` counts from that (`onset_src` 1). Under GLX_OML the flip record's onset is a whole microsecond and the landing is the vsync model's, so the two differ by about 1 us on the Linux desktop (`real_test.py devices_resp`: -0.84 to +1.16 us) | The same rows |
-| `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's onset (a code at a flip: its vblank plus the display's onset offset, 0.20.0), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row (0.16.0): `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip, so `t_s` minus `deadline_s` is about minus the display's onset offset), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row (0.16.0): from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
-| `events.csv` rows with `kind` `eye_state`, `eye_gap`, `eye_ident`, `eye_record`, `eye_command`, `eye_file`, `eye_data_gap`, `eye_drop`, `eye_text` (0.20.0) | An eye tracker's log ([The tracker's log](#the-trackers-log-0200)) | None |
-| `events.csv` rows with `kind` `device_text` (0.23.0) | A box role's text records (ysp/device.h): `role`, `port`, `key`, `ident`, `pin`, `refused` and `xid mode`, each joined into one row; `flags` 1 a cut text, 2 a text with a record missing ([Which device a role used](#which-device-a-role-used-0230)) | None |
-| `streams/<role>_clocks.csv` (0.20.0) | A role that lists an eye family: the tracker's CLOCKS records, once a second ([The tracker's log](#the-trackers-log-0200)) | The same header, no rows |
-| `events.csv` `box` and `eye` rows (0.16.0) | An eye tracker's events (`eye`) and a VPixx device's DIN changes (`box`), with the role, from the time the device opens to its close; `trial_index` the trial whose first onset the event is at or after, else empty. A box's events other than the response are not written | None |
-| `streams/<role>.csv` (0.16.0) | A role that lists an eye family: every sample, `t_s` (ysp_rt), `dev_s` (the tracker's clock), `x_left`, `y_left`, `x_right`, `y_right` (the role's units), `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` and `unc_us` (ysp/eye.h's `yeye_sample`); empty cells for an eye with no data | The same header, no rows |
-| `session.json` `devices_end` (0.16.0) | One object per box role (0.23.0: `role`, `texts_lost`, see [Which device a role used](#which-device-a-role-used-0230)) and per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), `texts_lost` (0.24.0: its texts whose records were all lost, see [Text numbers](#text-numbers-0240)), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) with a tracker open (0.21.0; before, only an early end that copied a file), and with no tracker open but a box or VPixx device (0.23.0); an early end after the normal end wrote it keeps it | Not written |
-| `<role>.edf` (0.18.0) | An EyeLink role's data file, copied from the Host PC at the end (How-to: use an eye tracker or a VPixx device, "The tracker's file"). None when the rig profile has `"edf": false` or the copy failed | None |
+| `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's onset (a code at a flip: its vblank plus the display's onset offset), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row: `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip, so `t_s` minus `deadline_s` is about minus the display's onset offset), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row: from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
+| `events.csv` rows with `kind` `eye_state`, `eye_gap`, `eye_ident`, `eye_record`, `eye_command`, `eye_file`, `eye_data_gap`, `eye_drop`, `eye_text` | An eye tracker's log ([The tracker's log](#the-trackers-log)) | None |
+| `events.csv` rows with `kind` `device_text` | A box role's text records (ysp/device.h): `role`, `port`, `key`, `ident`, `pin`, `refused` and `xid mode`, each joined into one row; `flags` 1 a cut text, 2 a text with a record missing ([Which device a role used](#which-device-a-role-used)) | None |
+| `streams/<role>_clocks.csv` | A role that lists an eye family: the tracker's CLOCKS records, once a second ([The tracker's log](#the-trackers-log)) | The same header, no rows |
+| `events.csv` `box` and `eye` rows | An eye tracker's events (`eye`) and a VPixx device's DIN changes (`box`), with the role, from the time the device opens to its close; `trial_index` the trial whose first onset the event is at or after, else empty. A box's events other than the response are not written | None |
+| `streams/<role>.csv` | A role that lists an eye family: every sample, `t_s` (ysp_rt), `dev_s` (the tracker's clock), `x_left`, `y_left`, `x_right`, `y_right` (the role's units), `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` and `unc_us` (ysp/eye.h's `yeye_sample`); empty cells for an eye with no data | The same header, no rows |
+| `session.json` `devices_end` | One object per box role (`role`, `texts_lost`, see [Which device a role used](#which-device-a-role-used)) and per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), `texts_lost` (0.24.0: its texts whose records were all lost, see [Text numbers](#text-numbers)), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) with a tracker open (0.21.0; before, only an early end that copied a file), and with no tracker open but a box or VPixx device (0.23.0); an early end after the normal end wrote it keeps it | Not written |
+| `<role>.edf` | An EyeLink role's data file, copied from the Host PC at the end (How-to: use an eye tracker or a VPixx device, "The tracker's file"). None when the rig profile has `"edf": false` or the copy failed | None |
 | `<role>_lag_max_s` | The largest write start minus deadline of the trial's codes (a VPixx role's: the edge's device time minus deadline): exactly the largest `t_s` minus `deadline_s` of its `out` rows in `events.csv` | 0 |
 | `<role>_n` | The codes the trial asked for, its rule's fires included | The codes asked for |
 | `<role>_failed` | The codes whose write failed, and the codes whose device record never came (a trigger whose flip was not shown, a full ring) | The codes the screen refused |
 | When the row is written | When its last frame's flip record and every one of its codes' device records are in, on every output channel, or 0.5 s (`PL_OUT_WAIT_NS`, 30 frames at 60 Hz) after its last frame, with the codes still owed counted in `_failed`. A record that comes after that has `flags` 0x4000 (`PL_OUT_AFTER_ROW`) in `events.csv`: its row counted it failed. At the session's end the player shows 133 ms more frames (`PL_END_DRAIN_NS`, 8 at 60 Hz), and up to 0.5 s plus 33 ms (`PL_RECORD_LAG_NS`: the record that passes a row's bound comes up to 2 frames at 60 Hz after its flip; 32 frames at 60 Hz) while a row still waits for a code's record. Each time is a whole number of frames of the display, rounded up | When its last frame's flip record is in; 133 ms of frames at the end |
-| `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `port_key`, `serial_number`, `location` and `pin` (a box role, 0.23.0: [Which device a role used](#which-device-a-role-used-0230)), `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`; an EyeLink role (0.18.0): `edf_host_file`, or `edf_off` `true` when the rig profile turns the file off. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
-| `session.json` `display_onset_offset_s`, `display_onset_offset_check` (0.20.0) | `display_onset_offset_s` the rig profile's `display.onset_offset_s`, 0 without a profile or without its `display`. `display_onset_offset_check` the check of the photodiode run behind it (`none`, `ok`, `missing`, `changed`, `differs` or `not run`: ysp/rigfile.h's `yrig_check_name()`), when the profile has a `display`. See "The display's onset offset" below | The same fields when `--rig` names a profile; none without one |
-| `session.json` `device_ring_lost` (0.20.0) | The device records that the player's ring refused, from all devices. 0 tells you that every record reached its row | Not written |
-| `session.json` `display` (0.22.0) | The display the window is on: `name`, `bounds` (`[x, y, w, h]`, desktop pixels), `primary`, `x_display` (X11: the X display and screen, `":0.1"`), and `from_rig` (`true` when the rig profile's `monitor` chose it) | Not written |
-| `session.json` `audio_device` (0.22.0) | A pack with sounds: the device opened, `name` and `id` (the id `desc.device` takes, ysp/audio.h 0.10.0), and `from_rig` (`true` when the profile's `audio.device` chose it). The `audio` line also names both | `name` `virtual null`, `id` empty, `from_rig` `false` |
+| `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `port_key`, `serial_number`, `location` and `pin` (a box role: [Which device a role used](#which-device-a-role-used)), `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`; an EyeLink role (0.18.0): `edf_host_file`, or `edf_off` `true` when the rig profile turns the file off. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
+| `session.json` `display_onset_offset_s`, `display_onset_offset_check` | `display_onset_offset_s` the rig profile's `display.onset_offset_s`, 0 without a profile or without its `display`. `display_onset_offset_check` the check of the photodiode run behind it (`none`, `ok`, `missing`, `changed`, `differs` or `not run`: ysp/rigfile.h's `yrig_check_name()`), when the profile has a `display`. See "The display's onset offset" below | The same fields when `--rig` names a profile; none without one |
+| `session.json` `device_ring_lost` | The device records that the player's ring refused, from all devices. 0 tells you that every record reached its row | Not written |
+| `session.json` `display` | The display the window is on: `name`, `bounds` (`[x, y, w, h]`, desktop pixels), `primary`, `x_display` (X11: the X display and screen, `":0.1"`), and `from_rig` (`true` when the rig profile's `monitor` chose it) | Not written |
+| `session.json` `audio_device` | A pack with sounds: the device opened, `name` and `id` (the id `desc.device` takes, ysp/audio.h), and `from_rig` (`true` when the profile's `audio.device` chose it). The `audio` line also names both | `name` `virtual null`, `id` empty, `from_rig` `false` |
 | `session.json` | `rig_profile` (the file, or `null`), `allow_below_tier`, `gfx` (the program cache's hits), `view_distance_mm` and `view_width_mm` (deg units), `start_utc` (the time), `aborted` after Shift+Esc | `start_utc` fixed |
 | `frames.csv` phase columns | The CPU costs | Empty: they would differ between two runs |
 | `panic.json` | After a panic only | Never |
 
-### The display and the sound device (0.22.0)
+### The display and the sound device
 
-Before 0.22.0 the player opened display 0 (the primary) and AUTO's
-default sound device, and the data said neither by a name that holds on
-the next run. A rig with an operator monitor, or a sound interface
-beside the desktop's codec, could run on the wrong one.
+A rig with an operator monitor, or a sound interface beside the
+desktop's codec, can run on the wrong one if the player opens the
+primary display and AUTO's default sound device. The rig profile names
+both, and the data names the ones used by a name that holds on the next
+run.
 
-| Rig profile (ysp/rigfile.h 0.13.0) | What the player does |
+| Rig profile (ysp/rigfile.h) | What the player does |
 |---|---|
 | `"monitor": {"name": ..., "bounds": [x, y, w, h]}` (either or both) | `yscr_find_display()` gives the one display with every field given, and the screen opens on it. No display, or more than one, stops the start with the displays listed, before the data set folder exists. Each X screen's displays start at 0,0, so bounds alone, or two monitors of one model, can match one display on each X screen; on X11 the one on DISPLAY's X screen is taken (screen.h's NAMING A DISPLAY). Two monitors of one model at one set of bounds on two X screens are the same to a profile: DISPLAY chooses, and `session.json` `display.x_display` says which ran |
 | `"audio": {"device": ...}` | The device's id (ALSA `:card,device`, a PulseAudio sink, a WASAPI endpoint id, a CoreAudio UID) or a part of its name that one device has, as `desc.device` takes it. A device that does not open stops the start, naming the profile's field |
@@ -738,7 +700,7 @@ display list is in `yscr_find_display()`'s refusal, the sound devices in
 On X11 (GLX_OML), the player opens DISPLAY's X screen. A monitor on
 another X screen is refused, and the message names the X display to
 use: run the player with `DISPLAY` set to it. Measured on the Linux
-desktop (two X screens, one monitor each), 2026-12-18: a profile that
+desktop (two X screens, one monitor each): a profile that
 names screen 1's monitor was refused from `:0.0` before the data set
 folder existed, and ran on that monitor with `DISPLAY=:0.1`.
 
@@ -753,20 +715,19 @@ run with `DISPLAY` set, its `x_display` that one;
 `audio_device` with its id. Not tested: a sound device's name part in
 the profile, and a profile on Windows or macOS.
 
-### Which device a role used (0.23.0)
+### Which device a role used
 
 A rig profile's key can match more than one board (`serial:16C0:0483::`
 matches every Teensy), and the OS name of a port (`/dev/ttyACM0`,
-`COM5`) can change after a replug. Before 0.23.0 `session.json` gave
-only the key and the OS name, so the data did not say which board ran.
-ysp/device.h 0.8.0 names the port that opened and pins the board at the
-first RUNNING (docs/device.md, "Which port"), and 0.9.0 numbers each
-text's records. The player writes both, and joins the records by their
+`COM5`) can change after a replug. The key and the OS name do not say
+which board ran. ysp/device.h names the port that opened and pins the
+board at the first RUNNING (docs/device.md, "Which port"), and numbers
+each text's records. The player writes both, and joins the records by their
 numbers.
 
 | Item | Contents |
 |---|---|
-| `session.json` `devices`, a box role | `port` (the OS name), `ident` (what the device said it is), `port_key` (the port's full key, `ydev_port_key()`), `serial_number`, `location` (the USB bus position) and `pin` (the identity that every later open must match: `serial:<vid>:<pid>:<serial>:` when that serial number names one listed port, else the full key). Each is `""` when the port has no USB identity: a port opened by its `port:` name that the OS does not list (a pseudo-terminal), or a parallel port. In `port`, `ident`, `serial_number` and `location`, a `%`, a control byte and a byte above 0x7E are written as `%XX`, as the key writes them: a serial number is the USB descriptor's bytes, and JSON takes only UTF-8. So the fields are always there, and `port` agrees with `port_key`. Before 0.23.0, `port` and `ident` were written as they are; a byte that is not UTF-8 then dropped the field. The `device_text` rows keep the device's bytes as they are: a `port` row with a byte above 0x7E differs from the `port` field |
+| `session.json` `devices`, a box role | `port` (the OS name), `ident` (what the device said it is), `port_key` (the port's full key, `ydev_port_key()`), `serial_number`, `location` (the USB bus position) and `pin` (the identity that every later open must match: `serial:<vid>:<pid>:<serial>:` when that serial number names one listed port, else the full key). Each is `""` when the port has no USB identity: a port opened by its `port:` name that the OS does not list (a pseudo-terminal), or a parallel port. In `port`, `ident`, `serial_number` and `location`, a `%`, a control byte and a byte above 0x7E are written as `%XX`, as the key writes them: a serial number is the USB descriptor's bytes, and JSON takes only UTF-8. So the fields are always there, and `port` agrees with `port_key`. The `device_text` rows keep the device's bytes as they are: a `port` row with a byte above 0x7E differs from the `port` field |
 | `events.csv` `device_text` | One row a text record: `role` the role, `t_s` the time of the text's first record, `trial_index` the trial whose first onset it is at or after (else empty), `text` the record's word and its text, for example `key serial:16C0:0483:12345:1-1.4:1.0` or `refused the key matches 2 listed ports, ...`. `flags` is a sum: 1 (`PL_DEV_TEXT_CUT`), the text was longer than 295 bytes and is cut; 2 (`PL_DEV_TEXT_LOSS`), a record of the text is missing: its first, a middle one or its end; 4 (`PL_DEV_TEXT_BEFORE`), one or more whole texts of the role before this one are missing, and this text is whole unless 2 is set too (see "A ring loss" below) |
 | `session.json` `devices_end`, a box role | `role` and `texts_lost`: the role's texts whose records were all lost, from the skipped text numbers. Texts lost after the role's last text are not counted |
 
@@ -804,11 +765,11 @@ Decisions:
 | When `session.json` gets the identity | At the start, in `devices` | The player waits until each box is RUNNING before the data set opens, so the pin is set. The pin does not change in a session: a reconnect takes only a port that matches it. A session that crashes still names its board, as `edf_host_file` does for the tracker's file. `devices_end` has the counts at the end: a box's `texts_lost`, the trackers' and VPixx devices' counts |
 | A reconnect | Its `port` and `key` rows in `events.csv` | A board with a serial number can come back in another USB socket: its location and OS name change, its pin does not. The rows give each open's port and key with their time |
 | Where the text records go | `events.csv`, kind `device_text` | As the tracker's TEXT records (`eye_text`): one row a text, in the drain's order, with the role and the time. A text is a few rows in a session (one set an open, one `refused` row a change of reason), so a file per role, as `streams/<role>_clocks.csv`, would add a file for few rows. The clocks stream is a table of numbers once a second, which a CSV of its own fits |
-| Joining | One row a text | device.h 0.9.0 cuts a text into records of 36 minus the word's length characters (33 for `key` and `pin`, 29 for `refused`, 28 for `xid mode`) and ends it with a shorter record, empty when the text fills its last record. Each record has the text's number (its instance's count of texts, modulo 256) and its index in the text. A record joins the text that is joining only with the same word, the same number and the next index. A key can have 300 characters. The row's time is the first record's: each record of a box has its own time |
+| Joining | One row a text | device.h cuts a text into records of 36 minus the word's length characters (33 for `key` and `pin`, 29 for `refused`, 28 for `xid mode`) and ends it with a shorter record, empty when the text fills its last record. Each record has the text's number (its instance's count of texts, modulo 256) and its index in the text. A record joins the text that is joining only with the same word, the same number and the next index. A key can have 300 characters. The row's time is the first record's: each record of a box has its own time |
 | `mark` texts | Not written | No player call gives `ydev_out_mark()` a text. A mark's records come from the caller's thread, between the reader's records, so they do not end a text that is joining |
 | The other records (STATE, GAP, GARBAGE) | Not written. A STATE or GAP record of the role ends a text that is joining | Not in this version. The refusals say why a role does not run again; the state changes and the loss's gap are in the device's own log only. The reader thread writes STATE and GAP between texts, never inside one. OUT and `mark` records come from other threads (the frame thread, the trailing-edge worker), so they can come between a text's records and do not end it |
-| A ring loss | `flags` 2 on each text with a record missing, from the records' numbers. A text with all its records has `flags` 0 | A text gets `flags` 2 when its first record has an index above 0, when an index is skipped, or when its end does not come before another text of the role, its STATE or GAP record, or the session's end. Where the LOSS record falls in the drain does not say where the gap is: a stalled producer stops the drain while the ring holds later records (ysp/rt.h, "A STALLED PRODUCER STALLS THE DRAIN"), and a refused push adds to the count after it frees its claim, so a drain can give records pushed after the refusal before the LOSS that counts it. The review of 559aaa51 found that 0.23.0's first rule, from the LOSS's place, failed both ways; the numbers do not depend on it. A text whose records are all lost has no row, but the numbers of an instance's texts are consecutive from 0: a skipped number adds to the role's `texts_lost` in `devices_end`, and the next text gets `flags` 4 (not 2, which says the text itself misses a record). A text lost after the role's last text is not seen; `device_ring_lost` above 0 says that a loss happened. Numbers repeat after 256 texts: 256 texts lost in a row count as none, and a text whose end is lost and the 256th text after it, of the same word, starting at index 1, would join. One open writes 3 to 5 texts, so that is every record of 50 or more opens |
-| An early end (an error) | The ring's last records of every role that writes to it (boxes and VPixx devices), the texts still joining, `devices_end` and `device_ring_lost` are written | Before, only a session with an open tracker did this (`pl_close_eyes()`). With no tracker, `pl_close()` now drains the ring into `events.csv` while the data set is open, as a normal end does: a VPixx output that waits for its marker is written with the write's times. Before the review of 559aaa51, this drain ran only when the session had a box role. `devices_end` and `device_ring_lost` are written before the drain and again after it: an early end from a failed `events.csv` write fails again in the drain, and they stay. A `devices_end` that the normal end wrote before it closed the trackers is kept: the early end would write the closed trackers' state over it |
+| A ring loss | `flags` 2 on each text with a record missing, from the records' numbers. A text with all its records has `flags` 0 | A text gets `flags` 2 when its first record has an index above 0, when an index is skipped, or when its end does not come before another text of the role, its STATE or GAP record, or the session's end. Where the LOSS record falls in the drain does not say where the gap is: a stalled producer stops the drain while the ring holds later records (ysp/rt.h, "A STALLED PRODUCER STALLS THE DRAIN"), and a refused push adds to the count after it frees its claim, so a drain can give records pushed after the refusal before the LOSS that counts it. A rule from the LOSS's place fails both ways; the numbers do not depend on it. A text whose records are all lost has no row, but the numbers of an instance's texts are consecutive from 0: a skipped number adds to the role's `texts_lost` in `devices_end`, and the next text gets `flags` 4 (not 2, which says the text itself misses a record). A text lost after the role's last text is not seen; `device_ring_lost` above 0 says that a loss happened. Numbers repeat after 256 texts: 256 texts lost in a row count as none, and a text whose end is lost and the 256th text after it, of the same word, starting at index 1, would join. One open writes 3 to 5 texts, so that is every record of 50 or more opens |
+| An early end (an error) | The ring's last records of every role that writes to it (boxes and VPixx devices), the texts still joining, `devices_end` and `device_ring_lost` are written | With no tracker, `pl_close()` drains the ring into `events.csv` while the data set is open, as a normal end does: a VPixx output that waits for its marker is written with the write's times. `devices_end` and `device_ring_lost` are written before the drain and again after it: an early end from a failed `events.csv` write fails again in the drain, and they stay. A `devices_end` that the normal end wrote before it closed the trackers is kept: the early end would write the closed trackers' state over it |
 | Texts longer than 295 bytes | Cut, `flags` 1 | The writer's side buffer has slots of `PL_WQ_ROW_BYTES` (296). A key and its word fit unless the key is longer than 291 characters: a 63-byte serial number and a 31-byte location with most bytes escaped |
 
 Tests:
@@ -856,7 +817,7 @@ Tests:
 
 Not tested: a real USB board.
 
-### The display's onset offset (0.20.0)
+### The display's onset offset
 
 The rig profile's `display.onset_offset_s` is the time from the vblank
 to the light, from a photodiode run (docs/device.md, "How-to: set the
@@ -871,8 +832,7 @@ with `--rig`. Every onset that the screen gives then includes it:
 
 In a real run the participant's input does not move: a key, a button or
 a gaze sample has the time that its device gives. So the times that
-count from an onset change their meaning from 0.19.0 to 0.20.0. They now
-count from the light, not from the vblank:
+count from an onset count from the light, not from the vblank:
 
 | Value | Change with an offset x |
 |---|---|
@@ -884,11 +844,10 @@ count from the light, not from the vblank:
 | A VPixx role's `<role>_lag_max_s`, and `t_s` minus `deadline_s` of its `out` rows | About minus x: the DOUT edge comes at the sync, the deadline at the light |
 
 Do not compare these values between data sets with different offsets, or
-between a 0.20.0 data set and an older one, unless you add or subtract the
-offset. `--sim` moves its scripted presses and its `--samples` with the
-onsets (they count from an onset), so in `--sim` these values do not
-change; a real run's do (`real_test.py devices_resp_offset`,
-`player_test.py t_onset_offset_v2`, Results).
+unless you add or subtract the offset. `--sim` moves its scripted
+presses and its `--samples` with the onsets (they count from an onset),
+so in `--sim` these values do not change; a real run's do (`real_test.py
+devices_resp_offset`, `player_test.py t_onset_offset_v2`, Results).
 
 Trigger timing by device type. Analyses that mix devices must take the
 difference into account:
@@ -903,14 +862,13 @@ A response's code is not at a flip, and the offset does not change it.
 
 `session.json` `display_onset_offset_s` gives the offset of the run.
 Without a profile, or with a profile that has no `display`, the offset is
-0. A data set written before 0.20.0 has no field: its onsets are the
-vblank's.
+0.
 
 Not done in the data set, and why: `clock.csv` is empty (no device clock
 fit is logged yet, in either mode); a box's (ysp/device.h) input events
 other than the response are not in `events.csv` (as in `--sim`); an eye
-tracker's and a VPixx device's are (0.16.0). From 0.21.0, an error that
-stops the session also writes the trackers' last records (RESTORE and the
+tracker's and a VPixx device's are. An error that stops the session
+also writes the trackers' last records (RESTORE and the
 last state changes) before the data set closes ("The tracker's log").
 
 ### Version 2 data
@@ -920,29 +878,24 @@ A version 2 definition adds these to the data set (3.15):
 | Item | Content |
 |---|---|
 | `events.csv` rows with `kind` `state` | One row a state visit: `text` the state, `frame` and `t_s` its entry frame and that frame's onset (the flip record's), `planned_s`, `residual_s`, `end_s` the visit's end (before `t_s` when the visit ends before its entry frame shows: an `over` row, a response's end ns before the frame), `code` the exit's index (-1 the steps ended, -2 `over` after `max_visits`; reading F20). An events template has none (F27) |
-| `streams/<trace>.csv` | A sample trace: `trial_index`, `t_s`, a column a lane (`<item>_x`, `<item>_y`), `tier`, `device`; the rows of the trace's window only. A frame trace (`rate: frame`): `trial_index`, `frame`, `planned_s`, `t_s` (the flip record's onset), a column a lane, and `flags` (0.4.0), bits: 1 when `t_s` is empty (the record did not come within 30 frames, or came with no onset, or the session ended first), 2 when the next trial's start came before the record (the values are read at `planned_s`). So 0, 1, 2 or 3. F29 |
+| `streams/<trace>.csv` | A sample trace: `trial_index`, `t_s`, a column a lane (`<item>_x`, `<item>_y`), `tier`, `device`; the rows of the trace's window only. A frame trace (`rate: frame`): `trial_index`, `frame`, `planned_s`, `t_s` (the flip record's onset), a column a lane, and `flags`, bits: 1 when `t_s` is empty (the record did not come within 30 frames, or came with no onset, or the session ended first), 2 when the next trial's start came before the record (the values are read at `planned_s`). So 0, 1, 2 or 3. F29 |
 | `trials.csv` | The template's `columns` (`signal`, `hit`, `time`, `when` forms), a flag a column (0 or 1), `rsp_role` for a signal response, the five columns of a walk (`W_x`, `W_y`, `W_from_x`, `W_from_y`, `W_deg`) and a uniform's column |
 | `session.json` | See below |
 
-Changes to `session.json` from the player 0.2.0 (0.3.0, and later where
-it says), for each version:
+The `session.json` fields that depend on the format version:
 
 | Field | Version 1 | Version 2 |
 |---|---|---|
-| `player_version` | `0.10.0` | `0.10.0` |
-| `format_version` | 1, the definition's (it was the player's constant 1) | 2 |
+| `format_version` | 1 | 2 |
 | `headers.sig` | Not written | ysp/sig.h's version |
-| `headers.trials`, `headers.gfx`, `headers.experiment` | The new versions (0.8.1, 0.20.0; experiment 0.5.0 from 0.7.0) | The same |
 | `signal_roles` | Not written | One object a signal role: `name`, `adapter` (`sim raw mouse` or `sim positions`), `device` (`--samples` or `none`), `type`, `units`, `per_count` (the `--sim-gain`), `calibration_sha256` (empty) |
 | `recenter_skipped` | Not written | The `recenter` steps that a graph did not apply (D40) |
 | `sig_arms` | Not written | ysp/sig.h's counts of arms in the past, summed over the session's graphs: `caught_up` (run again, exact), `past_off`, `past_far`, `past_full` (fell back to the newest value: inexact), `hits_superseded`, `hits_retracted`, `rows_stale`, `derived_stale`, `past_pinned` (a fallback), `ahead_cancelled` (waiting arms a disarm or a barrier cancelled), `late_input` (input calls with a time before an arm that the player made with the graph's input at or past its time, any footprint: sig.h's reference order puts them after that arm), `unverified` (arms outside the shapes whose result sig.h verifies: docs/sig.md, "Exactness") (docs/sig.md, "An arm in the past: the semantics"). A run stops at a retracted hit, a stale row or event, any fallback (`past_off`, `past_far`, `past_full`, `past_pinned`), or an unverified arm, so those are 0 in a finished session |
-| `signal_bindings` (0.13.0) | Not written | A real run with signal roles: one object a click that bound a mouse or a removal, in order: `role`, `event` (`click` or `removed`), `mouse` (SDL's id), `name` (the mouse's name), `t_s` (from the session's first frame) |
-| `signal_roles`, a gaze role (0.19.0) | Not written | `adapter` `eye`, `device` the tracker's role, `eye`, `center_px` (the display's center in tracker px; `null` in `device` units), `adapter_units`, `factor`, `per_count` and `bounds` `null`, `late_s` and `late_s_from`; a real run adds `samples` (fed to the graphs), `late_seen_s`, `track_losses` (the tracker's PROXIMITY 0 events of the role's eyes from the session's start, the first frame's poll or the last binding click; `both` counts each eye), `one_eye` (`both`: samples fed with one eye) and `before_start` (samples stamped before the first frame's poll, not fed) |
-| `input_bridge` (0.19.0) | A real run | The screen's input bridge: `stored`, `overwritten`, `refused`, `lost` (ysp/screen.h's `yscr_get_input_stats()`, of every producer), and `overwritten_before_start` (records lost before the first frame's poll, taken at its start, while the session started). A 2 kHz binocular tracker puts 4,000 records a second through it. With a gaze role, `overwritten` above `overwritten_before_start` stops the session |
-| `raw_mice` (0.13.0) | Not written | A real run with signal roles: the raw mouse reports that no role used. `other_mice` (a mouse that no role has), `device0` (no device: injected input), `absolute` (positions: a tablet, a virtual machine), `wheel` (scroll reports, 0.13.1: 0.13.0 counted them in `absolute`; no adapter reads the wheel), `refused_clicks`, `samples_lost` (a role's samples over the poll's buffer of 8,192; 0.13.2 stops the session at the first, so 0 in a session that ends), `inputs_lost` (other inputs over the collectors' buffer of 1,024) |
+| `signal_bindings` | Not written | A real run with signal roles: one object a click that bound a mouse or a removal, in order: `role`, `event` (`click` or `removed`), `mouse` (SDL's id), `name` (the mouse's name), `t_s` (from the session's first frame) |
+| `signal_roles`, a gaze role | Not written | `adapter` `eye`, `device` the tracker's role, `eye`, `center_px` (the display's center in tracker px; `null` in `device` units), `adapter_units`, `factor`, `per_count` and `bounds` `null`, `late_s` and `late_s_from`; a real run adds `samples` (fed to the graphs), `late_seen_s`, `track_losses` (the tracker's PROXIMITY 0 events of the role's eyes from the session's start, the first frame's poll or the last binding click; `both` counts each eye), `one_eye` (`both`: samples fed with one eye) and `before_start` (samples stamped before the first frame's poll, not fed) |
+| `input_bridge` | A real run | The screen's input bridge: `stored`, `overwritten`, `refused`, `lost` (ysp/screen.h's `yscr_get_input_stats()`, of every producer), and `overwritten_before_start` (records lost before the first frame's poll, taken at its start, while the session started). A 2 kHz binocular tracker puts 4,000 records a second through it. With a gaze role, `overwritten` above `overwritten_before_start` stops the session |
+| `raw_mice` | Not written | A real run with signal roles: the raw mouse reports that no role used. `other_mice` (a mouse that no role has), `device0` (no device: injected input), `absolute` (positions: a tablet, a virtual machine), `wheel` (scroll reports; no adapter reads the wheel), `refused_clicks`, `samples_lost` (a role's samples over the poll's buffer of 8,192; the session stops at the first, so 0 in a session that ends), `inputs_lost` (other inputs over the collectors' buffer of 1,024) |
 
-No other field changes. A version 1 data set keeps every other byte
-(Results).
 
 ## Reference: pl_check()
 
@@ -987,8 +940,8 @@ the same `p`. Every pointer in `r` points into `p`. `pl_player` is large
 | `r->object` | `r->object_name` | Refusals that give it |
 |---|---|---|
 | `PL_OBJ_NODE` | the node's path | a leaf's rules and variables (`pl_leaf_prepare()`), the node checks (`pl_check_nodes()`: a name in both `vars` and `data`, an `if` field that is not 0 or 1), `@participant` with a text field |
-| `PL_OBJ_STIMULUS` | its name | a stimulus's lowering (`pl_stim_make()`: rdk, text, sound, image, the kinds the player does not lower), its static keys, its textures, a channel of one of its properties, an rdk's stream (0.15.0) |
-| `PL_OBJ_TEMPLATE` | its name | the response's collector (`pl_tmpl_open()`), a choice that is not a button of a role that a rig can bind to a device (0.15.0), a response trigger's rule on such a role (`pl_rule_make()`, 0.15.0), a version 2 template's graph, controls, forms and exits (`pl_v2_load()`), a trace's stream (0.15.0), the steps' `if` fields |
+| `PL_OBJ_STIMULUS` | its name | a stimulus's lowering (`pl_stim_make()`: rdk, text, sound, image, the kinds the player does not lower), its static keys, its textures, a channel of one of its properties, an rdk's stream  |
+| `PL_OBJ_TEMPLATE` | its name | the response's collector (`pl_tmpl_open()`), a choice that is not a button of a role that a rig can bind to a device, a response trigger's rule on such a role (`pl_rule_make()`), a version 2 template's graph, controls, forms and exits (`pl_v2_load()`), a trace's stream , the steps' `if` fields |
 | `PL_OBJ_METHOD` | its name | a method's open (`pl_method_open()`) |
 | `PL_OBJ_SIGNAL_ROLE` | its name | a signal role's adapter (`v2_rig_signals()`) |
 | `PL_OBJ_FIELD` | its name | a session field's value (`pl_fields_init()`) |
@@ -1049,15 +1002,16 @@ These stand-ins apply always, with no need listed:
   clock gives the same result (`test_player_check`).
 - It writes nothing to stdout or stderr.
 - These checks of a real run do not run, because each needs the rig or
-  the session: a device's open, the display's flips and their tier in the
-  lead-in frames (listed as `PL_NEED_DISPLAY_TIER`), the real GL context
-  and audio device, a rig profile's bindings and signals, and the files
-  of the arguments (`--rig`, `--cal`, `--samples`, the output folder). The
-  checks of a trial's values, which depend on the draws and on the
-  responses, run in the trials only. [Results, 0.15.0](#pl_checks-gaps-0150-2026-11-18)
-  lists each refusal that the check does not reach.
+  the session: a device's open, the display's flips and their tier in
+  the lead-in frames (listed as `PL_NEED_DISPLAY_TIER`), the real GL
+  context and audio device, a rig profile's bindings and signals, and
+  the files of the arguments (`--rig`, `--cal`, `--samples`, the output
+  folder). The checks of a trial's values, which depend on the draws and
+  on the responses, run in the trials only. [Results, "pl_check()'s
+  gaps"](#pl_checks-gaps) lists each refusal that the check does not
+  reach.
 
-Since 0.15.0, the check also runs these checks of a real run, which need
+The check also runs these checks of a real run, which need
 the definition only:
 
 - The response rules (`pl_rules_check()`). A real run checks them for each
@@ -1073,10 +1027,10 @@ the definition only:
   is `keyboard`, so it does not check this.
 - The data set's streams: each rdk's stream and each trace's stream, their
   names (a name, unique in more than case, at most `YDS_MAX_STREAMS`) and
-  their columns. ysp/dataset.h 0.4.0's `yds_stream_check()` runs the
+  their columns. ysp/dataset.h's `yds_stream_check()` runs the
   checks of `yds_stream()` with no data set; `yds_stream()` runs the same
   function. The `trials.csv` columns are checked through a writer that
-  discards the bytes, as before.
+  discards the bytes.
 
 A refusal's message is the one that the command line prints in a real
 run. The one exception is a refusal of the `trials.csv` columns: its
@@ -1086,22 +1040,19 @@ Two calls must not run at the same time in one process. The loader's
 host checks use static scratch (`h_rules()` and `h_check_ops()` in
 `player/host.c`).
 
-Fixed in 0.14.0: a definition whose `participant` session field is a
-string ended the process (a segmentation fault, found 2026-11-18).
-`pl_fields_init()` looked for `@participant` in `p->leaves[i].node->rules`
-before `pl_leaves_collect()` set `node`. It now reads the definition's
-leaves. Such a definition loads, and a node whose rules use
-`@participant` is refused by name. `test_player_check` checks both; on
-0.13.2 it fails.
+A definition whose `participant` session field is a string loads, and a
+node whose rules use `@participant` is refused by name.
+`pl_fields_init()` reads the definition's leaves, because
+`pl_leaves_collect()` has not set `p->leaves[i].node` when it runs.
 
 ### Measured
 
-Measured at 0.14.0. 0.15.0 adds the rule checks and a stream check per
-rdk and trace to each call; it was not measured again.
+The numbers do not include the rule checks and the stream check per rdk
+and trace, which each call also runs.
 
 Order of magnitude only: one run, on a desktop that other builds share.
 Intel Core i5-14500, Linux 6.11 (Liquorix), GCC 12, Release
-(`-O3`), 2026-11-18. Load average 0.5 (1 min) at the run; other agents'
+(`-O3`). Load average 0.5 (1 min) at the run; other agents'
 builds ran on the machine before and after it. `test_player_check --time
 50`: 50 calls of `pl_check()` and `pl_close()` per pack, after one call
 to warm the caches; the packs in memory.
@@ -1140,7 +1091,7 @@ forced. The Report section lists them with the evidence.
 | A stimulus's keys at a trial start | Only the stimuli the running template touches, since a key can name a variable of another template's leaf only |
 | `edge` on `rdk` | `yrdk_desc.edge`; gfx's dots keep their default edge |
 | A leaf with tracks and a table, whose template reads a column on a track trial | The run stops at that trial with a named error: a track trial has no row. A finding: the format does not forbid it |
-| `$outcome` with no `key_answer` | `responded` (ysp/experiment.h 0.1.3 checks lookups against it); `correct` empty; `ytr_update()` gets the choice index |
+| `$outcome` with no `key_answer` | `responded` (ysp/experiment.h checks lookups against it); `correct` empty; `ytr_update()` gets the choice index |
 | A `0` to a log10 method | `method_value` is floored at `1e-4` before the log, in a log domain (`scale log10` or stair `step_type` log or db), as the C program does. The format has no key for this |
 | `loop.until_accuracy` | Correct over all trials of the iteration (timeouts count against it), `0` when none ran |
 | Trigger codes | `0..255`, the width of a port byte; another value stops the run |
@@ -1168,12 +1119,12 @@ forced. The Report section lists them with the evidence.
 | `display.min_tier` on the simulated display | Flags frames (`BELOW_TIER`); the display is not refused |
 | `display.min_tier` in a real run | Refuses the start when the 30 blank frames before the data set opens are of a worse tier (`caps.worst_tier`; open's settle frames are judged but not counted, so the player shows its own). Every flip of the session is flagged `BELOW_TIER` as in `--sim` |
 | An input role that the rig does not bind | The keyboard when it lists the family `keyboard`; else unbound (a required one refuses the start). The rig's families have no keyboard, so a keyboard role needs no binding |
-| A role's `min_tier` (decided 2026-11-10) | A real start is refused, naming each role, when a bound role's tier is worse than its `min_tier`; UNKNOWN counts as worse. The check runs before any device or the display opens. The tier is the rig profile's rule (`yrig_source_role()`), so a keyboard and every output role are UNKNOWN today (How-to: give a keyboard a tier). `--allow-below-tier ROLE[,ROLE]` starts anyway for those roles only and `session.json` says so. `--sim` writes a line on stderr only |
+| A role's `min_tier` | A real start is refused, naming each role, when a bound role's tier is worse than its `min_tier`; UNKNOWN counts as worse. The check runs before any device or the display opens. The tier is the rig profile's rule (`yrig_source_role()`), so a keyboard and every output role are UNKNOWN today (How-to: give a keyboard a tier). `--allow-below-tier ROLE[,ROLE]` starts anyway for those roles only and `session.json` says so. `--sim` writes a line on stderr only |
 | The response kind in a real run | The binding's: a device role's choices are its `buttons` (box events, control = the button's code); a keyboard role's are key names. `--sim` keeps the first family's kind |
 | An any-key response in a real run | Hears its role's kind only (`yrsp_desc.kinds`): a click that brings the window to the front is no response |
 | A response's `trigger` on a device role | A `ydev_rule` on the role's reader thread, its output the trigger role's device. Its codes are fixed when the device opens: the code must be a number or a lookup by `$response` of numbers, and every template that responds on the role with a trigger must give the same choices and codes, in any order, and the same fires a trial (`response_ends_trial`, `max_responses`); else the start stops, naming both, before any device or the screen opens. A template on the role with no `trigger` runs with the rule disarmed, so its presses send nothing; the rule is disarmed at each trial's end. A rule's record goes to the trial whose arm its press follows. Measured on a pty pair: write start minus the press, p50 66.5 us, max 93.9 us (Results) |
 | A response's `trigger` on a keyboard role | `ydev_out_mark()` from the frame loop when it sees the response, up to a frame after the press (2.6). The write runs on the frame thread: 2.7 to 8.9 us on the pty TriggerBox (28 writes); ysp/device.h says an XID output can wait up to 2 ms for a timer query, which a 16.7 ms frame holds. No XID was measured |
-| When a response ends | Only once the landing frame's flip record is in, shown or not (`yrsp_set_wait_final()`, ysp/response.h 0.9.0), for every response; a safety net of 1 s from the onset if no record comes. The row's response columns are the final result's. If the live result `after` was built from named another response (a box's report read late with an earlier stamp, or the safety net), `rsp_flags` has 0x8000 (`PL_RSP_AFTER_LIVE`, the player's bit) |
+| When a response ends | Only once the landing frame's flip record is in, shown or not (`yrsp_set_wait_final()`, ysp/response.h), for every response; a safety net of 1 s from the onset if no record comes. The row's response columns are the final result's. If the live result `after` was built from named another response (a box's report read late with an earlier stamp, or the safety net), `rsp_flags` has 0x8000 (`PL_RSP_AFTER_LIVE`, the player's bit) |
 | The collectors | One array, one collector per template with a response; `yrsp_feed_screen()` gives every one every input, between trials too, so none misses a release |
 | Where a real run's data is written | A writer thread (`yrt_worker`, SCHED_OTHER) takes each frame's records, events, stream steps and rows from a queue of 8192 writes, every 2 ms. The frame thread only stores the queue's end: it takes no lock of the writer's, so a SCHED_FIFO frame thread cannot wait on a SCHED_OTHER writer. On ext4 a row's `write()` from the frame thread blocked one frame for 17.8 ms while the kernel wrote the file back (Results); none on tmpfs. `--sim` writes in place, so its files are the same bytes as before. A row reaches the OS within 2 ms of being final |
 | A real run's first frame | The 30 blank frames come first, off the data set: a frame after a long setup is often late (ysp/gfx.h, PRIME) |
@@ -1184,7 +1135,7 @@ The variable `$trial_index` is the leaf's trial number (2.3 reads it from
 These are not lowered, and the player refuses each by name: `aep` methods,
 `artwork` stimuli, `video` stimuli, and a `quest` with more than one
 stimulus axis (`$level` and `method_value` carry one value; the fuzz target
-found the update reading past it, 2026-11-10). No worked example needs them, and no
+found the update reading past it). No worked example needs them, and no
 C program gives a comparison for them. A version 2 definition with a
 signal role is refused in a real run (G18); on `--sim` it runs.
 `session.json`'s `format_version` is the definition's (1 or 2). In `--sim` a response's `trigger` goes
@@ -1198,7 +1149,7 @@ A version 2 template lowers to these parts (`player/v2.c`):
 | Format | Lowering |
 |---|---|
 | Signal roles (3.4) | One ysp/sig.h graph a template. Every sample goes to every graph, so an adapter's state (an integrated mouse) stays continuous across templates. `--sim` adapters: a relative role is a raw mouse's counts through an integrate node at `--sim-gain`; an absolute role is a pen's positions through a scale node (F32) |
-| Controls (3.7): `cursor`, `region`, `distance`, `movement`, `peak`, `moving_target`, `trace`, `signal_lost` | Nodes of the graph (`v2_ctl_build()`). A region with no `stay_s` arms with entry `now` (ysp/sig.h 0.3.0, G16); a held one waits. `freeze_at` latches the cursor at the hit. A cursor's `transform` is an affine node whose angle and matrix `ysig_set()` changes per trial (G17) |
+| Controls (3.7): `cursor`, `region`, `distance`, `movement`, `peak`, `moving_target`, `trace`, `signal_lost` | Nodes of the graph (`v2_ctl_build()`). A region with no `stay_s` arms with entry `now` (ysp/sig.h, G16); a held one waits. `freeze_at` latches the cursor at the hit. A cursor's `transform` is an affine node whose angle and matrix `ysig_set()` changes per trial (G17) |
 | Stimulus keys that take a signal (`{"signal": ...}`, `when`, `test`, `hit`) | A selector channel per key: the graph's value goes to a bind slot after the timeline's values, and the stimulus's bind reads that slot (`v2_forms_graph()`) |
 | `states`, `exits`, `until` (3.11, D20, D35) | Runtime states with exits of four kinds: a hit, the response, `after_s`, and an instant `if`. A state's steps split at each `until` into one runtime state a part (F3); its `after_s` exits count from the visit's entry frame in every part, an `until`'s timeout from the wait's start. Either is taken no earlier than its state's entry, the wait's for a timeout (F41, decided 2026-11-13, "clamp to entry"): a between-frames entry can sit on a frame whose onset is before it. Each part's steps are one timeline op table from its entry time (`v2_enter()`); an `at_s` there counts from that entry (3.11 rule 6; after an `until`, from the until's hit, since rule 9 makes the steps after it the next state), an events template's from the trial's start. The steps end at the cursor (rule 7): a step that a backward `at_s` put after it never lands. Exits are taken in rule 4's order (`v2_hits()`, `v2_timed()`). A timed exit (`after_s`, an until's `timeout_s`) is never taken on its state's entry frame, the wait's own for a timeout (F40, decided): it keeps its time and lands on the later of its lead-rule frame and the next frame. A hit that an arm makes at once is taken before the frame's evaluate, whatever started the state (a timed exit, a steps' end, the response's end, a hit), so at the hit's time the exit wins (F38). A state's exits count hits from the visit's entry, in every part; an arm drops the hits of the node's earlier arm that a drain still holds. An `until` on a control that the state's exits also name arms a detect of its own, so the exits' hold is not restarted (F3). An until's timeout has the code after the state's own, shared and added exits (F28). The response (F34, decided 2026-11-12, "wait like version 1"): the exit that `response_ends_trial` adds does not keep a state with no written exits from going on at its steps' end; a press or the deadline takes the `on: "response"` exits (own, shared, the added one), the deadline with outcome `timeout` unless the exit gives one; states that reach `end` while the window is open (its `from` shown in this trial, or still due by any visit's step, and the response not ended) wait for the response's end, then the trial ends. A `from` never shown opens no window. The response's end is the entry that ended the window (the press with `response_ends_trial`, the `max_responses`-th press or crossing; its release with `wait_for_key_release`), else the window's end, and the exit is taken at that time (`v2_resp_end_time()`). That end goes to whichever state is current at its time: a key response's collector runs before the frame's samples, and `pl_v2_response()` feeds the samples up to the end itself, so its hits, step ends, timed exits and chains through empty or instant states at or before that time go first, in time order, and at one time in rule 4's list order (`v2_hits()`, `v2_feed()`). One state takes the end, once; a pressed response is never scored `timeout`. A response whose `minimum_valid_rt_s` is at or past its `duration_s` leaves no time (ysp/response.h refuses the window): refused at load for literals and one variable's known levels, and before the trial for two variables or a session field, both versions (a reading of 2.6). A key response that nothing ends (no deadline, no count, a press does not end it) is refused at load (F37, decided); a variable `duration_s` that can be 0 is refused at load, and a session field's 0 at the trial's start, before the trial runs, by name, in both versions (`pl_window_check()`). F37 applies to key responses only (decided): a signal-choice response's window with no deadline closes when the trial ends, since the trial's own steps end it. A signal choice's window takes the trial's `duration_s` and `minimum_valid_rt_s` at every arm. A response's end and an `after_s` exit at one time go by the list order of rule 4: the timed exits run after the response's collector in the frame. A cycle with no SURE wait (every wait a region with `stay_s` rounding to 0 ns, a `stay_s` not known above 0 at load such as a session field, or a `signal_lost`) is refused at load (F26, decided; experiment.h 0.5.0). The player checks nothing at the trial's start for F26; its stop on state changes at one time is an internal guard sized from the template (runtime states, `over` rows and 8), which no loaded file reaches, so a chain of 70 states at one time runs. A `stay_s` from a variable chooses the detect's entry at each trial's start: 0 is `now`, as 3.7 says. Rule 8 (reading F38): an exit at time t removes the events of every part of the visit that have not fired and are due at or after t; the ones due before t land in the frame's evaluate, and a flag among them holds for the next state at once. A tween still running stops at the value it last wrote (the last evaluated frame's), and a tween of the next table on that channel starts from that value. The waiting rows of frame traces are sized at load (64 a frame trace), and so are a visit's tweens and the state lists (no limit on states); more stream names (traces and rdk stimuli) than the data set's 16 are refused at load by name: a legal definition does not stop mid-session on these bounds |
 | An events template (no `states`) | Its steps split at each `until` into parts, as a state's do, but a part's change is no exit: the events of earlier parts that have not fired and their running tweens go on, as version 1's `to` runs on into `after`. An `until`'s timeout ends the parts with outcome `timeout`, and removes nothing either. When the parts are done, `after` follows them and the response's end, as version 1 (2.5). The response is waited for when its `from` has landed or a part's table shows it (it can land in the frame the parts end); an `until`'s timeout before any table shows `from` does not wait (F35) |
@@ -1208,7 +1159,7 @@ A version 2 template lowers to these parts (`player/v2.c`):
 | `max_visits`, `over` | A visit of no time past the limit, code -2, then `over`'s `to` and `outcome` (F20) |
 | Outcomes (D36, F16), `requeue_outcomes` | The latest outcome set wins; with none set, the response's levels. An outcome in `requeue_outcomes` requeues the trial |
 | `uniform`, `walk2d` (3.14) | ysp/trials.h variables. A leaf draws only what its template reads |
-| `cm` units | ysp/gfx.h's `YGFX_CM` (0.20.0, G14), from the rig profile's `view` |
+| `cm` units | ysp/gfx.h's `YGFX_CM` (G14), from the rig profile's `view` |
 | `columns` | Each form read at the row's fill; a `time` column waits for its flip record |
 
 The frame's order (3.10): a key response's collector (its end feeds the
@@ -1221,8 +1172,8 @@ is an internal guard sized from the template (F26 refuses the cycles
 that could move without end).
 
 3.11 rules 2 and 4 for an arm made after input the graph already has
-(the user's decisions of 2026-11-12): each template's graph keeps
-ysp/sig.h 0.6.0's window (4 frames, 1,024 calls, 16,384 ring writes; a
+(D20 and the decisions of 3.11): each template's graph keeps
+ysp/sig.h's window (4 frames, 1,024 calls, 16,384 ring writes; a
 response's end can be final two frames after its time). An arm at a
 state's entry time before input already fed runs the graph again from a
 checkpoint with the arm where it would have been made (sig.md, "An arm in
@@ -1281,26 +1232,26 @@ for a definition with traces).
 
 ## Explanation: a window with no deadline, and the wait for the flip record
 
-Decided 2026-11-10 ("wait for the record"). The loader (ysp/experiment.h
-0.1.2) takes a response with `duration_s` 0 as one that always ends with
-a press: `$rt_s` reads in a number key, a lookup by `$response` needs no
-`""` key, and a lookup by `$outcome` no `"timeout"` key. The player keeps
-that guarantee.
+The loader (ysp/experiment.h) takes a response with `duration_s` 0 as
+one that always ends with a press: `$rt_s` reads in a number key, a
+lookup by `$response` needs no `""` key, and a lookup by `$outcome` no
+`"timeout"` key. The player keeps that guarantee.
 
-The problem it had. ysp/response.h ends a window at the first press that
+The problem. ysp/response.h ends a window at the first press that
 is valid against the onset it has when the press comes. Until the
 stimulus's flip record arrives (one or two frames after the landing),
 that onset is the plan. When the record's onset is later than the plan,
-a press between `plan + min_rt` and `record + min_rt` became EARLY or an
-anticipation after the window had ended: `YRSP_R_ENDED_EARLY`, no
+a press between `plan + min_rt` and `record + min_rt` becomes EARLY or an
+anticipation after the window has ended: `YRSP_R_ENDED_EARLY`, no
 response, and with no deadline, a trial with no valid press. The frame
 loop feeds a press before it applies that frame's record (ysp/response.h,
 "The order in a frame"), so with `min_rt` 0 the gap is the onset's
 residual (under 20 us here) or a whole frame when the landing frame is
 late.
 
-The decision. Every response's window now waits for the record
-(`yrsp_set_wait_final()`, ysp/response.h 0.9.0, opt-in in the header):
+The decision ("wait for the record"). Every response's window waits for
+the record (`yrsp_set_wait_final()`, ysp/response.h, opt-in in the
+header):
 a press or the deadline ends the window only once the final onset is in.
 A press the record makes early leaves the window open, as it would have
 with exact timing. The landing frame's record settles the wait, shown or
@@ -1321,11 +1272,11 @@ ENDED_EARLY. With no deadline, the response is then empty, and an
 `after` lookup by `$response` with no `""` key stops the session: "a
 lookup has no entry for the value ''" (exit 1; the trial's row is not
 written). A plan 1.2 or 1.5 s early in `--sim` shows it
-(`--test-plan-early`, a scripted press 5 ms before the final onset).
-On a real rig it needs the records to stop for 1 s. Give such a lookup
-a `""` key, or a deadline, where that matters. A first version of this bound was 4 frames, from a wrong
-reading that a never-shown frame has no record; a landing frame 3 or
-more frames late then passed it before its record (review, 2026-11-10).
+(`--test-plan-early`, a scripted press 5 ms before the final onset). On
+a real rig it needs the records to stop for 1 s. Give such a lookup a
+`""` key, or a deadline, where that matters. A bound of 4 frames is too
+short: a landing frame 3 or more frames late passes it before its
+record.
 
 The evidence. A 60 Hz frame loop in the player's order, duration 0
 (`ended_early.c`, a probe of ysp/response.h; the header's test has the
@@ -1359,29 +1310,26 @@ ended it (the final result takes the earlier stamp; `real_test.py`
 (`PL_RSP_AFTER_LIVE`), a bit ysp/response.h leaves to its caller (bits 15
 to 31). `--sim`'s files did not change.
 
-## Explanation: late input, and exits that wait for it (0.12.0)
+## Explanation: late input, and exits that wait for it
 
-Status: built in 0.12.0 (2026-11-15), from the second draft of the
-design, after the reviewer's findings H1, M1 to M3, L1 and L2 on the
-first (3f6d21c; table at the end). The release's gates are in "Results
-at 0.12.0", below. The user's decision of
-2026-11-15: "wait for complete input". ysp/sig.h 0.7.0 places a late
-report at its time (docs/sig.md, "Late input"). The player takes a hit
-only when the input is complete up to the hit's time for every role that
-feeds the hit's control. Exits and state changes lag by the lateness. The
-drawing does not lag. Every recorded time stays exact. The format's note:
-docs/experiment_format.md, D20, "DECIDED (2026-11-15, the user)".
+The rule: wait for complete input. ysp/sig.h places a late report at its
+time (docs/sig.md, "Late input"). The player takes a hit only when the
+input is complete up to the hit's time for every role that feeds the
+hit's control. Exits and state changes lag by the lateness. The drawing
+does not lag. Every recorded time stays exact. The format's note:
+docs/experiment_format.md, D20.
 
 Why: a hit that the player takes before the reports up to its time are in
 can be wrong. A frame's pass, a settle at the onset or an entry-now arm
 finds a hit, and a late report with a time at or before the hit then
-moves it or removes it (`late_hits_voided`). With 0.7.0 and hits taken at
-once (601f7c0, 2026-11-15, Linux desktop, i5-14500, the model's harness,
-1,000 cases a run), the guard stopped more sessions than 0.11.0 at every
-lateness. Guard stops per 1,000 sessions at 0, 5, 10, 20, 40 and 60 ms
-late: at 60 Hz 23, 30, 31, 68, 92 and 337 (0.11.0: 1, 5, 9, 43, 69 and
-76); at 500 Hz 6, 72, 96, 124, 105 and 204 (0.11.0: 0, 24, 41, 58, 58
-and 57). The bimanual example stopped at 10 ms late.
+moves it or removes it (`late_hits_voided`). With late reports placed at
+their time and hits taken at once (Linux desktop, i5-14500, the model's
+harness, 1,000 cases a run), the guard stopped more sessions than with
+no late placement at every lateness. Guard stops per 1,000 sessions at
+0, 5, 10, 20, 40 and 60 ms late: at 60 Hz 23, 30, 31, 68, 92 and 337 (no
+late placement: 1, 5, 9, 43, 69 and 76); at 500 Hz 6, 72, 96, 124, 105
+and 204 (no late placement: 0, 24, 41, 58, 58 and 57). The bimanual
+example stopped at 10 ms late.
 
 ### Terms
 
@@ -1402,27 +1350,24 @@ and 57). The bimanual example stopped at 10 ms late.
     the same stamp can come, so `S(d)` itself is not complete. A raw
     mouse's counts are the exception sig.h makes (T6: placed, not
     dropped); a source whose stamps can go back uses `P - B(d)` only.
-    That the sources of ysp/input.h stamp in order is an assumption
-    (the final review's L3): it is not measured.
+    That the sources of ysp/input.h stamp in order is an assumption: it
+    is not measured.
 - **Complete to, per role**: `C(r)`, the least `C(d)` over the role's
   devices. A device of the role not yet seen in the trial gives
   `P - B(d)`. In `--sim` a role has one device. As built
   (`v2_horizon()`), the player keeps one newest stamp per role and uses
-  `max(S(r) - 1 ns, P - B(r))`, this rule for a role of one device (the
-  final review's L4). A `device` `any` role (0.13.2) takes `P - B(r)`
-  and no newest stamp: a mouse not heard from yet can send a report
-  stamped before another mouse's newest, within its bound. 0.13.0 and
-  0.13.1 took each seen mouse's `max(S(d) - 1 ns, P - B)` and counted a
-  mouse not seen yet as still, and a timed exit after such a report went
-  first (the review of 0.13.1; `t_v2_any_unseen`).
+  `max(S(r) - 1 ns, P - B(r))`, this rule for a role of one device. A
+  `device` `any` role takes `P - B(r)` and no newest stamp: a mouse not
+  heard from yet can send a report stamped before another mouse's
+  newest, within its bound (`t_v2_any_unseen`).
 - **A device with no reports** (a still relative mouse, a pen out of
   range): `S(d)` does not move, so `C(d) = P - B(d)`. For a source that
   the kernel stamps when it queues a report and that one poll reads to
   its end (evdev raw mice and pens, keyboards), `B(r)` is 0: no report
   stamped before the poll's read can come later. So a still device of
   that kind holds nothing back. `B(r)` 0 for evdev was an assumption from
-  how the kernel stamps and queues (L3). Measured in 0.13.0 with `P` the
-  poll's start: 0 idle, 1.6 ms with every core busy, 15 to 36 ms at twice
+  how the kernel stamps and queues. Measured with `P` the poll's start: 0
+  idle, 1.6 ms with every core busy, 15 to 36 ms at twice
   that ("Signal roles on a rig"); a real run's raw mouse has 4 ms by
   default.
 - **The roles of a control** `R(c)`: the signal roles with a path to the
@@ -1437,24 +1382,24 @@ and 57). The bimanual example stopped at 10 ms late.
 
 1. `--sim`: `--test-sample-late ROLE=S` gives `B(ROLE) = S`; every other
    role has 0.
-2. The rig profile's `late_s` for the role's signal (G18; ysp/rigfile.h
-   0.6.0), a measured lateness. In `--sim` too, for a role that takes
+2. The rig profile's `late_s` for the role's signal (G18; ysp/rigfile.h),
+   a measured lateness. In `--sim` too, for a role that takes
    the profile's adapter.
 3. The default, with no measured value: 4 ms for a raw mouse in a real
-   run (0.13.0: "Signal roles on a rig", below), and 4 ms for ysp/eye.h's
-   mouse emulation (0.19.0: its `late_seen_s` was 0.46 to 0.49 ms). In a
+   run ("Signal roles on a rig", below), and 4 ms for ysp/eye.h's mouse
+   emulation (its `late_seen_s` was 0.46 to 0.49 ms). In a
    real run `P` is when the frame's poll started, not the onset, so this
    is the time from a report's stamp to the queue the poll drains, not a
    frame. None for a source with its own clock or a transport (a serial
    device with host stamps behind an FTDI timer, LSL, an eye tracker):
    the player refuses a gaze role on EyeLink, Neon, Core or a webcam
-   without the profile's `late_s`, by name (0.19.0). Measure it: run
+   without the profile's `late_s`, by name. Measure it: run
    once with a large `late_s` (0.05), then set `late_s` to the session's
    `late_seen_s` plus a margin.
 4. Keys and buttons that feed a key response: 0 only when the OS stamps
    them on arrival (evdev, the OS's key events). A response box stamped
    behind a transport (a serial box with host stamps) needs a measured
-   bound, else the player refuses it, as in item 3 (L1). A key role's
+   bound, else the player refuses it, as in item 3. A key role's
    bound counts in `G` only when an exit compares its response with
    hits.
 
@@ -1471,19 +1416,19 @@ checkpoint each `catchup_ns / 8`, and the newest input can be up to
 Every hit, by one rule: a hit at t is final when `t <= G`. A hit whose
 roles all have `B(r)` 0 is final at the poll that found it (its time is
 at or before `P`, and `G = P`), so in a template with no late role
-nothing waits and the player behaves as 0.11.0. One horizon per graph,
+nothing waits. One horizon per graph,
 not one per control: the exit test compares hits of several controls
 and timed exits by time (below), and that needs one bound under which
 every candidate is known. Cost: in a template with one late role, an
 exit on a control that reads only an on-time role waits too.
 
-Holding a hit or a derived event needs two sig.h calls (0.7.0; their
-text goes into docs/sig.md, "Late input"). Reason: sig.h counts
-`late_hits_voided` for every hit it handed out, and `arm_derived_stale`
-for every derived event it handed out, used or not (H1). So the player
+Holding a hit or a derived event needs two sig.h calls (docs/sig.md,
+"Late input"). Reason: sig.h counts `late_hits_voided` for every hit it
+handed out, and `arm_derived_stale` for every derived event it handed
+out, used or not. So the player
 leaves what is not final in sig.h's queues.
 
-- `ysig_detected_to(g, out, cap, t)` (the reviewer's text, M3): hands
+- `ysig_detected_to(g, out, cap, t)`: hands
   out, in R's order among them, at most `cap` queued hits whose time is
   at or before `t`, and returns their number. The queued hits later than
   `t` stay queued and are not handed out. A queued hit is the caller's
@@ -1508,17 +1453,15 @@ leaves what is not final in sig.h's queues.
   an event that finds it full is counted in `derived_lost`, a guard stop
   for a caller that holds events. A reset or a trial reset empties it.
 
-The queues' size (M2; L5 of the final review, 2026-11-16): the player
-computes the count it needs and sets `catchup_calls` to at least that.
-Between two drains each detect and each emit queues at most one hit or
-event an evaluation: one a sample of a feed part (at most
-`YSIG_QUEUE_CAP`, 64, samples), one at the frame, and what a run again
-gives from `max B` plus two periods back (as far back as an exit's arm
-reaches), at `V2_WINDOW_HZ` per role. So with this size neither queue
-fills at any bound, 0 included (under the `V2_WINDOW_HZ` assumption that
-the log size makes too), and `hits_lost` and `derived_lost` stop the
-guard at any bound. 0.12.0 as first built sized for `max B` plus one
-period and counted them only while a bound was above 0.
+The queues' size: the player computes the count it needs and sets
+`catchup_calls` to at least that. Between two drains each detect and
+each emit queues at most one hit or event an evaluation: one a sample of
+a feed part (at most `YSIG_QUEUE_CAP`, 64, samples), one at the frame,
+and what a run again gives from `max B` plus two periods back (as far
+back as an exit's arm reaches), at `V2_WINDOW_HZ` per role. So with this
+size neither queue fills at any bound, 0 included (under the
+`V2_WINDOW_HZ` assumption that the log size makes too), and `hits_lost`
+and `derived_lost` stop the guard at any bound.
 
 ### The order of exits (D20 rule 4)
 
@@ -1532,12 +1475,10 @@ end) that the frame's window reaches but that is later than `G` waits
 for `G`, as a hit does. So no candidate is taken while a hit at or
 before its time can still come: a hit that becomes final late cannot
 lose to a timed exit that is later in time. With every bound 0, a timed
-candidate is taken by the lead rule as in 0.11.0, and a hit later than
-the poll can lose to it, as in 0.11.0 (R6, 2026-11-15). After a take at
-t, the next
-state arms at t (a past arm; sig.h runs the window again), and its hits
-up to `G` are drained in the same pass, so a chain of states at one
-frame runs as in 0.11.0.
+candidate is taken by the lead rule, and a hit later than the poll can
+lose to it. After a take at t, the next state arms at t (a past arm;
+sig.h runs the window again), and its hits up to `G` are drained in the
+same pass, so a chain of states runs at one frame.
 
 ### Frames, times and steps
 
@@ -1559,8 +1500,7 @@ frame runs as in 0.11.0.
   report stamped before a barrier that arrives after it (`late_barrier`;
   R drops it too), and the held values (an adapter's state) carry over
   the reset, so the next trial would read the value before that report.
-  So the player waits for complete input up to each barrier (the
-  coordinator's ruling C2, 2026-11-15, after the user's decision):
+  So the player waits for complete input up to each barrier:
   - The flush's barrier is the graph's newest input or frame (the end
     frame's onset, or later). The flush and the trial's held rows wait
     until `G` over every signal role (fed by the template or not: a
@@ -1577,7 +1517,7 @@ frame runs as in 0.11.0.
     input). The experiment's nodes see the input from `G + 1 ns` on;
     detects are not armed before `T`, so a control's hits do not change.
   - With every bound 0, `G` is the poll's time: nothing waits, and the
-    reset goes at `T`, as in 0.11.0.
+    reset goes at `T`.
 
 ### The response window
 
@@ -1587,7 +1527,7 @@ frame runs as in 0.11.0.
   11) and at or before `G`.
 - **Signal choices** (3.13): the collector's input is the movements'
   derived events. The player takes them with `ysig_derived_to(..., G)`,
-  so the later ones stay in sig.h's queue (H1). It arms the collector
+  so the later ones stay in sig.h's queue. It arms the collector
   (a `from` hit, a state's entry) when it takes that event, at its time
   t: the events before t go in before the arm, the rest after it,
   as 3.11 rule 4's order per event. The collector's clock (`duration_s`,
@@ -1597,13 +1537,13 @@ frame runs as in 0.11.0.
   the deadline count from the `from` stimulus's onset (3.13). When that
   stimulus lands before the movements' `from` (for example at the
   trial's first frame, with the hold later), the player gives the onset
-  back after the arm. Before (0.11.0 too), the window never got an onset
-  again, and a state that waits on the response never ended
-  (`player_test` `t_v2_signal_from_first`, with `from` after the arm as
-  its control). A `from` that is never shown (a state left at its entry,
-  so its steps do not land) still opens no window: a state whose only
-  exit is on the response then waits until the session's budget, in
-  0.11.0 too. That is the definition's, not the wait's.
+  back after the arm. Without it the window never gets an onset again,
+  and a state that waits on the response never ends (`player_test`
+  `t_v2_signal_from_first`, with `from` after the arm as its control). A
+  `from` that is never shown (a state left at its entry, so its steps do
+  not land) opens no window: a state whose only exit is on the response
+  then waits until the session's budget. That is the definition's, not
+  the wait's.
 - A derived event that a run again changes after the player took it
   (at or before `G`) counts `arm_derived_stale`, and the guard stops: a
   report came later than its bound.
@@ -1629,38 +1569,38 @@ frame runs as in 0.11.0.
   the participant saw (D20 rule 2).
 - Later by up to the lateness plus a frame: `trials.csv`
   `time_elapsed_s`, since the trial's end lags as an exit does.
-- The lag of the exit that started a visit (L2): the poll time at which
+- The lag of the exit that started a visit: the poll time at which
   the player took it, minus its time (the visit's entry time). On a state
   row of `events.csv` it is `t_s` minus the `end_s` of the visit before,
   so the file has no column for it. A later `after_s` exit counts from
   the entry frame, so this lag moves it too. With `B` 0 it is under a
-  frame, as in 0.11.0.
+  frame.
 - Later by up to the lateness plus a frame, beyond the end's own lag:
   the next trial's first frame, when the flush waits (above, "The
-  trial's end"). Before that wait, a report stamped before a barrier
-  that arrived after it was dropped, and the next trial read a stale
+  trial's end"). Without that wait, a report stamped before a barrier
+  that arrives after it is dropped, and the next trial reads a stale
   held value (the model's harness, 60 Hz, 10 ms late, seed 102928: the
   hand left the region 10 ms after trial 0's exit, and trial 1's entry
   arm found it still in the region, a hit the hand did not make).
   `player_test` `t_v2_barrier` holds the shape: at 60 Hz the reset at
   the horizon is the part that matters, at 500 Hz the flush's wait.
-- In a real run (0.13.0), each "plus a frame" above is plus two frames.
+- In a real run, each "plus a frame" above is plus two frames.
   The player polls at the frame's start, up to a frame before the onset,
   and the input is complete to that poll's time `P` minus `B`.
 - Exact: the frame traces. A frame row reads its items at its frame's
   record onset (3.7), and it waits until the input is complete to that
-  time (`G` over every signal role reaches it). Before (27d52a1), the
-  row read at the record, a frame after the onset, and missed the
-  reports that were still late: at 500 Hz and 10 ms late, the five rows
-  after a step of the hand read the place before it. `player_test`
+  time (`G` over every signal role reaches it). A row that reads at the
+  record, a frame after the onset, misses the reports that are still
+  late: at 500 Hz and 10 ms late, the five rows after a step of the hand
+  read the place before it. `player_test`
   `t_v2_frame_rows_late` holds this, with the same samples on time as its
   control. A row can wait the largest bound in frames more; the queue is
   sized for it at load.
 - Input before the trial's onset (the reset at `G + 1 ns`). The
   experiment's nodes take the reports stamped between `G + 1 ns` and the
   onset `T`; with every bound 0 they start at `T` from the held values.
-  What reads them (measured 2026-11-15 at 27d52a1, 60 and 500 Hz, 10 ms
-  late, a sample 5 ms before `T` against one 30 ms before `T` and against
+  What reads them (measured at 60 and 500 Hz, 10 ms late, a
+  sample 5 ms before `T` against one 30 ms before `T` and against
   the same samples on time):
   - No change: the sample traces (their rows are cut at `T`), the frame
     traces (after the fix above), and the stateless controls (`cursor`,
@@ -1681,60 +1621,58 @@ frame runs as in 0.11.0.
     before `T` reach the collector through the trial's graph, so the
     origin is the hand's place at `T`. With every bound 0 the derived
     events of the polls between two trials go to no collector
-    (`v2_feed_part()`: no trial's graph), and in 0.11.0 and up to 6ace730
-    the origin was the place at the last trial's end: a hand that moved
-    between trials made a response at the trial's first sample (60 Hz, a
-    step 5 ms before `T`: `go` at `rt_s` 0.0003; 500 Hz, 1 ms before:
-    0.001). Now, when the reset is at `T`, the trial's start gives the
-    collector the place that each movement's `of` holds at `T`, as the
-    emit would have, before the arm (`pl_v2_trial_start()`).
+    (`v2_feed_part()`: no trial's graph), so the origin would be the place
+    at the last trial's end, and a hand that moved between trials would
+    make a response at the trial's first sample (60 Hz, a step 5 ms
+    before `T`: `go` at `rt_s` 0.0003; 500 Hz, 1 ms before: 0.001). So,
+    when the reset is at `T`, the trial's start gives the collector the
+    place that each movement's `of` holds at `T`, as the emit would
+    have, before the arm (`pl_v2_trial_start()`).
     `player_test` `t_v2_move_origin`: a step 0.4 periods before trial 1's
     onset makes no response; its control, the step 0.4 periods after,
     makes one.
 - Exact: a `{"signal": N}` column. With a bound above 0 it is read at the
   end frame's onset from its node's ring when the flush's wait is done
   (the input complete to the barrier), and the trial's row waits for it
-  (`pl_v2_row_waits()`). Before (to 5ead8ef) it read the value at the end
-  frame, with the input complete only to `G`: a report between `G` and
-  the onset was not in it (60 and 500 Hz, 10 ms late, a step 5 ms before
-  the end frame: 0 against 100 on time; `player_test`
-  `t_v2_signal_column_late`, with the samples on time and a step after
-  the onset as its controls). With every bound 0 it is read at the end
-  frame, as 0.11.0.
+  (`pl_v2_row_waits()`). Read at the end frame, with the input complete
+  only to `G`, a report between `G` and the onset is not in it (60 and
+  500 Hz, 10 ms late, a step 5 ms before the end frame: 0 against 100 on
+  time; `player_test` `t_v2_signal_column_late`, with the samples on time
+  and a step after the onset as its controls). With every bound 0 it is
+  read at the end frame.
 - Not exact, open: a `when` column's test (and a signal inside a `when`)
-  still reads the value at the end frame with the input complete to `G`.
-- New in `trials.csv`: `exit_lag_max_s`, the trial's largest exit lag;
+  reads the value at the end frame with the input complete to `G`.
+- In `trials.csv`: `exit_lag_max_s`, the trial's largest exit lag;
   `late_frames` (sig.h's count of the trial's drawn frames that a late
   report changed).
-- New in `session.json`: `exit_lag` (`n`, `mean_s`, `max_s`) over the
+- In `session.json`: `exit_lag` (`n`, `mean_s`, `max_s`) over the
   session's exits; `late_beyond_bound` per role (reports whose stamp was
   at or before the role's `C(r)` when fed: the bound is too small); the
   late counts in `sig_arms`.
 
 ### What still stops the guard
 
-- `late_hits_voided`: now only a hit the player took (final by the
+- `late_hits_voided`: only a hit the player took (final by the
   bound) that a later report voids, which means a report came later than
   its role's bound. A graph that is not the trial's (between trials, or
   another template's) gets every poll too, and no one takes its hits and
   derived events, but sig.h counts one handed out that a late report then
   voids. So the player hands them out only up to `G` over every role
-  (`v2_feed_part()`). Before (156d2b5), it took all of them: a hit of
-  the ended trial's control, held past `G` at the trial's end, came out
-  between trials, and the hand's late report voided it (the model's
-  harness, 500 Hz: seed 100308 at 20 ms late, 100162, 100601 and 100823
-  at 40 ms, those and 100045 and 100572 at 60 ms; `player_test`
-  `t_v2_ended_hits`).
+  (`v2_feed_part()`). Taken all at once, a hit of the ended trial's
+  control, held past `G` at the trial's end, comes out between trials,
+  and the hand's late report voids it (the model's harness, 500 Hz: seed
+  100308 at 20 ms late, 100162, 100601 and 100823 at 40 ms, those and
+  100045 and 100572 at 60 ms; `player_test` `t_v2_ended_hits`).
 - `late_far` (a report later than the window, `catchup_ns`), `late_full`,
   `late_off`, `late_unverified`.
-- `hits_lost` and `derived_lost`, when a bound is above 0 (M2).
+- `hits_lost` and `derived_lost`.
 - A hit or a derived event that comes out at or before a horizon that
-  the player already used (N1, R5), counted in `late_beyond_bound`: only
-  in a template that waits (a role that feeds it has a bound above 0).
-  With every bound 0 such a hit is an arm ahead of the input, and it
-  loses by rule 4 as in 0.11.0 (R6); 9109ecd stopped on it (the model's
-  harness, 500 Hz, no lateness, seed 100619; `t_v2_beyond_bound0`).
-- The arm counts, as before: `hits_retracted`, `rows_stale`,
+  the player already used, counted in `late_beyond_bound`: only in a
+  template that waits (a role that feeds it has a bound above 0). With
+  every bound 0 such a hit is an arm ahead of the input, and it loses by
+  rule 4 (the model's harness, 500 Hz, no lateness, seed 100619;
+  `t_v2_beyond_bound0`).
+- The arm counts: `hits_retracted`, `rows_stale`,
   `derived_stale`, and the fallbacks `past_pinned`, `past_far`,
   `past_full`, `past_off`, and `unverified`.
 - Not: `late_frames`, `late_barrier`, and the per-role
@@ -1750,10 +1688,10 @@ orders must give the same results (the check of the proposed 3.11 rule 4
 note: the oracle and the model harness fed per event against batched).
 With a bound above 0 they differ by design: rule 4's "a report that
 arrives in a later poll with a time before a taken exit does not undo
-it" no longer arises, since no exit is taken before its time is
+it" does not arise, since no exit is taken before its time is
 complete.
 
-Measured (2026-11-15, 2d52faa, Linux desktop, i5-14500, `--sim`): each
+Measured (Linux desktop, i5-14500, `--sim`): each
 example with `--test-feed-each` against batches, 60 and 500 Hz, with 0
 and 10 ms late (`--test-sample-late` on every role). `trials.csv`,
 `events.csv`, `frames.csv`, the streams and `session.json` (less its
@@ -1771,14 +1709,13 @@ value after the part, not after each run again). Open.
 ### The 17 ms frame (bimanual, 500 Hz, 10 ms late)
 
 The bimanual example at 500 Hz, 10 ms late, showed one frame of 16.9 to
-17.7 ms in some runs, at a different frame each time (294,695 at
-601f7c0; 292,946 and 293,469 at 27d52a1 and 2d52faa, 1 run in 2 or 3).
-Tracy (2d52faa, the player at CPU 2, the capture at CPU 4, load 1.5):
+17.7 ms in some runs, at a different frame each time (frames 294,695,
+292,946 and 293,469, 1 run in 2 or 3). Tracy (the player at CPU 2, the
+capture at CPU 4, load 1.5):
 the frame of 16.95 ms (frame 246,048) was 16.90 ms in one
 `pl.write_inplace` under `pl.flip_records`. `--sim` writes its rows on
 the frame thread, and the output folder is on ext4 (95 % full): the
-`write()` waited for the kernel's write-back, as the 2AFC's frame 933
-did before the writer thread (Results). A real run queues the write to
+`write()` waited for the kernel's write-back. A real run queues the write to
 its writer thread, so the frame thread does not wait. The same holds for
 the trial start's 1.9 ms at frame 281,055 (every run): 1,877 in-place
 writes of the last trial's sample trace rows at the flush (2.0 ms in
@@ -1786,8 +1723,8 @@ Tracy).
 
 The fix is in the measurement, not the frame: `--measure` takes the
 in-place writes out of the frame work and the trial start, and prints
-their largest frame. Linux desktop, i5-14500, CPU 2, 2d52faa plus this
-change, load 0.8 to 0.9, three runs: frame work max 1,657, 131 and 766
+their largest frame. Linux desktop, i5-14500, CPU 2, load 0.8 to 0.9,
+three runs: frame work max 1,657, 131 and 766
 us (frames 238,528, 290,968 and 87,724), trial start max 94 to 97 us,
 p99.9 29 to 37 us, no frame over the 2 ms period; in-place writes max
 1,863, 16,892 and 1,876 us in a frame. The largest frame work left moves
@@ -1796,245 +1733,48 @@ explained (not verified: preemption on CPU 2 is the likely cause).
 Tracy's own cost makes about 900 frames over 0.4 ms in a captured run,
 so the capture cannot place a frame of that size.
 
-### Results at 8c3cb20 (2026-11-15)
+### Late input: measured
 
 Linux desktop, i5-14500, GCC 12.2, Release, `--sim`.
 
-The model's harness (`tests/model/diff.py --no-shrink --jobs 6`, exact
-compare), 1,000 cases a run: 60 Hz seeds 102001 to 103000, 500 Hz seeds
-100001 to 101000. Mismatches (at a GAP) and guard stops by counter,
-against 0.11.0 (`b_`) and 43e2d10 (`n2_`), whose runs used that day's
-`diff.py`:
+Exit lag (`session.json` `exit_lag`), mean and max over the sessions of
+the model's harness (`--no-shrink --jobs 6`, exact compare, 1,000 cases
+a run; 60 Hz seeds 102001 to 103000, 500 Hz seeds 100001 to 101000):
 
-| Hz | Late | 8c3cb20 mismatches | 8c3cb20 guard stops | 0.11.0 mismatches, stops | 43e2d10 mismatches, stops |
-|---|---|---|---|---|---|
-| 60 | 0 | 6 (6) | 0 | 7 (7), 1 unverified | 6 (6), 0 |
-| 60 | 5 ms | 1 (0) | 1 late_unverified (102932) | 45 (22), 5 | 329 (46), 4 late_unverified |
-| 60 | 10 ms | 1 (1) | 1 late_unverified (102788) | 51 (23), 9 | 372 (45), 1 late_unverified |
-| 60 | 20 ms | 4 (0) | 4 late_unverified (102032, 102139, 102587, 102932) | 104 (38), 43 | 391 (44), 7 late_unverified |
-| 60 | 40 ms | 1 (0) | 1 late_unverified (102932) | 137 (52), 69 | 392 (41), 3 late_unverified |
-| 60 | 60 ms | 1 (0) | 1 late_unverified (102478) | 150 (55), 76 | 395 (41), 1 late_unverified |
-| 500 | 0 | 4 (4) | 0 | 4 (4), 0 | 5 (4), 1 unverified |
-| 500 | 5 ms | 0 | 0 | 101 (38), 24 | 395 (42), 1 late_unverified |
-| 500 | 10 ms | 0 | 0 | 127 (41), 41 | 400 (42), 0 |
-| 500 | 20 ms | 1 (0) | 1 late_hits_voided (100308) | 153 (48), 58 | 408 (43), 0 |
-| 500 | 40 ms | 3 (0) | 3 late_hits_voided (100162, 100601, 100823) | 154 (49), 58 | 426 (43), 0 |
-| 500 | 60 ms | 5 (0) | 5 late_hits_voided (100045, 100162, 100572, 100601, 100823) | 159 (48), 57 | 469 (62), 308 (286 late_far) |
+| Late | 60 Hz mean, ms | 60 Hz max, ms | 500 Hz mean, ms | 500 Hz max, ms |
+|---|---|---|---|---|
+| 0 | 2.16 | 16.67 | 0.05 | 2.00 |
+| 5 ms | 14.36 | 21.67 | 5.81 | 7.00 |
+| 10 ms | 17.81 | 26.33 | 10.44 | 12.00 |
+| 20 ms | 30.26 | 36.33 | 20.46 | 22.00 |
+| 40 ms | 48.37 | 56.33 | 40.45 | 42.00 |
+| 60 ms | 67.64 | 76.33 | 60.44 | 62.00 |
 
-0.11.0's stops are `pinned` and `unverified`; every mismatch off a GAP
-at 8c3cb20 is a stopped case. Open: the `late_unverified` stops at 60 Hz
-(102788 is with the reviewer) and the `late_hits_voided` stops at 500 Hz
-from 20 ms. A hit the player took as final was voided by a report that
-the bound covers, so the player's horizon or sig.h's placement is wrong
-in those cases; not looked into.
-
-Exit lag over the harness's sessions (`session.json` `exit_lag`), mean
-and max: 60 Hz: 0 ms 2.16 and 16.67 ms; 5 ms 14.36 and 21.67; 10 ms
-17.81 and 26.33; 20 ms 30.26 and 36.33; 40 ms 48.37 and 56.33; 60 ms
-67.66 and 76.33. 500 Hz: 0 ms 0.05 and 2.00; 5 ms 5.81 and 7.00; 10 ms
-10.44 and 12.00; 20 ms 20.46 and 22.00; 40 ms 40.45 and 42.00; 60 ms
-60.44 and 62.00. The lag is at most the lateness plus a frame, as the
-design says ("What the data shows").
-
-The examples at 10 ms late (2d52faa, the data the same at 8c3cb20):
-every session finishes (visuomotor 160 trials, bimanual 132), no guard
-count, `late_beyond_bound` 0. Exit lag mean and max: visuomotor 16.69
-and 25.00 ms at 60 Hz, 10.00 and 11.00 ms at 500 Hz; bimanual 16.67 and
-16.67 ms at 60 Hz, 10.00 and 10.00 ms at 500 Hz. `late_frames` (sum of
-the trials, and sig.h's count): visuomotor 6,515 at 60 Hz and 54,880 at
-500 Hz; bimanual 39,528 (39,530) at 60 Hz and 329,433 (329,442) at 500
-Hz. sig.h's count also has the frames between trials.
-
-Frame work (`--measure`, in-place writes left out, the pack and samples
-of `scratchpad/fast/time/in`, CPU 2, one run at a time, load 0.56 to
-0.81 at each start, three runs each; max with its frame, p99, p99.9, in
-us):
-
-| Example | Hz | Late | Max | p99 | p99.9 | Writes in place, max in a frame |
-|---|---|---|---|---|---|---|
-| visuomotor | 500 | 0 | 68, 66, 64 (frame 0) | 3.7 to 3.8 | 15.1 to 15.3 | 618 to 627 |
-| visuomotor | 500 | 10 ms | 65, 65, 77 | 19.4 to 19.6 | 27.0 to 27.2 | 621 to 764 |
-| bimanual | 500 | 0 | 83, 1,874 (frame 395,935), 75 | 6.0 | 7.0 to 22.9 | 1,860 to 1,866 |
-| bimanual | 500 | 10 ms | 115, 101, 1,719 (frame 361,176) | 27.6 to 27.8 | 28.7 to 38.1 | 1,941 to 17,508 |
-| visuomotor | 60 | 0 | 62, 64, 82 | 16.0 to 16.6 | 26.0 to 26.3 | 630 to 641 |
-| bimanual | 60 | 0 | 80, 80, 88 | 30.0 to 30.2 | 46.8 to 49.1 | 1,849 to 1,857 |
-| 0.11.0 visuomotor | 60 | 0 | 649 to 658 | 17.6 to 18.8 | 628 to 632 | (in the frame work) |
-| 0.11.0 bimanual | 60 | 0 | 1,901 to 1,958 (frame 33,866) | 29.9 to 30.0 | 1,030 to 1,039 | (in the frame work) |
-
-0.11.0's largest frames are its in-place writes: 8c3cb20's writes at
-the same frame (33,866) take 1,849 to 1,857 us. With the writes left
-out, 8c3cb20 at 60 Hz has p99 within 3 us of 0.11.0's. At 500 Hz no
-frame is over the 2 ms period; one frame in 400,000 of 1.7 to 1.9 ms
-comes in some runs, at a different frame each time, with no late input
-too (not explained; above, "The 17 ms frame"). 10 ms late costs about
-22 us at p99 in the bimanual example and 16 us in the visuomotor
-(sig.h's runs again).
-
-### Results at cfb3856 (2026-11-15)
-
-Linux desktop, i5-14500, GCC 12.2, Release, `--sim`; the model's
-harness as above (1,000 cases a run, `--jobs 6`, exact compare). The
-load was 2.0 to 7.9 during the runs (the reviewer's oracle jobs); none
-of these numbers is a timing.
-
-| Hz | Late | 156d2b5 mismatches (at a GAP), guard stops | cfb3856 mismatches (at a GAP), guard stops |
-|---|---|---|---|
-| 60 | 0 | 6 (6), 1 late_unverified (102401) | 6 (6), 0 |
-| 60 | 5 ms | 1 (1), 1 late_unverified (102401) | 0, 0 |
-| 60 | 10 ms | 1 (1), 1 late_unverified (102401) | 0, 0 |
-| 60 | 20, 40, 60 ms | 0, 0 | 0, 0 |
-| 500 | 0, 5, 10 ms | 4 (4), 0, 0 at 0 ms; 0 and 0 at 5 and 10 ms | 4 (4) at 0 ms; 0 at 5 and 10 ms; 0 stops |
-| 500 | 20 ms | 1 (0), 1 late_hits_voided (100308) | 0, 0 |
-| 500 | 40 ms | 3 (0), 3 late_hits_voided (100162, 100601, 100823) | 0, 0 |
-| 500 | 60 ms | 5 (0), 5 late_hits_voided (100045, 100162, 100572, 100601, 100823) | 0, 0 |
-
-The causes: every `late_hits_voided` stop was a hit of a graph that was
-not the trial's, handed out past `G` between trials ("What still stops
-the guard"); 102401's `late_unverified` was sig.h's 2 (b) retest with a
-late disarm_at as `L` (docs/sig.md, "When the header tests").
-
-`player_test` 72/0 at 60 and 500 Hz. `compare.py` rc 0 at both rates. The
-60 Hz identity against 0.11.0 (`late5/ident.py` over `player_test`'s
-data) is the same at 156d2b5 and cfb3856: 975 files identical, 342
-differ, in the declared columns only. Feed-each against batches, both
-examples, 500 Hz, 10 ms late: the data and `session.json` (less its
-timing fields) equal; and equal to 156d2b5's batch data.
-
-### Results at 0.12.0 (2026-11-15)
-
-The release's gates. Linux desktop, i5-14500, GCC 12.2, `--sim`. The load
-is given with each group; only the frame work is a timing.
-
-Mutants (`tests/mutate/player_*.toml`, `-j 4`, load 4 to 12 from other
-jobs): every `--sim` mutant of the five lists, 228 of 228 as expected.
-
-| List | Mutants | Killed | Kept |
-|---|---|---|---|
-| `player_v2.toml` | 127 | 116 | 11 |
-| `player_run.toml` | 64 | 60 | 4 |
-| `player_lower.toml` | 26 | 25 | 1 |
-| `player_eval.toml` | 6 | 5 | 1 |
-| `player_host.toml` | 5 | 4 | 1 |
-
-- 14 anchors of `player_v2.toml` had gone stale; 12 keep their intent at
-  the new code. v2-91 and v2-92 are removed with their code: 0.12.0
-  disarms every armed control of a state at the exit's time
-  (`ysig_disarm_at()`), not only the arms ahead of the input. v2-85 (an
-  until's next part disarms the state's exits) is now killed.
-- 36 new mutants, v2-97 to v2-132, one or more for each rule of 0.12.0:
-  the horizon (per-role bound, `C(d)`'s parts, the poll's claim, which
-  roles feed `G`), the drains to `G`, timed candidates that wait, the
-  entry frame, `catchup_ns`, the queues' size, `hits_lost` and
-  `derived_lost`, N1 and R5, the trial's barriers (C2), frame rows that
-  wait, the signal column, the movement's origin, the signal choice's
-  `from` onset, `v2_resp_pend_first()`, `v2_arms()`, the drain of a graph
-  that is not the trial's, and `ysig_disarm_at()` at a state's end. 31 are
-  killed; v2-104, v2-107 and v2-119 only at 500 Hz (`YPL_HZ`, which
-  `tests/player/mut_test.c` gives `player_test.py` as `--hz`).
-- New `player_test` cases for the mutants the cases did not see, each
-  with a control: `t_v2_newest_stamp`, `t_v2_cross_roles`,
-  `t_v2_entry_frame_after`, `t_v2_window_reach`, `t_v2_frame_rows_long`,
-  `t_v2_resp_pend_hit`, and `vm_guard_arm_full` in `t_v2_findings`
-  (v2-89: since 0.12.0 a state's end disarms at the exit's time, and that
-  call met the full log first, so the old case stopped on a late count,
-  not on the arm's own).
-- Kept, with the reason in the list: v2-100 and v2-128 are equivalent;
-  v2-108 (`catchup_ns` from two periods) is not reached in `--sim`, where
-  an exit arms less than `B` plus one period back. Open: v2-110 and
-  v2-111 (the queues' size, `hits_lost` and `derived_lost`) are not
-  reached. Six movements of an 8 kHz hand at 200 ms late, and the same at
-  16 kHz, lost no derived event, so the test held fewer events than the
-  size assumes; not looked into.
-- Not run: the 35 mutants of the real path (test `real`), which need a
-  display.
-
-ASan and UBSan (the `sanitizers` preset, Debug, `setarch -R` for the
-build and the runs, `UBSAN_OPTIONS=halt_on_error=1`, a 6 GB memory scope,
-load 5 to 10): `player_test` 78 of 78 at 60 Hz and at 500 Hz (the 500 Hz
-run is more than the gate asks), `vm_guard_arm_full` again after it was
-added; the model's harness at 60 Hz, seeds 102001 to 102200, `--jobs 4`:
-no lateness, 200 cases, 1 mismatch (at a GAP), no guard stop; 10 ms late,
-200 cases, no mismatch, no guard stop. No sanitizer report in any run.
-
-The other gates (Release, load 6 to 13 from other jobs, none a timing):
-
-- ctest, `DISPLAY` unset: 127 of 127.
-- `player_test`: 78 of 78 at 60 Hz and at 500 Hz. `compare.py`: exit 0 at
-  60 and 500 Hz, no exact column differs.
-- The 60 Hz identity against 0.11.0 (b995055's player, built in scratch,
-  `player_test.py --player`, over the same cases): 1,053 data files
-  identical, 420 differ. 22 cases differ beyond the declared fields
-  (`player_version`, `headers.sig`, `exit_lag`, `late_beyond_bound`,
-  sig.h's new late counts, `trials.csv` `exit_lag_max_s` and
-  `late_frames`): 14 cases with a lateness bound above 0, which wait by
-  design; with every bound 0, `t_v2_move_origin` and
-  `t_v2_signal_from_first` (the two fixes, "What the data shows" and "The
-  response window"), and 6 cases in sig.h's diagnostic counts only
-  (`sig_arms` `caught_up`, `ahead_cancelled`, `hits_superseded`: sig.h
-  0.7.0 against 0.6.1, and one arm per detect in
-  `t_v2_two_exits_one_ctl`). 0.11.0 fails 24 checks of the 0.12.0 cases.
-- The model's harness (`--no-shrink --jobs 6`, exact compare), 1,000
-  cases a run, 60 Hz seeds 102001 to 103000, 500 Hz seeds 100001 to
-  101000. Mismatches at 60 Hz: 6 at no lateness, all at a GAP, 0 at 5,
-  10, 20, 40 and 60 ms; at 500 Hz: 4 at no lateness, all at a GAP, 0 at
-  every lateness. No guard stop in any of the 12 runs: the same as at
-  cfb3856. Exit lag (`session.json` `exit_lag`, now in the harness's
-  log), mean and max over the sessions: 60 Hz 2.16 and 16.67 ms at no
-  lateness, 14.36 and 21.67 at 5 ms, 17.81 and 26.33 at 10 ms, 30.26 and
-  36.33 at 20 ms, 48.37 and 56.33 at 40 ms, 67.64 and 76.33 at 60 ms;
-  500 Hz 0.05 and 2.00, 5.81 and 7.00, 10.44 and 12.00, 20.46 and 22.00,
-  40.45 and 42.00, 60.44 and 62.00. The lag stays under the lateness
-  plus a frame.
-- Feed-each against batches, both examples, 500 Hz, 10 ms late on every
-  role (the C programs' samples from `compare.py --hz 500`): every file
-  byte-identical, `session.json` too. Visuomotor: 160 trials, exit lag
-  mean 10.00 and max 11.00 ms over 480 exits, `late_frames` 54,880;
-  bimanual: 132 trials, 10.00 and 10.00 ms over 160 exits, `late_frames`
-  329,442; `late_beyond_bound` 0, no guard count.
+The lag stays under the lateness plus a frame. Against the model: at
+60 Hz 6 mismatches at no lateness, all at a GAP, and 0 at 5 to 60 ms; at
+500 Hz 4 at no lateness, all at a GAP, and 0 at every lateness. No guard
+stop in any run.
 
 Frame work at 500 Hz (`--measure`, in-place writes left out, CPU 2, one
-run at a time, nothing else of mine running, load 1.71 to 1.98 at each
-start; the pack and the C programs' samples of `compare.py --hz 500`,
-which may not be the inputs of 8c3cb20's runs). Three runs each; max with
+run at a time, load 1.71 to 1.98 at each start; the pack and the C
+programs' samples of `compare.py --hz 500`). Three runs each; max with
 its frame, p99, p99.9, in us:
 
-| Example | Late | Max | p99 | p99.9 | Trial start max | 8c3cb20: max; p99; p99.9 |
-|---|---|---|---|---|---|---|
-| visuomotor | 0 | 377 (frame 108,719), 70, 73 | 3.7 to 3.8 | 15.3 to 15.5 | 54 to 56 | 64 to 68; 3.7 to 3.8; 15.1 to 15.3 |
-| visuomotor | 10 ms | 67, 78, 64 | 20.3 to 20.5 | 27.0 to 27.5 | 49 to 52 | 65 to 77; 19.4 to 19.6; 27.0 to 27.2 |
-| bimanual | 0 | 87, 596 (frame 187,688), 90 | 5.9 to 6.0 | 7.6 to 10.4 | 61 to 70 | 75 to 1,874; 6.0; 7.0 to 22.9 |
-| bimanual | 10 ms | 666, 749, 1,206 (frames 311,825, 281,012, 147,833) | 28.9 to 29.0 | 30.5 to 38.7 | 97 to 190 | 101 to 1,719; 27.6 to 27.8; 28.7 to 38.1 |
+| Example | Late | Max | p99 | p99.9 | Trial start max |
+|---|---|---|---|---|---|
+| visuomotor | 0 | 377 (frame 108,719), 70, 73 | 3.7 to 3.8 | 15.3 to 15.5 | 54 to 56 |
+| visuomotor | 10 ms | 67, 78, 64 | 20.3 to 20.5 | 27.0 to 27.5 | 49 to 52 |
+| bimanual | 0 | 87, 596 (frame 187,688), 90 | 5.9 to 6.0 | 7.6 to 10.4 | 61 to 70 |
+| bimanual | 10 ms | 666, 749, 1,206 (frames 311,825, 281,012, 147,833) | 28.9 to 29.0 | 30.5 to 38.7 | 97 to 190 |
 
 No frame was over the 2 ms period. The bimanual example at 10 ms late,
 three runs more at load 0.97 to 1.06: max 145, 824 (frame 279,263) and
 109 us, p99 28.9 to 29.0, p99.9 30.0 to 34.8, trial start max 102 to 109
-us. So the single large frame comes in some runs at a different frame
-each time, as at 8c3cb20 ("The 17 ms frame"); at the higher load it came
-in each of the three runs. p99 at 10 ms late is about 1 us (4 to 5 %)
-above 8c3cb20's in both examples; with no lateness it is the same. The
-in-place writes, left out: 632 to 790 us (visuomotor) and 1,871 to
-16,931 us (bimanual) in a frame, the 17 ms write-back wait again.
+us. The single large frame comes in some runs, at a different frame each
+time ("The 17 ms frame"). The in-place writes, left out: 632 to 790 us
+(visuomotor) and 1,871 to 16,931 us (bimanual) in a frame.
 
-The final review's round (2026-11-16, Linux desktop, i5-14500, GCC 12.2,
-Release, `--sim`; with ysp/sig.h 0.7.0's H1 and the player's L5):
-
-- `player_test` 78 of 78 at 60 Hz (11 s) and at 500 Hz (13 s), load 1.2
-  to 1.3. `compare.py` exit 0 at 60 and 500 Hz, no exact column differs
-  (load 2.8).
-- The model's harness (`--no-shrink --jobs 6`; seeds 102001:103000 and
-  100001:101000 are 999 cases each), load 1.9 to 4.7: 60 Hz, 6
-  mismatches at no lateness, all at a GAP, 0 at 10 ms; 500 Hz, 4 at no
-  lateness, all at a GAP, 0 at 10 ms. No guard stop in the four runs,
-  with `hits_lost` and `derived_lost` now in the guard at every bound.
-  As many as at V2SIG10 (which seeds was not compared).
-- Mutants: `player_v2.toml` 129 (v2-111 at the new guard lines; v2-133
-  and v2-134 for L5), `-j 4`, 1,029 s (load 2.1 to 4.0): 129 of 129 as
-  expected, killed 116, survived 13. The mutants of the other player
-  lists were not run in this round.
-- Feed-each at 60 Hz: "Open in 0.12.0" below.
-
-Open in 0.12.0 (each above, in "What the data shows" and "Results at
-8c3cb20"):
+### Late input: open
 
 - Input before the trial's onset for nodes with time state (`speed`,
   `peak`, `signal_lost`): the reset at `G + 1 ns` restarts them there,
@@ -2046,51 +1786,24 @@ Open in 0.12.0 (each above, in "What the data shows" and "Results at
   input too, at a different frame each run: not explained.
 - `--sim` writes its rows in place on the frame thread; `--measure` takes
   them out of the frame work. A real run queues them to the writer.
-- No test fills sig.h's queues: mutants v2-110 (the queues' size) and
-  v2-111 (`hits_lost` and `derived_lost` do not stop the guard) survive,
-  so nothing tests that a lost hit or event stops the guard. Since the
-  final review (L5) the size covers every bound and they stop it at any
-  bound; still not reached by a test.
-- v2-108 (`catchup_ns` from two periods) is not reached in `--sim`: an
-  exit there arms less than `B` plus one period back.
-- The 35 mutants of the real path (test `real`) are not run: they need a
-  display.
+- No test fills sig.h's queues, so no test shows that a lost hit or
+  event stops the guard.
+- `catchup_ns` from two periods is not reached in `--sim`: an exit there
+  arms less than `B` plus one period back.
 - Fed one event at a time (`--test-feed-each`), the bimanual example at
-  60 Hz and 10 ms late counts more `late_frames` than fed in parts (2d52faa,
-  "What still stops the guard"): 2 trials 2 frames more each (2,797
-  against 2,795 and 2,792 against 2,790), `session.json`
-  `sig_arms.late_frames` 39,534 against 39,530. The gate of 0.12.0 ran
-  feed-each at 500 Hz only. Run again at 60 Hz, 10 ms late on every role,
-  after the final review's fixes (2026-11-16, Linux desktop, i5-14500,
-  load 2.5, `--sim`, the C programs' samples of `compare.py`): the
-  visuomotor example equal in every file; the bimanual example the same
-  difference, `late_frames` only, every exit, time, outcome and value
-  equal. A diagnostic count; open.
-
-### The reviewer's findings on the first draft (3f6d21c), and the answers
-
-The reviewer confirmed one `G` per graph, the order of exits, the entry
-frame, F40, F41, 3.11 rule 8 and the trial's end.
-
-| Finding | Answer here |
-|---|---|
-| H1 (high): holding derived events in the player does not prevent `arm_derived_stale`; sig.h counts any event `ysig_derived()` handed out (a bimanual midpoint's emit at a frame at 100, hand 2's report at 97 arriving at 105, `G` at most 90) | `ysig_derived_to()`, built as `ysig_detected_to()`; the collector takes events from it up to `G` |
-| M1 (medium): `S(r)` assumes one device a role; sig.h drops by device | Complete-to per device, `C(r)` the least over the role's devices; an unseen device gives `P - B(d)`; device 0 ("any") gives `P - B(r)` |
-| M2 (medium): the queues' size | A count the player computes from its controls and report rates over `max B` plus a frame; `hits_lost` and `derived_lost` stop the guard while a bound is above 0 |
-| M3 (medium): the text of `ysig_detected_to()` | The reviewer's text, verbatim; `ysig_derived_to()` adapted from it |
-| L1 (low): keys and buttons are 0 only when stamped on arrival | A response box behind a transport needs a measured bound or is refused |
-| L2 (low): the lag per state row | A state row's `t_s` minus the `end_s` of the visit before (no column: the coordinator's decision, 2026-11-15); `trials.csv` `exit_lag_max_s` |
+  60 Hz and 10 ms late counts more `late_frames` than fed in parts
+  ("Format 3.11 rule 4"). A diagnostic count; every exit, time, outcome
+  and value is equal.
 
 ## Results
 
-### eye.h's numbered texts (0.24.0, 2026-12-20)
+### Eye tracker texts by number
 
 Linux desktop (Debian 12, GCC 12.2, i5-14500, load average under 1.1).
 No real tracker: the fake EyeLink library and made records.
-ysp/eye.h 0.11.0 numbers its TEXT records as ysp/device.h 0.9.0 does
-(docs/eye.md, "Text numbers (v0.11.0)"), and the player joins
-`eye_text` rows by those numbers ("Text numbers" above). Before, a ring
-loss could leave an `eye_text` row with a missing record and `flags` 0.
+ysp/eye.h numbers its TEXT records as ysp/device.h does (docs/eye.md,
+"Text numbers (v0.11.0)"), and the player joins `eye_text` rows by those
+numbers ("Text numbers" above).
 
 | Check | Result |
 |---|---|
@@ -2100,7 +1813,7 @@ loss could leave an `eye_text` row with a missing record and `flags` 0.
 | Mutants | player_devices.toml: `dv-27` to `dv-30` and `dv-36` rewritten for the new joiner, `dv-75` to `dv-86` new, `dv-68`'s anchor made unique (the room line is now in both joiners): 18 of 18 killed. `--check`: 0 mismatches |
 | Not covered | 128 or more texts lost in a row (one lost number and 128 texts after it is covered, below); a deep reorder (a writer descheduled across 8 or more other texts) that splits a text into two rows |
 
-After the review of the first commit (same machine, 2026-12-20):
+More checks (same machine):
 
 | Check | Result |
 |---|---|
@@ -2108,67 +1821,7 @@ After the review of the first commit (same machine, 2026-12-20):
 | `real_test.py`, 12 trials | `devices`, `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`, `box_error`: 0 failures. `check_eye_log` now accepts `flags` 4 and checks `texts_lost` 0 |
 | Mutants | `dv-87` (no count for a number 128 behind), `dv-88` (lost at 64 behind, not 128), `dv-89` (`devices_end` not counted again): 3 of 3 killed. `dv-27` to `dv-30`, `dv-36`, `dv-68`, `dv-75` to `dv-86` run again: 18 of 18 killed. `--check`: 0 mismatches |
 
-### The review of d64f4df3: texts lost whole, the early end's session fields (0.23.0, 2026-12-20)
-
-Same machine and conditions as below. No HIGH or MEDIUM. Two LOW fixed:
-a box text lost whole (one record: `role`, `port`, `pin`, a short
-refusal) left no trace, and is now counted per role from the skipped text
-numbers (`devices_end` `texts_lost`, `flags` 4 on the next text); and the
-early end with no tracker wrote `devices_end` and `device_ring_lost` only
-after a drain that a failed `events.csv` write fails again, and wrote
-`devices_end` over the normal end's. Now it writes them before the drain
-and keeps the normal end's `devices_end`.
-
-| Check | Result |
-|---|---|
-| `test_player_devices`, `test_player_devices_seam` (ctest) | Pass. The one-unit build under ASan and UBSan (`setarch -R`), 2 of 2 runs. `close_cases()` (new): the early end with `events.csv` failing, and after the normal end's `devices_end` |
-| `real_test.py`, 8 trials (alloc 6) | `oddball`, `box_error` (now also `devices_end` `trig` `texts_lost` 0), `dpx_error`: 0 failures. `alloc`: 0 heap calls inside `pl_frame()` in each of the four examples |
-| Other checks | `player_test.py` 87 of 87; ctest `test_player_eval`, `test_player_shapes`, `test_player_check`, `test_player_compare`, `test_device` (3731 checks) pass; ysp-device 25 pass, its stub current |
-| Mutants | New: player_devices.toml `dv-71` to `dv-74`, player_lower.toml `pl-47`, `pl-48`: 6 of 6 killed. Moved anchors, run again and killed: `pl-43`, `pl-45`, `pl-46`. Run again on the new test: `dv-44`, `dv-46`, `dv-64` to `dv-70`, `pl-42`, `pl-44`, device.toml `tn-01` to `tn-04`: killed. `--check`: 0 mismatches |
-| Not covered | `pl_run()`'s end setting `devices_end_set` (run.c): a normal end that fails after `devices_end` was not staged; `close_cases()` sets the flag by hand |
-
-### The review of 559aaa51: numbered box texts, the early end of every device role (0.23.0, 2026-12-20)
-
-Same machine and conditions as below. The review found that the LOSS
-rule of 559aaa51 failed both ways. A stalled ticket stops the drain with
-the ring not empty, so a text whose later records came in the next drain
-was written in two rows; a refused push counted after the drain that gave
-later records left a text with a missing record at `flags` 0. Fixed with
-ysp/device.h 0.9.0's text numbers (docs/device.md, "Text numbers"): the
-player joins only a text's consecutive records ("A ring loss"). Also: an
-early end drains the ring for every device role, so a VPixx-only session
-writes its rows, `devices_end` and `device_ring_lost`;
-`test_player_devices_seam` builds on Linux only; `session.json`'s escaped
-`port` and `ident` are noted as a change. `eye_text` has the same gap and
-is not fixed: ysp/eye.h's records carry no numbers (fixed in 0.24.0 with
-ysp/eye.h 0.11.0's numbers).
-
-| Check | Result |
-|---|---|
-| `test_player_devices`, `test_player_devices_seam` (ctest) | Pass. The seam test also under ASan and UBSan (`setarch -R`), 2 of 2 runs. 41 `device_text` rows of made records with their `flags`, among them the stalled ticket's key (`flags` 2, its 3 records in one row), the 14 whole texts around it (`flags` 0) and the late-counted refusal's key (`flags` 2) |
-| `real_test.py`, 8 trials (alloc 6) | `oddball`, `rule`, `box_error`, `dpx_error` (new: 2 trials before the error, 14 press rows, 5 `out` rows, `devices_end`, `device_ring_lost` 0), `devices_resp`: 0 failures. `alloc`: 0 heap calls inside `pl_frame()` in each of the four examples |
-| Other checks | `player_test.py` 87 of 87; ctest `test_player_eval`, `test_player_shapes`, `test_player_check`, `test_player_compare`, `test_device` pass |
-| Mutants | New: player_devices.toml `dv-64` to `dv-70` (the number, the index, the first index, the missing end, the room, the kept index, the end's flush), player_lower.toml `pl-45` and `pl-46` (`dpx_error`: `devices_end`, the drain without a box role): 9 of 9 killed. Run again on the new code and killed: `dv-44`, `dv-46` to `dv-54`, `dv-60` to `dv-63`, `pl-42` to `pl-44` (16). Removed with the LOSS-place rule: `dv-45`, `dv-56` to `dv-59`, `rr-32`, `rr-33`. `--check` on the player lists and device.toml: 0 mismatches |
-| Not covered | The early end's release of a VPixx `out` record that waits for its marker (`p->xdev_ending`): a marker comes 1 ms after the write, so a run seldom ends with one waiting, and no mutant was written for it |
-
-### The review of 9e3636be: ring loss and the listed port (0.23.0, 2026-12-20)
-
-Same machine and conditions as below. The review found one MEDIUM: after
-a ring loss, a box text joined across it, with `flags` 0 (reproduced
-with a 16-record ring: `key AAAA...ABBB`). Fixed as in "Which device a
-role used", "A ring loss". Also: STATE and GAP end a text; an early end
-with no tracker writes the box's rows and `device_ring_lost`;
-`session.json` strings are escaped, so a serial number that is not UTF-8
-no longer drops its field.
-
-| Check | Result |
-|---|---|
-| `test_player_devices`, `test_player_devices_seam` (ctest) | Pass; the seam test also under ASan and UBSan (`setarch -R`), 2 of 2 runs |
-| `real_test.py`, 8 trials (alloc 6) | `oddball`, `rule`, `box_error` (new), `devices_resp`: 0 failures. `alloc`: 0 heap calls inside `pl_frame()` in each of the four examples |
-| Other checks | `player_test.py` 87 of 87; ctest `test_player_eval`, `test_player_check`, `test_player_compare` pass |
-| Mutants | New: player_devices.toml `dv-56` to `dv-63`, player_run.toml `rr-32`, `rr-33`, player_lower.toml `pl-42` to `pl-44`: 13 of 13 killed. Moved anchors, run again and killed: `dv-44`, `dv-45`, `ck-29`, `pl-39`. `--check` on the player lists and device.toml: 0 mismatches |
-
-### Which device a role used (0.23.0, 2026-12-20)
+### Box roles' devices and texts
 
 Linux desktop (i5-14500, GCC 12.2, Debian 12, X11 at 1920x1080 60 Hz,
 GLX_OML, SDL 3.4.18). No USB board was opened: the boxes are
@@ -2185,7 +1838,7 @@ Other jobs ran on the machine; no time is claimed from these runs.
 | Other checks | `player_test.py` 87 of 87; ctest `test_player_eval`, `test_player_devices`, `test_player_check`, `test_player_compare` 4 of 4. `--sim` has no box (the roles bind no device), so its data is unchanged but for `player_version`; not compared byte for byte |
 | Mutants | player_devices.toml `dv-44` to `dv-55` (`dv-55` on `real_test.py oddball`), player_run.toml `rr-30` and `rr-31` (`oddball`): 14 of 14 killed. `--check`: 0 mismatches. The baseline of player_run.toml's real test failed 1 and 2 checks of keys not answered in two runs while another job ran on the display; `rr-31` was run again and killed by the `session.json` check |
 
-### A parallel role and the tracker's log after an error (0.21.0, 2026-12-18)
+### A parallel role and the tracker's log after an error
 
 Linux desktop (i5-14500, GCC 12.2, Debian 12, X11 at 1920x1080 60 Hz,
 GLX_OML, SDL 3.4.18). No parallel port is installed (no `/dev/parport*`),
@@ -2200,11 +1853,10 @@ tests/adapt.
 | `real_test.py devices_error` | The `devices` set-up with `--max-seconds 6`: exit 1 after 3 trials (the session's budget), the tracker's file copied with its SHA-256, 34 `eye_*` rows with 5 `eye_command` rows (2 SAVE, 2 CONNECT, 1 RESTORE), the recording `off` and the state `closed` last, 6 CLOCKS rows over 6.0 s, `devices_end` `state` `running`, `commands_failed` 1, `eyelink_mode` 4. Before 0.21.0 (mutant `pl-41`): no RESTORE row, and the last state `running` |
 | Runs with no parallel role | 0.20.0 and 0.21.0 built with the same flags, `--sim`, seed 7, the test profile: `rdk`, `afc2`, `stroop`, `oddball`, `gaze` and `visuomotor` (which ends in an error with no input): every file byte-identical except `session.json`'s `player_version` |
 | Other checks | `player_test.py` 87 of 87; ctest `player` 5 of 5; `test_player_devices` under ASan and UBSan (GCC 12, `setarch -R`) 3 of 3 runs, no report; `real_test.py` `devices` (with `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`), `alloc_devices`, `gaze` and `oddball`, 8 trials each: 0 failures |
-| The close's wait after the review | With a push held in the tracker's gate, the early end's close waits 1.5 s and writes its line on stderr; `pl_xdev_quiet()` then returns in under 100 ms (before: another 1.5 s and a second line). `test_player_devices` 3 of 3 runs. `real_test.py devices_error` again: `trials.csv` trials 0 to 2, `events.csv` 22 rows of trial 3 (`onset`, `eye`, `box`, `eye_*`) |
-| After the merge of main (ysp/device.h 0.7.0) | `player_test.py` 87 of 87; ctest `player` and `device` 11 of 11; `real_test.py devices` (with `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`), 8 trials: 0 failures; `test_player_devices` under ASan and UBSan 3 of 3, no report; `pl-33` and `pl-34` run again, killed; `--check` on the six player lists and device.toml: 0 mismatches |
+| The close's wait | With a push held in the tracker's gate, the early end's close waits 1.5 s and writes its line on stderr; `pl_xdev_quiet()` then returns in under 100 ms. `test_player_devices` 3 of 3 runs. `real_test.py devices_error` again: `trials.csv` trials 0 to 2, `events.csv` 22 rows of trial 3 (`onset`, `eye`, `box`, `eye_*`) |
 | Mutants | player_lower.toml `pl-33` to `pl-41`, player_devices.toml `dv-39` to `dv-43`: 14 of 14 killed (`dv-43`: the second full wait; `dv-39` run again after its anchor moved). Moved anchors, run again and killed: `ck-29`, `ck-30`. `--check`: 0 mismatches in the six player lists |
 
-### The display's onset offset and the tracker's log (0.20.0, 2026-12-17)
+### The display's onset offset and the tracker's log
 
 Linux desktop (i5-14500, GCC 12.2, Debian 12, AMD RX 6600, X11 at
 1920x1080 60 Hz, GLX_OML, SDL 3.4.18). No photodiode and no EyeLink are
@@ -2218,7 +1870,7 @@ library of tests/adapt.
 | `real_test.py devices_resp_offset` | `devices_resp` with the offset 0.012345679: the fake's presses keep their own 700 ms clock. 12 trials: each `pic_onset_s` is a whole microsecond plus 679 ns (GLX_OML's UST plus the offset; another backend prints a SKIP line for this check), and `rt_s` is exactly the press minus that onset, so it is the offset less than the press minus the vblank; 0 failures |
 | `check_test.c` (`pl_check()`) | Two eye roles (version 1), two eye roles with version 2 traces after them: accepted; a trace named `eyeB_clocks`: refused by the stream's name. Before the fix (a clocks name on the stack) the first two were refused with "'eyeB_clocks' is taken by 'eyeB_clocks'" (Release, GCC 12). 111 of 111; under ASan and UBSan 111 of 111, no report |
 | `real_test.py oddball_offset` | The oddball example, 12 trials, with the same offset: 1,282 frames, 0 dropped. Each flip record's onset is a whole microsecond plus 679 ns (GLX_OML's UST plus the offset). Each of the 12 codes at a flip has an onset of its trial as its deadline; write start minus deadline p50 2.0 us, max 2.6 us. The same run without the offset (`oddball`): every onset a whole microsecond, p50 2.1 us, max 4.5 us. 0 failures in each |
-| `real_test.py devices` | 8 trials, the fakes: 34 `eye_*` rows, 5 `eye_command` rows (2 SAVE, 2 CONNECT, 1 RESTORE) each with its command and reply, `eye_file` open, close and receive 4096, `eye_record` `starting` to `off`, `eye_state` `opening` to `closed`; 14 CLOCKS rows over 14.2 s; `commands_failed` 1 (the fake refuses `bad_setting = 1`), `eyelink_mode` 4 (recording); `device_ring_lost` 0. Frame work p50 29.9 us, p99 60.2 us, max 361 us, 0 frames over the period (0.18.0: p50 28.5 us, p99 81.4 us). `devices_abort` (Shift+Esc in trial 4) also has its RESTORE row. `devices_resp` and `devices_badopen` pass. After the review's reorder (session.json's end fields before the close): the same counts, 0 failures |
+| `real_test.py devices` | 8 trials, the fakes: 34 `eye_*` rows, 5 `eye_command` rows (2 SAVE, 2 CONNECT, 1 RESTORE) each with its command and reply, `eye_file` open, close and receive 4096, `eye_record` `starting` to `off`, `eye_state` `opening` to `closed`; 14 CLOCKS rows over 14.2 s; `commands_failed` 1 (the fake refuses `bad_setting = 1`), `eyelink_mode` 4 (recording); `device_ring_lost` 0. Frame work p50 29.9 us, p99 60.2 us, max 361 us, 0 frames over the period (0.18.0: p50 28.5 us, p99 81.4 us). `devices_abort` (Shift+Esc in trial 4) also has its RESTORE row. `devices_resp` and `devices_badopen` pass. With session.json's end fields written before the close: the same counts, 0 failures |
 | `real_test.py alloc_devices` | The `devices` run through `player_alloc_test --real`: 0 heap calls on the frame thread inside `pl_frame()`, with the log rows, the marks and the DOUT codes |
 | `real_test.py gaze` | The mouse emulation writes its `eye_ident`, `eye_record`, `eye_state` and `eye_text` rows and its CLOCKS rows; 0 failures |
 | `test_player_devices` (ctest) | The log through `pl_xdev_log()` on the fake: the commands and their texts, `commands_failed` 1, `eyelink_mode` 4; TEXT records whose full pieces join into one row, a `mark` text not written, a text cut at 295 bytes with `flags` 1, two texts at two times in two rows; a ring of 4,096 pushed past full by 10, then by 3: `ring_lost` 10, then 13, no push blocked. The VPixx channel offset with an onset offset of 5 ms: minus half the period minus 5 ms. 5 of 5 runs passed; under ASan and UBSan (GCC 12, `setarch -R`) 3 of 3, no report. ctest `player`: 5 of 5 |
@@ -2228,7 +1880,7 @@ Not measured: the offset against a photodiode (no photodiode attached),
 and the log of a real EyeLink or Pupil tracker (hardware_runs.md, Run 7
 and Run 8).
 
-### Gaze roles on a rig (0.19.0, 2026-12-16)
+### Runs with gaze roles
 
 Linux desktop (i5-14500, GCC 12.2, Debian 12, X11 at 1920x1080 60 Hz,
 SDL 3.4.18). Explanation: "Gaze roles on a rig".
@@ -2239,10 +1891,10 @@ SDL 3.4.18). Explanation: "Gaze roles on a rig".
 | `real_test.py gaze` | The example (`tests/player/gaze`) on the mouse emulation, 1 kHz, eye `both`, a uinput absolute pointer on a path: 4 trials, each fixated and ended with the gaze at (+200, 0) px within 2 px; the middle button held 0.4 s in one cycle: one trial's `signal_lost` 1.28 s after its onset; `track_losses` 2 (one each eye), 14,272 samples, at most one a tracker sample; `late_seen_s` 0.46 ms; the input bridge lost nothing; no sample of one eye; 0 frames dropped. Then: an `eyelink` tracker with no `late_s` refused (exit 1) before the window and the data set; 2 kHz with each stamp 10 ms early and a poll's last right eye held to the next poll (`--test-eye-split 0.01`): 15,058 to 15,090 samples, `one_eye` 0, `before_start` 40 to 42, `late_seen_s` 10.9 ms, each trial ends at (+200, 0); one 1.5 s frame at 2 kHz (`--test-stall 1.5`): the bridge lost about 1,975 records and the session stopped, exit 1, in about 5 s |
 | Other real cases | `signals`, `livecap` and `devices` pass. `devices_resp` failed in 3 of 4 runs with the final player and 1 of 1 with the first commit's: one or two trials' `rt_s` off by 1.15 us against the check's 1 us (the other trials 0.15 us); not caused by this change. The cause (2026-12-17): the test, not the player. It compared `rt_s` with the press minus the `onset` row of `events.csv`, which is the timeline's landing (the plan). `rt_s` counts from the flip record's onset (`pic_onset_s`, `onset_src` 1), which is a whole microsecond under GLX_OML. The two onsets differed by -0.84 to +1.16 us over 4 runs of 16 trials, and 2 of the 4 runs had a trial past 1 us. The check now compares with `pic_onset_s`, to the ns: 64 of 64 trials exact. `signals_examples` fails on this machine today (an internal guard stop, `late: ... logs full`), with this branch and with `main`'s player (aa6fe1ea) alike: not this change; not looked into |
 | ctest | rigfile, eye, sig, json and player: 40 of 40 (4 webcam tests skipped) |
-| Mutants | player_v2.toml: `gz-01` to `gz-08` (`--sim`, `t_v2_gaze` alone through `YPL_ONLY`) and `gz-09` to `gz-11` (the real path, `real_test.py gaze`): 11 of 11 killed. player_devices.toml `dv-gz-1` and `dv-gz-2`: 2 of 2 killed. Moved anchors, run again and killed: `v2-99`, `v2-138`, `v2-140`, `v2-141`, `v2-148`, `v2-152`, `v2-155`, `dv-04`. After the review: `gz-12` (a held eye flushed before the drain), `gz-13` (samples before the run fed), `gz-14` (the bridge's loss not stopping), `gz-15` (no `late_s` refusal before the devices), `dv-gz-3` (the emulation's buttons with no gaze role): 5 of 5 killed; `dv-gz-2` run again, killed. After the second review (the gate, the pre-run counts): `gz-09`, `gz-12` and `gz-14` (anchors moved) run again, killed |
+| Mutants | player_v2.toml: `gz-01` to `gz-08` (`--sim`, `t_v2_gaze` alone through `YPL_ONLY`) and `gz-09` to `gz-11` (the real path, `real_test.py gaze`): 11 of 11 killed. player_devices.toml `dv-gz-1` and `dv-gz-2`: 2 of 2 killed. Moved anchors, run again and killed: `v2-99`, `v2-138`, `v2-140`, `v2-141`, `v2-148`, `v2-152`, `v2-155`, `dv-04`. More: `gz-12` (a held eye flushed before the drain), `gz-13` (samples before the run fed), `gz-14` (the bridge's loss not stopping), `gz-15` (no `late_s` refusal before the devices), `dv-gz-3` (the emulation's buttons with no gaze role): 5 of 5 killed; `dv-gz-2` run again, killed. With the gate and the pre-run counts: `gz-09`, `gz-12` and `gz-14` (anchors moved) run again, killed |
 | The close | `--test-stall 1.5` alone: 3 of 6 runs hung (the reader thread in `SDL_PushEvent()` on SDL's lock, the main thread in `yeye_close()`, from gdb) before the sinks stop at the close; 6 of 6 ended after, and so did every gaze case since. `test_player_devices`: the gate with no thread (a push in progress, the gate off, no new push, the wait gives up after 100 ms, then returns at once), and a box push held through `pl_xdev_quiet()`: it waits 1.5 s, writes its line, goes on. `dv-gt-1` (no wait), `dv-gt-2` (a push after the gate is off), `dv-gt-3` (no bound) killed |
 
-### The tracker's file (0.18.0, 2026-12-15)
+### Runs with the tracker's file
 
 The Linux desktop (i5-14500, GCC 12.2, Release; AMD RX 6600, X11, a
 display at 60 Hz). No EyeLink is attached: the runs used the fake
@@ -2278,7 +1930,7 @@ refuses a transfer of a name that the open did not give
   in it.
 - The copy's time on a real link: not measured (no tracker).
 
-### Eye trackers and VPixx devices (0.16.0, 2026-12-14)
+### Eye trackers and VPixx devices
 
 The Linux desktop (i5-14500, GCC 12.2, Release; AMD RX 6600, X11, a
 display at 60 Hz). No tracker and no VPixx device is attached: every run
@@ -2326,20 +1978,19 @@ with its own 120 Hz syncs.
   rr-04, rr-05, rr-13 and rr-17 moved with their code (the drain's
   per-record work is now `pl_device_rec()` and `pl_out_match()`).
 
-### pl_check()'s gaps (0.15.0, 2026-11-18)
+### pl_check()'s gaps
 
 The designer's only check of a definition is `pl_check()`
 ([designer.md](designer.md), "Architecture"), so a refusal that a real
 run gives and the check does not is a refusal that the designer does not
-show. 0.14.0 listed three such gaps. Each case below is in
-`test_player_check` (`case_run_only()`); 0.14.0 gives OK to each one.
+show. Each case below is in `test_player_check` (`case_run_only()`).
 Linux desktop (i5-14500, GCC 12.2, Release).
 
 | Gap | The case | Where a real run refuses it | The fix |
 |---|---|---|---|
 | A response trigger's rule on a device role | oddball, the response trigger's code `"$code"`: a rig that binds `resp` to `xid` gives the rule a code at the device's open, so the code must be a number or a lookup by `$response` of numbers | `pl_rule_make()` from `pl_rules_check()`, only for a role that the rig binds to a device. `--sim` does not run it. A scratch program showed it: a `--sim` load with a rig that binds `resp` to `xid`, then `pl_rules_check()` with `args.sim` false, refused with the message below | `pl_rules_check()` runs in the check for each input role that a rig can bind: a role that lists a family other than `keyboard`. The same function, so the same message, and the template as the object. A role that lists only `keyboard` is not checked (its control case gives OK) |
-| The display's tier in the lead-in frames | none | `pl_lead_in()` | None: the refusal depends on the display alone. The check lists `PL_NEED_DISPLAY_TIER` (0.14.0, `case_examples()`) |
-| The data set's streams | Two rdk stimuli `Dots` and `dots`; two traces `Path` and `path`; a trace whose columns repeat `hand_x` (a control named `hand_x` beside the role `hand`'s lane); 17 rdk stimuli. `--sim` refuses the first three with the messages that the check now gives | `yds_stream()` in `pl_dataset_open()` and `v2_trace_stream()` | ysp/dataset.h 0.4.0's `yds_stream_check()`: `yds_stream()`'s checks with no data set, which `yds_stream()` itself runs. One function, `pl_stream()`, makes every stream: through `yds_stream()` in a run, through `yds_stream_check()` in the check. The rdk is the object of its stream, the template of a trace's |
+| The display's tier in the lead-in frames | none | `pl_lead_in()` | None: the refusal depends on the display alone. The check lists `PL_NEED_DISPLAY_TIER` (`case_examples()`) |
+| The data set's streams | Two rdk stimuli `Dots` and `dots`; two traces `Path` and `path`; a trace whose columns repeat `hand_x` (a control named `hand_x` beside the role `hand`'s lane); 17 rdk stimuli. `--sim` refuses the first three with the messages that the check now gives | `yds_stream()` in `pl_dataset_open()` and `v2_trace_stream()` | ysp/dataset.h's `yds_stream_check()`: `yds_stream()`'s checks with no data set, which `yds_stream()` itself runs. One function, `pl_stream()`, makes every stream: through `yds_stream()` in a run, through `yds_stream_check()` in the check. The rdk is the object of its stream, the template of a trace's |
 
 A search for more of the same kind found one: a choice that is not a
 button of a role whose first family is `keyboard` and which lists a
@@ -2352,8 +2003,8 @@ that `pl_tmpl_open()` and `pl_rule_make()` share (`pl_button_of()`).
 The search: a static call graph of the player's sources (GCC's
 `-fcallgraph-info`, with the host's checks and the texture callback
 added as edges), each `pl_fail()` call site, and the branches that a
-check, `--sim` or a real run takes (`checking`, `args.sim`). Of 0.14.0's
-328 refusal sites, 206 are on the check's path. The others, and the
+check, `--sim` or a real run takes (`checking`, `args.sim`). Of 328
+refusal sites, 206 are on the check's path. The others, and the
 sites on the path that only a real run reaches:
 
 | Group | Sites | Why the check does not run them |
@@ -2372,59 +2023,9 @@ response (a response trigger on a role that only the keyboard takes),
 not at load, so a literal code of 300 in a lookup by `$response` loads.
 A check over the levels belongs in ysp/experiment.h's host checks, not in
 a second rule in the player. A response trigger on a role that a rig can
-bind is checked at load now.
+bind is checked at load.
 
-Gates:
-
-- `test_player_check`: 94 checks (70 in 0.14.0). The test built on
-  0.14.0's sources (`PL_CHECK_MUT`): 16 checks fail, in 6 of the 7 new
-  cases; the seventh, the keyboard-only control, passes.
-- ctest from the build tree, `DISPLAY` unset: 129 of 129.
-- The command line, against 0.14.0 (this branch's base, built in
-  scratch): every call of `player_test.py` at 60 and 500 Hz, of
-  `compare.py`, and the examples and the gap packs with three
-  participants each, 880 calls: the same exit code, stdout and stderr
-  (temporary folder names put aside). Of the data files, 7,673 are
-  byte-identical, and 773 `session.json` and rig profiles differ in
-  `player_version`, `headers.dataset`, `rig_profile_sha256` and the
-  profile's `written` date only. One other file differs: the afc2 C
-  program's `.meta` line with the rig profile's hash.
-- Mutants: 12 new for the check (`ck-21` to `ck-25` in
-  player_lower.toml, `ck-r2` to `ck-r5` in player_run.toml, `ck-v1` and
-  `ck-v2` in player_v2.toml, which gets the `check` test), and `ck-r1`
-  with its new anchor: 12 of 12 killed. ysp/dataset.h: `dk-01` to
-  `dk-07`, and `ds-20` and `ds-22` with new anchors: 9 of 9 killed.
-  Every `player` and `check` mutant of the five player lists: 275, of
-  which 255 killed and 20 survived, each as the list expects. The 43
-  `real` mutants did not run: they open a window on the display.
-- ysp/dataset.h's test and the check's test under ASan and UBSan
-  (`setarch -R`): no report. The fuzz target, 2,000 inputs at seed 1:
-  the same summary as 0.14.0's (291 loaded, 130 ran to the end).
-
-### The review of 0.13.1 (0.13.2, 2026-11-17)
-
-A reviewer read the late-input changes of 0.13.0 with no account of
-them but the code and the contracts, and reproduced findings in `--sim`.
-Linux desktop (i5-14500, GCC 12.2, Release).
-
-| Finding | Fix | Test |
-|---|---|---|
-| A `device` `any` role counted a mouse not heard from yet as still, so its first report, late within the bound, could come after a horizon the player used: a timed exit after it went first, silently | `P - B` for an `any` role, no newest stamp (Explanation, "Signal roles on a rig") | `t_v2_any_unseen`: a second mouse's report 3 ms late, a timed exit 1 ms after it; the hit wins. Its control (the newest stamp's claim) gives `timed`. Mutant `v2-152` killed |
-| `bounds` with `device` `any`: two mice's counts reach the bounded integrator out of time order, and the clip depends on the order (`end_y` 2 for 1.21875) | Refused at load, by name | `t_v2_rig_signals` (`anybounds`); mutant `v2-154` killed |
-| A feed with a limit (a key response's end) stopped at its first sample past the limit and claimed input complete to the limit; a sample queued behind it, stamped before the limit, came out under a horizon already used: a guard stop for a report within its bound (0.12.0 on, `--sim` too) | The claim ends before the earliest stamp still queued (`v2_fed_to()`); the response waits for the whole feed | `t_v2_limited_feed` (the reviewer's case); mutant `v2-153` killed with the reviewer's guard message |
-| A full poll buffer dropped a role's counts and only counted them | The session stops, by name | `real_test.py livecap` (`--test-live-cap 16`, 200 reports in a frame); mutant `v2-155` killed |
-| `late_seen_s` missed the samples that a feed with a limit left for the frame's whole feed | Measured as each sample is polled | None: a real run's poll and a key response in one frame |
-
-The samples file got an optional arrival column (`arr_s`) for the first
-test; `--sim` now runs a `device` `any` role. Two mutants' anchors moved
-(`v2-98`, `v2-99`; killed again). `player_test.py`: 82 of 82 at 60 and
-500 Hz. The model's harness, seeds 0 to 299, 10 ms late: 0 mismatches and
-0 guard stops at 60 and 500 Hz. The real cases `signals`,
-`signals_examples` and `livecap` pass (the mutant runner's baseline).
-Not fixed: a removal that SDL's event does not name ("What a
-real-window run needs next").
-
-### Hand-moved mice and the wheel count (0.13.1, 2026-11-17)
+### Hand-moved mice and the wheel count
 
 Linux desktop (i5-14500, GCC 12.2, X11 at 1920x1080 60 Hz, SDL 3.4.18).
 Two USB mice moved by hand: a Dell Universal Receiver and an HP USB
@@ -2439,9 +2040,9 @@ these mice.
 | visuomotor, `device` `click` | Only the bound mouse moved the cursor; the other's 268 reports went to `other_mice`. Both reaches ended on their targets |
 | Each run | 0 frames dropped, `late_seen_s` 0, 0 reports past the bound, 0 samples or inputs lost, no guard stop. Largest `evaluate_s` 1.68 ms (bimanual) |
 
-Found: 0.13.0 counted scroll reports (`YIN_AXIS_WHEEL`) in `raw_mice`'s
-`absolute`, which is for tablets and virtual machines (12 and 2 in two
-runs). 0.13.1 counts them in `wheel`. `real_test.py signals` sends 3
+Scroll reports (`YIN_AXIS_WHEEL`) go to `raw_mice`'s `wheel`, not to
+`absolute`, which is for tablets and virtual machines (counted there, 12
+and 2 scroll reports in two runs). `real_test.py signals` sends 3
 scroll reports and checks `wheel` 3 and `absolute` 0; mutant `v2-151`
 (the wheel's branch removed) killed. `player_test.py`: 80 of 80 at 60
 and 500 Hz. One baseline run of the mutant harness (`signals` and
@@ -2450,7 +2051,7 @@ deleted its log; the failure did not come back in 4 later runs of
 `signals` and 5 of `signals_examples`. Not reached by hand: a bimanual
 trial's end, the reach blocks and visuomotor's rotation.
 
-### Signal roles on a rig (0.13.0, 2026-11-16)
+### Runs with signal roles
 
 Linux desktop (i5-14500, GCC 12.2, Debian 12, X11 at 1920x1080 60 Hz,
 SDL 3.4.18), uinput mice. Explanation: "Signal roles on a rig".
@@ -2464,35 +2065,33 @@ SDL 3.4.18), uinput mice. Explanation: "Signal roles on a rig".
 | Other real cases (`refuse`, `afc2`, `oddball`, 10 trials) | Pass |
 | Mutants | player_v2.toml: 13 new on `--sim` killed, 6 new on the real path killed (`v2-143` to `v2-148`), 2 recorded survivors (`v2-147`: no output shows sig.h's poll time; `v2-150`: no case reaches a waiting frame row across an idle graph's reset). `rr-01` (run.c, its anchor moved): killed |
 
-2026-11-09, the Linux desktop (Debian 12, gcc 12.2, 20 threads), `--sim`
-on the virtual clock, unless the row says otherwise.
+### Format version 1
+
+The Linux desktop (Debian 12, gcc 12.2, 20 threads), `--sim` on the
+virtual clock, unless the row says otherwise.
 
 | Check | Result |
 |---|---|
 | The four worked examples against their C programs (`tests/player/compare.py`) | RDK, 2AFC: every shared column exact, the dots' digest and the steps file included (the program's trial seed from `--trial-seeds`, the 2AFC's timing from `--design-timing`, both test-only). Stroop: exact except columns the format derives differently (`block` text, `too_slow`). Oddball (`trigger_flip.c`): not comparable column for column; the shared mechanism checked instead. The report lists each column |
-| `tests/player/player_test.py` | 41 cases of unusual shapes and of each fix of both reviews (round 2: `to` and `then` and the trial's end, arrays in `vars` and `data`, a key held into another template's trial, yield frames, the load-time bounds, a stimulus left on, the definitions experiment.h 0.1.2 accepts; a lookup in every key type, nesting, `if` on a node and on a step, `loop`, `requeue`, a track that ends early, density, key re-application, stale RDK data, timeouts, any-key responses, a stimulus shown twice, `vars` and `data` of one name, repeated sounds, a backward `at_s`, the walk's budget, the data set): pass |
+| `tests/player/player_test.py` | 41 cases of unusual shapes (`to` and `then` and the trial's end, arrays in `vars` and `data`, a key held into another template's trial, yield frames, the load-time bounds, a stimulus left on, the definitions experiment.h 0.1.2 accepts; a lookup in every key type, nesting, `if` on a node and on a step, `loop`, `requeue`, a track that ends early, density, key re-application, stale RDK data, timeouts, any-key responses, a stimulus shown twice, `vars` and `data` of one name, repeated sounds, a backward `at_s`, the walk's budget, the data set): pass |
 | `tests/player/eval_test.c` | 52 checks: pass |
-| ASan and UBSan (`setarch -R`): the four examples, the unit test, the 40 cases, the comparison, and two review scripts of 31 definitions (the 20-minute RDK trial and 70,000 leaf runs among them) run to their ends | Clean. Each heavy job ran in a 6 GB memory scope; the system tests now stream their data files (peak 18 MB) |
+| ASan and UBSan (`setarch -R`): the four examples, the unit test, the 40 cases, the comparison, and two scripts of 31 definitions (the 20-minute RDK trial and 70,000 leaf runs among them) run to their ends | Clean. Each heavy job ran in a 6 GB memory scope; the system tests now stream their data files (peak 18 MB) |
 | Fuzz, ASan and UBSan: `tests/fuzz/player_fuzz.c` over the corpus of `tests/fuzz/player_corpus.py` (1,015 seeds, every key of ysp/experiment.h's table in a valid definition, arrays in `vars` and `data`, the values 0.1.2 accepts) and the four examples; token swap, byte flip, key insertion, key deletion; a quarter of the inputs with no trial cap; 8 processes | Final code (round 4, `setarch -R` for the build and the run, a 6 GB memory scope, 8 processes, 418 s; 1,017 seeds, with a leaf loop over a track that finishes and an RDK trial past its buffer): 200,000 inputs, 27,316 loaded, 26,441 ran to the end, no report. Round 3: 200,000 inputs, 27,076 loaded, 26,222 ran to the end, no report. The run before it, on the code before the last fix, found one: a `quest` with three stimulus axes read past the one value the player passes (now refused at load) |
 | gcov, `-O0`, the seeds and 30,000 mutated inputs | Final code: `lower.c` 92.2 %, `run.c` 95.1 %, `host.c` 94.4 %, `eval.c` 84.6 % of lines. Reached: a leaf loop ended by a pass with no trials (10 times), a mid-trial RDK flush (29 times). Not reached: the yield on a leaf reopen (a guard, see the mutants) and the full requeue history (the system tests reach it). Not reached in `eval.c`: the AEP dims branch (AEP is refused), defensive cases of value kinds the loader does not produce (`YEXP_V_NONE`, a linspace or choice as a single value, unknown kinds) and errors for types the loader refuses (`no value where a number goes`, a non-contrast gamut, a gamut with no calibration) |
-| Mutants (`tests/mutate/player_{lower,run,eval,host}.toml`, built with the system tests) | Round 4, every list in full: 79 of 79 as expected: 75 killed, 4 kept as survivors with a note (a full row ring, the weight of a leaf open in the per-frame yield, a value's text behind the load's text bound, and the yield on a leaf loop's reopen, a second guard behind the empty-pass rule). `experiment.toml` (round 3): 171 of 171. 2026-11-10, the real window: every `--sim` mutant again, 81 of 81 as expected (r-33 and r-34 moved to the writer's hand-off; r-46, the writer's events in `--sim`, killed); 20 new mutants of the real path (test `real`: `tests/player/mut_real.c` runs `real_test.py`'s oddball, rule, abort, panic and refusal cases with the mutated player, one at a time on the display, 1,883 s): 20 of 20 as expected, 18 killed, 2 kept with a note (rr-08, the rule's codes not told to the collector, needs a press the rule fires on and the collector refuses; rr-10, the writer not drained before `session.json`, is a race the writer wins) |
-| Fix round, 2026-11-10 (the review's findings and decisions A and B) | Mutants: every `--sim` mutant, 82 of 82 as expected (r-47, the wait for the flip record, killed by `t_r5_wait_final`); the real path's, 30 of 30 as expected (each runs only its cases, `YPL_REAL_CASES`, 1,361 s and a rerun of three): 25 killed, 5 kept with a note (rr-08, rr-10, rr-12, rr-16, rr-18: guards that this rig cannot reach). rr-05 and rr-14 survived the first run and each got a stronger check (a code's deadline; a lost code whose next trial has the same code). ysp/response.h 0.9.0: 89 of 89. ASan and UBSan: the `--sim` tests (43 cases, the comparison, the four examples with three participants, the unit tests) and the real cases (the four examples, `noafter`, `lost`, `rule`, `rule2`, `fewer`, the abort, the panic, the refusals; 10 trials each): no report. Fuzz (ASan and UBSan, 4 processes, 152 s): 40,000 inputs, 5,475 loaded, 5,308 ran to the end, no report. ctest 119 of 119 |
-| Fix round 2, 2026-11-10 (the second review's items) | Mutants: every `--sim` mutant, 83 of 83 as expected (run 48, lower 25, host 4, eval 6); the real path's, 34 of 34 as expected (1,576 s, and rr-12 again after its anchor moved, 57 s): 30 killed, 4 kept with a note (rr-08, rr-10, rr-12, rr-16). rr-18 (the row's flag when `after` heard another result), rr-19 (the row keeps the live result), rl-12 (rules with other fires a trial), rl-13 (the override names its roles) and rl-14 (the role check after the screen opens) killed. ysp/response.h 0.9.0: 93 of 93; ysp/device.h `rule-12` to `rule-19`: 8 of 8. ASan and UBSan (`setarch -R`): the `--sim` tests (43 cases, the comparison, the four examples with three participants, the unit tests, 21,292 checks of `response_test`) and the real cases (the four examples, `noafter`, `lost`, `rule`, `rule2`, `lateread`, `fewer`, `maxfires`, the abort, the panic, the refusals; 10 trials each, 238 s): no report; the `--sim` files the same bytes as the Release build. Fuzz (ASan and UBSan, 4 processes, 153 s): 40,000 inputs, 5,475 loaded, 5,308 ran to the end, no report. ctest 119 of 119 |
+| Mutants (`tests/mutate/player_{lower,run,eval,host}.toml`, built with the system tests) | Every list in full: 79 of 79 as expected: 75 killed, 4 kept as survivors with a note (a full row ring, the weight of a leaf open in the per-frame yield, a value's text behind the load's text bound, and the yield on a leaf loop's reopen, a second guard behind the empty-pass rule). `experiment.toml` (round 3): 171 of 171. 2026-11-10, the real window: every `--sim` mutant again, 81 of 81 as expected (r-33 and r-34 moved to the writer's hand-off; r-46, the writer's events in `--sim`, killed); 20 new mutants of the real path (test `real`: `tests/player/mut_real.c` runs `real_test.py`'s oddball, rule, abort, panic and refusal cases with the mutated player, one at a time on the display, 1,883 s): 20 of 20 as expected, 18 killed, 2 kept with a note (rr-08, the rule's codes not told to the collector, needs a press the rule fires on and the collector refuses; rr-10, the writer not drained before `session.json`, is a race the writer wins) |
 | Allocations in `pl_frame` (`player_alloc_test`) | 0 on all four examples; 0 on the frame thread in a real run (`--real`, below) |
 | The comparison (`tests/player/compare.py`) | No exact column differs; timeouts now in the RDK and 2AFC scripts |
-| Full ctest, Linux, `DISPLAY` unset | 120 of 120; the player and experiment tests of the sanitizer build, 9 of 9. 2026-11-10 (this build's set, the real window's code included): 119 of 119 |
-| `--sim` byte identity, 2026-11-10 (v0.2.0 against main's v0.1.0): the 42 cases of `player_test.py`, `compare.py`, and the four examples with three participants each | 459 files: 369 identical; 90 `session.json` files differ in `player_version` only (and in `rig_profile_sha256` where the test made its rig profile again, whose `written` date differs). The same on the ASan and UBSan build. After the fix round: the same 369 identical, the 90 differ in `player_version` and `headers.response` (0.9.0) only. After fix round 2: the same, on the Release and the ASan and UBSan build |
+| Full ctest, Linux, `DISPLAY` unset | 120 of 120; the player and experiment tests of the sanitizer build, 9 of 9. This build's set, the real window's code included: 119 of 119 |
 
 Frame work (`--measure`, Release, i5-14500, no other job of mine running,
 desktop open, load average 1.4 to 2.9, three runs of each of the four
-examples, after round 2): largest frame 29 to 67 us, largest trial start 17
-to 58 us, 0 frames over 16 ms. Before round 2 (load average about 2): 20 to
-50 us and 14 to 32 us. The spread between runs of one example (2AFC: 50 to
-67 us) is as large as the change, so this is no measured regression. The simulated display has no
-GPU cost, so this is the CPU part of a frame only.
+examples): largest frame 29 to 67 us, largest trial start 17 to 58 us,
+0 frames over 16 ms. The spread between runs of one example (2AFC: 50 to
+67 us) is large. The simulated display has no GPU cost, so this is the
+CPU part of a frame only.
 
 RDK flush cost (`--measure`, Release, i5-14500, load average 0.2 to 1.2,
-desktop open, no other job running, 2026-11-10): four RDKs of 200 dots
+desktop open, no other job running): four RDKs of 200 dots
 shown together for three 120 s trials (21,604 frames), so all four flush
 in the same frame. With a 4,096-step buffer the largest frame's work was
 11.5 ms in each of three runs (4 x 4,096 steps: about 0.70 us a step).
@@ -2500,20 +2099,20 @@ With the 64-step buffer it was 219 to 373 us. The two runs' streams are
 identical. A 4,096-step buffer would put a 16 ms frame at risk with five
 or six RDKs; 64 steps keep a flush under 50 us an RDK.
 
-### Two hands and sig.h 0.6.1 (0.11.0, 2026-11-14)
+### Two hands and the guard
 
 A plain two-mouse definition stopped on the guard at 60 Hz with 1 kHz
-samples, one `arm_unverified` at each entry of its state b (the
-coordinator's `repro_unv`): roles lh and rh, both relative; state a exits
-on a hold region of lh (`stay_s` 0.1155), and b exits on `far` (lh), on
-`farr` (rh) and on `after_s`. The hold ends between samples, so the lh
-sample after it finds the hit, and the player arms both hands' controls
-at the hit's time. rh's sample at the same time is not fed yet, so
-`farr`'s past group had no `L` in R, and sig.h 0.6.0 counted it at once
+samples, one `arm_unverified` at each entry of its state b
+(`repro_unv`): roles lh and rh, both relative; state a exits on a hold
+region of lh (`stay_s` 0.1155), and b exits on `far` (lh), on `farr`
+(rh) and on `after_s`. The hold ends between samples, so the lh sample
+after it finds the hit, and the player arms both hands' controls at the
+hit's time. rh's sample at the same time is not fed yet, so `farr`'s
+past group had no `L` in R, and sig.h 0.6.0 counted it at once
 (docs/sig.md, "When the header tests"). sig.h 0.6.1 makes it pending:
 made at its place as before, decided by rh's next sample or the next
-frame (exact), and counted only on what a graph with no window would make
-differently (docs/sig.md, "Pending groups").
+frame (exact), and counted only on what a graph with no window would
+make differently (docs/sig.md, "Pending groups").
 
 The player changes in one place: its guard reads sig.h's counts after a
 trial's flush too, since a group still pending at the flush is counted
@@ -2545,7 +2144,7 @@ each rate is the same on 0.6.0: at 60 Hz condition 1 (a group
 let in inside another's block, seed 109772), at 500 Hz 2 (c) (a cancelled
 group's disarm, seed 109726).
 
-### A 500 Hz display on `--sim` (0.11.0, 2026-11-14)
+### A 500 Hz display on `--sim`
 
 The Linux desktop (i5-14500, Debian 12, liquorix 6.11, GCC 12.2, Release),
 `--sim --sim-hz 500` (2 ms frames) against `--sim` at 60 Hz. A `--sim` run
@@ -2704,7 +2303,7 @@ Checks of 0.11.0 (the same machine):
 | Mutants (`--sim` test, 4 jobs) | `player_v2.toml` 93 of 93 as expected (v2-95 killed; v2-96 kept, a guard), `player_run.toml` 64 of 64 of the `--sim` ones, `player_lower.toml` 26 of 26; the real-path ones (19 and 15) need a display and did not run |
 
 
-### Format version 2 (2026-11-11)
+### Format version 2
 
 The Linux desktop (i5-14500, Debian 12, liquorix 6.11, gcc 12.2, Release),
 `--sim` on the virtual clock.
@@ -2805,110 +2404,15 @@ Tests:
 | Fuzz, `tests/fuzz/player_fuzz.c` over the version 2 seeds (the loader's 8 `v2_*.json` files against the visuomotor pack's table, and the two 3.18 packs); each signal role gets a gain and 20 s of scripted samples; 8 processes | Release: 5,000,000 inputs (about 2 h), 767,844 loaded, 294,751 ran to the end, 1,886,114 with signal roles; no crash. ASan and UBSan (`setarch -R`): 40,000 inputs, 6,130 loaded, 2,395 ran to the end, no report. The version 1 corpus was not run again |
 | Mutants, `tests/mutate/player_{v2,run,lower,host,eval}.toml` (`--sim` test) | `player_v2.toml` 11 of 11 killed. Every other `--sim` mutant as expected: run 45 killed and 3 kept survivors, lower 25 killed, host 4 killed and `h-v2-01` now kept (a guard: the loader refuses a version above 2 first), eval 5 killed and 1 kept. The 35 real-path mutants (test `real`) need a display and were not run |
 
-### The phase 2 review's fix round (0.4.0, 2026-11-11)
+A state row's `end_s` can be before its `t_s`: `t_s` is the entry frame's
+flip onset, `end_s` the visit's end in time. A visit that ends before its
+first frame shows (an `over` row ends at its entry; a response's end a
+few ns before the next frame) has the earlier `end_s`. The two come from
+two clocks, not from one time rounded two ways: frame onsets step by the
+period in whole ns (16,666,667 ns at 60 Hz), and an `after_s` or a press
+counts from an onset in exact ns.
 
-The same machine. Each of the review's 19 items has a case in
-`t_v2_review2` (the reviewer's reproducers) or in `mut_test.c`
-(`case_v2_outcome`), and a mutant where the branch is new.
-
-| Check | Result |
-|---|---|
-| `player_test.py` | 50 cases, 0 failures |
-| `compare.py`, the six examples | No exact column differs; the format classes within their bounds (F25: 765 and 726 path rows, 1 angle; F33: 1 row); the blocks and the tracking rows' `block`, `block_trial`, `perturbation` and `mapping` now compared, exact; every other C column listed as not comparable, with its reason |
-| ctest | Release 122 of 122; ASan and UBSan (`setarch -R`) 121 of 121 |
-| Mutants (`--sim` test) | `player_v2.toml` 24 of 24 killed (v2-12 to v2-24 new; v2-18 survived the first run and `t_v2_review2` got a check); `player_run.toml` r-v2-01 to r-v2-03 killed (r-v2-02 and r-v2-03 survived the first run, then the hold and the late response cases); the other `--sim` mutants as before. `experiment.toml` v031-01 and v031-02 killed |
-| Fuzz, Release, 8 processes, the version 2 seeds and `tests/fuzz/player_v2_seeds` (role-only columns, when tests), one input in 16 with a bad samples line | 5,000,000 inputs, 722,464 loaded, 435,355 ran to the end, 1,761,306 with signal roles; no crash. ASan and UBSan: 40,000 inputs, 5,750 loaded, 3,465 ran to the end, no report |
-| Version 1 identity against main (7078e4d) | 438 of 439 CSV files byte-identical (the other the Stroop C program's, its trials.h version line); `session.json`: `player_version`, `headers.trials`, `headers.gfx`, `headers.experiment`, `pack_id` (94 files) and `rig_profile_sha256` (4) |
-| Version 2 data against 0.3.0 | `target_frames` differs on 159 of 160 visuomotor rows and `reach_target_frames` on 4 bimanual rows (the landing frame now counted, item 7); `streams/frames.csv` has the `flags` column, all 0; every other cell equal |
-| Frame work, pinned to CPU 2, six runs each, mean user time | Visuomotor 0.207 s (sd 0.003) against 0.3.0's 0.212 s; bimanual 1.133 s (sd 0.010) against 1.139 s: no growth. `--measure`, four runs: largest frame 628 to 633 us against 638 to 642 us, and 1,907 to 1,920 us against 1,891 to 1,907 us, one run 2,853 us at frame 24,487 (0.3.0 showed 2,803 us at that frame once) |
-
-### The re-review, F34 and F26 (0.4.1 and 0.5.0, 2026-11-12)
-
-The same machine. The re-review's items B, D to I have cases in
-`t_v2_review3`, F34's in `t_v2_f34` (the reviewer's `v1r.py` cases, the
-window open at the states' end, states that outlast it, the deadline's
-outcome and the latest set, a `from` never shown); F26's in the loader's
-corpus.
-
-| Check | Result |
-|---|---|
-| `player_test.py` | 52 cases, 0 failures |
-| `compare.py`, the six examples | No exact column differs; the format classes within their bounds |
-| ctest | Release 122 of 122; ASan and UBSan (`setarch -R`) 121 of 121 |
-| Mutants (`--sim` test) | `player_v2.toml` 41: 39 killed, 2 kept as guards (v2-35, a frame row whose record never comes; v2-41, the 64-change stop F26 leaves unreachable). v2-37 survived its first run; `deadline_latest_wins` then killed it. `player_lower.toml` l-v2-01 kept (a guard). `experiment.toml` f26-01 to f26-04 killed. The other lists as before |
-| Fuzz, Release, 8 processes, the version 2 seeds | 5,000,000 inputs, 723,855 loaded, 437,963 ran to the end, 1,764,089 with signal roles; no crash. ASan and UBSan: 40,000 inputs, 5,725 loaded, 3,473 ran to the end, no report |
-| Version 1 identity against main (7078e4d) | 438 of 439 CSV files byte-identical (the other the Stroop C program's trials.h version line); `session.json`: versions, `pack_id` (94) and `rig_profile_sha256` (4) |
-| Version 2 data against 0.3.0, the two 3.18 examples | `target_frames` (159 of 160) and `reach_target_frames` (4 of 132) only, as in 0.4.0 |
-| Frame work, CPU 2, six runs each, mean user time | Visuomotor 0.209 s (sd 0.003) against 0.3.0's 0.211 s; bimanual 1.128 s (sd 0.010) against 1.146 s. Largest frame 637 to 641 us against 636 to 646 us, and 1,900 to 1,924 us (one run 2,069 us) against 1,880 to 1,906 us (one run 2,045 us) |
-
-### The final verification (0.10.0, 2026-11-14)
-
-The Linux desktop (i5-14500, GCC 12.2, Release), sig.h 0.6.0 with the
-reviewer's oracle in ctest.
-
-| Check | Result |
-|---|---|
-| ctest | Release 124 of 124; the sanitizers tree (ASan and UBSan, `setarch -R`) 123 of 123 |
-| `player_test.py` | 56 cases, 0 failures; `sig_arms.unverified` 0 in every session |
-| `compare.py`, the six examples | No exact column differs; `unverified` 0 |
-| Version 1 identity against main (7078e4d) | 438 of 439 CSV files byte-identical (the other the Stroop C program's version line); `session.json`: versions and `pack_id` (94 files) and `rig_profile_sha256` (4) |
-| The model's harness, new seeds 82001 to 92000 (9,999 cases) | 1,446 refused (agreed), 429 hangs agreed, 53 mismatches: 51 at a GAP, 2 not (below); no guard stop; `unverified` 0 in all 7,405 sessions run (the shrinker's included) |
-| `GEN_MULTI=1`, 34001 to 39000 (4,999 cases) | 654 refused (agreed), 221 hangs agreed, 25 mismatches, all at a GAP; `unverified` 0 in all 3,682 sessions |
-| Mutants (`--sim` test) | `player_v2.toml` 89 of 89, `player_run.toml` 64 of 64, `player_lower.toml` 26 of 26, `player_eval.toml` 6 of 6, `player_host.toml` 5 of 5 as expected; the 35 real-path ones need a display and did not run |
-| Frame work, CPU 2, six runs each, load average 0.84 at the start and 1.02 at the end | Visuomotor 0.237 s (sd 0.002) against 0.9.0's 0.212 s (sd 0.002); bimanual 1.291 s (sd 0.008) against 1.135 s (sd 0.006): 12 % and 14 % more (0.10.0 on 2026-11-13: 10 %). Largest frame 626 to 645 us against 629 to 632 us, and 1,857 to 1,886 us against 1,891 to 1,909 us; no frame over 16 ms |
-| Arena of a template's graph (4 frames, 1,024 calls, 16,384 writes) | Visuomotor `reach`, 55 nodes: 11,049,136 bytes (8,718,192 with no window); bimanual `reach`, 49 nodes: 10,799,344 (8,471,632); `track`, 38 nodes: 8,926,576 (6,615,760) |
-
-The two mismatches outside a GAP were there before this round (the same
-on the players built 2026-11-13). Both are a tie at one time between a
-key response's end and a region entry from a sample at that time. Seed
-84233: the response exit is listed first and the player takes it (code
-0), the model the region (1). Seed 89320: the region exit is listed
-first, the response exit is the one the player adds, and the player
-takes the response (2), the model the region (0). The check round below
-fixes both by rule 4's list order.
-
-### The check round: ties of a response's end and a hit (0.10.0, 2026-11-14)
-
-The times in both cases are equal to the nanosecond: the press is the
-trial's first onset plus a whole number of frames (`rt_s` 0.400000008
-and 0.500000010), and so are the sample and, in 89320, the state's entry.
-So D20 rule 4 decides: the earliest time, then the list order.
-
-- 89320 was the player's. Its response's end fed the sample at its time,
-  which entered the region; s4's `after_s` exit, 1 ns earlier, came first,
-  and s4's next visit armed the region at that exit's time. sig.h runs the
-  arm again over the sample, so the hit, at the response's time, came
-  after the batch in which the player took the response. The player now
-  drains the hits that an exit of the batch queued before it takes the
-  response. Writing the case found a second path: a state entered on the
-  way to the response's time (a timed exit at that time) drained its
-  entry hits with no response offered, so a region won over an own
-  response exit listed first. The response now stays offered until it is
-  taken (`v2_resp_states()`).
-- 84233 was the model's. It resolved the sample's hit before it fed the
-  press at the same time. It now feeds every input at one time (not two
-  samples) and resolves their exits together (D20 rule 4, cited in
-  `v2model.py`).
-
-`player_test.py`'s `t_v2_ties` has three list orders at one exit's time
-and 89320's path; the player built at 1f61b9f fails two of the four (the own
-response first, and 89320's path). Mutants v2-93 and v2-94.
-
-The same machine, sig.h 0.6.0 after its check round:
-
-| Check | Result |
-|---|---|
-| ctest | Release 124 of 124; the sanitizers tree (`setarch -R`) 123 of 123 |
-| `player_test.py` | 57 cases, 0 failures; `sig_arms.unverified` 0 in every session |
-| The model's harness, seeds 84233 and 89320 | 0 mismatches |
-| New seeds 92001 to 94000 (2,000 cases) | 284 refused (agreed), 83 hangs agreed, 9 mismatches, all at a GAP; no guard stop; `unverified` 0 in all 1,382 sessions (the shrinker's included) |
-| `GEN_MULTI=1`, 39001 to 40000 (1,000 cases) | 139 refused (agreed), 48 hangs agreed, 7 mismatches, all at a GAP; `unverified` 0 in all 967 sessions |
-| The guard's rate on the harness (the coordinator's sample at db38205, seeds 96001 to 99000, 3,000 single-press cases) | 1 case of 3,000 stops on the guard: seed 96549, one `arm_unverified`, the same with 1f61b9f's sig.h (so not from this round); the other 25 mismatches are all at a GAP |
-| `compare.py`, the six examples | No exact column differs; `unverified` 0 (visuomotor and bimanual: 176 arms run again) |
-| Mutants (`--sim` test) | `player_v2.toml` 90 of 91 as expected (796 s, 4 jobs); v2-93 and v2-94 killed. v2-74 (no settle before a response's end) survived: `v2_resp_states()` now runs `v2_timed_to()` to the response's time with the response offered, which settles at that time and drains the hits too, so the mutant is equivalent. It is kept as a guard, expected to survive, with a note: 91 of 91. The other player lists were not run (their files did not change) |
-| Frame work, CPU 2, six runs each, load average 1.82 at the start (falling from the mutant run; nothing else ran) and 1.54 at the end | Visuomotor 0.239 s (sd 0.003) against 1f61b9f's 0.235 s (sd 0.003) and 0.9.0's 0.211 s; bimanual 1.308 s (sd 0.006) against 1.291 s (sd 0.007) and 1.133 s: 1 % to 2 % above 1f61b9f, 13 % and 15 % above 0.9.0. Largest frame 639 to 693 us (1f61b9f 627 to 749 us), and 1,884 to 1,895 us (1,858 to 1,883 us); no frame over 16 ms |
-
-### sig.h's `arm_unverified` and the guard (2026-11-14)
+### sig.h's `arm_unverified` and the guard
 
 The same machine. sig.h counts an arm outside the shapes whose result is
 verified (docs/sig.md, "Exactness"); `sig_arms.unverified` sums it, and
@@ -2920,9 +2424,9 @@ late report or a group that an input lets in is counted at an input).
 | `player_test.py`, before the guard | 56 cases; `unverified` 0 in every session (342 arms run again) |
 | `compare.py`, the six examples, before the guard | `unverified` 0 (visuomotor and bimanual: 176 arms run again) |
 | The model's harness, before the guard (seeds 72001 to 82000; `GEN_MULTI=1`, 29001 to 34000) | 57 and 22 mismatches, all at a GAP, as at 085bbb6. `unverified` above 0 in 4 of 4,878 sessions (41 arms) and 3 of 2,394 (16): one shape, condition 2 (b). A waiting arm at `τ`, then at the same `τ` a later waiting group whose disarm meets it (the state exits at the time its control was armed for), and one input lets both in |
-| The same, with the guard, after the reviewer's next round (2 (b)'s exception takes a group of an arm and disarms; condition 3 for groups that wait only) | 57 and 22 mismatches, all at a GAP; `unverified` 0 in all 7,272 sessions; no guard stop. `player_test.py` and the six examples: 0 |
+| The same, with the guard (2 (b)'s exception takes a group of an arm and disarms; condition 3 for groups that wait only) | 57 and 22 mismatches, all at a GAP; `unverified` 0 in all 7,272 sessions; no guard stop. `player_test.py` and the six examples: 0 |
 
-### The samples before a trial's start (2026-11-14)
+### The samples before a trial's start
 
 The same machine. The player fed a frame's samples after the trial
 start's reset and arms at the onset (`run.c`, `pl_start_trial()` before
@@ -2944,7 +2448,7 @@ samples first:
 | `player_test.py` | 56 cases, 0 failures. Of 1,508 CSV files one differs: `vm_rows_final`'s `streams/path.csv`: its rows at the trial's onset are 6 with the hand's tier and device (were 7 with tier 0 and device 0, the peak's value after the reset); the other 57 rows are unchanged |
 | Version 1 identity | Every version 1 CSV file byte-identical (`session.json` differs in `rig_profile_sha256` only, a rig profile written again) |
 
-### sig.h 0.6.0's window and the settle at the onset (0.10.0, 2026-11-13)
+### sig.h's window and the settle at the onset
 
 The same machine. ysp/sig.h 0.6.0 (an arm in the past runs the graph
 again; an arm completes its detect's hold met by its time), the settle at
@@ -2962,87 +2466,12 @@ and the guard on a changed past.
 | Mutants (`--sim` test) | `player_v2.toml` 74 of 74 as expected (v2-73 to v2-77 new; v2-61 now equivalent: the settle's drain does its work); `player_run.toml` 62 of 62 of the `--sim` ones (r-v2-02 not reached now, kept with a note; the 19 real-path ones need a display and did not run) |
 | The model's s19383 (14ec8af) | s1 goes back to itself by `after_s` at the time its hold ends (the exit wins by list order). sig.h's re-arm at that time completes the old hold and queues its hit; the player drained it with the new arm's generation, so the next visit ended at its own entry. An arm's hits are at or after its time, after it for a hold: a hit before is the earlier arm's (`vm_rearm_tie`; mutants v2-78 to v2-80 killed). Then v2-model at 9779055 (its `diff.py`): seeds 1 to 19,999, 4 mismatches, all at a GAP (851, 12130, 13283, 16049); `GEN_MULTI=1`, seeds 1 to 4,999, 0; the fixed set 50 of 50. ctest Release 123 of 123, sanitizers 122 of 122; `player_test.py` 56 cases, 0 failures |
 | The model's s21418 and seven more (0b20b3c) | An arm made at a frame with a past time (an F40 timed exit taken a frame late) ran the graph again and found the crossing after its time, but sig.h did not hand that hit out again: the detect's earlier arm had handed out an equal one, which the player dropped as that arm's. sig.h now hands out the armed detect's hits from the new arm on (`vm_rearm_found`; sig mutants 236 and 237, and 210, 217, 235: 5 of 5). `player_test.py` and `compare.py` check the reference model's state-row invariant (entry times and frames never go back) on every v2 run; the v2 fuzz seeds keep it. v2-model at 1d0ea00 (its `diff.py`): seeds 1 to 21,999, 4 mismatches, all at a GAP (851, 7516, 13283, 16049), and 12 rows that end before their entry in both (an `after_s` exit counted from the entry frame's onset: the GAP after-before-entry; 315, 1496, 2418, 3647, 6673, 9485, 11368, 12353, 15993, 19685, 19818, 20380); `GEN_MULTI=1`, seeds 1 to 4,999, 1 mismatch at a GAP (313) and 4 such rows in the player (313, 1496, 3230, 4265; the model has 4190 too); the fixed set 50 of 50. ctest Release 123 of 123, sanitizers 122 of 122; `player_test.py` 56 cases, 0 failures; `compare.py` no exact column differs |
-| F41, "clamp to entry" (decided 2026-11-13) | A timed exit's time is the later of its entry frame's onset plus the duration and the entry (`v2_after_t()`; for an until's timeout, the wait's entry). `vm_after_clamp`, `vm_timeout_clamp`; mutants v2-81 and v2-82 killed, v2-15 and v2-48 follow the code |
+| F41, "clamp to entry" | A timed exit's time is the later of its entry frame's onset plus the duration and the entry (`v2_after_t()`; for an until's timeout, the wait's entry). `vm_after_clamp`, `vm_timeout_clamp`; mutants v2-81 and v2-82 killed, v2-15 and v2-48 follow the code |
 | Fuzz, Release, 8 processes (2 h 22 min) | 5,000,000 inputs, 725,751 loaded, 439,487 ran to the end (as 0.9.0); 88,776,145 arms run again, 0 fallbacks, 0 superseded, retracted or stale, no guard stop. ASan and UBSan: 40,000 inputs, 687,745 arms run again, all else 0, no report |
 | Version 1 identity against main (7078e4d) | 438 of 439 CSV files byte-identical (the other the Stroop C program's version line) |
 | Frame work, CPU 2, six runs each, load average 2.20 at the start and 1.94 at the end (5-minute 3.67) | Visuomotor 0.233 s (sd 0.003) against 0.3.0's 0.212 s; bimanual 1.255 s (sd 0.006) against 1.145 s (sd 0.008): about 10 % more than 0.9.0 (0.205 s and 1.133 s), the window's checkpoint at each frame and the settle. Largest frame 642 to 653 us against 636 to 646 us, and 1,915 to 1,997 us against 1,884 to 1,938 us (one 0.3.0 run at 2,791 us) |
 
-### Rule 2 through sig.h 0.5.0, the model's later findings (0.9.0, 2026-11-12)
-
-The same machine. ysp/sig.h 0.5.0's arm in the past (the user's decision
-on `refound-in-frame`), the model's runs against 9b82be2 (s4548, the
-script's overlap check in ns, a window with no time), `t_v2_findings`
-(renamed from `t_v2_model`: the v2-model branch adds a function of that
-name).
-
-| Check | Result |
-|---|---|
-| The model's harness, v2-model at bd10c2e | Seeds 0 to 19,999: 20,000 cases, 2,628 refusals agreed, 4 mismatches, all at a GAP (1 `refound-in-frame`, 2 `future-arm-hit`, 1 `arm-order`); was 26 with 21 `refound-in-frame`. The one left: the model lands a visit's steps on rule 5's second evaluate before it takes that visit's arm-made hit; the player takes the hit at the arm, before the evaluate (item 2's one rule), so the step does not land. `GEN_MULTI=1`, seeds 0 to 4,999: 0 mismatches. The fixed set (`--fixed`): 50 cases, 0 failures |
-| `player_test.py` | 55 cases, 0 failures |
-| `compare.py`, the six examples | No exact column differs; every CSV byte-identical to 0.8.0's run, the 3.18 examples included |
-| ctest | Release 122 of 122; ASan and UBSan (`setarch -R`) 121 of 121 |
-| Mutants (`--sim` test) | `player_v2.toml` 69 of 69 as expected; `player_run.toml` 62 of 62 (r-v2-13 and r-v2-14 new). Two drains of the arms' hits before the next sample (v2-73, v2-74) survived: sig.h's catch-up already gives the right value, so they are not in the code |
-| Fuzz, Release, 8 processes | 5,000,000 inputs, 725,751 loaded, 439,487 ran to the end; no input with every deadline given, no states and no open until stopped at the budget. ASan and UBSan: 40,000 inputs, no report |
-| Version 1 identity against main (7078e4d) | 438 of 439 CSV files byte-identical (the other the Stroop C program's version line) |
-| Frame work, CPU 2, six runs each, load average 0.10 at the start and 0.37 at the end (5-minute 1.49) | Visuomotor 0.205 s (sd 0.004) against 0.3.0's 0.213 s; bimanual 1.133 s (sd 0.007) against 1.147 s (sd 0.006). Largest frame 629 to 639 us against 639 to 643 us, and 1,890 to 1,918 us against 1,879 to 1,915 us. A first set, at a 5-minute load of 4.45, had two visuomotor runs at 776 and 857 us; the quiet set did not repeat them |
-
-### The reference model's findings and F40 (0.8.0, 2026-11-12)
-
-The same machine. An independent model of version 2 timing (branch
-`v2-model`, `tests/model/`) generated the cases; `t_v2_findings` has one
-test a finding.
-
-| Check | Result |
-|---|---|
-| The model's harness (`diff.py`), the v2-model branch at c6a2a38 | Seeds 0 to 1999: 2,000 cases, 268 refusals agreed, 91 hangs agreed, 5 mismatches, all at a GAP (4 `refound-in-frame`, 1 `future-arm-hit`); none outside the GAP list. Seeds 0 to 19,999: 26 mismatches, all at a GAP (21 `refound-in-frame`). The first run of the round, with only items 1 and 3 in: 70 of 2,000, 36 outside the GAP list |
-| `player_test.py` | 55 cases, 0 failures (`t_v2_findings` new; `t_v2_rule5` follows F40) |
-| `compare.py`, the six examples | No exact column differs |
-| ctest | Release 122 of 122; ASan and UBSan (`setarch -R`) 121 of 121 |
-| Mutants (`--sim` test) | `player_v2.toml` 69 of 69 as expected (v2-60 to v2-72 new, less two found equivalent and removed with their code; v2-10 now an equivalent guard); `player_run.toml` 60 of 60 (r-v2-09 to r-v2-12 new) |
-| Fuzz, Release, 8 processes | 5,000,000 inputs, 725,751 loaded, 439,487 ran to the end; no input with every deadline given, no states and no open until stopped at the budget. ASan and UBSan: 40,000 inputs, no report |
-| Version 1 identity against main (7078e4d) | 438 of 439 CSV files byte-identical (the other the Stroop C program's version line) |
-| Frame work, CPU 2, six runs each, load average 0.49 at the start and 0.71 at the end (5-minute 4.32) | Visuomotor 0.210 s (sd 0.003) against 0.3.0's 0.211 s; bimanual 1.137 s (sd 0.011) against 1.149 s (sd 0.007). Largest frame 632 to 639 us against 638 to 645 us, and 1,893 to 1,930 us against 1,883 to 1,952 us |
-
-### The final review (0.7.0, 2026-11-12)
-
-The same machine. Cases in `t_v2_review5` (the reviewer's `n*.py`,
-pressed and silent where a response is in them). The reviewer's 0.6.0 build fails 14 of its
-checks.
-
-| Check | Result |
-|---|---|
-| `player_test.py` | 54 cases, 0 failures |
-| `compare.py`, the six examples | No exact column differs; the format classes within their bounds |
-| ctest | Release 122 of 122; ASan and UBSan (`setarch -R`) 121 of 121 |
-| Mutants (`--sim` test) | `player_v2.toml` 59: 57 killed, 2 kept guards (v2-35; v2-41, the guard on changes at one time); v2-50 to v2-59 new, v2-44 and v2-47 replaced. `player_run.toml` 56 of 56 as expected (r-v2-05 to r-v2-08 new). `experiment.toml` 310 of 310 as expected |
-| Fuzz, Release, 8 processes | 5,000,000 inputs, 725,751 loaded, 439,487 ran to the end; 248,426 budget stops, none with every deadline given, no states and no open until. ASan and UBSan: 40,000 inputs, 5,775 loaded, no report |
-| Version 1 identity against main (7078e4d) | 438 of 439 CSV files byte-identical (the other the Stroop C program's version line); `session.json`: versions, `pack_id` (94), `rig_profile_sha256` (4) |
-| Frame work, CPU 2, six runs each, load average 0.36 at the start and 0.61 at the end (the 5-minute average 3.98, from the jobs before) | Visuomotor 0.212 s (sd 0.005) against 0.3.0's 0.212 s (sd 0.004); bimanual 1.138 s (sd 0.006) against 1.145 s (sd 0.009). Largest frame 629 to 638 us against 639 to 646 us, and 1,881 to 1,897 us against 1,882 to 1,921 us. `trials.csv` against 0.3.0: `target_frames` (159 of 160) and `reach_target_frames` (4 of 132) only, as before |
-
-A state row's `end_s` can be before its `t_s`: `t_s` is the entry frame's
-flip onset, `end_s` the visit's end in time. A visit that ends before its
-first frame shows (an `over` row ends at its entry; a response's end a
-few ns before the next frame) has the earlier `end_s`. The two come from
-two clocks, not from one time rounded two ways: frame onsets step by the
-period in whole ns (16,666,667 ns at 60 Hz), and an `after_s` or a press
-counts from an onset in exact ns.
-
-### The third re-review and F37 (0.6.0, 2026-11-12)
-
-The same machine. Cases in `t_v2_review4` (the reviewer's `r*.py`,
-pressed and silent where a response is in them).
-
-| Check | Result |
-|---|---|
-| `player_test.py` | 53 cases, 0 failures |
-| `compare.py`, the six examples | No exact column differs; the format classes within their bounds |
-| ctest | Release 122 of 122; ASan and UBSan (`setarch -R`) 121 of 121 |
-| Mutants (`--sim` test) | `player_v2.toml` 49: 47 killed, 2 kept guards; `player_run.toml` r-v2-04 killed; `experiment.toml` 300 of 300 as expected (f37-01, f37-02, f26-05 to f26-07 new, killed) |
-| Fuzz, Release, 8 processes | 5,000,000 inputs, 723,839 loaded, 438,162 ran to the end; 248,039 budget stops, 1 of them with every deadline given, no states and no open until: a trial of 61 s against the 60 s budget, not a hang. ASan and UBSan: 40,000 inputs, no report |
-| Version 1 identity against main (7078e4d) | 438 of 439 CSV files byte-identical (the other the Stroop C program's version line); `session.json`: versions, `pack_id` (94), `rig_profile_sha256` (4). F37 refuses no version 1 file in the repository |
-| Frame work, CPU 2, six runs each, load average 0.33 at the start and 0.48 at the end | Visuomotor 0.210 s (sd 0.003) against 0.3.0's 0.213 s; bimanual 1.151 s (sd 0.010) against 1.143 s (sd 0.009): within the spread. Largest frame 629 to 661 us (one run 1,658 us) against 640 to 649 us, and 1,881 to 1,895 us (one run 2,195 us) against 1,894 to 1,968 us |
-
-### A real window (2026-11-10)
+### A real window
 
 The machine: the Linux desktop (Debian 12, kernel 6.11.5-liquorix, Xorg
 21.1, Mesa 22.3.6 on an AMD RX 6600, one 1920 x 1080 output at 60 Hz,
@@ -3052,30 +2481,6 @@ mine running, one run at a time. `tests/player/real_test.py` played the
 participant: a uinput keyboard (or an emulated LINE board), pressing the
 correct key 0.35 to 0.6 s after the expected onset, silent on every
 seventh trial; the oddball's trigger role a TriggerBox on a pty pair.
-
-| Example | Trials, run time | Load average (1 min), before / after | Frames | Dropped | Residual, \|max\| / \|p99\| | Tier | Largest frame work (`--measure`) | Responses checked |
-|---|---|---|---|---|---|---|---|---|
-| RDK | 30, 60.8 s | 1.22 / 1.12 | 3,494 | 0 | 3.2 / 1.8 us | 1 | 222 us; trial start 39 us | 26 of 26 |
-| 2AFC (staircase, QUEST+) | 30, 55.8 s | 1.03 / 1.01 | 3,194 | 0 | 8.2 / 1.8 us | 1 | 242 us; trial start 84 us | 26 of 26 |
-| Stroop | 36, 66.0 s | 0.93 / 1.02 | 3,807 | 0 | 3.2 / 1.8 us | 1 | 368 us; trial start 40 us | 31 of 31 |
-| Oddball (keyboard, TriggerBox) | 16, 31.2 s | 0.93 / 0.96 | 1,713 | 0 | 2.8 / 1.8 us | 1 | 251 us; trial start 49 us | 14 of 14 |
-| Oddball (LINE board, rule) | 16, about 31 s | 0.88 / 0.89 | 1,712 | 0 | 2.2 / 1.8 us | 1 | 113 us; trial start 55 us | 14 of 14 |
-
-After the fix round (2026-11-10, 08:36 to 08:45, the same machine and
-conditions; the wait for the flip record, the outputs counted at the
-row's write, the tier rule):
-
-| Example | Trials, run time | Load average (1 min), before / after | Frames | Dropped | Residual, \|max\| / \|p99\| | Tier | Largest frame work | Responses checked |
-|---|---|---|---|---|---|---|---|---|
-| RDK | 30, 60.8 s | 0.65 / 0.84 | 3,494 | 0 | 7.2 / 2.2 us | 1 | 323 us; trial start 32 us | 26 of 26 |
-| 2AFC | 30, 55.9 s | 0.78 / 1.01 | 3,194 | 0 | 7.2 / 1.8 us | 1 | 217 us; trial start 71 us | 26 of 26 |
-| Stroop | 36, 66.1 s | 0.93 / 0.98 | 3,807 | 0 | 8.2 / 1.8 us | 1 | 225 us; trial start 48 us | 31 of 31 |
-| Oddball (keyboard, `--allow-below-tier`) | 16, 31.2 s | 0.90 / 0.94 | 1,712 | 0 | 7.8 / 2.2 us | 1 | 230 us; trial start 34 us | 14 of 14 |
-| Oddball (LINE board, rule, tier 1 from a bounds fixture) | 16, about 31 s | 0.81 / 0.91 | 1,712 | 0 | 16.9 / 1.8 us | 1 | 77 us; trial start 50 us | 14 of 14 |
-
-After fix round 2 (2026-11-10, 10:03 to 10:13, the same machine and
-conditions; the landing frame's record settles the wait, the row from the
-final result, owed per channel, the role check before the screen):
 
 | Example | Trials, run time | Load average (1 min), before / after | Frames | Dropped | Residual, \|max\| / \|p99\| | Tier | Largest frame work | Responses checked |
 |---|---|---|---|---|---|---|---|---|
@@ -3091,18 +2496,15 @@ max 90.1 us. `lateread` (a press stamped before the flip record, read
 after it): 7 trials, each row the final result. `maxfires` (templates
 with 1 and 2 fires a trial): refused at the start naming both. The
 allocation count: 0 on the frame thread, all four examples. The 2AFC's
-403 us frame was frame 93, early in the run, as before.
+403 us frame was frame 93, early in the run.
 
-The review's cases, each 16 trials: `noafter` (the oddball with no
-`after`): every row's `trig_lag_max_s` is its out rows' largest lag to
-the nanosecond (it was the flip's 2 us; the frame loop's code, 0.4 to
-13 ms, was lost); `lost` (one code at a flip never written, the next
-trial's code the same): that trial `trig_failed` 1, every other code in
-its own trial; `rule2` (a template with no response trigger on the LINE
-role): 34 bytes on the pty, no response code in its trials (before: a
-101 or 102 in each); `fewer` (two templates with other choices): refused
-at the start naming both (before: it ran and sent 102 for a template
-with only `left`).
+More cases, each 16 trials: `noafter` (the oddball with no `after`):
+every row's `trig_lag_max_s` is its out rows' largest lag to the
+nanosecond; `lost` (one code at a flip never written, the next trial's
+code the same): that trial `trig_failed` 1, every other code in its own
+trial; `rule2` (a template with no response trigger on the LINE role):
+34 bytes on the pty, no response code in its trials; `fewer` (two
+templates with other choices): refused at the start naming both.
 
 - A response checked: the response column is the key sent, `rsp_tier`
   is 0 (the kernel's evdev time), the response's time lies inside the
@@ -3120,7 +2522,7 @@ with only `left`).
   copy in Python. The bytes on the pty were the codes `events.csv` lists,
   each followed by its pulse's 0, with the box's 0 at open and 0xFF at
   close: 62 bytes.
-- Before the writer thread: the 2AFC's frame 933 took 17.9 ms in each of
+- Without the writer thread: the 2AFC's frame 933 took 17.9 ms in each of
   three runs (one late frame, `residual_s` 16.7 ms). `strace -T` put it in
   a `write()` of `frames.csv` (17.8 ms); it repeated every 5 s under
   strace, the kernel's writeback period (`dirty_writeback_centisecs` 500).
@@ -3150,15 +2552,15 @@ with only `left`).
   the refusals: no report. The `--sim` tests: the unit test, the 42 cases,
   the comparison and the four examples with three participants each, no
   report, and the same bytes as the Release build.
-- Fuzz, after the change (ASan and UBSan, `setarch -R`, a 6 GB scope, 4
+- Fuzz (ASan and UBSan, `setarch -R`, a 6 GB scope, 4
   processes, 233 s): 60,000 inputs over the 1,017 seeds and the four
   examples, 8,197 loaded, 7,945 ran to the end, no report. The target
   stays `--sim`.
 
-## Explanation: signal roles on a rig (0.13.0)
+## Explanation: signal roles on a rig
 
 G18's player part (devices_spec.md 11.2, "The signal block", build order
-step 2). Decided by the user on 2026-11-16: a mouse is bound by a click,
+step 2). The decisions: a mouse is bound by a click,
 an adapter is a named preset, display units convert through the
 profile's `view`, and a removed mouse is replaced by a click.
 
@@ -3168,9 +2570,9 @@ profile's `view`, and a removed mouse is replaced by a click.
 | The lowering | The `--sim` adapter's source and integrator, at `per_count` times the units' factor, with the bounds times the factor. A lane with a negative scale runs mirrored (gain `-q`, bounds `[-hi, -lo]`) and a scale node of -1 turns it back | sig.h bounds a lane only with a positive gain ("flip with affine") |
 | The input | Once a frame, at the frame's start, the player drains the screen's queue (`pl_v2_poll_screen()`). A role's raw mouse samples go to its graphs, their device made the role's (as `--sim`'s); every other input waits for the collectors, which get it where `yrsp_feed_screen()` fed them | The trial's reset at this onset must come after the samples polled before it. A role's samples go to no collector: at 1 kHz a mouse they filled the collectors' buffer in long frames (226 inputs lost under 40 busy loops on 20 cores) |
 | `P` | When the poll started (`yrt_now_ns()`), for the horizon and for `ysig_frame_in.poll_ns` | sig.h's contract: input is known up to the poll. A real run polls before the onset; with the onset as `P`, every report between the two was late input |
-| A click | Binds the first role that waits (definition order), refused for device 0 or a bound mouse, at any frame | A trial that waits on a role whose mouse was removed ends only on that role's input: the first build bound only between trials and hung |
-| `device` `any` | The role is complete to `P - B`; no newest stamp raises it (0.13.2) | A mouse not heard from yet can send a report stamped before another mouse's newest, within its bound. 0.13.0 took the least of each seen mouse's `max(S(d) - 1, P - B)` and counted a mouse not seen yet as still: a timed exit after such a report went first, silently (the review of 0.13.1) |
-| `device` `any` with `bounds` | Refused at load (0.13.2) | Every mouse feeds one integrator. A report late within its bound reaches it after another mouse's later counts; a sum does not depend on that order, a bound's clip does (the review of 0.13.1: `end_y` 2 for 1.21875) |
+| A click | Binds the first role that waits (definition order), refused for device 0 or a bound mouse, at any frame | A trial that waits on a role whose mouse was removed ends only on that role's input: binding only between trials hangs |
+| `device` `any` | The role is complete to `P - B`; no newest stamp raises it | A mouse not heard from yet can send a report stamped before another mouse's newest, within its bound. The least of each seen mouse's `max(S(d) - 1, P - B)`, with a mouse not seen yet counted as still, lets a timed exit after such a report go first, silently |
+| `device` `any` with `bounds` | Refused at load | Every mouse feeds one integrator. A report late within its bound reaches it after another mouse's later counts; a sum does not depend on that order, a bound's clip does (`end_y` 2 for 1.21875 in `t_v2_rig_signals`) |
 | The trial's flush (a real run) | Waits for the input to the barrier as it was at the trial's end, not to the graph's newest input | The graph still takes every sample, so its newest input moves on. A report after the trial's end that comes after the flush goes into its integrator (sig.h's H1): exact, as an integrator with no bounds sums in any order and a bounded one has one mouse `--sim` keeps the newest, which a pen's held value needs (seed 102928) |
 | A graph with no trial (any bound above 0) | Reset (`ysig_reset_trial()`) at the horizon over every role after each poll, unless its trial's flush waits or its frame trace rows wait for their records | It takes every sample (its adapters) but no frame, so it takes no checkpoint: its logs filled, a late report fell back, and the guard stopped bimanual (v0.12.0 too, in `--sim` with 2 and 3 ms late hands at 500 reports a second). A trial reset clears an experiment node's ring, which a waiting frame row reads |
 | `late_frames` in a real run | Counts nearly every frame with motion (bimanual 901 of 971, visuomotor 847 of 956) | A frame shows the input to its poll; the reports between the poll and the onset arrive at the next poll and change what it would have shown. In a real run it measures motion, not lateness |
@@ -3178,7 +2580,7 @@ profile's `view`, and a removed mouse is replaced by a click.
 A raw mouse's lateness: the player's `late_seen_s` per role (`session.json`)
 is the largest `P' - t` of a sample, where `P'` is the poll before the one
 that read it. Linux desktop (i5-14500, 20 threads, GCC 12.2, 60 Hz), two
-uinput mice at 1 kHz each for 60 s, 2026-11-16:
+uinput mice at 1 kHz each for 60 s:
 
 | Load | `late_seen_s` | Reports past the 4 ms bound |
 |---|---|---|
@@ -3192,7 +2594,7 @@ SCHED_OTHER; a rig that oversubscribes its cores gets stops, not wrong data.
 Frame work (`--measure`, the same machine, two mice at 1 kHz each, 30 s,
 idle): p50 183 us, p99 215 us, max 270 us; no frame over the period.
 
-## Explanation: gaze roles on a rig (0.19.0)
+## Explanation: gaze roles on a rig
 
 signal_spec.md 15.5 (a gaze-contingent window) on the player, gap G18's
 eye part. The profile's side is docs/device.md, "The eye adapter".
@@ -3251,14 +2653,14 @@ real tracker, and a 500 Hz display (8 events a frame).
   builds the player there and runs `--sim`; no real run was made.
 - A photodiode run for the display's onsets and a line-in run for a
   sound: the tiers in the data are the screen's software times. The
-  player applies the profile's `display.onset_offset_s` (0.20.0), but no
+  player applies the profile's `display.onset_offset_s`, but no
   run here had a measured one. A sound
   in a real run uses `YAU_BACKEND_AUTO` (ALSA exclusive on Linux); no
   worked example has one, and no real run played one.
 - A real response box (XID) and a real trigger box: the devices here were
   a TriggerBox and a LINE board emulated on pty pairs.
 - `clock.csv`: the devices' clock fits are not logged. An eye tracker's
-  CLOCKS records (0.20.0) are in `streams/<role>_clocks.csv`; its fits
+  CLOCKS records are in `streams/<role>_clocks.csv`; its fits
   are not.
 - The loop as ysp/app.h's `yscr_run` when rig_spec 4.2.1 exists: `pl_run`
   and `pl_frame` are its two parts.
@@ -3272,13 +2674,13 @@ real tracker, and a 500 Hz display (8 events a frame).
   no pen events), an absolute pointer, a stream sample; a stable mouse
   key for unattended sessions; the calibration procedure of signal_spec
   5.5; a photodiode run for the cursor's latency.
-- Gaze roles (0.19.0): Pupil gaze on the display (ysp/eye.h's
+- Gaze roles: Pupil gaze on the display (ysp/eye.h's
   `desc.map` and its surface markers); a webcam role (refused at open);
   a measured `late_s` for each tracker model; the cursor's `lowpass_hz`
   and `also` of signal_spec 15.5 (not in the format).
 - The role samples as input rows of `events.csv` (F30).
-- An EyeLink file after a reconnect (0.18.0 opens none, so the file ends
-  at the loss), and the time of a copy on a real link.
+- An EyeLink file after a reconnect (the player opens none, so the file
+  ends at the loss), and the time of a copy on a real link.
 - Recording per trial in place of per session (EyeLink's usual
   `start_recording` at each trial, with a `TRIALID` message): smaller
   files and a drift check between trials, but a gap of 10 to 50 ms at each
@@ -3288,7 +2690,7 @@ real tracker, and a 500 Hz display (8 events a frame).
   `drift_check`).
 - A Pupil Labs device records into its own app when the player starts its
   recording; nothing copies that recording (documented in "How-to: use an
-  eye tracker or a VPixx device", 0.18.0).
+  eye tracker or a VPixx device").
 - A run with a real EyeLink, a real Pupil device and a real VPixx device:
   every run here used the fakes of tests/adapt.
 - A VPixx role's output tier: ysp/rigfile.h has no rule (devices_spec.md
@@ -3296,14 +2698,14 @@ real tracker, and a 500 Hz display (8 events a frame).
 
 ## Not verified
 
-- Gaze roles (0.19.0) on a real tracker: the runs used `--sim` and the
+- Gaze roles on a real tracker: the runs used `--sim` and the
   mouse emulation. A real EyeLink's or Pupil device's lateness, a lost
   eye's PROXIMITY, and the pairing of `both` with a tracker's own event
   order were not seen.
 - The close's gate with a real second thread: the tests hold a push on
   the test's own thread. This is also true for the early end's close of
-  a tracker (0.21.0).
-- A `parallel` role on a real port (0.21.0): no port is installed here,
+  a tracker.
+- A `parallel` role on a real port: no port is installed here,
   so only the failed open of a missing port ran.
 - `before_start` while a click binds a mouse, and the track losses
   before the session's start: no test has a gaze role beside a raw
@@ -3313,26 +2715,26 @@ real tracker, and a 500 Hz display (8 events a frame).
   display, photodiode run, GLX_OML swap events at 2 ms or flip-record lag in
   frames was measured. `PL_RECORD_LAG_NS` keeps 60 Hz's 2 frames as a time.
 - Signal roles on real hardware mice: the tests use uinput mice
-  (tests/player/real_test.py, `signals` and `signals_examples`), on Linux
-  X11 only. Three short runs with hand-moved mice (Results, 0.13.1) did
-  not reach a bimanual trial's end, the reach blocks or visuomotor's
-  rotation. No Windows or macOS run was made.
+  (tests/player/real_test.py, `signals` and `signals_examples`), on
+  Linux X11 only. Three short runs with hand-moved mice (Results,
+  "Hand-moved mice and the wheel count") did not reach a bimanual
+  trial's end, the reach blocks or visuomotor's rotation. No Windows or
+  macOS run was made.
 - `pl_v2_poll_screen()` under player_alloc_test: the alloc case runs the
   four examples without signal roles. A click prints to the console
   (stdio).
 - The sound lead on a real device at 500 Hz: `--sim` has the null device,
   and no test sees when a sound is scheduled.
 
-- A real run on Windows or macOS, and the MSVC, MinGW and macOS builds
-  themselves until CI runs them (the CI lines are new).
+- A real run on Windows or macOS.
 - A photodiode or line-in measurement: no tier here is a measured one.
 - A real XID box, parallel port or trigger box; a role with direction
   `both` (it opens as an output; its events go to the input bridge; no
   rule).
-- The EyeLink file's open, close and copy (0.18.0) on a real Host PC: the
+- The EyeLink file's open, close and copy on a real Host PC: the
   fake writes its file at once. What a real `receive_data_file()` does
   with a file that a lost link closed is not known.
-- An eye tracker or a VPixx device (0.16.0): the fakes only, in process
+- An eye tracker or a VPixx device: the fakes only, in process
   (`test_player_devices`) and as a library (real_test.py, `devices`). The
   fake VPixx device's syncs keep their own 120 Hz, so the marker times in
   those runs say nothing of a real device's latency. A real tracker's
