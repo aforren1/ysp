@@ -338,8 +338,8 @@ only frames played, and every later frame plays later by the time it
 stood. The header sees the position reach the frames written, records an
 XRUN, flags the sounds in flight, and starts the fit over. A device
 whose position counts the silence is the other kind; CoreAudio's skips
-are that case ("CoreAudio", "Design"). The scripted device checks both.
-Measured: one XRUN record for the stall.
+are that case ("CoreAudio", "The CoreAudio design"). The scripted device
+checks both. Measured: one XRUN record for the stall.
 
 ### Halts
 
@@ -347,26 +347,16 @@ A stall of a period or two halts the WASAPI position short of the
 frames written ("Queue depth: lead against margin"). A check that waits
 for the position to reach the frames written sees no underrun there,
 and every later onset time is off by the halt while its record says
-tier 2. Conditions: the Windows laptop, 2026-10-09, AC power, MSVC 19.44
-/O2, the measurement lock held for each run.
+tier 2.
 
 #### What a halt looks like
 
-In stall runs without the halt rule (`audio_clockstats --csv`), against a line
-through the reports of the second before the stall:
+After a halt every report is late by the halt, for good. Without a
+halt, no report was more than 0.72 ms late against a least-squares line
+through its own 10 s, and the least late of any 3 moving reports in a
+row was at most 0.23 ms late ([Measured: halts](#measured-halts)).
 
-| Stall, queue | Report of the stalled callback | Next reports |
-|---|---|---|
-| 20 ms, queue 1 | position at frames written minus 480, +0.4 ms | moved 4 frames in 10 ms, then +10.3 ms late, and stay there |
-| 25 ms, queue 2 | position at frames written minus 480, 4.1 ms early | one report that did not move, then +10.3 ms late |
-| 35 ms, queue 0 (miniaudio's own order) | the same, 4.0 ms early | +10.3 ms late |
-
-So after a halt every report is late by the halt, for good. Without a
-halt, over the long runs below, no report was more than 0.72 ms late
-against a least-squares line through its own 10 s, and the least late of
-any 3 moving reports in a row was at most 0.23 ms late.
-
-#### The rule
+#### The halt rule
 
 A moving report (its position past the last one) late against the fit
 by more than half a period (5 ms here) starts a run. Three in a row are
@@ -394,60 +384,15 @@ stood 19 ms): the existing check for early reports writes an XRUN record
 for it, and the halt that follows continues that record (the same aux)
 and is not counted again.
 
-#### Catch rate
+#### What the halt runs show
 
-`audio_clockstats --stall-at 3 --stall-every 3 --stall MS --csv`, 63 s,
-21 stalls a run. A stall halted the position when the reports from 0.3
-to 1.3 s after it were off the line of the second before it by more than
-2.5 ms (median report).
-
-| Stall | Queue 1: halted, found | Queue 2: halted, found |
-|---|---|---|
-| 5 ms (0.5 period) | 0 of 21, no record | 0 of 21, no record |
-| 10 ms (1 period) | 21 of 21 (halt 10 ms), 21 | 0 of 21, no record |
-| 15 ms (1.5 periods) | 21 of 21 (10 ms), 21 | 0 of 21, no record |
-| 20 ms (2 periods) | 21 of 21 (20 ms), 21 | 21 of 21 (10 ms), 21 (an early record first) |
-| 30 ms (3 periods) | 21 of 21 (30 ms), 21 | 21 of 21 (20 ms), 21 |
-
-126 of 126 halts found, no record for the 84 stalls the queue rode out.
-Each found 49 to 70 ms after the stall. The halt in the record minus the
-position's shift: -0.19 to +0.36 ms (median +0.11). A stall at queue 1 is
-ridden out at 5 ms (and at 8 ms in the queue-depth runs) and halts at 10 ms; at queue 2
-it is ridden out at 15 ms and halts at 20 ms.
-
-#### False records
-
-The long runs of "Queue depth: lead against margin", again, with the
-rule: 10 minutes idle and 3 minutes under load (8 spinning threads, a
-60 Hz frame loop spinning 8 ms and playing a sound each frame) at queue
-2 and at queue 1, 156,325 callbacks: 0 XRUN records. Exclusive mode (480 frames, 60 s, callbacks
-in bursts about 75 ms apart): 0 records. `audio_schedule` again: shortest
-safe lead 40 ms at queue 2 and 30 ms at queue 1, as without the rule; every
-onset tier 2, residuals -53.2 to +9.3 us at queue 2 and -6.7 to +0.8 us
-at queue 1.
-
-#### The onsets a halt affects
-
-`--frame-work 0` plays a sound each frame (lead plus 20 ms) through 21
-halts a run. Truth for the time of a frame: a least-squares line through
-the reports from 0.3 s after its halt to the next stall. Offsets are p1 to
-p99 against that line, whose mean report lateness puts every onset about 130
-us early, flagged or not.
-
-| Run | Flagged XRUN, tier 3 | Their time against the line | Not flagged |
-|---|---|---|---|
-| Queue 1, 10 ms stalls | 63 (3 a halt), residual +9.99 to +10.44 ms | -150 to +161 us | 3679 tier 2, -230 to +98 us; 34 LATE |
-| Queue 2, 20 ms stalls | 105 (5 a halt) | 80 of them -147 to +131 us; 25 of them -10.49 to -10.07 ms | 3636 tier 2, -261 to +85 us; 35 LATE |
-
-At queue 1 every flagged onset has the new timing: its residual says the
-sound played 10 ms after its target, and its time is right. At queue 2,
-80 of the 105 do too; the other 25 completed on the early report, before
-the halt was found, with the old fit's time, 10.1 ms before the line.
-They are frames the position passed in its jump; whether they reached
-the output before or after the halt is not known (no loopback ran), and
-their records say XRUN, tier 3. One sound a halt (21 a run) became LATE:
-its target came before the first frame the new timing could reach. No
-tier 2 onset's time moved with a halt.
+Stall runs on the Windows laptop found every halt (126 of 126), each 49
+to 70 ms after its stall, and gave no record for the stalls that the
+queue rode out; long idle and loaded runs gave 0 false records. At queue
+1 every onset flagged XRUN has the new timing. At queue 2, 25 of 105
+flagged onsets completed on the early report with the old fit's time,
+10.1 ms before the line; their records say XRUN, tier 3 ([Measured:
+halts](#measured-halts)).
 
 ## The scripted device
 
@@ -466,12 +411,8 @@ this note has a case there; the hardware paths have their own tests.
 ## Periods and buffers
 
 This section explains the shortest safe lead in WASAPI shared mode on
-the Windows laptop, and whether it can go under 10 ms. Conditions: the
-Windows laptop, 2026-10-09, on AC power, MSVC 19.44 /O2 unless a row says gcc
-(MinGW gcc 16.1 -O2), the measurement lock held for each row. Every run
-played silence or a -40 dBFS tone at endpoint volume 0. "Load" is the
-load of "Callbacks and cost": 8 threads spinning at normal priority and a
-60 Hz frame loop at TIME_CRITICAL that spins 8 ms of each frame.
+the Windows laptop, and whether it can go under 10 ms. The runs are in
+[Measured: periods and buffers](#measured-periods-and-buffers).
 
 ### What the endpoint offers
 
@@ -479,23 +420,10 @@ load of "Callbacks and cost": 8 threads spinning at normal priority and a
 --exclusive`) asks each render endpoint with
 `IAudioClient3::GetSharedModeEnginePeriod` for its mix format, and
 initializes (never starts) shared and exclusive streams to read the
-buffer each one gets.
-
-| Endpoint | Mix format | Device format | Engine period: default / fundamental / min / max (frames) | `GetDevicePeriod` default / min |
-|---|---|---|---|---|
-| Speakers (Realtek(R) Audio), the default | float, 48000 Hz, 2 ch | int 32 (24 valid), 48000 Hz, 2 ch | 480 / 480 / 480 / 480 | 10 ms / 3 ms |
-| Pico Streaming Speaker, Steam Streaming Speakers, Steam Streaming Microphone (virtual) | float, 48000 Hz, 2 ch | int 16 or 32 | 480 / 480 / 480 / 480 | 10 ms / 3 ms |
-
-No endpoint offers a shared-mode period under 10 ms. The 3 ms minimum of
-`GetDevicePeriod` is exclusive mode's.
-
-| Stream on the Realtek endpoint (initialized, not started) | Buffer frames | `GetStreamLatency` |
-|---|---|---|
-| shared, `Initialize` with a buffer of 0, 10 or 20 ms | 1056 (22 ms) | 0 |
-| shared, `Initialize` with 30 ms | 1440 (30 ms) | 0 |
-| shared, `InitializeSharedAudioStream` at 480 | 1056 (22 ms) | 0 |
-| exclusive, event-driven, period 3 ms | 144 (3 ms) | 3 ms |
-| exclusive, event-driven, period 10 ms | 480 (10 ms) | 10 ms |
+buffer each one gets. No endpoint of the Windows laptop offers a
+shared-mode period under 10 ms: the engine period is 480 frames only,
+and the 3 ms minimum of `GetDevicePeriod` is exclusive mode's. A shared
+stream gets a 1056-frame (22 ms) buffer.
 
 ### miniaudio's choice
 
@@ -538,32 +466,13 @@ minus position after the write 2186 frames with 2 periods kept queued and
 
 ### Queue depth: lead against margin
 
-`audio_clockstats --queue Q`; queue 0 is miniaudio's own order, which
-the header does not offer ("Shortest safe lead").
-
-| Queue | Run | Callbacks | Interval p1 / p50 / p99 / p99.9 / max ms | Written minus position, p50 frames (ms) | Underruns |
-|---|---|---|---|---|---|
-| 0 | idle, 10 min | 60066 | 9.66 / 10.00 / 10.34 / 10.70 / 12.47 | 1898 (39.5) | 0 |
-| 2 (default) | idle, 10 min | 60066 | 9.72 / 10.00 / 10.28 / 10.60 / 11.65 | 1418 (29.5) | 0 |
-| 1 | idle, 10 min | 60065 | 9.70 / 10.00 / 10.31 / 10.63 / 11.73 | 938 (19.5) | 0 |
-| 0 | load, 3 min | 18067 | 9.84 / 10.00 / 10.17 / 10.74 / 12.26 | 1895 (39.5) | 0 |
-| 2 (default) | load, 3 min | 18088 | 9.84 / 10.00 / 10.17 / 10.53 / 11.63 | 1415 (29.5) | 0 |
-| 1 | load, 3 min | 18086 | 9.82 / 10.00 / 10.19 / 10.66 / 12.27 | 934 (19.5) | 0 |
-
-Render cost per callback was 2.9 to 3.4 us mean idle and 6.2 to 7.1 us
-under load at every queue; the gate's wait is outside it.
-
-The margin: `--stall-at 15 --stall MS` sleeps once in one callback. A
-stall that the queue does not ride out halts the position; the table
-gives the position's shift against its line after the stall (20 to 25 s
-runs, with `--csv`).
-
-| Stall | Queue 0 | Queue 2 | Queue 1 |
-|---|---|---|---|
-| 8 ms | ridden out | ridden out | ridden out (shift +8 frames) |
-| 15 ms | ridden out | ridden out (-2 frames) | halted: -491 frames |
-| 25 ms | ridden out (+4 frames) | halted: -502 frames | halted |
-| 35 ms | halted: -495 frames | | |
+`audio_clockstats --queue Q` (queue 0 is miniaudio's own order, which
+the header does not offer): each period less in the queue puts the
+frames written 480 frames (10 ms) less ahead of the position, 1898 at
+queue 0, 1418 at queue 2 and 938 at queue 1 (idle, p50), with no
+underrun idle or under load. A stall in one callback is ridden out up to
+8 ms at queue 1, 15 ms at queue 2 and 25 ms at queue 0, and a longer one
+halts the position.
 
 Each period less in the queue is 10 ms less lead and 10 ms less margin.
 In every load run of this note with MMCSS, the latest callback came at
@@ -583,22 +492,10 @@ finds these halts ("Halts").
 
 ### Shortest safe lead
 
-`audio_schedule --queue Q`: 10 silent sounds per lead, leads from 200 to
-5 ms; the shortest lead with no LATE record at it or any longer lead. Two
-runs per queue, interleaved. Residual is fit onset minus plan for the 14
-scheduled sounds of the run; every one was tier 2.
-
-| Queue | Shortest safe lead | LATE at the next shorter lead | `yau_lead_ns()` at the handovers, min / median / max ms | Residual, min to max us |
-|---|---|---|---|---|
-| 0 | 50 ms, 50 ms | 3 and 5 of 10 at 45 ms | 49.3 / 54.5 / 59.3 | -24.7 to +10.0 |
-| 2 (default) | 40 ms, 40 ms | 6 and 6 of 10 at 35 ms | 39.5 / 44.3 / 49.5 | -32.1 to +9.5 |
-| 1 | 30 ms, 30 ms | 6 and 6 of 10 at 25 ms | 29.5 / 34.5 / 39.6 | -0.5 to +21.3 |
-
-A third run at the default: 40 ms, residuals
--6.8 to +26.7 us, tier 2. The residuals stay within the earlier runs'
-range (the one-frame rounding allows +-10.4 us; the fit adds tens of
-microseconds), so the shorter queue costs no precision. `yau_lead_ns()`
-stays a conservative bound: its minimum is the measured safe lead.
+`audio_schedule --queue Q` gives the shortest lead with no LATE record:
+50 ms at queue 0, 40 ms at queue 2 and 30 ms at queue 1, every onset
+tier 2. The minimum of `yau_lead_ns()` at the handovers is the measured
+safe lead, so `yau_lead_ns()` stays a conservative bound.
 
 Decision: queue 2 is the default. It saves 10 ms of lead, and its 20 ms
 margin is more than twice the latest callback measured with MMCSS. Queue
@@ -675,26 +572,10 @@ just after the open is thus `2 * period` minus that callback's lateness
 minus the check's delay, which is negative only when the two add up to
 more than 20 ms. Load makes both longer.
 
-Measured on 2026-10-27: Windows 11 Enterprise (10.0.26200), Intel Core
-i7-1360P (16 logical processors), AC power, MSVC 19.44 Release and
-CPython 3.12.11, miniaudio 0.11.25. "Load" is 16 busy loops at normal
-priority. Each open reads the
-lead at once, then reads it every 0.5 ms (C: 1 s per open, Python: 0.3 s
-per open). Lateness is the callback entry time minus `yau_time_of()` of
-the block's first frame at the end of the open. Source:
-`leadrepro.c` and `pyrepro.py`, outside the repository (not kept).
-
-| Run | Opens | Negative just after the open | Min just after the open | Sampled leads negative | Sampled min, median, max | Callback lateness p50, p99 |
-|---|---|---|---|---|---|---|
-| C, idle, default timer | 100 | 0 | 2.8 ms | 7.0 % | -5.5, 7.9, 20.0 ms | 7.5, 15.0 ms |
-| C, idle, `timeBeginPeriod(1)` | 100 | 0 | 1.3 ms | 0.17 % | -1.0, 9.8, 20.1 ms | 5.0, 10.4 ms |
-| Python, idle | 300 | 0 | 1.0 ms | 7.2 % | -5.6, 7.8, 20.0 ms | not measured |
-| C, load, default timer | 100 | 5 | -1.6 ms | 8.2 % | -5.3, 7.5, 20.0 ms | 7.6, 15.0 ms |
-| Python, load | 300 | 4 | -3.8 ms | 7.3 % | -11.6, 7.8, 20.1 ms | not measured |
-
-`Sleep(10)` in the same process took 14.6 to 16.3 ms at the default
-timer and 10.1 to 11.6 ms after `timeBeginPeriod(1)`. The header does
-not call `timeBeginPeriod()`, and neither does Python.
+On the Windows laptop, a lead read just after the open was negative in 9
+of 400 opens under load and in none of 500 idle; sampled leads went down
+to -5.5 ms in C and -11.6 ms in Python under load ([Measured: the lead
+on the null device](#measured-the-lead-on-the-null-device)).
 
 In 500 more opens under load, a check that the lead lies between 0 and
 0.5 s failed 7 times. The binding tests check that the lead is not 0
@@ -708,15 +589,10 @@ what a broken clock or fit would give.
 miniaudio's exclusive mode makes one buffer of `periods` (3) periods,
 event-driven, and fills the whole buffer at each event in three
 callbacks back to back. With that buffer the stream underran and onsets
-missed their plan, so the header asks for one period per buffer.
-Conditions: the Windows laptop, 2026-10-09, 60 s runs at idle, gcc
-builds, then `audio_schedule --exclusive`:
-
-| Run | Buffer | Callbacks | Interval p50 / p99 / max ms | Written minus position p50 (min to max) frames | Underruns | Shortest safe lead | Residual, 14 sounds |
-|---|---|---|---|---|---|---|---|
-| 3 periods of 480 (miniaudio's default) | 1440 | 6069 | 0.10 / 81.4 / 103.7 | 5212 (-5188 to 8089) | 3, and 3 in the schedule run | none up to 200 ms | -7.1 us to +62.3 ms |
-| 1 period of 480 | 480 | 6081 | 0.23 / 75.2 / 90.9 | 4602 (958 to 5715) | 0 | 125 ms | -5.2 to +7.9 us |
-| 1 period of 144 | 144 | 20308 | 0.10 / 74.7 / 88.1 | 3934 (284 to 5132) | 0 | 125 ms | -7.1 to +4.4 us |
+missed their plan (residuals up to +62.3 ms, no safe lead up to 200 ms,
+3 underruns in 60 s), so the header asks for one period per buffer: then
+0 underruns, every residual within 8 us and a shortest safe lead of 125
+ms ([Measured: one period per buffer](#measured-one-period-per-buffer)).
 
 With one period the stream runs and every onset is on its plan, so the
 header asks for it. The callbacks still come in bursts about 75 ms apart, and
@@ -741,10 +617,8 @@ than shared mode.
 cave-audio (github.com/aforren1/cave-audio, GPL-3.0) has a WASAPI
 exclusive sink, `src/sink/wasapi_sink.cpp`. This section asks whether
 its setup avoids the bursts of "One period per buffer" on the Windows
-laptop. Conditions: the Windows laptop, 2026-10-13, AC power, the speaker endpoint
-(Realtek(R) Audio behind Intel SST, muted at volume 0), MinGW gcc 16.1
--O2, the measurement lock held for each 30 s run, load at the lock 0 to
-20 %. Every run except the `--tone` runs wrote silence.
+laptop. The runs are in [cave-audio's exclusive
+setup](#cave-audios-exclusive-setup) in "Measurements".
 
 #### The setups
 
@@ -773,73 +647,6 @@ formula above, not a measurement. Its tests do not record callback
 intervals or the queue behind the position. Its docs also say that the
 format walk stopped at int24 and that the driver gave 144 frames at every
 request: the same as here.
-
-#### Event-driven
-
-"Lead needed" is the time from one wake to the play time of the first
-frame the next wake writes, from a line fitted to the `GetPosition`
-pairs: the shortest safe lead of a client that takes no time. "Back to
-back" is a wake less than a quarter period after the one before it.
-
-| Run | Format | Buffer | Interval p50 / p99 / max ms | Back to back | Written minus position min / p50 / max frames | Lead needed p50 / max ms |
-|---|---|---|---|---|---|---|
-| cave, 144 (1) | int24 | 144 | 0.13 / 74.6 / 76.9 | 8717 of 9666 | 1566 / 4094 / 5133 | 85.3 / 107.0 |
-| cave, 144 (2) | int24 | 144 | 0.22 / 74.6 / 77.1 | 8647 of 9660 | 1511 / 4117 / 5085 | 85.8 / 106.0 |
-| cave, 480 | int24 | 480 | 0.21 / 75.3 / 83.3 | 2099 of 2902 | 1853 / 4452 / 5420 | 92.8 / 113.0 |
-| raw, 144 | int32 (24) | 144 | 0.52 / 36.8 / 77.1 | 5202 of 9663 | 1508 / 4932 / 5085 | 102.9 / 106.0 |
-| raw, 480 | int32 (24) | 480 | 7.01 / 75.1 / 80.0 | 1257 of 2895 | 1177 / 4449 / 4744 | 92.8 / 98.9 |
-| `audio_clockstats --exclusive --period 144` | int32 (24) | 144 | 0.16 / 74.8 / 86.2 | | 286 / 3993 / 5132 | |
-| `audio_clockstats --exclusive` | int32 (24) | 480 | 0.35 / 75.1 / 89.2 | | 958 / 4686 / 5419 | |
-
-The wakes come in groups of up to 27 (81 ms of audio at 144 frames), with
-gaps of up to 77 ms between them. Then one setting of the cave preset at
-a time, at 144 frames:
-
-| Change from the cave preset | Lead needed max ms | Written minus position max frames |
-|---|---|---|
-| none (two runs) | 107.0, 106.0 | 5133, 5085 |
-| the device format (int32, 24 valid) | 105.9 | 5085 |
-| `AUDCLNT_BUFFERFLAGS_SILENT` in place of zeros | 106.0 | 5085 |
-| `GetPosition` after `ReleaseBuffer` | 105.9 | 5084 |
-| `Start` before the thread | 106.0 | 5086 |
-| no MMCSS | 106.0 | 5085 |
-| no prefill | 109.9 | 5276 |
-| `timeBeginPeriod(1)` | 106.0 | 5086 |
-| no COM call on the thread | 106.0 | 5086 |
-| `AUDCLNT_STREAMOPTIONS_RAW` (`IAudioClient2`) | 106.0 | 5085 |
-| 8 threads spinning | 106.0 | 5085 |
-| a -40 dBFS tone; the tone gated 100 ms on and off | 106.0; 106.0 | 5084; 5085 |
-
-No client setting changes the bursts or the queue. The position itself
-is a clean clock in every run: the line through the `GetPosition` pairs
-runs at 48000.22 frames/s (+5 ppm), with a residual of 6 us p50 and 19
-us p99 (54 us max in one run, 191 us in another), and the stamp is 15 to
-390 us after the wake (p1 to p99). The driver holds what the client
-writes; it reports where it is correctly.
-
-#### Timer-driven
-
-Exclusive mode without the event (`--poll`): `Initialize` with no flags,
-a buffer duration and the 3 ms period; the thread calls `Sleep(1)` with
-`timeBeginPeriod(1)` (wakes at 2.0 ms p50, 2.7 ms p99, 5.5 ms max) and
-keeps a number of frames in the buffer. Neither cave-audio nor miniaudio
-has this mode.
-
-| Run | Format | Buffer granted | Kept frames | Written minus position min / p50 / max frames | Lead needed max ms |
-|---|---|---|---|---|---|
-| cave (four runs: buffer 288 or 960 asked, 8 threads spinning, gated tone) | int24 | 2048 | 288 | 1034 to 1103 / 1127 to 1191 / 1213 to 1263 | 25.5, 26.5, 26.4, 26.5 |
-| cave, the silent flag | int24 | 2048 | 288 | 997 / 1095 / 1166 | 24.4 |
-| raw, the format walk | int24 | 2048 | 288 | 954 / 1040 / 1118 | 23.5 |
-| raw (two runs) | int32 (24) | 512 | 288 | 2604 / 2693 / 2783; 2657 / 2743 / 2826 | 58.1, 59.1 |
-| cave, the device format | int32 (24) | 512 | 288 | 2606 / 2690 / 2783 | 58.1 |
-| cave | int24 | 2048 | 480 | 1954 / 2059 / 2126 | 44.6 |
-| cave | int24 | 2048 | 192 | the position passed the frames written at 14056 of 14557 wakes | |
-| cave, no `timeBeginPeriod` (15.6 ms wakes) | int24 | 2048 | 288 | the position passed the frames written at every wake | |
-
-With no event the stream runs smoothly: no groups, and the driver holds
-about 18 ms past the kept frames at int24 and about 50 ms at int32 with 24
-valid bits. So here, and only here, cave-audio's format choice matters:
-int24 instead of the device format takes 33 ms off the lead.
 
 #### Conclusion
 
@@ -877,41 +684,21 @@ presets at both periods), or the probe with one option changed.
 miniaudio starts a WASAPI exclusive stream on an empty buffer. On the
 Windows laptop's driver about half of such opens then underrun for the
 whole run: LATE records at every lead and hundreds of XRUN records. The
-header writes one silent buffer before Start ("The prefill").
-Conditions: the Windows laptop, 2026-10-13, AC power, the
-speaker endpoint (Realtek behind Intel SST, 480-frame period unless a row
-says 144), MinGW gcc 16.1 -O2, miniaudio 0.11.25, each run under the
-measurement lock (load at the lock 0 to 20 %), runs of different builds
-interleaved. Every run wrote silence except `audio_schedule`'s tones at
--40 dBFS, endpoint muted.
+header writes one silent buffer before Start ("The prefill"). The runs
+are in [Measured: exclusive start](#measured-exclusive-start).
 
 #### Two states
 
 Each exclusive open ends up in one of two states, and stays in it for the
-whole run:
-
-| | Good state | Bad state |
-|---|---|---|
-| Callbacks a second (100 needed at 480 frames) | 100 | 27 to 62 |
-| Callback interval p50 / p99 | 0.24 to 0.38 ms / 75 to 76 ms | 12 to 32 ms / 76 to 80 ms |
-| Frames written minus position, at callback entry | about 960 to 5460 | at most 955; the position runs past them |
-| `GetPosition` p50 | 4.6 to 5.2 us | 84 to 92 us |
-| XRUN records | 0 | 20 to 26 a second, from the first 0.2 s on |
-
-In the bad state the driver takes one or two blocks per group of wakes,
-plays silence while it waits for more, and counts the silence in its
-position (in exclusive mode the position counts an underrun's silence:
-"One period per buffer"). The records are real underruns, not false
-positives of the detector: in two `audio_schedule` runs the position
-ended 635,341 and 676,698 frames (13 and 14 s) past the frames written,
-in 22.6 s. Each record is the rule "position at or past the frames
-written"; none came from the halt or early-report rules. The position
-itself stays a clean line (drift +2 to +5 ppm), so the fit plans on the
-device's time and every onset that the starved queue cannot reach in time
-is LATE, at any lead.
-
-`audio_clockstats` and `audio_schedule` differ in nothing that matters
-here: both open the same way, and both reach both states. A series of
+whole run. In the good state the callbacks come 100 a second at 480
+frames and the frames written stay ahead of the position. In the bad
+state the driver takes one or two blocks per group of wakes, plays
+silence while it waits for more, and counts the silence in its position
+(in exclusive mode the position counts an underrun's silence: "One
+period per buffer"). The XRUN records there are real underruns, from the
+rule "position at or past the frames written", and every onset that the
+starved queue cannot reach in time is LATE, at any lead. Both
+`audio_clockstats` and `audio_schedule` reach both states; a series of
 runs that shows only the good state was in it by chance.
 
 #### The start decides
@@ -967,7 +754,7 @@ other sound, and ysp_audio confirms only its own voices. So a stream is
 a voice whose samples come from a ring. `desc.source` is the Audio
 source extension slot.
 
-### Design
+### Stream design
 
 - A stream is a voice. It takes a voice slot and an id. It uses the same
   plan, the same confirmation by position reports, the same ONSET and END
@@ -1019,8 +806,8 @@ source extension slot.
   the voice array stays 200 bytes a voice. A `yau_wav` is about 17 KB,
   of which 16 KB is its read buffer.
 - The ring holds float samples. An int16 ring, widened in the callback
-  and fused with the mix, measured no faster (M-S2 in "Measurements",
-  "Streams").
+  and fused with the mix, measured no faster (M-S2 in
+  "Measured: streams").
 
 ### WAV files
 
@@ -1030,6 +817,9 @@ already includes `ysp/audio.h` for the soundtrack. Loading audio is this
 header's job (rig_spec 5.2: audio is widened to float exactly at load).
 The parser accepts RIFF, RF64 and BW64 files with 16-bit, 24-bit,
 24-in-32 or 32-bit float samples, and refuses everything else by name.
+A float sample that is not a finite number (a NaN or an infinity) cannot
+be played: a streamed WAV ends before it, with `YAU_ERR_FORMAT` and a
+message that names the sample, and `yau_wav_load()` refuses the file.
 
 A path is read with stdio and `setvbuf(f, NULL, _IONBF, 0)`. So the C
 runtime allocates no stdio buffer on the producer thread, and each read
@@ -1053,6 +843,11 @@ both, with the same messages.
 
 ## Close and messages
 
+- **Desc time fields end in `_ns`.** `yau_play_desc.at_ns` and the
+  synthesis descs' `dur_ns` and `ramp_ns` are `int64_t` ns, and the
+  suffix says so where a caller writes them (docs/conventions.md). The
+  record's fields (`target`, `onset`, `residual`, `rendered_at`) have no
+  suffix: the caller only reads them, and they are `int64_t` ns.
 - **`yau_stream_open()` and `yau_stream_close()`.** The open takes a
   desc and the ring. The stream has no
   message buffer: it is four cache lines, one per thread that writes it,
@@ -1140,21 +935,10 @@ other order:
   makes the lead long by the stall, and a sound planned from it is
   early, not late.
 
-The server calls, 40 of each on the Linux desktop (i5-14500, PulseAudio
-17.0, GCC 12.2, load average 1.7, 2026-12-21), median and worst:
-
-| Call | One `pa_mainloop_iterate()` a look | The main loop until idle |
-|---|---|---|
-| Connect | 21.2 ms, 22.5 ms (20 calls of the main loop, 1 ms apart) | 2.1 ms, 3.4 ms (3 rounds, 21 calls) |
-| The default sink (connect, server info, sink by name) | 25.2 ms, 25.4 ms | 4.2 ms, 4.2 ms |
-
-How often a stall in the sound server's waits can fall where it matters
-(the test's clock seam on the same desktop): 0 of 300 sink-list replies
-came within the wait's first run of the main loop, and 0 of 600 in a
-second measurement. A connect often goes from AUTHORIZING to READY in
-one round, with no clock read in between: 46 of 300 connects had a
-clock read one reply from READY in one minute, 66 and 128 of 200 in
-others, and 40 of 40 in another.
+On the Linux desktop the main loop until idle cuts a connect from a
+median of 21.2 ms to 2.1 ms. The runs, and how often a stall can fall
+where it matters, are in
+[Measured: the clock before the look](#measured-the-clock-before-the-look).
 
 ## The null device
 
@@ -1189,13 +973,9 @@ own, "virtual null":
 - **A real backend is refused on the virtual clock**, with a message.
   Its callbacks come on real time, so their stamps would mean nothing.
 
-Measured on 2026-10-14 (the Windows laptop, MSVC 19.44 Release, and
-MinGW-w64 gcc 16.1): every onset of the four examples is on its plan
-within half a sample (at most 10.4 us at 48 kHz, where the plan falls
-between two samples), and their checks say so. `audio_schedule
---null`'s stop is on its plan within half a sample, and its four starts
-are exactly 9600 frames apart. The same records in three idle runs and
-two runs beside 24 CPU-bound processes.
+On the Windows laptop every onset of the four examples is on its plan
+within half a sample ([Measured: the null device on a virtual
+clock](#measured-the-null-device-on-a-virtual-clock)).
 
 ### The null device on macOS
 
@@ -1232,18 +1012,10 @@ fails on which comes first.
 
 #### Reproduction
 
-The Windows laptop, 2026-10-28, MinGW-w64 gcc (Octave 10.1), the measurement lock held. A
-copy of miniaudio.h had the Windows timer changed to the same integer
-division. A C program opened a null capture (1 channel, 24000-frame
-ring) and then a null output, and read the lead every 100 ms. Three
-runs of each:
-
-| miniaudio timer | Capture open | Output open | Lead, 20 reads |
-|---|---|---|---|
-| as released | 0.58 to 0.66 s, passed | 0.56 to 0.63 s | -2.7 to 17.6 ms |
-| whole seconds | failed at 3.03 s, "fit points=1, fits=1" (3 of 3) | 2.02 to 2.03 s | 0.3 to 21.6 ms after the open, then down by 100 ms per read to -908 ms, once a second |
-
-Source: `repro.c` outside the repository (not kept).
+A copy of miniaudio.h with the Windows timer changed to the same integer
+division gives the same failure on the Windows laptop: the capture open
+failed at 3.03 s with "fit points=1, fits=1" in 3 of 3 runs
+([Measured: the null device on macOS](#measured-the-null-device-on-macos)).
 
 #### The build target
 
@@ -1309,13 +1081,10 @@ about 0.3 s), and the block takes each new published pair. The describe
 line's `passed` count is the reader's.
 
 An envelope over the pairs that the blocks see fails on the
-ScriptProcessorNode path. Measured on the Windows laptop, 2026-10-14,
-Realtek speakers, Firefox 157.0.1 and Chrome 155, both headless unless a
-row says headed, emsdk 6.0.12, `av.html --n 4` with the 2048-frame
-period the page asks for, each batch under the measurement lock (load
-at the lock 0 to 19 %). With the envelope in the block's C code, the
-sound demo (`av.html`) sometimes opened with no sound (8 of 30 headless
-Firefox opens; "Web Audio" in "Measurements").
+ScriptProcessorNode path. With the envelope in the block's C code, the
+sound demo (`av.html`) sometimes opened with no sound: 8 of 30 headless
+Firefox opens on the Windows laptop ([Web Audio](#web-audio) in
+"Measurements").
 
 #### How the opens were counted
 
@@ -1402,27 +1171,11 @@ both paths. No API is involved; a program that reopens needs no change.
   make their own context (`context=own` on the describe line, which
   says `kept`, `reused` or `own`).
 
-Conditions of the measurements below: the Windows laptop, 2026-10-21,
-Realtek speakers, Chrome 155 and Firefox 158, headless, emsdk 6.0.12,
-miniaudio 0.11.25, `av.html --n 4`, `tests/probe/web_audio/run.sh` under
-the measurement lock.
-
-#### Where the contexts come from
-
-`probe.js` records the first stack frames at each
-`new AudioContext()`. A build with `--profiling-funcs` names the C
-functions. Without the wrappers, one AudioWorklet open, in both
-browsers, made:
-
-| Context | Made by | Life |
-|---|---|---|
-| 1 | Emscripten's `emscripten_create_audio_context()` (`libwebaudio.js`), from miniaudio's `ma_device_init__webaudio()` | the device's; suspended, never closed, at `yau_close()` (`emscripten_destroy_audio_context()` only suspends) |
-| 2 | miniaudio's `ma_context_get_device_info__webaudio()`, an `EM_ASM` that makes a context to read `sampleRate` and closes it, called through `ma_device_get_info()` for the device name in `ma_device_init()` | closed at once |
-| 3 | the same function through `ma_device_get_name()`, from the "Log device information" block at the end of `ma_device_init()`; the log level does not gate the call | closed at once |
-
-None came from `ysp/audio.h`'s own code, the page glue or the probe.
-Each reopen made 3 more: 6 a page with `av_sync.c`'s reopen. With the
-`AudioContext` wrapper alone, the ScriptProcessorNode path made 1.
+Without the wrappers, one AudioWorklet open made 3 contexts: the
+device's, and 2 that miniaudio makes to read `sampleRate` and closes at
+once. Each reopen made 3 more. None came from `ysp/audio.h`'s own code
+([Where the contexts come from](#where-the-contexts-come-from) in
+"Measurements").
 
 #### Why the AudioWorklet path needs more than the wrapper
 
@@ -1437,7 +1190,8 @@ scope, and `registerProcessor()` throws for a name the scope has.
 A node per open does not do either. An `AudioWorkletNode` whose
 `process()` returns true stays alive after `disconnect()`
 ([MDN, return value](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletProcessor/process#return_value)).
-Measured with a page that counts a processor's calls: after
+Measured on the Windows laptop with a page that counts a processor's
+calls: after
 `disconnect()` it was called 379 times in 1 s in Chrome 155 and 383 in
 Firefox 158 (48 kHz, 375 render quanta a second). Emscripten's processor
 returns what miniaudio's callback returns, always true. Its processor holds the device pointer of its
@@ -1467,21 +1221,11 @@ reference table are at the top of this note; this section has the
 design. The manual is the CAPTURE, DETECTORS and WAV OUT sections of the
 header. Capture on Linux is in "Linux: capture".
 
-Conditions for every measurement in this section and in "Capture on the
-Windows laptop": the Windows laptop, 2026-10-12 and 13, on AC power, the
-measurement lock held for each run
-(the guard script; its load figure is the CPU load when the run started),
-miniaudio 0.11.25, MinGW-w64 gcc 16.1 -O2. The input is "Microphone Array
-(Intel Smart Sound Technology for Digital Microphones)", the laptop's own
-microphones behind the SST DSP: in shared mode float, 48000 Hz, 4
-channels, a 480-frame period and a 1056-frame buffer; in exclusive mode
-16 bits, 48000 Hz, 2 channels. Nobody spoke during the runs: the shared
-input read -88 dBFS RMS (the endpoint's processing), the exclusive one
--70 dBFS RMS. No cable, no second interface and no TTL into an input
-were available, so no number here is an input latency against a
-reference. One run window was disturbed by a browser outside the
-measurement lock ("Capture on the Windows laptop", the note under the
-stall table).
+The numbers in this section come from the Windows laptop's own
+microphones, with nobody speaking. No number here is an input latency
+against a reference. The runs and their conditions are in
+[Capture on the Windows laptop](#capture-on-the-windows-laptop) in
+"Measurements".
 
 ### The fit of an input
 
@@ -1641,7 +1385,7 @@ and no loopback cable. So every number here comes from the HAL's time
 stamps, the device's properties or the ysp_rt clock, and none from
 sound. Other builds ran on the machine during the functional runs of
 this section, so their numbers are not timing results; the timing runs
-ran later on the quiet machine ("CoreAudio" in "Measurements"). The
+ran later on the quiet machine ("Measured: CoreAudio"). The
 probes are in `tests/probe/coreaudio/`.
 
 ### What the HAL reports
@@ -1707,7 +1451,7 @@ block before, and its host time 40.5 ms. The HAL sent one
 11.5 ms ahead of its stamp again. So the HAL skips the device frames that
 the stall took, and every later stream frame plays that many frames later.
 
-### Design
+### The CoreAudio design
 
 **Position source.** Three options:
 
@@ -1794,16 +1538,16 @@ speakers +1.95 to +2.75 ppm fast against
 
 **Hog mode.** miniaudio refuses exclusive mode on CoreAudio
 (`MA_SHARE_MODE_NOT_SUPPORTED`), so for `desc.exclusive` the header
-opens shared and then takes hog mode
-(`kAudioDevicePropertyHogMode` set to its pid, read back). Measured: the
-open ran with `hog=1`; a second hog-mode open from another process failed
-and named the holder's pid; a shared open from another process still got
-callbacks and stamps (whether its sound played was not measured); after
-close the property read -1. Hog mode does not skip a mixer as WASAPI
-exclusive mode does: on macOS each client's IO goes through the same HAL
-path. The timing runs found no measurable change ("CoreAudio" in
-"Measurements"). It is kept: it stops other processes' hog-mode use of
-the stimulus device, and its cost is three property calls.
+opens shared and then takes hog mode (`kAudioDevicePropertyHogMode` set
+to its pid, read back). Measured: the open ran with `hog=1`; a second
+hog-mode open from another process failed and named the holder's pid; a
+shared open from another process still got callbacks and stamps (whether
+its sound played was not measured); after close the property read -1.
+Hog mode does not skip a mixer as WASAPI exclusive mode does: on macOS
+each client's IO goes through the same HAL path. The timing runs found
+no measurable change ("Measured: CoreAudio"). It is kept: it stops other
+processes' hog-mode use of the stimulus device, and its cost is three
+property calls.
 
 **The default device.** Opened as "the default" (no device id),
 miniaudio follows a default-device change: it opens the new default at
@@ -1854,10 +1598,6 @@ UNCONFIRMED flag), but no loopback has checked any Mac.
 
 ## Linux: PulseAudio
 
-Conditions in this section: the Linux desktop, 2026-10-12, PulseAudio
-16, the Intel HDA codec's analog output (ALC3246) as the default sink,
-one run at a time.
-
 ### The sink's sample format
 
 PulseAudio's sinks run its `default-sample-format`, `s16le` unless
@@ -1872,6 +1612,12 @@ note are 16-bit projects; the system configuration was not changed. The
 header's BACKENDS says it where a reader chooses a backend: through
 PulseAudio the project's resolution must not pass the sink's.
 
+The rate follows the same strict open: a project at 44100 Hz on a sink
+at 48000 Hz is refused. The message's advice is for Windows on every
+backend ("On Windows the rate is the device's Default Format (Sound >
+the device > Properties > Advanced) ..."), so on PulseAudio it names a
+setting that does not exist there.
+
 ### The position
 
 PulseAudio answers `pa_stream_update_timing_info()` with a
@@ -1884,21 +1630,11 @@ arrives in miniaudio's next pass of the PulseAudio main loop, and
 `pa_stream_get_timing_info()` then returns it.
 
 `tests/probe/audio_pulse/pulse_timing_probe.c` asked in every callback of
-a miniaudio PulseAudio device (16-bit, 48 kHz, 480 frames) and logged
-every reply: 6000 replies a minute, one per callback, stamped a median
-27 to 31 us after the callback that asked. Each candidate position against its
-time, fitted with one straight line over 60 s (5979 points):
-
-| Position, at the reply's timestamp | Idle: sd / p99 / max of the residual, us | 20 spinning threads |
-|---|---|---|
-| `read_index` minus `sink_usec` | 2.1 / 7.9 / 14.8 | 0.9 / 2.8 / 20.0 |
-| the same plus `transport_usec` | 13.9 / 21.1 / 70.9 | 3.7 / 9.7 / 51.3 |
-| `read_index` alone | 139 / 286 / 389 | 105 / 234 / 425 |
-| frames written, at the callback (the callback source) | 457 / 1561 / 1807 | 401 / 1064 / 2192 |
-
-The device rate came out +3.8 ppm in both runs from the reports, and
--9.2 and +4.8 ppm from the callbacks. `sink_usec` was 2.7 to 3.5 ms, and
-the transport delay 30 to 104 us.
+a miniaudio PulseAudio device and logged every reply, one per callback.
+Fitted with one straight line over 60 s, `read_index` minus `sink_usec`
+at the reply's timestamp gave a residual p99 of 7.9 us idle, and the
+frames written at the callback gave 1561 us
+([Measured: PulseAudio on Linux](#measured-pulseaudio-on-linux)).
 
 So a PulseAudio report is (`read_index` / bytes per frame
 minus `sink_usec` in frames, the reply's timestamp mapped from
@@ -1917,18 +1653,10 @@ the reports only ("Reports only"). The header declares its own
 `pa_timing_info`; `tests/compile/audio_pulse.cpp` checks it against
 `<pulse/def.h>`.
 
-`audio_clockstats --backend pulse --s16`, 30 s each:
-
-| Run | Callbacks | Interval p50 / p99, ms | xruns | Fit spread | Drift | Position read, us p50 / p99 / max |
-|---|---|---|---|---|---|---|
-| Idle | 11970 | 2.92 / 3.26 | 0 | 3.6 us | -3.81 ppm | 0.60 / 13.0 / 36.7 |
-| 20 spinning threads | 11277 | 3.02 / 3.21 | 0 | 3.9 us | -3.80 ppm | 0.13 / 3.2 / 16.6 |
-
-The drift's sign is the header's convention (the ysp_rt clock against the
-device's); the probe's +3.8 ppm is the other way round. In 10 s of
-silence (`test_audio_pulse`) the frame written last played 9.3 ms after
-the call. Without the sink's latency subtracted, the fit's spread passes
-50 us, as the probe's `read_index` row says.
+Through the header, `audio_clockstats --backend pulse --s16` gives a fit
+spread of 3.6 us idle and 3.9 us with 20 spinning threads. Without the
+sink's latency subtracted, the fit's spread passes 50 us, as the probe's
+`read_index` row says.
 
 ## Linux: ALSA exclusive
 
@@ -2035,7 +1763,8 @@ with the first match taken, can pick the wrong device. The rule:
   PCH, HDMI 1) ':0,1' (HDA Intel PCH, HDMI 1) ...".
 - `yau_list_devices(backend, out, cap)` gives each playback device's
   name, id and whether it is the default; `clockstats` and a rig's setup
-  screen can show it.
+  screen can show it. miniaudio's ALSA device scan prints two
+  `ALSA lib pcm_dmix` lines to stderr on the Linux desktop.
 - AUTO on Linux: next section.
 
 A capture's `desc.device` follows the same rules, and
@@ -2080,11 +1809,10 @@ desktop's sound stops for the run (`trial_timed_response` in
 examples/response/ showed it). The header's BACKENDS says it where a
 reader chooses a backend.
 
-Measured on the Linux desktop, 2026-10-12 (`audio_clockstats` with no
-backend, PulseAudio running): the sink went IDLE, SUSPENDED while open,
-IDLE after close; a float project at 32 bits, 0 underruns, a 3.4 us fit
-spread and a 6.0 ms safe lead at 64-frame periods, 48.7 ms at the
-default 10 ms period.
+On the Linux desktop, AUTO with PulseAudio running gave a 6.0 ms safe
+lead at 64-frame periods, and the sink was SUSPENDED only while the
+device was open ([Linux: AUTO's open](#linux-autos-open) in
+"Measurements").
 
 ### AUTO's card
 
@@ -2111,7 +1839,7 @@ desktops have an HDMI codec beside the analog one, so AUTO would fail
 on nearly every machine. Instead, AUTO takes the device a user of the
 desktop would expect, and says which and why.
 
-#### The rule
+#### AUTO's rule
 
 The first of these that answers:
 
@@ -2170,64 +1898,19 @@ The describe line's backend field says where the card came from
 `yau_list_devices(YAU_BACKEND_AUTO)` and `yau_list_inputs()` mark the
 device AUTO opens as the default, without opening it.
 
-Measured on the Linux desktop, 2026-12-18 (cards 0 HDA Intel PCH:
-analog 0, HDMI 3, 7, 8, 9; 1 HDA ATI HDMI: 3, 7, 8, 9, 10; PulseAudio's
-default sink on card 0 device 0; its default source that sink's
-monitor; no `asound.conf` or `.asoundrc`):
-
-| Case | AUTO's device |
-|---|---|
-| The desktop as it is, output | `:0,0` (`pulse-default`) |
-| The desktop as it is, input | `:0,0` (`alsa-conf`: the default source is a monitor) |
-| `ALSA_CARD=1` | `:1,3` (`env`) |
-| `ALSA_PCM_CARD=1 ALSA_CARD=0` | `:1,3` (`env`) |
-| `ALSA_PCM_CARD=1 ALSA_PCM_DEVICE=7` | `:1,7` (`env`) |
-| `ALSA_CARD=1 ALSA_PCM_DEVICE=1` (card 1 has no device 1) | refused, naming the variable, the device and the card |
-| `ALSA_CARD=0 ALSA_PCM_DEVICE=x` | refused, naming the variable |
-| `ALSA_PCM_DEVICE=x`, the desktop as it is | `:0,0` (`pulse-default`) |
-| `ALSA_CARD=no_such_card` | refused, naming the variable |
-| `defaults.pcm.card 1`, no server | `:1,3` (`alsa-conf`) |
-| `pcm.!default { type hw card 1 }`, no server | `:1,3` (`alsa-conf`) |
-| `pcm.!default { type plug slave.pcm "hw:1" }` and `defaults.pcm.card 0`, no server | `:1,3` (`alsa-conf`) |
-| `pcm.!default { type hw card 1 device 7 }`, no server | `:1,7` (`alsa-conf`) |
-| `pcm.!default { type plug slave.pcm "hw:1,7" }`, no server | `:1,7` (`alsa-conf`) |
-| `pcm.!default "plughw:1"`, no server | `:1,3` (`alsa-conf`) |
-| `pcm.!default "hw:1,7"`, no server | `:1,7` (`alsa-conf`) |
-| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=7`, no server | `:1,7` (`alsa-conf`) |
-| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=x`, no server | refused, naming the variable |
-| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=1` (card 1 has no device 1), no server | refused, naming device 1 of card '1' and `ALSA_PCM_DEVICE` as its source |
-| `pcm.!default "hw:1,1"` and `ALSA_PCM_DEVICE=1`, no server | refused, naming device 1 of card '1' and the configuration as its source |
-| `defaults.pcm.card 1` and `ALSA_PCM_DEVICE=0` (card 1 has no device 0), no server | `:1,3` (`alsa-conf`) |
-| `defaults.pcm.card 1` and `ALSA_PCM_DEVICE=x`, no server | `:1,3` (`alsa-conf`) |
-| `pcm.!default { type plug slave.pcm "hw:DEV=7,CARD=1" }`, no server | `:1,7` (`alsa-conf`) |
-| `defaults.pcm.card 1` and `defaults.pcm.device 7`, no server | `:1,7` (`alsa-conf`) |
-| `pcm.!default { type plug slave.pcm "hw:CARD=1,FOO=7" }` (a key not read) and `defaults.pcm.card 0`, no server | `:0,0` (`alsa-conf`: `defaults.pcm.card`) |
-| `pcm.!default "hw:1,1"`, and `defaults.pcm.card 1` with `defaults.pcm.device 1` (card 1 has no device 1), no server | refused, naming device 1 of card '1' |
-| `pcm.!default { type hw card 31 }` (no card 31), no server | refused, naming card '31' |
-| A default sink with `alsa.card=1 alsa.device=7` | `:1,7` (`pulse-default`) |
-| The default sink card 1's HDMI output (its monitor on, card profile `output:hdmi-stereo-extra3`; by hand, not in the test) | `:1,9` (`pulse-default`) |
-| A default sink on no card (a null sink) | `:0,0` (`alsa-conf`) |
-
-The sound server's question costs time at open:
-`yau_list_devices(YAU_BACKEND_AUTO)`, which lists and picks as open()
-does, took 38.8 to 39.8 ms with PulseAudio running and 13.4 to 13.6 ms
-with no server (`PULSE_SERVER` set to a socket that does not exist), 5
-runs each. It runs once an open, not in a frame.
+On the Linux desktop, each case of the rule gave the device the rule
+names, and the sound server's question adds about 25 ms to an open. It
+runs once an open, not in a frame
+([Linux: AUTO's card](#linux-autos-card) in "Measurements").
 
 ### The device opened
 
 The device's name at open is looked up in the device list by the id.
 The lookup reads the list the pick made, in the same miniaudio context,
-not a second listing. Measured on the Linux desktop, 2026-12-18, the
-lookup alone (a copy of the header timing it), 5 opens after one to
-warm up:
-
-| Open | A second listing | The pick's list |
-|---|---|---|
-| AUTO | 6.95 to 7.41 ms | 0.00 ms |
-| AUTO, `desc.device` `:0,0` | 12.18 to 12.32 ms | 0.00 ms |
-| PULSE, the default sink | 0.14 to 0.18 ms | 0.13 to 0.15 ms |
-| PULSE, a sink by its id | 0.14 ms | 0.00 ms |
+not a second listing. On the Linux desktop a second listing took up to
+12.3 ms, and the lookup in the pick's list 0.00 to 0.15 ms
+([Linux: the device opened](#linux-the-device-opened) in
+"Measurements").
 
 When the pick made no list, the lookup lists the devices.
 
@@ -2248,16 +1931,9 @@ source is the sink's monitor (a copy of the output): an input there
 hears the stimulus, and it gives callback times only. This section
 gives what the header does on Linux instead, why, and what was measured.
 
-Conditions for every number in this section: the Linux desktop (Dell
-Precision 3680, i5-14500, Debian 12, kernel 6.11.5 liquorix, PulseAudio
-17.0, the Intel HDA codec ALC3246, miniaudio 0.11.25, gcc 12.2),
-2026-10-13, one run at a time, nothing else measuring. The codec's only
-analog input is the front combo jack's microphone contact; nothing was
-plugged in, so every input recorded its own noise. The card's PulseAudio
-profile was `output:analog-stereo` (no input source; the monitor is the
-default source), except where a row says "duplex profile" (the profile
-`output:analog-stereo+input:analog-stereo`, set for the run and put back
-after). "Load" is 20 threads spinning at normal priority.
+The numbers come from the Linux desktop's Intel HDA codec, with nothing
+plugged in. The runs and their conditions are in
+[Measured: capture on Linux](#measured-capture-on-linux).
 
 ### What the header does
 
@@ -2280,21 +1956,13 @@ names both and is refused with their ids.
 
 ### The ALSA position
 
-`tests/probe/audio_alsa/alsa_capture_probe.c` opened `hw:0,0` for capture
-through miniaudio (32 bits, 48 kHz, 2 channels; 30, 15 and 4 periods at
-64, 128 and 480 frames) and read `snd_pcm_status()` in every callback,
-30 s a run. `fit_capture.py` fitted one line to each candidate (the
-first 0.5 s left out). "read" is the frames handed to the callbacks
-before this one, n this block.
-
-| Period, load | read + n + delay, at the status stamp (sd / p99 / max, us) | read + n + avail, at the status stamp | read + n, at the callback's entry |
-|---|---|---|---|
-| 64, idle | 5.8 / 21.8 / 42.9 | 3.9 / 8.1 / 94.7 | 559 / 800 / 1975 |
-| 64, load | 8.4 / 15.0 / 53.1 | 18.6 / 37.5 / 729 | 615 / 1282 / 3430 |
-| 128, idle | 8.2 / 17.0 / 35.7 | 22.5 / 49.3 / 273 | 169 / 447 / 525 |
-| 128, load | 9.4 / 18.1 / 49.5 | 16.8 / 23.6 / 676 | 256 / 339 / 1532 |
-| 480, idle | 8.7 / 19.8 / 28.0 | 3.3 / 10.3 / 54.1 | 226 / 507 / 601 |
-| 480, load | 3.2 / 20.0 / 24.0 | 3.8 / 14.7 / 50.4 | 77 / 145 / 1318 |
+`tests/probe/audio_alsa/alsa_capture_probe.c` read `snd_pcm_status()` in
+every callback of a `hw:0,0` capture and fitted a line to each candidate
+position. The frames read plus the delay, at the status stamp, lay 3.2
+to 9.4 us sd from their line; the frames read, at the callback's entry,
+77 to 615 us sd
+([The ALSA capture position](#the-alsa-capture-position) in
+"Measurements").
 
 - The delay, not avail: avail leaves out the controller's FIFO, and its
   largest residual under load was 0.7 ms. `delay - avail` was 0 to 36
@@ -2332,18 +2000,10 @@ the new report gives, and passes the count with that block (an internal
 field of the handle, outside the device interface): the block's
 first frame is numbered after the loss.
 
-`audio_capstats --backend alsa --exclusive --device hw:0,0 --period 64
---stall-at 2 --stall MS --stall-every 2 --seconds 12`, stalls injected in
-the capture block (`YAU__ON_CAPTURE`), 6 a run:
-
-| Buffer | Stall | Losses | Lost per stall | Found after the last block before it |
-|---|---|---|---|---|
-| 40 ms (30 periods) | 20, 30, 36 ms | 0, 0, 0 | | |
-| 40 ms | 45 ms | 6 | 46.4 to 47.3 ms | 47.2 to 47.8 ms |
-| 40 ms | 60 ms | 6 | 61.0 to 62.2 ms | 62.3 to 62.9 ms |
-| 3 periods (4 ms) | 2 ms | 1 | 4.1 ms | 5.3 ms |
-| 3 periods | 3 ms | 0 | | |
-| 3 periods | 6 ms | 21 | 4.1 to 8.4 ms | 5.0 to 8.9 ms |
+Stalls injected in the capture block of a `hw:0,0` capture at 64-frame
+periods ([Capture restarts](#capture-restarts) in "Measurements") show
+the cost of each buffer size. A 40 ms buffer rode out stalls up to 36 ms,
+and a 3-period buffer lost frames at a 2 ms stall.
 
 Every record had 0 frames numbered from before the loss. At 3 periods a
 stall of 6 ms set off further restarts (21 for 6 stalls). So the buffer
@@ -2365,18 +2025,12 @@ the stall began and again from 304 ms not; the loss was counted.
 
 ### The PulseAudio position
 
-`tests/probe/audio_pulse/pulse_record_probe.c` recorded through
-miniaudio's PulseAudio backend (16 bits, the source's rate, 480-frame
-periods), asked for the record stream's timing info in every callback
-and logged each new reply, 30 s a run. `fit_record.py` fitted each
-candidate against the reply's timestamp.
-
-| Source, load | write index (sd / p99 / max, us) | write index + source latency | the same + transport | callback times |
-|---|---|---|---|---|
-| the sink's monitor, idle | 149 / 691 / 2139 | the same (latency 0) | 149 / 688 / 2139 | 2355 sd |
-| the monitor, load | 122 / 630 / 2370 | the same | 138 / 659 / 2376 | 2325 sd |
-| analog input, 44.1 kHz, idle (duplex profile) | 114 / 303 / 503 | 3.6 / 7.4 / 8.2 | 3.7 / 10.2 / 30.6 | 179 sd |
-| analog input, load (duplex profile) | 121 / 325 / 3244 | 0.8 / 2.0 / 2.4 | 56.6 / 5.1 / 1973 | 198 sd |
+`tests/probe/audio_pulse/pulse_record_probe.c` asked for the record
+stream's timing info in every callback. On the analog input, the write
+index plus the source's latency lay 0.8 to 3.6 us sd from its line, the
+write index alone 114 to 121 us, and the callback times about 190 us
+([The PulseAudio capture position](#the-pulseaudio-capture-position) in
+"Measurements").
 
 So a PulseAudio report is the write index in frames plus the source's
 latency in frames, at the reply's timestamp mapped from CLOCK_REALTIME,
@@ -2408,30 +2062,19 @@ depends on the locale); with no `desc.device` it refuses one, naming
 
 ### Clamped latencies
 
-On 2026-11-04, on the same desktop, the analog source in the duplex
-profile read 39 to 104 us sd from a line through the header, against
-the 3.6 us of the table above. `pulse_record_probe.c`, with no header
-code, gave 69 to 104 us: the cause is in PulseAudio's replies.
+PulseAudio gives a source latency of 0 when its estimate is below 0. In
+later runs on the same desktop, 45 to 52% of the replies were at 0, and
+the probe, with no header code, read the source 69 to 104 us sd from a
+line. With the request 500 us later, no reply was at 0
+([Measured: clamped latencies](#measured-clamped-latencies)).
 
-PulseAudio gives a source latency of 0 when its estimate is below 0. In the
-runs below the probe asked in each callback, 30 s a run (25 s with a delay),
-on the same desktop:
-
-| Replies | Source latency, median | Replies at 0 | sd from a line |
-|---|---|---|---|
-| All, no delay | 0 to 76 us | 45 to 52% | 69 to 104 us |
-| Those above 0, no delay, source settled | | | 2.6 to 5.2 us |
-| Those at 0, off that line | | | -108 to -179 us mean, -392 us at most |
-| All, the request 500 us later | 603 and 634 us | 0% | 5.6 and 9.1 us |
-| All, the request 1 ms later | 1090 us | 0% | 6.0 and 13.8 us |
-| All, the request 3 ms later | 3105 and 3161 us | 0% | 82 and 83 us |
-
-So a reply soon after the source's read has an estimate near 0. With the request
-500 us later the median is that of 2026-10-13, 555 to 608 us. What moved the
-request by 500 us between those dates is not known. Load and a suspended sink
-did not change the result. A sleep in the device's callback is not a solution,
-so the header drops the replies at 0. It does this only on a source on an ALSA
-card that is not a monitor: a monitor's latency is 0 in every reply, and no other
+So a reply soon after the source's read has an estimate near 0. With the
+request 500 us later the median is that of "The PulseAudio position",
+555 to 608 us. What moved the request by 500 us between the two sets of
+runs is not known. Load and a suspended sink did not change the result.
+A sleep in the device's callback is not a solution, so the header drops
+the replies at 0. It does this only on a source on an ALSA card that is
+not a monitor: a monitor's latency is 0 in every reply, and no other
 source was measured. About half of the replies remain.
 
 A source woken from suspend has a second error. Its reports were up to 218 us
@@ -2449,18 +2092,11 @@ spread 5.2 to 8.7 us (6 runs in the duplex profile).
 
 miniaudio's ALSA duplex loop reads one capture period, calls back, and
 writes one output period; it starts the playback PCM with nothing in it.
-`audio_capstats --duplex --period P --seconds 30` (AUTO), with a build
-for each count of periods of silence written before the start:
-
-| Buffer | Silence | 64 frames: output xruns, input losses | 128 frames |
-|---|---|---|---|
-| 3 periods | 0 | 236, 0 | 201, 0 |
-| 3 periods | 1 | 325, 2 | 201, 0 |
-| 3 periods | 2 | the fit did not warm up in 3 s | 2, 0 |
-| 3 periods | 3 | 26, 1 | 0, 0 |
-| 6 periods | 3 | 95, 0 | 0, 0 |
-| 6 periods | 4 | 0, 0 | 0, 0 |
-| 6 periods | 5 | 0, 0 | 0, 0 |
+`audio_capstats --duplex` ran with a build for each count of periods of
+silence written before the start
+([Measured: duplex on ALSA](#measured-duplex-on-alsa)). Only 6
+periods with 4 or 5 of silence gave no output xrun and no input loss at
+both 64 and 128 frames.
 
 Six periods with four of silence ran again 2 runs idle and 2 loaded at
 each period: 0 output xruns and 0 input losses in all 8; both fits
@@ -2627,9 +2263,8 @@ resumes a sink or source that the user suspended on purpose before the
 run: the guard cannot tell a suspend by `module-suspend-on-idle` from a
 user's suspend, as both read SUSPENDED, and a silent desktop is the
 worse error. A child that ends normally has put everything back itself.
-The guard's own put-back took 15 to 21 ms (Linux desktop, 2026-12-18:
-the child killed at AUTO's suspend and at part 5's null sinks, and the
-child's watcher stopped by `ptrace` so that the 3 s kill came first).
+The guard's own put-back took 15 to 21 ms
+([Measured: the ALSA test's guard](#measured-the-alsa-tests-guard)).
 `mutate.py` waits 10 s after its SIGTERM before it sends SIGKILL, so the
 order is: SIGTERM, the child's `exit()` (or the guard's kill at 3 s), the
 guard's put-back, then the guard's exit. Under `mutate.py --run-one`,
@@ -2662,20 +2297,10 @@ SIGINT, SIGTERM and SIGHUP while part 5 had a null sink as the default:
 after each, every sink and source was IDLE, the default sink was the
 desktop's, no module and no test process was left.
 
-With the guard that sends SIGTERM first, measured on the Linux desktop,
-2026-12-18 (PulseAudio 17, no `module-suspend-on-idle`):
-
-| Case | Result |
-|---|---|
-| The desktop's sink suspended by hand before the run (`pactl suspend-sink <sink> 1`, as suspend-on-idle leaves it); SIGINT at 3 s and at 9 s | The child exited through `exit()`; the sink and its monitor IDLE after (a guard that killed the group at once left them SUSPENDED) |
-| SIGTERM while AUTO's open had the sinks suspended (0.6 s) | Exit through `exit()` in 0.05 s; every sink IDLE, no module |
-| SIGKILL to the child in part 5 (a null sink the default) | The guard unloaded the null sinks and set the default back |
-| The child's signal thread stopped (ptrace), then SIGINT | Killed after 3 s (3.03 s); the guard put the server back |
-| The same, and a second SIGINT 0.5 s after the first | Killed at the second |
-| Ctrl-Z (SIGTSTP) at 5 s, then SIGCONT, then SIGINT | Both stopped (`T`), both ran again, then as above |
-| SIGCHLD ignored on entry: a whole run, and SIGINT at 0.6 s | All checks passed; the server put back |
-| kill -9 of the guard | No test process and no `pacat` left (a guard that killed the group at once left `pacat` playing to the desktop's sink); the null sink and the suspension stay, as documented |
-| `mutate.py` timeout at 6 s, and SIGTERM to `mutate.py` at part 0 | Every sink IDLE or RUNNING (not SUSPENDED), no module, no test process |
+In the runs of the guard that sends SIGTERM first, every case left the
+sound server put back, and no test process was left. After a kill -9 of
+the guard, the null sink and the suspension stay, as documented above
+([Measured: the ALSA test's guard](#measured-the-alsa-tests-guard)).
 
 ## The parameter table
 
@@ -2684,7 +2309,7 @@ Every ysp parameter table has one row shape: `name`, `type`, `min`,
 "Parameter tables"; gap G6 of [experiment_format.md](experiment_format.md)).
 `format.sample` lists `f32=0,s16=1,s24=2` and `backend` lists every
 `yau_backend`, from `auto=0` to `custom=7`. Every other row has `values`
-NULL. Two rows follow their fields where a guess would not:
+NULL. Three rows follow their fields where a guess would not:
 
 - `format.channels` is `u16`: the field is a `uint16_t`.
 - The `stream.preroll` default is 12000: a zero preroll waits for a
@@ -2902,20 +2527,20 @@ linked sections.
 |---|---|---|
 | An onset's time from the two position reports around its frame | Windows laptop, 10 min: a report is late by up to hundreds of microseconds, sd 87 us from a line ([What a WASAPI position is](#what-a-wasapi-position-is-on-this-machine)) | Rejected. The time is the fit's; a report only confirms the frame played |
 | Fit the reports by their lower envelope | Windows laptop, the 10-min run replayed, prediction 1 s ahead, 15 s to 10 min: envelope 40.5 / 357.5 us p50 / p99; least squares on the least late report of each 200 ms, 1024 points, 10.5 / 109.8 us ([The fit](#the-fit)). Loopback, idle, the envelope with a slope from 2 s: 512 us p99, a sawtooth as each refit moved the plan; least squares on 50 ms buckets: 41.0 us p99 ([Scheduling accuracy](#scheduling-accuracy)) | Least squares for reports. Callback times keep the lower envelope (33.9 / 206.7 us against 61.7 / 359.1 us for least squares) |
-| A 4096-point fit window | Same replay: 98.8 us p99 against 109.8 us at 1024; one refit 58 us p50 under load, over the 50 us bar ([The fit](#the-fit)) | Rejected. 1024 points |
-| A slope from 2 s of points | Same replay, first 15 s: 80.8 us p99 from 2 s, 22.1 us from 5 s, 20.3 us from 10 s ([The fit](#the-fit)) | The slope is fitted from 5 s on |
+| A 4096-point fit window | Windows laptop, the 10-min run replayed as in the lower-envelope row (prediction 1 s ahead, 15 s to 10 min): 98.8 us p99 against 109.8 us at 1024; one refit 58 us p50 under load, over the 50 us bar ([The fit](#the-fit)) | Rejected. 1024 points |
+| A slope from 2 s of points | Windows laptop, the 10-min run replayed as in the lower-envelope row (prediction 1 s ahead), its first 15 s: 80.8 us p99 from 2 s, 22.1 us from 5 s, 20.3 us from 10 s ([The fit](#the-fit)) | The slope is fitted from 5 s on |
 | Fit every report, also an early one | Windows laptop, 3 min under load: the position jumped up to 45 ms ahead for tens of seconds and the fit claimed -100 ppm ([Reports early under load](#reports-early-under-load)); loopback under load: 299.5 us p99 and 10005 us max without the rule, 19.8 and 139.9 us with it ([Scheduling accuracy](#scheduling-accuracy)) | A report more than half a period early stays out of the fit and flags the sounds in flight XRUN |
 | Device-thread priority: miniaudio's default, `yrt_thread_elevate()`, or both with MMCSS | Windows laptop, 3 min under load each: 0 underruns in all; p99 interval error 0.26 ms with MMCSS against 0.28, 0.39 and 0.30 ms ([Callbacks and cost](#callbacks-and-cost)) | MMCSS "Pro Audio"; the others deleted |
 | A channel-mask test per sample in the mixer | Windows laptop, 32 voices: 55.6 us mean, 158.4 us p99 against a bar of 20 and 100 us; a channel list built once per run: 18.7 and 56.7 us ([Callbacks and cost](#callbacks-and-cost)) | The channel list |
-| An int16 stream ring, widened and mixed in the callback | Windows laptop, MSVC /O2, 32 voices and 4 streams: 12.14 us mean against 12.07 us for float; the bar was 1 us faster ([Streams](#streams-1)) | Rejected. The ring holds float |
-| A stream ring shorter than 1 s | Windows laptop, a WAV stream under load: 0 gaps at 0.25, 0.5 and 1 s ([Streams](#streams-1)) | The default stays 1 s, for the margin it leaves a producer that stalls |
+| An int16 stream ring, widened and mixed in the callback | Windows laptop, MSVC /O2, 32 voices and 4 streams: 12.14 us mean against 12.07 us for float; the bar was 1 us faster ([Measured: streams](#measured-streams)) | Rejected. The ring holds float |
+| A stream ring shorter than 1 s | Windows laptop, a WAV stream under load: 0 gaps at 0.25, 0.5 and 1 s ([Measured: streams](#measured-streams)) | The default stays 1 s, for the margin it leaves a producer that stalls |
 | Queue 0 (miniaudio renders one period before it waits for room) | Windows laptop: shortest safe lead 50 ms (43.5 to 54.5 ms in three loopback runs, against 50 to 55 ms from `yau_lead_ns()`), no fewer underruns than queue 2 in any run ([Queue depth](#queue-depth-lead-against-margin)) | Rejected |
 | Queue 1 as the default | Windows laptop: safe lead 30 ms against 40 ms at queue 2; it rode out an 8 ms stall but not 15 ms, queue 2 15 ms but not 25 ms; the latest callback with MMCSS was 8 ms late ([Queue 1 stays opt-in](#queue-1-stays-opt-in)) | Queue 2 is the default; queue 1 is opt-in |
-| WASAPI exclusive with miniaudio's three periods per buffer | Windows laptop, 60 s: underruns, onsets up to 62 ms off the plan; with one period: 0 underruns, every onset on its plan ([One period per buffer](#one-period-per-buffer)) | One period per buffer |
+| WASAPI exclusive with miniaudio's three periods per buffer | Windows laptop, 60 s: underruns, onsets up to 62 ms off the plan; in 3 runs of 30 s, `GetPosition` up to 45 ms and a fit that could not settle (spread 9 ms); with one period: 0 underruns, every onset on its plan ([One period per buffer](#one-period-per-buffer)) | One period per buffer |
 | Start WASAPI exclusive on an empty buffer | Windows laptop, Intel SST endpoint: 19 of 35 opens underran for the whole run; with one silent buffer before Start, 0 of 22 ([Exclusive start](#exclusive-start)) | One silent buffer before Start |
 | Callback-time points from the blocks without a report, on a device that reports | Windows laptop exclusive: a false halt record in 7 of 7 runs; PulseAudio: a halt record every 0.92 s; a capture with a report each 300 ms: 26.4 us worst time error ([Reports only](#reports-only)) | A device with reports feeds the fit with reports only, output and input |
 | cave-audio's exclusive setup, and a timer-driven WASAPI exclusive path | Windows laptop: event-driven, the same groups of wakes and 106 ms lead as the raw loop; timer-driven int24, raw lead 23.5 to 26.5 ms with a small margin ([Exclusive mode compared with cave-audio](#exclusive-mode-compared-with-cave-audio)) | Not built. Shared mode is AUTO on Windows; exclusive is opt-in, tier 3 |
-| A shorter halt rule than three late reports past half a period | Windows laptop: no report without a halt was more than 0.72 ms late; every halt was found 49 to 70 ms after its stall ([The rule](#the-rule)) | Three reports, half a period (5 ms) |
+| A shorter halt rule than three late reports past half a period | Windows laptop: no report without a halt was more than 0.72 ms late; every halt was found 49 to 70 ms after its stall ([The rule](#the-halt-rule)) | Three reports, half a period (5 ms) |
 | Two periods per buffer on ALSA exclusive | Linux desktop, 64-frame periods: reports read as halts 25 times in 20 s; with three, none ([Linux: ALSA exclusive](#linux-alsa-exclusive)) | Three periods |
 | The ALSA device thread at SCHED_OTHER | Linux desktop, 64 frames, 20 spinning threads, 30 s runs: 1 and 0 underruns, longest gap 4.1 and 5.0 ms; SCHED_FIFO 1: 0 and 0, 2.9 and 3.2 ms ([Linux: ALSA exclusive](#linux-alsa-exclusive)) | The device thread takes ysp/rt.h's ladder |
 | A silent buffer before the start on ALSA exclusive | Linux desktop: 0 underruns at 64 to 480 frames without it; the position counts only the frames handed over ([Linux: ALSA exclusive](#linux-alsa-exclusive)) | Not written on ALSA |
@@ -2923,7 +2548,7 @@ linked sections.
 | An ALSA capture buffer of 3 periods | Linux desktop, 64 frames: a 6 ms stall made 21 restarts in 6 stalls; 40 ms rode out 36 ms ([Restarts](#restarts)) | 40 ms, 3 to 32 periods |
 | ALSA duplex buffer and silence before the start | Linux desktop, 30 s at 64 frames: 3 periods and no silence 236 output xruns; 6 periods and 4 of silence 0 in 8 runs idle and loaded ([Duplex on ALSA](#duplex-on-alsa)) | 6 periods, 4 of silence |
 | PulseAudio source replies with a latency of 0 | Linux desktop, analog source: with them 69 to 104 us sd from a line; without them 2.6 to 5.2 us ([Clamped latencies](#clamped-latencies)) | Dropped, on a source of an ALSA card that is not a monitor |
-| The callback times as PulseAudio's position | Linux desktop, a miniaudio PulseAudio device (16-bit, 48 kHz, 480 frames), one straight line over 60 s: residual p99 1561 us idle and 1064 us with 20 spinning threads from the callback times; 7.9 and 2.8 us from `read_index` minus `sink_usec` at the timing info's timestamp ([Linux: PulseAudio, the position](#the-position)) | The position is PulseAudio's timing info, asked for at most every 50 ms |
+| The callback times as PulseAudio's position | Linux desktop, a miniaudio PulseAudio device (16-bit, 48 kHz, 480 frames), one straight line over 60 s: residual p99 1561 us idle and 1064 us with 20 spinning threads from the callback times; 7.9 and 2.8 us from `read_index` minus `sink_usec` at the timing info's timestamp ([Measured: PulseAudio on Linux](#measured-pulseaudio-on-linux)). `clockstats` on callback times, 2026-10-12: fit spread 551 us idle and 448 us with 20 spinning threads ([Linux: callback times](#linux-callback-times)) | The position is PulseAudio's timing info, asked for at most every 50 ms |
 | Close the open devices in the exit() handler | Linux desktop, PulseAudio 17: the sink and the source were left IDLE with and without it ([The sound server](#the-sound-server)) | Not done; the handler resumes the cards only |
 | One `pa_mainloop_iterate()` call per look | Linux desktop, 40 calls: connect 21.2 ms median; the main loop run until it has nothing to do: 2.1 ms ([The clock before the look](#the-clock-before-the-look)) | The main loop runs until idle in each look |
 | miniaudio's null device for simulated runs | CI runners: callback-time fits spread by milliseconds (3.8 ms on macOS), the `--sim` checks allowed 1 to 10 ms ([The null device on a virtual clock](#the-null-device-on-a-virtual-clock)) | On ysp/rt.h's virtual clock BACKEND_NULL is the header's own device: every onset within half a sample |
@@ -2936,7 +2561,7 @@ linked sections.
 | A CoreAudio skip handled as a WASAPI halt (the fit restarted) | Not measured: a restart takes 0.5 s to be ready and 5 s to fit a slope, and the skip's size is exact ([CoreAudio](#coreaudio)) | One XRUN record with the skip; the fit is shifted and stays ready |
 | Callback entry times as CoreAudio's position | Mac mini: the callback's time is 16.7 ms (HDMI) before the frame reaches the IO point, late by the scheduler's jitter; the render stamps lie on a smooth line ([CoreAudio](#coreaudio)) | The render stamps, each used once its host time has passed |
 | A CoreAudio default device opened as "the default" | Mac mini, the default output changed during `audio_clockstats`: LOST, one XRUN record, and the sound went on on the new device; opened by its id, 0 XRUN records and the sound stayed on the speakers ([CoreAudio](#coreaudio)) | The default is opened by its id |
-| Hog mode for `desc.exclusive` on CoreAudio | Mac mini speakers, 3 min: the same interval percentiles, report age and 10 s residual as the shared idle run ([Measurements: CoreAudio](#coreaudio-1)) | Kept: it stops other processes' hog-mode use of the device, for three property calls |
+| Hog mode for `desc.exclusive` on CoreAudio | Mac mini speakers, 3 min: the same interval percentiles, report age and 10 s residual as the shared idle run ([Measured: CoreAudio](#measured-coreaudio)) | Kept: it stops other processes' hog-mode use of the device, for three property calls |
 | A capture halt rule of two late reports | Windows laptop microphone, 60 ms stalls: the first late report was 38 ms late, the next ones 48; two reports counted each stall as two halts (1828 and 480 frames) ([Halts and losses](#halts-and-losses)) | Three reports |
 | Keep the capture fit's points after a loss and shift the numbering | Windows laptop, a stall every 3 s: counts off by up to 20 frames left steps in the window; the slope came out +9 to +68 ppm over six runs against the device's +4.6 ([Halts and losses](#halts-and-losses)) | The fit starts over after every counted loss |
 | Set aside capture reports more than half a period off the fit, at any period | Windows laptop, a 96-frame period (half a period 1 ms): 4987 of 7652 reports set aside, the fit -22 ppm ([Capture on the Windows laptop](#capture-on-the-windows-laptop)) | A floor of 5 ms |
@@ -2954,7 +2579,7 @@ linked sections.
 | A wait that looks, then reads the clock | Not measured: a stall between the look and the clock read fails a wait whose result came in the stall ([The clock before the look](#the-clock-before-the-look)) | Every wait reads the clock, then looks; the timeout comes from the clock read before the look |
 | `yau_lead_ns()` reading the frames written, then the clock | Not measured: a stall between the two reads makes the lead short, the unsafe side ([The clock before the look](#the-clock-before-the-look)) | The clock, then the frames written: a stall makes the lead long |
 | An `#undef` of `CLSCTX_ALL` after miniaudio | Not measured: it would also remove the SDK's definition when a user's COM header came first ([Windows headers in one translation unit](#windows-headers-in-one-translation-unit)) | `<objbase.h>` before miniaudio.h |
-| A stdio buffer on the WAV producer | Windows laptop, MSVC debug build: with `setvbuf(f, NULL, _IONBF, 0)`, 0 C runtime heap calls in 20 s of 4 WAV streams on a pump ([Streams](#streams-1)) | No stdio buffer; each read goes to the OS, which still caches the file |
+| A stdio buffer on the WAV producer | Windows laptop, MSVC debug build: with `setvbuf(f, NULL, _IONBF, 0)`, 0 C runtime heap calls in 20 s of 4 WAV streams on a pump ([Measured: streams](#measured-streams)) | No stdio buffer; each read goes to the OS, which still caches the file |
 
 ## Measurements
 
@@ -2963,8 +2588,9 @@ runs. The machines are those of the intro.
 
 ### Scheduling accuracy
 
-The Windows laptop, 2026-10-05, MSVC /O2, WASAPI shared mode on the
-default endpoint, the measurement lock held for each run.
+The Windows laptop, run on or before 2026-10-08 (the date of the commit
+that added these numbers), MSVC /O2, WASAPI shared mode on the default
+endpoint, the measurement lock held for each run.
 `tests/loopback/audio_loopback.c --digital` plays bursts of 64 frames
 (a fixed +-1 sequence at -40 dBFS, at endpoint volume 0) and captures the
 same endpoint with WASAPI loopback, raw. It finds each burst by
@@ -3002,8 +2628,10 @@ tell which. It is not a latency.
 
 ### Callbacks and cost
 
-The Windows laptop, 2026-10-05, MSVC /O2, WASAPI shared mode on the
-default endpoint, the measurement lock held for each run. Shared mode
+The Windows laptop, run on or before 2026-10-08 (the date of the commit
+that added these numbers; the 32-voice mixer row is dated 2026-10-05 in
+"Measured: streams"), MSVC /O2, WASAPI shared mode on the default endpoint, the
+measurement lock held for each run. Shared mode
 ran at a 10 ms period whatever was asked: 240 and 96 frames gave the
 same 480-frame callbacks. The endpoint offers a 480-frame engine period
 only ("Periods and buffers"). So the default period is 10 ms.
@@ -3055,7 +2683,8 @@ and 20 us p99: met.
 
 ### Allocations
 
-The Windows laptop, 2026-10-05, MSVC debug build, `_CrtSetAllocHook`,
+The Windows laptop, run on or before 2026-10-08 (the date of the commit
+that added these numbers), MSVC debug build, `_CrtSetAllocHook`,
 with the caller's arena:
 
 | Window | C runtime heap calls | Made by |
@@ -3069,7 +2698,267 @@ the PDB. miniaudio made 0 allocations after open in every run. Without
 the caller's arena, `yau_open()` adds one `malloc` for the arena, and
 `yau_close()` frees it.
 
-### Streams
+### Measured: halts
+
+The Windows laptop, 2026-10-09, AC power, MSVC 19.44 /O2, the
+measurement lock held for each run.
+
+#### Measured: what a halt looks like
+
+In stall runs without the halt rule (`audio_clockstats --csv`), against a line
+through the reports of the second before the stall:
+
+| Stall, queue | Report of the stalled callback | Next reports |
+|---|---|---|
+| 20 ms, queue 1 | position at frames written minus 480, +0.4 ms | moved 4 frames in 10 ms, then +10.3 ms late, and stay there |
+| 25 ms, queue 2 | position at frames written minus 480, 4.1 ms early | one report that did not move, then +10.3 ms late |
+| 35 ms, queue 0 (miniaudio's own order) | the same, 4.0 ms early | +10.3 ms late |
+
+So after a halt every report is late by the halt, for good. Without a
+halt, over the long runs below, no report was more than 0.72 ms late
+against a least-squares line through its own 10 s, and the least late of
+any 3 moving reports in a row was at most 0.23 ms late.
+
+#### Catch rate
+
+`audio_clockstats --stall-at 3 --stall-every 3 --stall MS --csv`, 63 s,
+21 stalls a run. A stall halted the position when the reports from 0.3
+to 1.3 s after it were off the line of the second before it by more than
+2.5 ms (median report).
+
+| Stall | Queue 1: halted, found | Queue 2: halted, found |
+|---|---|---|
+| 5 ms (0.5 period) | 0 of 21, no record | 0 of 21, no record |
+| 10 ms (1 period) | 21 of 21 (halt 10 ms), 21 | 0 of 21, no record |
+| 15 ms (1.5 periods) | 21 of 21 (10 ms), 21 | 0 of 21, no record |
+| 20 ms (2 periods) | 21 of 21 (20 ms), 21 | 21 of 21 (10 ms), 21 (an early record first) |
+| 30 ms (3 periods) | 21 of 21 (30 ms), 21 | 21 of 21 (20 ms), 21 |
+
+126 of 126 halts found, no record for the 84 stalls the queue rode out.
+Each found 49 to 70 ms after the stall. The halt in the record minus the
+position's shift: -0.19 to +0.36 ms (median +0.11). A stall at queue 1 is
+ridden out at 5 ms (and at 8 ms in the queue-depth runs) and halts at 10 ms; at queue 2
+it is ridden out at 15 ms and halts at 20 ms.
+
+#### False records
+
+The long runs of "Queue depth: lead against margin", again, with the
+rule: 10 minutes idle and 3 minutes under load (8 spinning threads, a
+60 Hz frame loop spinning 8 ms and playing a sound each frame) at queue
+2 and at queue 1, 156,325 callbacks: 0 XRUN records. Exclusive mode (480 frames, 60 s, callbacks
+in bursts about 75 ms apart): 0 records. `audio_schedule` again: shortest
+safe lead 40 ms at queue 2 and 30 ms at queue 1, as without the rule; every
+onset tier 2, residuals -53.2 to +9.3 us at queue 2 and -6.7 to +0.8 us
+at queue 1.
+
+#### The onsets a halt affects
+
+`--frame-work 0` plays a sound each frame (lead plus 20 ms) through 21
+halts a run. Truth for the time of a frame: a least-squares line through
+the reports from 0.3 s after its halt to the next stall. Offsets are p1 to
+p99 against that line, whose mean report lateness puts every onset about 130
+us early, flagged or not.
+
+| Run | Flagged XRUN, tier 3 | Their time against the line | Not flagged |
+|---|---|---|---|
+| Queue 1, 10 ms stalls | 63 (3 a halt), residual +9.99 to +10.44 ms | -150 to +161 us | 3679 tier 2, -230 to +98 us; 34 LATE |
+| Queue 2, 20 ms stalls | 105 (5 a halt) | 80 of them -147 to +131 us; 25 of them -10.49 to -10.07 ms | 3636 tier 2, -261 to +85 us; 35 LATE |
+
+At queue 1 every flagged onset has the new timing: its residual says the
+sound played 10 ms after its target, and its time is right. At queue 2,
+80 of the 105 do too; the other 25 completed on the early report, before
+the halt was found, with the old fit's time, 10.1 ms before the line.
+They are frames the position passed in its jump; whether they reached
+the output before or after the halt is not known (no loopback ran), and
+their records say XRUN, tier 3. One sound a halt (21 a run) became LATE:
+its target came before the first frame the new timing could reach. No
+tier 2 onset's time moved with a halt.
+
+### Measured: periods and buffers
+
+Conditions: the Windows laptop, 2026-10-09, on AC power, MSVC 19.44 /O2
+unless a row says gcc (MinGW gcc 16.1 -O2), the measurement lock held
+for each row. Every run played silence or a -40 dBFS tone at endpoint
+volume 0. "Load" is the load of "Callbacks and cost": 8 threads spinning
+at normal priority and a 60 Hz frame loop at TIME_CRITICAL that spins 8
+ms of each frame.
+
+#### Measured: what the endpoint offers
+
+| Endpoint | Mix format | Device format | Engine period: default / fundamental / min / max (frames) | `GetDevicePeriod` default / min |
+|---|---|---|---|---|
+| Speakers (Realtek(R) Audio), the default | float, 48000 Hz, 2 ch | int 32 (24 valid), 48000 Hz, 2 ch | 480 / 480 / 480 / 480 | 10 ms / 3 ms |
+| Pico Streaming Speaker, Steam Streaming Speakers, Steam Streaming Microphone (virtual) | float, 48000 Hz, 2 ch | int 16 or 32 | 480 / 480 / 480 / 480 | 10 ms / 3 ms |
+
+No endpoint offers a shared-mode period under 10 ms. The 3 ms minimum of
+`GetDevicePeriod` is exclusive mode's.
+
+| Stream on the Realtek endpoint (initialized, not started) | Buffer frames | `GetStreamLatency` |
+|---|---|---|
+| shared, `Initialize` with a buffer of 0, 10 or 20 ms | 1056 (22 ms) | 0 |
+| shared, `Initialize` with 30 ms | 1440 (30 ms) | 0 |
+| shared, `InitializeSharedAudioStream` at 480 | 1056 (22 ms) | 0 |
+| exclusive, event-driven, period 3 ms | 144 (3 ms) | 3 ms |
+| exclusive, event-driven, period 10 ms | 480 (10 ms) | 10 ms |
+
+#### Queue depth
+
+`audio_clockstats --queue Q`; queue 0 is miniaudio's own order, which
+the header does not offer ("Shortest safe lead").
+
+| Queue | Run | Callbacks | Interval p1 / p50 / p99 / p99.9 / max ms | Written minus position, p50 frames (ms) | Underruns |
+|---|---|---|---|---|---|
+| 0 | idle, 10 min | 60066 | 9.66 / 10.00 / 10.34 / 10.70 / 12.47 | 1898 (39.5) | 0 |
+| 2 (default) | idle, 10 min | 60066 | 9.72 / 10.00 / 10.28 / 10.60 / 11.65 | 1418 (29.5) | 0 |
+| 1 | idle, 10 min | 60065 | 9.70 / 10.00 / 10.31 / 10.63 / 11.73 | 938 (19.5) | 0 |
+| 0 | load, 3 min | 18067 | 9.84 / 10.00 / 10.17 / 10.74 / 12.26 | 1895 (39.5) | 0 |
+| 2 (default) | load, 3 min | 18088 | 9.84 / 10.00 / 10.17 / 10.53 / 11.63 | 1415 (29.5) | 0 |
+| 1 | load, 3 min | 18086 | 9.82 / 10.00 / 10.19 / 10.66 / 12.27 | 934 (19.5) | 0 |
+
+Render cost per callback was 2.9 to 3.4 us mean idle and 6.2 to 7.1 us
+under load at every queue; the gate's wait is outside it.
+
+The margin: `--stall-at 15 --stall MS` sleeps once in one callback. A
+stall that the queue does not ride out halts the position; the table
+gives the position's shift against its line after the stall (20 to 25 s
+runs, with `--csv`).
+
+| Stall | Queue 0 | Queue 2 | Queue 1 |
+|---|---|---|---|
+| 8 ms | ridden out | ridden out | ridden out (shift +8 frames) |
+| 15 ms | ridden out | ridden out (-2 frames) | halted: -491 frames |
+| 25 ms | ridden out (+4 frames) | halted: -502 frames | halted |
+| 35 ms | halted: -495 frames | | |
+
+#### Measured: shortest safe lead
+
+`audio_schedule --queue Q`: 10 silent sounds per lead, leads from 200 to
+5 ms; the shortest lead with no LATE record at it or any longer lead. Two
+runs per queue, interleaved. Residual is fit onset minus plan for the 14
+scheduled sounds of the run; every one was tier 2.
+
+| Queue | Shortest safe lead | LATE at the next shorter lead | `yau_lead_ns()` at the handovers, min / median / max ms | Residual, min to max us |
+|---|---|---|---|---|
+| 0 | 50 ms, 50 ms | 3 and 5 of 10 at 45 ms | 49.3 / 54.5 / 59.3 | -24.7 to +10.0 |
+| 2 (default) | 40 ms, 40 ms | 6 and 6 of 10 at 35 ms | 39.5 / 44.3 / 49.5 | -32.1 to +9.5 |
+| 1 | 30 ms, 30 ms | 6 and 6 of 10 at 25 ms | 29.5 / 34.5 / 39.6 | -0.5 to +21.3 |
+
+A third run at the default: 40 ms, residuals
+-6.8 to +26.7 us, tier 2. The residuals stay within the earlier runs'
+range (the one-frame rounding allows +-10.4 us; the fit adds tens of
+microseconds), so the shorter queue costs no precision. `yau_lead_ns()`
+stays a conservative bound: its minimum is the measured safe lead.
+
+### Measured: the lead on the null device
+
+Measured on 2026-10-27: Windows 11 Enterprise (10.0.26200), Intel Core
+i7-1360P (16 logical processors), AC power, MSVC 19.44 Release and
+CPython 3.12.11, miniaudio 0.11.25. "Load" is 16 busy loops at normal
+priority. Each open reads the
+lead at once, then reads it every 0.5 ms (C: 1 s per open, Python: 0.3 s
+per open). Lateness is the callback entry time minus `yau_time_of()` of
+the block's first frame at the end of the open. Source:
+`leadrepro.c` and `pyrepro.py`, outside the repository (not kept).
+
+| Run | Opens | Negative just after the open | Min just after the open | Sampled leads negative | Sampled min, median, max | Callback lateness p50, p99 |
+|---|---|---|---|---|---|---|
+| C, idle, default timer | 100 | 0 | 2.8 ms | 7.0 % | -5.5, 7.9, 20.0 ms | 7.5, 15.0 ms |
+| C, idle, `timeBeginPeriod(1)` | 100 | 0 | 1.3 ms | 0.17 % | -1.0, 9.8, 20.1 ms | 5.0, 10.4 ms |
+| Python, idle | 300 | 0 | 1.0 ms | 7.2 % | -5.6, 7.8, 20.0 ms | not measured |
+| C, load, default timer | 100 | 5 | -1.6 ms | 8.2 % | -5.3, 7.5, 20.0 ms | 7.6, 15.0 ms |
+| Python, load | 300 | 4 | -3.8 ms | 7.3 % | -11.6, 7.8, 20.1 ms | not measured |
+
+`Sleep(10)` in the same process took 14.6 to 16.3 ms at the default
+timer and 10.1 to 11.6 ms after `timeBeginPeriod(1)`. The header does
+not call `timeBeginPeriod()`, and neither does Python.
+
+### Measured: one period per buffer
+
+Conditions: the Windows laptop, 2026-10-09, 60 s runs at idle, gcc
+builds, then `audio_schedule --exclusive`:
+
+| Run | Buffer | Callbacks | Interval p50 / p99 / max ms | Written minus position p50 (min to max) frames | Underruns | Shortest safe lead | Residual, 14 sounds |
+|---|---|---|---|---|---|---|---|
+| 3 periods of 480 (miniaudio's default) | 1440 | 6069 | 0.10 / 81.4 / 103.7 | 5212 (-5188 to 8089) | 3, and 3 in the schedule run | none up to 200 ms | -7.1 us to +62.3 ms |
+| 1 period of 480 | 480 | 6081 | 0.23 / 75.2 / 90.9 | 4602 (958 to 5715) | 0 | 125 ms | -5.2 to +7.9 us |
+| 1 period of 144 | 144 | 20308 | 0.10 / 74.7 / 88.1 | 3934 (284 to 5132) | 0 | 125 ms | -7.1 to +4.4 us |
+
+### cave-audio's exclusive setup
+
+The probe and its presets are in "Exclusive mode compared with
+cave-audio". Conditions: the Windows laptop, 2026-10-13, AC power, the
+speaker endpoint (Realtek(R) Audio behind Intel SST, muted at volume 0),
+MinGW gcc 16.1 -O2, the measurement lock held for each 30 s run, load at
+the lock 0 to 20 %. Every run except the `--tone` runs wrote silence.
+
+#### Event-driven
+
+"Lead needed" is the time from one wake to the play time of the first
+frame the next wake writes, from a line fitted to the `GetPosition`
+pairs: the shortest safe lead of a client that takes no time. "Back to
+back" is a wake less than a quarter period after the one before it.
+
+| Run | Format | Buffer | Interval p50 / p99 / max ms | Back to back | Written minus position min / p50 / max frames | Lead needed p50 / max ms |
+|---|---|---|---|---|---|---|
+| cave, 144 (1) | int24 | 144 | 0.13 / 74.6 / 76.9 | 8717 of 9666 | 1566 / 4094 / 5133 | 85.3 / 107.0 |
+| cave, 144 (2) | int24 | 144 | 0.22 / 74.6 / 77.1 | 8647 of 9660 | 1511 / 4117 / 5085 | 85.8 / 106.0 |
+| cave, 480 | int24 | 480 | 0.21 / 75.3 / 83.3 | 2099 of 2902 | 1853 / 4452 / 5420 | 92.8 / 113.0 |
+| raw, 144 | int32 (24) | 144 | 0.52 / 36.8 / 77.1 | 5202 of 9663 | 1508 / 4932 / 5085 | 102.9 / 106.0 |
+| raw, 480 | int32 (24) | 480 | 7.01 / 75.1 / 80.0 | 1257 of 2895 | 1177 / 4449 / 4744 | 92.8 / 98.9 |
+| `audio_clockstats --exclusive --period 144` | int32 (24) | 144 | 0.16 / 74.8 / 86.2 | | 286 / 3993 / 5132 | |
+| `audio_clockstats --exclusive` | int32 (24) | 480 | 0.35 / 75.1 / 89.2 | | 958 / 4686 / 5419 | |
+
+The wakes come in groups of up to 27 (81 ms of audio at 144 frames), with
+gaps of up to 77 ms between them. Then one setting of the cave preset at
+a time, at 144 frames:
+
+| Change from the cave preset | Lead needed max ms | Written minus position max frames |
+|---|---|---|
+| none (two runs) | 107.0, 106.0 | 5133, 5085 |
+| the device format (int32, 24 valid) | 105.9 | 5085 |
+| `AUDCLNT_BUFFERFLAGS_SILENT` in place of zeros | 106.0 | 5085 |
+| `GetPosition` after `ReleaseBuffer` | 105.9 | 5084 |
+| `Start` before the thread | 106.0 | 5086 |
+| no MMCSS | 106.0 | 5085 |
+| no prefill | 109.9 | 5276 |
+| `timeBeginPeriod(1)` | 106.0 | 5086 |
+| no COM call on the thread | 106.0 | 5086 |
+| `AUDCLNT_STREAMOPTIONS_RAW` (`IAudioClient2`) | 106.0 | 5085 |
+| 8 threads spinning | 106.0 | 5085 |
+| a -40 dBFS tone; the tone gated 100 ms on and off | 106.0; 106.0 | 5084; 5085 |
+
+No client setting changes the bursts or the queue. The position itself
+is a clean clock in every run: the line through the `GetPosition` pairs
+runs at 48000.22 frames/s (+5 ppm), with a residual of 6 us p50 and 19
+us p99 (54 us max in one run, 191 us in another), and the stamp is 15 to
+390 us after the wake (p1 to p99). The driver holds what the client
+writes; it reports where it is correctly.
+
+#### Timer-driven
+
+Exclusive mode without the event (`--poll`): `Initialize` with no flags,
+a buffer duration and the 3 ms period; the thread calls `Sleep(1)` with
+`timeBeginPeriod(1)` (wakes at 2.0 ms p50, 2.7 ms p99, 5.5 ms max) and
+keeps a number of frames in the buffer. Neither cave-audio nor miniaudio
+has this mode.
+
+| Run | Format | Buffer granted | Kept frames | Written minus position min / p50 / max frames | Lead needed max ms |
+|---|---|---|---|---|---|
+| cave (four runs: buffer 288 or 960 asked, 8 threads spinning, gated tone) | int24 | 2048 | 288 | 1034 to 1103 / 1127 to 1191 / 1213 to 1263 | 25.5, 26.5, 26.4, 26.5 |
+| cave, the silent flag | int24 | 2048 | 288 | 997 / 1095 / 1166 | 24.4 |
+| raw, the format walk | int24 | 2048 | 288 | 954 / 1040 / 1118 | 23.5 |
+| raw (two runs) | int32 (24) | 512 | 288 | 2604 / 2693 / 2783; 2657 / 2743 / 2826 | 58.1, 59.1 |
+| cave, the device format | int32 (24) | 512 | 288 | 2606 / 2690 / 2783 | 58.1 |
+| cave | int24 | 2048 | 480 | 1954 / 2059 / 2126 | 44.6 |
+| cave | int24 | 2048 | 192 | the position passed the frames written at 14056 of 14557 wakes | |
+| cave, no `timeBeginPeriod` (15.6 ms wakes) | int24 | 2048 | 288 | the position passed the frames written at every wake | |
+
+With no event the stream runs smoothly: no groups, and the driver holds
+about 18 ms past the kept frames at int24 and about 50 ms at int32 with 24
+valid bits. So here, and only here, cave-audio's format choice matters:
+int24 instead of the device format takes 33 ms off the lead.
+
+### Measured: streams
 
 Conditions for every row: the Windows laptop, 2026-10-06, on AC power (battery status
 2), the measurement lock held for each row and released between rows,
@@ -3199,9 +3088,46 @@ Not run: the line-in check of a stream (`tests/loopback/audio_loopback.c
 WASAPI's loopback capture with a stream was not run either, because it
 needs the endpoint unmuted.
 
-### Exclusive start
+### Measured: exclusive start
 
-The Windows laptop, 2026-10-13, the conditions of "Exclusive start".
+Conditions: the Windows laptop, 2026-10-13, AC power, the speaker
+endpoint (Realtek behind Intel SST, 480-frame period unless a row says
+144), MinGW gcc 16.1 -O2, miniaudio 0.11.25, each run under the
+measurement lock (load at the lock 0 to 20 %), runs of different builds
+interleaved. Every run wrote silence except `audio_schedule`'s tones at
+-40 dBFS, endpoint muted.
+
+#### Measured: two states
+
+Each exclusive open ends up in one of two states, and stays in it for the
+whole run:
+
+| | Good state | Bad state |
+|---|---|---|
+| Callbacks a second (100 needed at 480 frames) | 100 | 27 to 62 |
+| Callback interval p50 / p99 | 0.24 to 0.38 ms / 75 to 76 ms | 12 to 32 ms / 76 to 80 ms |
+| Frames written minus position, at callback entry | about 960 to 5460 | at most 955; the position runs past them |
+| `GetPosition` p50 | 4.6 to 5.2 us | 84 to 92 us |
+| XRUN records | 0 | 20 to 26 a second, from the first 0.2 s on |
+
+In the bad state the driver takes one or two blocks per group of wakes,
+plays silence while it waits for more, and counts the silence in its
+position (in exclusive mode the position counts an underrun's silence:
+"One period per buffer"). The records are real underruns, not false
+positives of the detector: in two `audio_schedule` runs the position
+ended 635,341 and 676,698 frames (13 and 14 s) past the frames written,
+in 22.6 s. Each record is the rule "position at or past the frames
+written"; none came from the halt or early-report rules. The position
+itself stays a clean line (drift +2 to +5 ppm), so the fit plans on the
+device's time and every onset that the starved queue cannot reach in time
+is LATE, at any lead.
+
+`audio_clockstats` and `audio_schedule` differ in nothing that matters
+here: both open the same way, and both reach both states. A series of
+runs that shows only the good state was in it by chance.
+
+#### Measured: the prefill
+
 Builds with and without the prefill, interleaved, in one session each:
 
 | Program | With the prefill | Without |
@@ -3213,15 +3139,74 @@ Builds with and without the prefill, interleaved, in one session each:
 The good state with the prefill is the good state without it:
 `GetPosition` p50 2.5 to 5.7 us (one run 41.9 us), stream frames written
 minus position 3779 to 4575 p50 (the device holds the 480-frame prefill
-on top). Shared mode with the same build: `audio_schedule` shortest safe lead 40 ms, 14 residuals
--31.7 to +10.0 us, 0 XRUN records; `audio_clockstats` 20 s, 0 records.
+on top). Shared mode with the same build: `audio_schedule` shortest safe
+lead 40 ms, 14 residuals -31.7 to +10.0 us, 0 XRUN records;
+`audio_clockstats` 20 s, 0 records.
 
 The lead stays 125 ms: the bursts and the 100 ms the driver holds are the
 driver's event-driven path ("Exclusive mode compared with cave-audio").
 Exclusive mode stays opt-in, tier 3, and on this laptop slower than
 shared mode.
 
+### Measured: the clock before the look
+
+The server calls, 40 of each on the Linux desktop (i5-14500, PulseAudio
+17.0, GCC 12.2, load average 1.7, 2026-12-21), median and worst:
+
+| Call | One `pa_mainloop_iterate()` a look | The main loop until idle |
+|---|---|---|
+| Connect | 21.2 ms, 22.5 ms (20 calls of the main loop, 1 ms apart) | 2.1 ms, 3.4 ms (3 rounds, 21 calls) |
+| The default sink (connect, server info, sink by name) | 25.2 ms, 25.4 ms | 4.2 ms, 4.2 ms |
+
+How often a stall in the sound server's waits can fall where it matters
+(the test's clock seam on the same desktop): 0 of 300 sink-list replies
+came within the wait's first run of the main loop, and 0 of 600 in a
+second measurement. A connect often goes from AUTHORIZING to READY in
+one round, with no clock read in between: 46 of 300 connects had a
+clock read one reply from READY in one minute, 66 and 128 of 200 in
+others, and 40 of 40 in another.
+
+### Measured: the null device on a virtual clock
+
+Measured on 2026-10-14 (the Windows laptop, MSVC 19.44 Release, and
+MinGW-w64 gcc 16.1): every onset of the four examples is on its plan
+within half a sample (at most 10.4 us at 48 kHz, where the plan falls
+between two samples), and their checks say so. `audio_schedule
+--null`'s stop is on its plan within half a sample, and its four starts
+are exactly 9600 frames apart. The same records in three idle runs and
+two runs beside 24 CPU-bound processes.
+
+### Measured: the null device on macOS
+
+The Windows laptop, 2026-10-28, MinGW-w64 gcc (Octave 10.1), the
+measurement lock held. A copy of miniaudio.h had the Windows timer
+changed to the same integer division. A C program opened a null capture
+(1 channel, 24000-frame ring) and then a null output, and read the lead
+every 100 ms. Three runs of each:
+
+| miniaudio timer | Capture open | Output open | Lead, 20 reads |
+|---|---|---|---|
+| as released | 0.58 to 0.66 s, passed | 0.56 to 0.63 s | -2.7 to 17.6 ms |
+| whole seconds | failed at 3.03 s, "fit points=1, fits=1" (3 of 3) | 2.02 to 2.03 s | 0.3 to 21.6 ms after the open, then down by 100 ms per read to -908 ms, once a second |
+
+Source: `repro.c` outside the repository (not kept).
+
 ### Capture on the Windows laptop
+
+Conditions for every run here and for the numbers in "Capture": the
+Windows laptop, 2026-10-12 and 13, on AC power, the
+measurement lock held for each run
+(the guard script; its load figure is the CPU load when the run started),
+miniaudio 0.11.25, MinGW-w64 gcc 16.1 -O2. The input is "Microphone Array
+(Intel Smart Sound Technology for Digital Microphones)", the laptop's own
+microphones behind the SST DSP: in shared mode float, 48000 Hz, 4
+channels, a 480-frame period and a 1056-frame buffer; in exclusive mode
+16 bits, 48000 Hz, 2 channels. Nobody spoke during the runs: the shared
+input read -88 dBFS RMS (the endpoint's processing), the exclusive one
+-70 dBFS RMS. No cable, no second interface and no TTL into an input
+were available, so no number here is an input latency against a
+reference. One run window was disturbed by a browser outside the
+measurement lock (the note under the stall table).
 
 Tool: `examples/audio/capstats.c` (`audio_capstats`), the input alone
 unless the row says duplex. The main thread is reader 0 and reads every
@@ -3332,8 +3317,9 @@ ms over the loop (checked within 8 ms).
 The envelope over the blocks' pairs and the envelope in the reader,
 each with the same `av_sync.c`. Conditions: the Windows laptop,
 2026-10-14, Realtek speakers, Firefox 157.0.1 and Chrome 155, emsdk
-6.0.12, `av.html --n 4`, under the measurement lock. Headless rows: one
-batch of 30 per cell. Headed rows: the two builds interleaved, 15 each.
+6.0.12, `av.html --n 4` with the 2048-frame period the page asks for,
+under the measurement lock (load at the lock 0 to 19 %). Headless rows:
+one batch of 30 per cell. Headed rows: the two builds interleaved, 15 each.
 
 | Opens with no sound | Envelope in the blocks | Envelope in the reader |
 |---|---|---|
@@ -3387,34 +3373,38 @@ trial's flash record was 16.7 or 33.3 ms (one or two frames) before its
 plan while the sound's was on it, in both builds. That is the headless
 screen's record, not the sound's, and it is not a timing figure.
 
-A context made for each open against one context a page, with the same
-`av_sync.c`, which reopens on both builds. Conditions: the Windows
+Two builds with the same `av_sync.c`, which reopens on both. Build A
+makes a context for each AudioWorklet open and keeps the page's context
+only on the ScriptProcessorNode path; build B keeps one context a page
+on both paths. So on the ScriptProcessorNode path both builds keep one
+context, and its rows compare the builds, not the context count.
+Conditions: the Windows
 laptop, 2026-10-21, Realtek speakers, Chrome 155 and Firefox 158, emsdk
 6.0.12, miniaudio 0.11.25, `av.html --n 4`,
 `tests/probe/web_audio/run.sh` under the measurement lock. One batch of
 30 per cell.
 
-| | Opens | Silent | Contexts made a page, a context each open | One context | Sound after the reopen, one context |
+| | Opens (A, B) | Silent (A, B) | Contexts made a page, A | Contexts made a page, B | Sound after the reopen, B |
 |---|---|---|---|---|---|
 | Chrome, AudioWorklet | 30, 30 | 0, 0 | 6 (2 used) | 1 | 30 of 30 |
 | Chrome, ScriptProcessorNode | 30, 30 | 0, 0 | 1 | 1 | 30 of 30 |
 | Firefox, AudioWorklet | 30, 30 | 0, 0 | 6 (2 used) | 1 | 30 of 30 |
 | Firefox, ScriptProcessorNode | 30, 30 | 0, 0 | 1 | 1 | 30 of 30 |
 
-Every one-context open's describe line said `context=reused`. The reopen's
+Every build B open's describe line said `context=reused`. The reopen's
 `resume()` came 3.1 to 5.2 s (Chrome) and 5.1 to 6.2 s (Firefox) after
 the tap. Firefox reported no transient user activation at that call in
 60 of 60 opens; headless Chrome under the driver reported one in all,
 as with the warm-up limit above, so Chrome's runs do not show the case
-without one. A context each open also played after its reopen in Chrome
-and Firefox: these browsers start a context made after the tap once the
-page had a user activation. The case one context is for is WebKit's,
-which no run reached.
+without one. Build A also played after its reopen in Chrome and
+Firefox: these browsers start a context made after the tap once the page
+had a user activation. The case one context is for is WebKit's, which no
+run reached.
 
-Sound minus plan (the browser's estimates, 120 trials a cell), a context
-each open against one context, headless:
+Sound minus plan (the browser's estimates, 120 trials a cell), build A
+against build B, headless:
 
-| | A context each open | One context |
+| | Build A | Build B |
 |---|---|---|
 | Chrome, AudioWorklet | -0.010 to +0.051 ms | -0.363 to +0.015 ms |
 | Chrome, ScriptProcessorNode | -0.010 to +0.033 ms | -0.019 to +0.520 ms |
@@ -3423,7 +3413,7 @@ each open against one context, headless:
 
 Headed Firefox, the two builds alternated in batches of 5 opens:
 
-| | A context each open | One context |
+| | Build A | Build B |
 |---|---|---|
 | AudioWorklet, 30 opens each | -1.30 to +1.71 ms, p5 to p95 -0.79 to +0.54, 11 of 120 beyond 0.8 ms | -1.67 to +2.07 ms, p5 to p95 -0.75 to +0.54, 11 of 120 |
 | ScriptProcessorNode, 15 opens each | -0.78 to +1.02 ms, 4 of 60 beyond 0.8 ms | -0.75 to +1.44 ms, 1 of 60 |
@@ -3431,13 +3421,34 @@ Headed Firefox, the two builds alternated in batches of 5 opens:
 No difference that these counts can show. The -0.74 to +0.82 ms above
 was 15 headed Firefox 157 ScriptProcessorNode opens; Firefox 158 gives a
 few trials beyond 0.8 ms with both builds, on both paths. 0 silent opens
-in the headed runs; 1 context a page with one context, 6 with a context
-each open on the AudioWorklet path. XRUN records (`yau_caps.xruns`),
-over every run above: 0 to 9 an open on the AudioWorklet path with a
-context each open, 0 to 4 with one context, 0 on the ScriptProcessorNode
-path.
+in the headed runs; on the AudioWorklet path 1 context a page with
+build B, 6 with build A. XRUN records (`yau_caps.xruns`), over every run
+above: 0 to 9 an open on the AudioWorklet path with build A, 0 to 4 with
+build B, 0 on the ScriptProcessorNode path.
 
-### CoreAudio
+#### Where the contexts come from
+
+Conditions: the Windows laptop, 2026-10-21,
+Realtek speakers, Chrome 155 and Firefox 158, headless, emsdk 6.0.12,
+miniaudio 0.11.25, `av.html --n 4`, `tests/probe/web_audio/run.sh` under
+the measurement lock.
+
+`probe.js` records the first stack frames at each
+`new AudioContext()`. A build with `--profiling-funcs` names the C
+functions. Without the wrappers, one AudioWorklet open, in both
+browsers, made:
+
+| Context | Made by | Life |
+|---|---|---|
+| 1 | Emscripten's `emscripten_create_audio_context()` (`libwebaudio.js`), from miniaudio's `ma_device_init__webaudio()` | the device's; suspended, never closed, at `yau_close()` (`emscripten_destroy_audio_context()` only suspends) |
+| 2 | miniaudio's `ma_context_get_device_info__webaudio()`, an `EM_ASM` that makes a context to read `sampleRate` and closes it, called through `ma_device_get_info()` for the device name in `ma_device_init()` | closed at once |
+| 3 | the same function through `ma_device_get_name()`, from the "Log device information" block at the end of `ma_device_init()`; the log level does not gate the call | closed at once |
+
+None came from `ysp/audio.h`'s own code, the page glue or the probe.
+Each reopen made 3 more: 6 a page with `av_sync.c`'s reopen. With the
+`AudioContext` wrapper alone, the ScriptProcessorNode path made 1.
+
+### Measured: CoreAudio
 
 One command a condition, from the repository root, with the display awake
 (the script holds it awake). Each `clockstats` condition prints the
@@ -3564,14 +3575,154 @@ microphone run on each output gives the acoustic offset
 Not run: 32 frames, hog mode and stalls on HDMI (the script has no such
 conditions).
 
+### Measured: PulseAudio on Linux
+
+Conditions: the Linux desktop, 2026-10-12, PulseAudio
+16, the Intel HDA codec's analog output (ALC3246) as the default sink,
+one run at a time.
+
+#### The position probe
+
+`tests/probe/audio_pulse/pulse_timing_probe.c` asked in every callback of
+a miniaudio PulseAudio device (16-bit, 48 kHz, 480 frames) and logged
+every reply: 6000 replies a minute, one per callback, stamped a median
+27 to 31 us after the callback that asked. Each candidate position against its
+time, fitted with one straight line over 60 s (5979 points):
+
+| Position, at the reply's timestamp | Idle: sd / p99 / max of the residual, us | 20 spinning threads |
+|---|---|---|
+| `read_index` minus `sink_usec` | 2.1 / 7.9 / 14.8 | 0.9 / 2.8 / 20.0 |
+| the same plus `transport_usec` | 13.9 / 21.1 / 70.9 | 3.7 / 9.7 / 51.3 |
+| `read_index` alone | 139 / 286 / 389 | 105 / 234 / 425 |
+| frames written, at the callback (the callback source) | 457 / 1561 / 1807 | 401 / 1064 / 2192 |
+
+The device rate came out +3.8 ppm in both runs from the reports, and
+-9.2 and +4.8 ppm from the callbacks. `sink_usec` was 2.7 to 3.5 ms, and
+the transport delay 30 to 104 us.
+
+#### Through the header
+
+`audio_clockstats --backend pulse --s16`, 30 s each:
+
+| Run | Callbacks | Interval p50 / p99, ms | xruns | Fit spread | Drift | Position read, us p50 / p99 / max |
+|---|---|---|---|---|---|---|
+| Idle | 11970 | 2.92 / 3.26 | 0 | 3.6 us | -3.81 ppm | 0.60 / 13.0 / 36.7 |
+| 20 spinning threads | 11277 | 3.02 / 3.21 | 0 | 3.9 us | -3.80 ppm | 0.13 / 3.2 / 16.6 |
+
+The drift's sign is the header's convention (the ysp_rt clock against the
+device's); the probe's +3.8 ppm is the other way round. In 10 s of
+silence (`test_audio_pulse`) the frame written last played 9.3 ms after
+the call.
+
+### Measured: capture on Linux
+
+Conditions for every run here and for the numbers in "Linux: capture":
+the Linux desktop (Dell Precision 3680, i5-14500, Debian 12, kernel
+6.11.5 liquorix, PulseAudio 17.0, the Intel HDA codec ALC3246, miniaudio
+0.11.25, gcc 12.2), 2026-10-13, one run at a time, nothing else
+measuring. The codec's only analog input is the front combo jack's
+microphone contact; nothing was plugged in, so every input recorded its
+own noise. The card's PulseAudio profile was `output:analog-stereo` (no
+input source; the monitor is the default source), except where a row
+says "duplex profile" (the profile
+`output:analog-stereo+input:analog-stereo`, set for the run and put back
+after). "Load" is 20 threads spinning at normal priority.
+
+#### The ALSA capture position
+
+`tests/probe/audio_alsa/alsa_capture_probe.c` opened `hw:0,0` for capture
+through miniaudio (32 bits, 48 kHz, 2 channels; 30, 15 and 4 periods at
+64, 128 and 480 frames) and read `snd_pcm_status()` in every callback,
+30 s a run. `fit_capture.py` fitted one line to each candidate (the
+first 0.5 s left out). "read" is the frames handed to the callbacks
+before this one, n this block.
+
+| Period, load | read + n + delay, at the status stamp (sd / p99 / max, us) | read + n + avail, at the status stamp | read + n, at the callback's entry |
+|---|---|---|---|
+| 64, idle | 5.8 / 21.8 / 42.9 | 3.9 / 8.1 / 94.7 | 559 / 800 / 1975 |
+| 64, load | 8.4 / 15.0 / 53.1 | 18.6 / 37.5 / 729 | 615 / 1282 / 3430 |
+| 128, idle | 8.2 / 17.0 / 35.7 | 22.5 / 49.3 / 273 | 169 / 447 / 525 |
+| 128, load | 9.4 / 18.1 / 49.5 | 16.8 / 23.6 / 676 | 256 / 339 / 1532 |
+| 480, idle | 8.7 / 19.8 / 28.0 | 3.3 / 10.3 / 54.1 | 226 / 507 / 601 |
+| 480, load | 3.2 / 20.0 / 24.0 | 3.8 / 14.7 / 50.4 | 77 / 145 / 1318 |
+
+#### Capture restarts
+
+`audio_capstats --backend alsa --exclusive --device hw:0,0 --period 64
+--stall-at 2 --stall MS --stall-every 2 --seconds 12`, stalls injected in
+the capture block (`YAU__ON_CAPTURE`), 6 a run:
+
+| Buffer | Stall | Losses | Lost per stall | Found after the last block before it |
+|---|---|---|---|---|
+| 40 ms (30 periods) | 20, 30, 36 ms | 0, 0, 0 | | |
+| 40 ms | 45 ms | 6 | 46.4 to 47.3 ms | 47.2 to 47.8 ms |
+| 40 ms | 60 ms | 6 | 61.0 to 62.2 ms | 62.3 to 62.9 ms |
+| 3 periods (4 ms) | 2 ms | 1 | 4.1 ms | 5.3 ms |
+| 3 periods | 3 ms | 0 | | |
+| 3 periods | 6 ms | 21 | 4.1 to 8.4 ms | 5.0 to 8.9 ms |
+
+#### The PulseAudio capture position
+
+`tests/probe/audio_pulse/pulse_record_probe.c` recorded through
+miniaudio's PulseAudio backend (16 bits, the source's rate, 480-frame
+periods), asked for the record stream's timing info in every callback
+and logged each new reply, 30 s a run. `fit_record.py` fitted each
+candidate against the reply's timestamp.
+
+| Source, load | write index (sd / p99 / max, us) | write index + source latency | the same + transport | callback times |
+|---|---|---|---|---|
+| the sink's monitor, idle | 149 / 691 / 2139 | the same (latency 0) | 149 / 688 / 2139 | 2355 sd |
+| the monitor, load | 122 / 630 / 2370 | the same | 138 / 659 / 2376 | 2325 sd |
+| analog input, 44.1 kHz, idle (duplex profile) | 114 / 303 / 503 | 3.6 / 7.4 / 8.2 | 3.7 / 10.2 / 30.6 | 179 sd |
+| analog input, load (duplex profile) | 121 / 325 / 3244 | 0.8 / 2.0 / 2.4 | 56.6 / 5.1 / 1973 | 198 sd |
+
+#### Measured: clamped latencies
+
+On 2026-11-04, on the same desktop, the analog source in the duplex
+profile read 39 to 104 us sd from a line through the header, against the
+3.6 us of 2026-10-13 ("The PulseAudio capture position").
+`pulse_record_probe.c`, with no header code, gave 69 to 104 us: the
+cause is in PulseAudio's replies.
+
+In the
+runs below the probe asked in each callback, 30 s a run (25 s with a delay),
+on the same desktop:
+
+| Replies | Source latency, median | Replies at 0 | sd from a line |
+|---|---|---|---|
+| All, no delay | 0 to 76 us | 45 to 52% | 69 to 104 us |
+| Those above 0, no delay, source settled | | | 2.6 to 5.2 us |
+| Those at 0, off that line | | | -108 to -179 us mean, -392 us at most |
+| All, the request 500 us later | 603 and 634 us | 0% | 5.6 and 9.1 us |
+| All, the request 1 ms later | 1090 us | 0% | 6.0 and 13.8 us |
+| All, the request 3 ms later | 3105 and 3161 us | 0% | 82 and 83 us |
+
+#### Measured: duplex on ALSA
+
+`audio_capstats --duplex --period P --seconds 30` (AUTO), with a build
+for each count of periods of silence written before the start:
+
+| Buffer | Silence | 64 frames: output xruns, input losses | 128 frames |
+|---|---|---|---|
+| 3 periods | 0 | 236, 0 | 201, 0 |
+| 3 periods | 1 | 325, 2 | 201, 0 |
+| 3 periods | 2 | the fit did not warm up in 3 s | 2, 0 |
+| 3 periods | 3 | 26, 1 | 0, 0 |
+| 6 periods | 3 | 95, 0 | 0, 0 |
+| 6 periods | 4 | 0, 0 | 0, 0 |
+| 6 periods | 5 | 0, 0 | 0, 0 |
+
 ### Linux: callback times
 
-Callback times through miniaudio's ALSA and PulseAudio backends, with
-the fit on callback times. ALSA shared (the `default` device, through
-PulseAudio's ALSA plugin) has no other position source; the PulseAudio
-backend reads the stream's timing info ("Linux: PulseAudio"), and the
-ALSA exclusive path reads `snd_pcm_status` ("Linux: ALSA exclusive").
-Capture on Linux is in "Linux: capture".
+Callback times through miniaudio's ALSA and PulseAudio backends, on a
+build that took its position from callback times on both backends and
+ran the device thread SCHED_OTHER. The header differs on two points: the
+PulseAudio backend reads the stream's timing info ("Linux: PulseAudio"),
+and every Linux device thread takes ysp/rt.h's ladder (SCHED_FIFO under
+an `rtprio` grant). ALSA shared (the `default` device, through
+PulseAudio's ALSA plugin) still has no other position source. The ALSA
+exclusive path reads `snd_pcm_status` ("Linux: ALSA exclusive"). Capture
+on Linux is in "Linux: capture".
 
 Conditions: the Linux desktop, 2026-10-12, Debian 12, kernel 6.11.5
 liquorix, PulseAudio 16 (not PipeWire), the Intel HDA codec's analog
@@ -3590,10 +3741,12 @@ output (ALC3246) as the default sink, miniaudio 0.11.25, gcc 12.2.
   every 11.8 ms with some at 5.5 ms, 106 per second for a 10 ms period.
 - PulseAudio's own backend called back about every 3 ms, smaller than
   the 360 frames asked for.
-- On callback times (`pos=callback`) the fit's spread is 0.45 to 0.61
-  ms, against 0.11 ms p99 for WASAPI's positions, so every onset is
-  tier 3. The audio thread ran SCHED_OTHER: miniaudio's "highest"
-  priority keeps the creating thread's policy on Linux.
+- On callback times (`pos=callback`) the fit's spread was 0.45 to 0.61
+  ms, against 0.11 ms p99 for WASAPI's positions, so every onset was
+  tier 3. The PulseAudio rows' spreads (448 and 551 us) are evidence for
+  the timing-info position ("Decisions"). The device thread ran
+  SCHED_OTHER: miniaudio's "highest" priority keeps the creating thread's
+  policy on Linux, which is why the header elevates the thread itself.
 - ALSA gives status timestamps only on a `hw:` device, which PulseAudio
   holds while it runs; hence the exclusive path suspends the sound
   server ("The sound server").
@@ -3623,7 +3776,95 @@ and 800 to 830 ms with the header's pick, is the wait for the fit
 the first callback). The header's pick adds the sound server's question,
 25 ms an open.
 
-### Bindings
+AUTO with no backend and PulseAudio running, the Linux desktop,
+2026-10-12 (`audio_clockstats`): the sink went IDLE, SUSPENDED while open,
+IDLE after close; a float project at 32 bits, 0 underruns, a 3.4 us fit
+spread and a 6.0 ms safe lead at 64-frame periods, 48.7 ms at the
+default 10 ms period.
+
+### Linux: AUTO's card
+
+The Linux desktop, 2026-12-18 (cards 0 HDA Intel PCH:
+analog 0, HDMI 3, 7, 8, 9; 1 HDA ATI HDMI: 3, 7, 8, 9, 10; PulseAudio's
+default sink on card 0 device 0; its default source that sink's
+monitor; no `asound.conf` or `.asoundrc`):
+
+| Case | AUTO's device |
+|---|---|
+| The desktop as it is, output | `:0,0` (`pulse-default`) |
+| The desktop as it is, input | `:0,0` (`alsa-conf`: the default source is a monitor) |
+| `ALSA_CARD=1` | `:1,3` (`env`) |
+| `ALSA_PCM_CARD=1 ALSA_CARD=0` | `:1,3` (`env`) |
+| `ALSA_PCM_CARD=1 ALSA_PCM_DEVICE=7` | `:1,7` (`env`) |
+| `ALSA_CARD=1 ALSA_PCM_DEVICE=1` (card 1 has no device 1) | refused, naming the variable, the device and the card |
+| `ALSA_CARD=0 ALSA_PCM_DEVICE=x` | refused, naming the variable |
+| `ALSA_PCM_DEVICE=x`, the desktop as it is | `:0,0` (`pulse-default`) |
+| `ALSA_CARD=no_such_card` | refused, naming the variable |
+| `defaults.pcm.card 1`, no server | `:1,3` (`alsa-conf`) |
+| `pcm.!default { type hw card 1 }`, no server | `:1,3` (`alsa-conf`) |
+| `pcm.!default { type plug slave.pcm "hw:1" }` and `defaults.pcm.card 0`, no server | `:1,3` (`alsa-conf`) |
+| `pcm.!default { type hw card 1 device 7 }`, no server | `:1,7` (`alsa-conf`) |
+| `pcm.!default { type plug slave.pcm "hw:1,7" }`, no server | `:1,7` (`alsa-conf`) |
+| `pcm.!default "plughw:1"`, no server | `:1,3` (`alsa-conf`) |
+| `pcm.!default "hw:1,7"`, no server | `:1,7` (`alsa-conf`) |
+| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=7`, no server | `:1,7` (`alsa-conf`) |
+| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=x`, no server | refused, naming the variable |
+| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=1` (card 1 has no device 1), no server | refused, naming device 1 of card '1' and `ALSA_PCM_DEVICE` as its source |
+| `pcm.!default "hw:1,1"` and `ALSA_PCM_DEVICE=1`, no server | refused, naming device 1 of card '1' and the configuration as its source |
+| `defaults.pcm.card 1` and `ALSA_PCM_DEVICE=0` (card 1 has no device 0), no server | `:1,3` (`alsa-conf`) |
+| `defaults.pcm.card 1` and `ALSA_PCM_DEVICE=x`, no server | `:1,3` (`alsa-conf`) |
+| `pcm.!default { type plug slave.pcm "hw:DEV=7,CARD=1" }`, no server | `:1,7` (`alsa-conf`) |
+| `defaults.pcm.card 1` and `defaults.pcm.device 7`, no server | `:1,7` (`alsa-conf`) |
+| `pcm.!default { type plug slave.pcm "hw:CARD=1,FOO=7" }` (a key not read) and `defaults.pcm.card 0`, no server | `:0,0` (`alsa-conf`: `defaults.pcm.card`) |
+| `pcm.!default "hw:1,1"`, and `defaults.pcm.card 1` with `defaults.pcm.device 1` (card 1 has no device 1), no server | refused, naming device 1 of card '1' |
+| `pcm.!default { type hw card 31 }` (no card 31), no server | refused, naming card '31' |
+| A default sink with `alsa.card=1 alsa.device=7` | `:1,7` (`pulse-default`) |
+| The default sink card 1's HDMI output (its monitor on, card profile `output:hdmi-stereo-extra3`; by hand, not in the test) | `:1,9` (`pulse-default`) |
+| A default sink on no card (a null sink) | `:0,0` (`alsa-conf`) |
+
+The sound server's question costs time at open:
+`yau_list_devices(YAU_BACKEND_AUTO)`, which lists and picks as open()
+does, took 38.8 to 39.8 ms with PulseAudio running and 13.4 to 13.6 ms
+with no server (`PULSE_SERVER` set to a socket that does not exist), 5
+runs each. It runs once an open, not in a frame.
+
+### Linux: the device opened
+
+The device's name looked up by the id. The Linux desktop, 2026-12-18, the
+lookup alone (a copy of the header timing it), 5 opens after one to
+warm up:
+
+| Open | A second listing | The pick's list |
+|---|---|---|
+| AUTO | 6.95 to 7.41 ms | 0.00 ms |
+| AUTO, `desc.device` `:0,0` | 12.18 to 12.32 ms | 0.00 ms |
+| PULSE, the default sink | 0.14 to 0.18 ms | 0.13 to 0.15 ms |
+| PULSE, a sink by its id | 0.14 ms | 0.00 ms |
+
+### Measured: the ALSA test's guard
+
+The guard that sends SIGTERM first, on the Linux desktop, 2026-12-18
+(PulseAudio 17, no `module-suspend-on-idle`).
+
+The guard's own put-back took 15 to 21 ms, with the child killed at
+AUTO's suspend and at part 5's null sinks, and the child's watcher
+stopped by `ptrace` so that the 3 s kill came first.
+
+The cases:
+
+| Case | Result |
+|---|---|
+| The desktop's sink suspended by hand before the run (`pactl suspend-sink <sink> 1`, as suspend-on-idle leaves it); SIGINT at 3 s and at 9 s | The child exited through `exit()`; the sink and its monitor IDLE after (a guard that killed the group at once left them SUSPENDED) |
+| SIGTERM while AUTO's open had the sinks suspended (0.6 s) | Exit through `exit()` in 0.05 s; every sink IDLE, no module |
+| SIGKILL to the child in part 5 (a null sink the default) | The guard unloaded the null sinks and set the default back |
+| The child's signal thread stopped (ptrace), then SIGINT | Killed after 3 s (3.03 s); the guard put the server back |
+| The same, and a second SIGINT 0.5 s after the first | Killed at the second |
+| Ctrl-Z (SIGTSTP) at 5 s, then SIGCONT, then SIGINT | Both stopped (`T`), both ran again, then as above |
+| SIGCHLD ignored on entry: a whole run, and SIGINT at 0.6 s | All checks passed; the server put back |
+| kill -9 of the guard | No test process and no `pacat` left (a guard that killed the group at once left `pacat` playing to the desktop's sink); the null sink and the suspension stay, as documented |
+| `mutate.py` timeout at 6 s, and SIGTERM to `mutate.py` at part 0 | Every sink IDLE or RUNNING (not SUSPENDED), no module, no test process |
+
+### Measured: bindings
 
 One manual run on the Windows laptop's default device (Speakers
 (Realtek(R) Audio), WASAPI shared, 48 kHz): `example.py --device` and
@@ -3679,8 +3920,8 @@ or double (MEX). A forwarded call through the shared table costs about
   laptop; sound at the speaker never measured, so the browser's
   `outputLatency` in every web onset is unchecked. No page has opened an
   input: web capture never ran ([web.md](web.md), "Not measured").
-- Exclusive mode beyond the 60 s runs of "Periods and buffers"; under
-  load, never.
+- Exclusive mode beyond the 60 s runs of "Measured: one period per
+  buffer"; under load, never.
 - Whether the in-box Microsoft HD Audio driver offers shared periods under
   10 ms on this codec.
 - Whether the sound follows a WASAPI position jump under load: the jump
