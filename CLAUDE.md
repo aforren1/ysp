@@ -42,20 +42,42 @@ anything; some options were measured and reversed, and the specs say why.
 
 ## Changing a header
 
-Bump the version in the header's first line, its `*_VERSION` macro and
-its changelog; update `docs/<name>.md`, its row in the README Headers
-table (version, status word), its entry in `docs/status.md`, the tests,
-the compile checks, and its mutation list
+Bump the version in the header's first line and its `*_VERSION` macros
+when the API, the behavior or a struct layout changes. A change to
+comments or docs only does not bump. A change to a struct's layout or to
+a function a bindings/share table carries bumps at least the minor
+version (consumers accept another patch). Add one entry to `CHANGELOG.md`:
+the date, the header and version, and what changed for a caller in one
+to five lines; mark a breaking change. Put the cause, the tests, the
+mutants and the run log in the commit message, not in the tree.
+
+The header's top comment is its manual, and `docs/<name>.md` explains
+its design (docs/conventions.md, "Documentation"). Both describe the
+header as it is now:
+
+- No versions, dates, commit ids, review rounds or "before", "until",
+  "now" or "no longer" text. Exception: a dependency floor ("SDL 3.4.18
+  or later").
+- No section per version: change the section for the topic.
+- A decision that a measurement made or reversed gets a row in
+  `docs/<name>.md`, "Decisions": the option, the number with machine and
+  conditions, the decision. Do not delete these rows.
+- New numbers replace old ones in "Measurements"; do not append.
+- No test lists, mutant counts or run logs in the docs. A surviving
+  mutant's reason goes in its `why`.
+- A rule more than one header follows goes once in docs/conventions.md.
+
+Update the README Headers row (version, status word). Change
+`docs/status.md` only when a platform, a timing tier or a dependency
+changes. Update the tests, the compile checks and the mutation list
 (`uv run tests/mutate/mutate.py tests/mutate/<name>.toml --check`, then
 run the mutants you add). Parsers of untrusted input get a fuzz target.
-A change to a struct's layout or to a function a bindings/share table
-carries bumps at least the minor version (consumers accept another patch).
 Most Python bindings report their header's version as `__version__`, so
-any bump, documentation only too, also bumps the binding's
-`pyproject.toml` (`test_version_matches_pyproject`); run that binding's
-tests. Regenerate the binding's stub with `tools/gen_stubs.py` (its first
-line carries the version; CI runs `--check`). CI is
-`.github/workflows/ci.yml`.
+a header bump also bumps the binding's `pyproject.toml` version (no
+history in its comment; `test_version_matches_pyproject`); run that
+binding's tests and regenerate its stub with `tools/gen_stubs.py` (CI
+runs `--check`). A binding-only change goes in CHANGELOG.md under the
+binding's name. CI is `.github/workflows/ci.yml`.
 
 ## Building
 

@@ -142,11 +142,16 @@ follows.
 - **Platforms.** A header `#error`s on platforms it does not support, so an
   unsupported build fails at compile time, not at run time.
 - **Documentation.** sokol-style. The header's top comment holds the manual
-  in labeled sections (USAGE, platform setup, TIMING, BUILDING, ...), and
-  every declaration carries its reference comment. `docs/` holds design notes
-  and comparisons: why a header looks the way it does and how it measured
-  against other toolboxes, never what the header already says. Code comments
-  say why, not how.
+  in labeled sections: a short overview, USAGE (the smallest complete
+  program first), sections by task, LIMITS, BUILDING, LICENSE. Every
+  declaration carries its reference comment. `docs/<name>.md` holds the
+  design: why the header looks the way it does, in topic order, with a
+  "Decisions" table (options measured and kept or reversed, with their
+  numbers) and current "Measurements" (machine, conditions, date). Neither
+  holds history: no versions, dates, changelogs or fix stories, except a
+  dependency floor ("or later"). History goes in
+  [CHANGELOG.md](../CHANGELOG.md) and the commit messages. Code comments
+  say why, not how, and do not name versions.
 - **Parameter tables.** A header whose desc a definition or a designer
   sets exports a table of its fields (`y<x>_params()`; rig_spec.md,
   principle 8). The player's loader checks a definition's keys and values

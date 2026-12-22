@@ -100,10 +100,16 @@ what puts a header under test.
 
 ## Change a header
 
-Bump the version in the header's first line, its `*_VERSION` macro and
-its changelog; update `docs/<name>.md`, the header's row in the README
-Headers table (version and status word) and its entry in
-[status.md](status.md), the tests, the compile checks, and its mutation
-list (`uv run tests/mutate/mutate.py tests/mutate/<name>.toml --check`,
-then run the mutants you add). Parsers of untrusted input get a fuzz
-target. CI is `.github/workflows/ci.yml`.
+Bump the version in the header's first line and its `*_VERSION` macros
+when the API, the behavior or a struct layout changes; a change to
+comments or docs only does not bump. Add one entry to
+[CHANGELOG.md](../CHANGELOG.md): the date, the header and version, and
+what changed for a caller in one to five lines. Keep the manual and
+`docs/<name>.md` current-state only: no versions, dates or fix stories
+(see [conventions.md](conventions.md), "Documentation"). Update the
+header's row in the README Headers table (version and status word), the
+tests, the compile checks, and its mutation list
+(`uv run tests/mutate/mutate.py tests/mutate/<name>.toml --check`, then
+run the mutants you add). Change [status.md](status.md) only when a
+platform, a timing tier or a dependency changes. Parsers of untrusted
+input get a fuzz target. CI is `.github/workflows/ci.yml`.
