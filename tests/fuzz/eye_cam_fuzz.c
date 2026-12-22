@@ -13,7 +13,7 @@
  *   3  yeye__cam_frame_check on an input-made yeye_frame
  *   4  the ridge and its prediction on input values, sizes from the input
  *   5  the resize and CLAHE on gray images of input-chosen size
- *   6  the model bundle (v0.5.0, yeye__cam_bundle): with the next byte
+ *   6  the model bundle (yeye__cam_bundle): with the next byte
  *      even, the rest as a whole archive; odd, a stored ZIP made here of
  *      the input's manifest.json and three fixed models, then up to 3 of
  *      its bytes set from the input (so the manifest's JSON, the hashes and

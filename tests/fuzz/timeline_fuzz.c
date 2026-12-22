@@ -1,4 +1,4 @@
-/* timeline_fuzz.c - fuzz target for ysp/timeline.h's op tables (v0.9.0).
+/* timeline_fuzz.c - fuzz target for ysp/timeline.h's op tables.
  * A pack's or a definition's op table is untrusted input: ytl_check_ops()
  * and ytl_run() take it as fields, PERIODIC's doubles and enums included.
  * The input bytes are:

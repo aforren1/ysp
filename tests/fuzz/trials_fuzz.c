@@ -2,9 +2,9 @@
  * and a run. The first input byte is the participant number, the rest is
  * rules text applied with ytr_rules() against a fixed table; when the
  * rules parse, ytr_open() runs with a small repair budget, then up to 300
- * trials with re-queues, every jitter's draw (v0.2.1), every variable and
- * the trial seed (v0.6; the seed is the first byte, the display's rate
- * 60000/1001 for rate=display), every walk's point (v0.8), ytr_format_rules()
+ * trials with re-queues, every jitter's draw, every variable and
+ * the trial seed (the seed is the first byte, the display's rate
+ * 60000/1001 for rate=display), every walk's point, ytr_format_rules()
  * and ytr_format_meta(), and a save and load of the session. Every input must return without a
  * sanitizer report; a refusal is a correct answer.
  *
@@ -79,7 +79,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (ytr_rules(&d, &rd, err, sizeof(err)) != 0) return 0;
     d.rng = ytr_splitmix;
     d.rng_ctx = &seed;
-    d.seed = data[0];                    /* v0.6: the trial streams */
+    d.seed = data[0];                    /* the trial streams */
     d.display_rate_num = 60000;          /* for rate=display */
     d.display_rate_den = 1001;
     if (d.max_swaps == 0 || d.max_swaps > 2000) d.max_swaps = 2000;   /* keep an input fast */
@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
             for (k = 1; k < n; k++) buf[k] = (uint8_t)fz_mix();
         } else {
             /* a seed with words and bytes changed, inserted or cut */
-            /* the three walk seeds (the last) half the time: v0.8's code */
+            /* the three walk seeds (the last) half the time: the walks' code */
             const char* r0 = (m >> 8) % 2 ? rules[nr - 1 - (m >> 16) % 3] : rules[(m >> 16) % nr];
             int edits = 1 + (int)(fz_mix() % 6), e;
             n = 1 + strlen(r0);

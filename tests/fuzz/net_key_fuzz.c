@@ -12,7 +12,7 @@
  *   - the key of any fields fits YNET_KEY_MAX, holds only bytes 0x21 to
  *     0x7E and three ':' after "lsl:", parses back to the fields, and
  *     matches itself, "lsl:" and its name field alone
- *   - fields without the escaped bytes give the v0.3.2 key
+ *   - fields without the escaped bytes give the plain key (old_key())
  *   - the short buffer gets the same key or -1 and ""
  *   - a pattern that parses writes a key that parses to the same fields
  *     and that the pattern matches
@@ -48,7 +48,8 @@ static unsigned long long g_runs, g_escaped, g_cut, g_pat_parsed, g_pred_ok, g_p
 static char* fld(ynet_key* k, int f) { return f == 0 ? k->name : f == 1 ? k->type : f == 2 ? k->source_id : k->hostname; }
 static size_t fcap(int f) { return f == 1 ? 32 : 64; }
 
-/* The v0.3.2 key, for fields without the bytes v0.4.0 escapes. */
+/* The plain key, with no escapes, for fields without the bytes that
+ * ynet_key_format() escapes. */
 static void old_key(const ynet_key* k, char* out, size_t cap) {
     snprintf(out, cap, "lsl:%.*s:%.*s:%.*s:%.*s", 63, k->name, 31, k->type, 63, k->source_id, 63, k->hostname);
 }
