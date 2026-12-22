@@ -1453,12 +1453,14 @@ static void test_rate_advice(void) {
     CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 1, 0, 0), "in exclusive mode too") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_COREAUDIO, 0, 0, 0), "Audio MIDI Setup") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_COREAUDIO, 1, 0, 0), "Audio MIDI Setup") != NULL);
-    /* ALSA: only an exclusive input of its own is asked for the project
-     * rate; the output and a DUPLEX input take miniaudio's 48000 Hz */
-    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 1), "48000 Hz") != NULL);
+    /* ALSA: an exclusive (hw:) open asks for the project rate, a DUPLEX
+     * input for the output's; a shared one takes miniaudio's 48000 Hz */
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 0), "48000 Hz") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 0, 0), "48000 Hz") != NULL);
-    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 1, 1), "48000 Hz") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 1), "does not offer the project rate") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 1, 1), "does not offer the project rate") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 0, 1), "does not offer the project rate") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 1, 1), "output's rate") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 0, 0, 0), "the sink's") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 1, 0, 0), "the source's") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 0, 0, 0), "default-sample-rate in PulseAudio's daemon.conf") != NULL);
@@ -1476,8 +1478,8 @@ static void test_rate_advice(void) {
 #elif defined(__EMSCRIPTEN__)
     CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_WEB, 0, 0, 0));
 #else
-    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 0));
-    /* AUTO on Linux opens an input exclusive */
+    /* AUTO on Linux opens ALSA exclusive */
+    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_ALSA, 0, 0, YAU__LINUX));
     CHECK(yau__rate_why(YAU_BACKEND_AUTO, 1, 0, 0) == yau__rate_why(YAU_BACKEND_ALSA, 1, 0, YAU__LINUX));
 #endif
     for (i = 0; i < sizeof all / sizeof all[0]; i++)

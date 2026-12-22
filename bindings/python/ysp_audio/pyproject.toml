@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-audio"
-version = "0.10.2"  # ysp/audio.h's version; a fourth number counts binding-only changes (docs/bindings.md, "Versions"); tests/test_audio.py checks it against __version__
+version = "0.10.3"  # ysp/audio.h's version; a fourth number counts binding-only changes (docs/bindings.md, "Versions"); tests/test_audio.py checks it against __version__
 description = "Sound at a time on the ysp clock (ysp/audio.h): buffers, streams and WAV files with onset records and tiers"
 readme = "README.md"
 requires-python = ">=3.11"

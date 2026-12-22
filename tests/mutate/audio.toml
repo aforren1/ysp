@@ -293,9 +293,9 @@ replace = "                  yau__rate_why(YAU_BACKEND_WASAPI, 1, c->duplex, c->
 id = "conv-06"
 name = "an ALSA DUPLEX input counts as an input of its own"
 test = "audio"
-why = "A DUPLEX device takes the output's rate, which miniaudio asks for as 48000 Hz; only an exclusive input of its own asks for the project rate."
-find = "        return input && !duplex && excl"
-replace = "        return input && excl"
+why = "A DUPLEX input is asked for the output's rate, not its capture desc's: the likely cause of its refusal is a capture desc at another rate."
+find = "        return input && duplex"
+replace = "        return input && duplex && 0"
 
 [[mutant]]
 id = "conv-07"
@@ -307,9 +307,9 @@ replace = "        return input"
 
 [[mutant]]
 id = "conv-08"
-name = "AUTO on Linux counts its input as shared"
+name = "AUTO on Linux counts as shared"
 test = "audio"
-why = "AUTO on Linux opens an input ALSA exclusive, which asks for the project rate: the advice is that the card does not offer it."
+why = "AUTO on Linux opens ALSA exclusive, which asks for the project rate: the advice is that the card does not offer it, not miniaudio's 48000 Hz."
 find = "        excl = excl || YAU__LINUX;"
 replace = "        (void)excl;"
 
@@ -342,7 +342,7 @@ id = "conv-12"
 name = "the output's rate refusal ignores DUPLEX"
 test = "audio"
 expect = "survived"
-why = "Only a miniaudio DUPLEX device on hardware reaches it (ALSA and Web advice differ for DUPLEX); CUSTOM refuses DUPLEX, so the core test cannot."
+why = "Only a miniaudio DUPLEX device on hardware reaches it (the Web advice differs for DUPLEX); CUSTOM refuses DUPLEX, so the core test cannot."
 find = "                   yau__rate_why(d.backend, 0, d.capture != NULL, d.exclusive));"
 replace = "                   yau__rate_why(d.backend, 0, 0, d.exclusive));"
 
@@ -363,6 +363,22 @@ expect = "survived"
 why = "Only a miniaudio DUPLEX device on hardware reaches it: the output's backend opens both halves, and the capture desc's is unset (AUTO). CUSTOM refuses DUPLEX, so the core test cannot."
 find = "        if (yau__cap_setup(d.capture, d.backend) < 0) {"
 replace = "        if (yau__cap_setup(d.capture, d.capture->desc.backend) < 0) {"
+
+[[mutant]]
+id = "conv-15"
+name = "an ALSA exclusive output takes the shared advice"
+test = "audio"
+why = "An exclusive (hw:) output asks for the project rate; miniaudio's 48000 Hz is the shared open's."
+find = "        if (!excl)"
+replace = "        if (!excl || !input)"
+
+[[mutant]]
+id = "conv-16"
+name = "an ALSA DUPLEX output takes the DUPLEX input's advice"
+test = "audio"
+why = "The output half asks for the project rate itself: its refusal is the card's, not a capture desc's."
+find = "        return input && duplex"
+replace = "        return duplex"
 
 # PulseAudio's position source. These need a running PulseAudio server,
 # the test_audio_pulse program, and YSP_MINIAUDIO set to the folder that
@@ -504,6 +520,30 @@ test = "audio_alsa"
 why = "AUTO takes the default card's first playback device (here the analog output; the later ones are HDMI)."
 find = "        if (best < 0 || dv < best) { best = dv; pick = &infos[i].id; }"
 replace = "        if (best < 0 || dv > best) { best = dv; pick = &infos[i].id; }"
+
+[[mutant]]
+id = "alsa-67"
+name = "the ALSA exclusive output asks for no rate"
+test = "audio_alsa"
+why = "miniaudio would ask for 48000 Hz, and a project at another rate the card offers (44100 here) would be refused."
+find = "    dc.sampleRate = is_null || (m->backend == ma_backend_alsa && excl) ? in->format->rate : 0;"
+replace = "    dc.sampleRate = is_null ? in->format->rate : 0;"
+
+[[mutant]]
+id = "alsa-68"
+name = "an output rate the card lacks reads as a conversion"
+test = "audio_alsa"
+why = "The card gives its nearest rate and miniaudio would convert: the refusal must name the rates and the advice."
+find = "    if (m->backend == ma_backend_alsa && excl && m->dev.sampleRate != m->dev.playback.internalSampleRate) {"
+replace = "    if (0) {"
+
+[[mutant]]
+id = "alsa-69"
+name = "an input rate the card lacks reads as a conversion"
+test = "audio_alsa"
+why = "As for the output: an exclusive input asks for the desc's rate, and the card's nearest is a rate refusal with its advice."
+find = "    if (d->pContext->backend == ma_backend_alsa && d->capture.shareMode == ma_share_mode_exclusive"
+replace = "    if (0 && d->pContext->backend == ma_backend_alsa && d->capture.shareMode == ma_share_mode_exclusive"
 
 # The Web Audio path's two rules in the core (BACKENDS, WEB).
 

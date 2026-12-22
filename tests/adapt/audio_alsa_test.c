@@ -21,6 +21,11 @@
  *      devices share a name; this machine has "HDA Intel PCH, HDMI 1"
  *      twice).
  *   3. "hw:0,0" and ":0,0" name the same device.
+ *   3b. The rate: exclusive asks for the project's. A rate the card offers
+ *      other than 48000 Hz (YAU_ALSA_TEST_RATE, default 44100) opens at
+ *      it; 12345 Hz, which no card offers, is refused with the rate advice
+ *      (not as a conversion), for the output and for an input of its own
+ *      on the same device (skipped where it has no input).
  *   4. Exclusive at 64-frame periods for 10 s: the position source is
  *      ALSA's status, no underrun or halt, the fit's spread under 50 us,
  *      the drift within 100 ppm, and the frame written last plays after
@@ -774,6 +779,46 @@ int main(int argc, char** argv) {
     d.period = 0;
     CHECK(yau_open(&au, &d));
     if (yau_is_open(&au)) yau_close(&au);
+    /* 3b */
+    {
+        static yau_capture cap;
+        yau_capture_desc cd;
+        const char* rs = getenv("YAU_ALSA_TEST_RATE");
+        unsigned rate = rs && rs[0] ? (unsigned)atoi(rs) : 44100u;
+        d.device = dev;
+        d.format.rate = rate;
+        if (yau_open(&au, &d)) {
+            yau_get_caps(&au, &c);
+            printf("exclusive at %u Hz: open at %u Hz\n", rate, (unsigned)c.rate);
+            CHECK(c.rate == rate);
+            yau_close(&au);
+        } else {
+            fprintf(stderr, "audio_alsa_test: FAIL exclusive at %u Hz (set YAU_ALSA_TEST_RATE to a rate the card "
+                            "offers other than 48000): %s\n", rate, yau_error(&au));
+            g_failures++;
+        }
+        d.format.rate = 12345;
+        CHECK(!yau_open(&au, &d));
+        printf("exclusive at 12345 Hz: %s\n", yau_error(&au));
+        CHECK(strstr(yau_error(&au), "runs at") != NULL);
+        CHECK(strstr(yau_error(&au), "does not offer the project rate") != NULL);
+        if (yau_is_open(&au)) yau_close(&au);
+        d.format.rate = 0;
+        memset(&cd, 0, sizeof cd);
+        cd.backend = YAU_BACKEND_ALSA;
+        cd.exclusive = true;
+        cd.device = dev;
+        cd.format.rate = 12345;
+        if (yau_capture_open(&cap, &cd)) {
+            CHECK(!"an input at 12345 Hz opened");
+            yau_capture_close(&cap);
+        } else if (strstr(yau_capture_error(&cap), "runs at") || strstr(yau_capture_error(&cap), "convert")) {
+            printf("input at 12345 Hz: %s\n", yau_capture_error(&cap));
+            CHECK(strstr(yau_capture_error(&cap), "does not offer the project rate") != NULL);
+        } else {
+            printf("input at 12345 Hz: SKIP (%s)\n", yau_capture_error(&cap));
+        }
+    }
     /* 5 */
     part5();
     if (g_failures) return 1;
