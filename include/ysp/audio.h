@@ -350,9 +350,15 @@
  *   YAU_S24). In memory every buffer is float, interleaved, at the
  *   project rate: 16- and 24-bit values are exact in a float.
  *
- *   open() asks the device for nothing and reads what the OS gives: the
- *   miniaudio device gets no format, no rate and no channel count, so
- *   neither Windows nor miniaudio converts anything. It then refuses, with
+ *   open() asks the device for as little as it can and reads what the OS
+ *   gives, so neither the OS nor miniaudio converts anything. The
+ *   miniaudio device gets no format, no rate and no channel count, except
+ *   where a backend must name one the device has of its own (BACKENDS):
+ *   ALSA exclusive asks for 32-bit samples for a project of 24 bits or
+ *   more, a Web output asks for the project's rate and channels in float
+ *   (the browser converts unseen), and an ALSA exclusive input of its own
+ *   asks for the desc's rate (CAPTURE). Given no rate, miniaudio's ALSA
+ *   open asks for 48000 Hz (YAU_BACKEND_ALSA). It then refuses, with
  *   a message that names what the device gave, unless the device rate is
  *   the project rate, the channel count is the project's, the channel map
  *   is desc.format.map (when given), and the device resolution is at
@@ -584,8 +590,9 @@
  *       ...
  *       yau_capture_close(&mic);
  *
- *   OPEN. The same STRICT OPEN as the output: no format, rate or channel
- *   count is asked for, nothing is converted, and the open fails unless
+ *   OPEN. The same STRICT OPEN as the output: nothing is converted, and
+ *   no format, rate or channel count is asked for except on ALSA
+ *   exclusive (BACKENDS, CAPTURE on Linux); the open fails unless
  *   the input runs at desc.format.rate (default 48000) with at least the
  *   resolution of desc.format.sample (float counts as 24 bits: a 16-bit
  *   input needs YAU_S16). The ring takes every channel of the input (or
@@ -807,8 +814,9 @@
  *     desc.device must name it (an id like ":0,0" or "hw:0,0"); open()
  *     refuses without one (AUTO excepted), because miniaudio would take
  *     "default". The output, shared or exclusive, asks for no rate, so
- *     miniaudio asks for 48000 Hz and takes the nearest rate the device
- *     offers: STRICT OPEN refuses a project at another rate.
+ *     miniaudio's ALSA open asks for 48000 Hz and ALSA picks the nearest
+ *     rate the device offers: STRICT OPEN refuses a project at a rate
+ *     other than the one the device gave.
  *     A sound server holds the card on a desktop: when the open
  *     says busy, open() suspends PulseAudio's sinks and sources on that
  *     card (their alsa.card property; Psychtoolbox's PsychPortAudio
@@ -900,8 +908,11 @@
  *     loopback.
  *   CAPTURE on Linux (docs/audio.md, "Linux: capture")
  *     AUTO: ALSA exclusive on a capture device of AUTO'S CARD (hw:0,0
- *     here), 32 bits for a desc of 24 bits or more (16 for
- *     YAU_S16), the desc's rate, as the output. ALSA exclusive needs a
+ *     here). An input of its own asks for 32 bits for a desc of 24 bits
+ *     or more (16 for YAU_S16), the desc's channel count when given and
+ *     the desc's rate; the output asks for 32 bits alike (none for
+ *     YAU_S16) and for no rate, and a DUPLEX input runs at the output's
+ *     rate. ALSA exclusive needs a
  *     card's device in desc.device, as the output. Positions: the frames
  *     handed over, this block included, plus snd_pcm_status()'s delay
  *     (the frames recorded and not yet read, with the controller's FIFO)
@@ -7322,7 +7333,7 @@ static const char* yau__rate_why(yau_backend b, int input, int duplex, int excl)
     switch (b) {
     case YAU_BACKEND_WASAPI:
         return input ? "On Windows the rate is the device's Default Format (Sound > Recording > the device "
-                       "> Properties > Advanced)."
+                       "> Properties > Advanced), in exclusive mode too. Change it there or change the project rate."
                      : "On Windows the rate is the device's Default Format (Sound > the device > Properties "
                        "> Advanced), in exclusive mode too. Change it there or change the project rate.";
     case YAU_BACKEND_COREAUDIO:
@@ -7332,12 +7343,13 @@ static const char* yau__rate_why(yau_backend b, int input, int duplex, int excl)
          * a rate, and only an exclusive input of its own names one */
         return input && !duplex && excl
             ? "The card does not offer the project rate through ALSA. Change the project rate."
-            : "ALSA asks the device for 48000 Hz and takes the nearest rate it offers. Change the project rate.";
+            : "The ALSA open asks for 48000 Hz and ALSA picks the nearest rate the device offers. "
+              "Change the project rate.";
     case YAU_BACKEND_PULSE:
-        return input ? "Through PulseAudio the rate is the source's. Change the device's rate in the system's "
-                       "sound settings or change the project rate."
-                     : "Through PulseAudio the rate is the sink's. Change the device's rate in the system's "
-                       "sound settings or change the project rate.";
+        return input ? "Through PulseAudio the rate is the source's. Set default-sample-rate in PulseAudio's "
+                       "daemon.conf or change the project rate."
+                     : "Through PulseAudio the rate is the sink's. Set default-sample-rate in PulseAudio's "
+                       "daemon.conf or change the project rate.";
     case YAU_BACKEND_WEB:
         /* miniaudio names the rate of an output alone; a context that
          * records runs at the browser's choice */
@@ -7347,7 +7359,10 @@ static const char* yau__rate_why(yau_backend b, int input, int duplex, int excl)
             : "The browser was asked for the project rate and runs the AudioContext at another. "
               "Change the project rate.";
     case YAU_BACKEND_CUSTOM:
-        return "desc.dev's open() gave this rate. Make it give the project rate or change the project rate.";
+        return input ? "yau_capture_desc.dev's open() gave this rate. Make it give the project rate or change "
+                       "the project rate."
+                     : "yau_desc.dev's open() gave this rate. Make it give the project rate or change the "
+                       "project rate.";
     default:
         return "Change the device's rate in the system's sound settings or change the project rate.";
     }

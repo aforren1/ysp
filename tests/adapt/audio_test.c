@@ -1401,7 +1401,7 @@ static void test_strict_open(void) {
     CHECK(strstr(yau_error(&g_au), "44100") && strstr(yau_error(&g_au), "48000"));
 #if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 2)
     /* the advice is the CUSTOM device's, not the Windows setting */
-    CHECK(strstr(yau_error(&g_au), "desc.dev's open() gave this rate") && !strstr(yau_error(&g_au), "Windows"));
+    CHECK(strstr(yau_error(&g_au), "yau_desc.dev's open() gave this rate") && !strstr(yau_error(&g_au), "Windows"));
 #endif
     CHECK(s->closed);
     sd_default(s);
@@ -1450,6 +1450,7 @@ static void test_rate_advice(void) {
     CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 0, 1, 1), "Default Format (Sound > the device > Properties") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 1, 0, 1), "Sound > Recording") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 1, 1, 0), "Sound > Recording") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 1, 0, 0), "in exclusive mode too") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_COREAUDIO, 0, 0, 0), "Audio MIDI Setup") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_COREAUDIO, 1, 0, 0), "Audio MIDI Setup") != NULL);
     /* ALSA: only an exclusive input of its own is asked for the project
@@ -1460,11 +1461,13 @@ static void test_rate_advice(void) {
     CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 0, 1), "does not offer the project rate") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 0, 0, 0), "the sink's") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 1, 0, 0), "the source's") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 0, 0, 0), "default-sample-rate in PulseAudio's daemon.conf") != NULL);
     /* Web: miniaudio names the rate of an output alone */
     CHECK(strstr(yau__rate_why(YAU_BACKEND_WEB, 0, 0, 0), "was asked for the project rate") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_WEB, 0, 1, 0), "browser picks") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_WEB, 1, 0, 0), "browser picks") != NULL);
-    CHECK(strstr(yau__rate_why(YAU_BACKEND_CUSTOM, 1, 0, 0), "desc.dev") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_CUSTOM, 0, 0, 0), "yau_desc.dev") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_CUSTOM, 1, 0, 0), "yau_capture_desc.dev") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_NULL, 0, 0, 0), "system's sound settings") != NULL);
 #if defined(_WIN32)
     CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_WASAPI, 0, 0, 0));

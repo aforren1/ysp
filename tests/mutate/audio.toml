@@ -318,8 +318,51 @@ id = "conv-09"
 name = "a PulseAudio input's advice names the sink"
 test = "audio"
 why = "An input's rate through PulseAudio is its source's."
-find = """        return input ? "Through PulseAudio the rate is the source's. Change the device's rate in the system's """"
-replace = """        return !input ? "Through PulseAudio the rate is the source's. Change the device's rate in the system's """"
+find = """        return input ? "Through PulseAudio the rate is the source's. Set default-sample-rate in PulseAudio's """"
+replace = """        return !input ? "Through PulseAudio the rate is the source's. Set default-sample-rate in PulseAudio's """"
+
+[[mutant]]
+id = "conv-10"
+name = "the output's rate refusal takes the input's advice"
+test = "audio"
+why = "An output's advice names its own device: for CUSTOM, yau_desc.dev, not the capture desc's."
+find = "                   yau__rate_why(d.backend, 0, d.capture != NULL, d.exclusive));"
+replace = "                   yau__rate_why(d.backend, 1, d.capture != NULL, d.exclusive));"
+
+[[mutant]]
+id = "conv-11"
+name = "the input's rate refusal takes the output's advice"
+test = "audio"
+why = "An input's advice names its own device: for CUSTOM, yau_capture_desc.dev, not the output desc's."
+find = "                  yau__rate_why(b, 1, c->duplex, c->desc.exclusive));"
+replace = "                  yau__rate_why(b, 0, c->duplex, c->desc.exclusive));"
+
+[[mutant]]
+id = "conv-12"
+name = "the output's rate refusal ignores DUPLEX"
+test = "audio"
+expect = "survived"
+why = "Only a miniaudio DUPLEX device on hardware reaches it (ALSA and Web advice differ for DUPLEX); CUSTOM refuses DUPLEX, so the core test cannot."
+find = "                   yau__rate_why(d.backend, 0, d.capture != NULL, d.exclusive));"
+replace = "                   yau__rate_why(d.backend, 0, 0, d.exclusive));"
+
+[[mutant]]
+id = "conv-13"
+name = "the input's rate refusal ignores DUPLEX"
+test = "audio"
+expect = "survived"
+why = "Only a miniaudio DUPLEX device on hardware reaches it (a DUPLEX ALSA input runs at the output's rate); CUSTOM refuses DUPLEX, so the core test cannot."
+find = "                  yau__rate_why(b, 1, c->duplex, c->desc.exclusive));"
+replace = "                  yau__rate_why(b, 1, 0, c->desc.exclusive));"
+
+[[mutant]]
+id = "conv-14"
+name = "a DUPLEX input's advice takes the capture desc's backend"
+test = "audio"
+expect = "survived"
+why = "Only a miniaudio DUPLEX device on hardware reaches it: the output's backend opens both halves, and the capture desc's is unset (AUTO). CUSTOM refuses DUPLEX, so the core test cannot."
+find = "        if (yau__cap_setup(d.capture, d.backend) < 0) {"
+replace = "        if (yau__cap_setup(d.capture, d.capture->desc.backend) < 0) {"
 
 # PulseAudio's position source. These need a running PulseAudio server,
 # the test_audio_pulse program, and YSP_MINIAUDIO set to the folder that

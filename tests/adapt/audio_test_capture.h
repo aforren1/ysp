@@ -901,7 +901,7 @@ static void test_capture_open(void) {
     CHECK(!cap_open(s, &d));
     CHECK(strstr(yau_capture_error(&g_cap), "44100") != NULL);
 #if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 2)
-    CHECK(strstr(yau_capture_error(&g_cap), "desc.dev's open() gave this rate") && !strstr(yau_capture_error(&g_cap), "Windows"));
+    CHECK(strstr(yau_capture_error(&g_cap), "yau_capture_desc.dev's open() gave this rate") && !strstr(yau_capture_error(&g_cap), "Windows"));
 #endif
     CHECK(s->closed);
     sc_default(s);
