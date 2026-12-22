@@ -154,10 +154,9 @@ default is 4 edges, which measured 62 ms per call.
 
 The edge-mode timeout (100 ms by default) is wall-clock time and spans all
 the edges. On a loaded machine it can end the call before the last edge;
-`out.tries` then gives the number of edges taken. With 128 busy threads on
-16 logical processors (the Windows laptop, MSVC Debug, 2026-10-22), 4 edges
-of a 1 ms clock ran out of a 50 ms timeout after 3 edges, or took longer
-than 50 ms, in 2 of 10 runs.
+`out.tries` then gives the number of edges taken. Under 128 busy
+threads, 2 of 10 runs of 4 edges ran out after 3
+([Edge mode under load](#edge-mode-under-load)).
 
 `yrt_ticks_to_ns()` exists so that a QPC value from another API (DXGI's
 SyncQPCTime) needs no correlation at all. It is the function
@@ -310,10 +309,11 @@ message, and `yrt_ring_close()` exists so that every open has a close.
 ## Virtual clock
 
 The examples' `--sim` runs compare their records with a script. On the
-real clock, a loaded CI runner made the simulated display drop whole
-frames, a check failed, and the fix each time was a wider check (seven
-examples; [screen.md](screen.md#sim-on-a-virtual-clock) lists them). The
-virtual clock makes a `--sim` run a function of its seed. Decisions:
+real clock, a loaded CI runner can make the simulated display drop
+whole frames, so a check passes or fails with the runner's load, and a
+wider check only hides that (seven examples;
+[screen.md](screen.md#sim-on-a-virtual-clock) lists them). A `--sim` run
+must be a function of its seed, and the virtual clock makes it one. Decisions:
 
 - **One clock for the process, switched at run time.** The headers read
   the clock through `yrt_now_ns()` and wait through `yrt_sleep_until()`.
@@ -476,16 +476,10 @@ Windows.
 
 ### The rest of the macOS path
 
-Checked on the Mac mini on 2026-11-04:
-
-| Part | Result on the M2 Mac mini |
-|---|---|
-| Scheduling ladder | An unprivileged thread got `YRT_POLICY_TIME_CONSTRAINT`. `thread_policy_get()` read back what was asked, in mach units: 2 ms of 16.67 ms with a 4 ms constraint gave computation 48,000, period 400,000, constraint 96,000, not preemptible. With a 100 ms computation in a 1 s period the rung was refused and the thread got `YRT_POLICY_FIFO`, also without privilege |
-| Pump below normal | `THREAD_PRECEDENCE_POLICY` gave `YRT_POLICY_BELOW_NORMAL` |
-| Relative condition waits | The worker and pump tests, including the wait against stop and restart hammer, pass |
-| Per-user folders | `~/Library/Caches/ysp/...` and `~/Library/Application Support/ysp/...` with the real `HOME`; `HOME=/tmp` is refused (`/tmp` is a symbolic link to `/private/tmp`, 1777, and `stat()` follows it) |
-| Thread id | `pthread_threadid_np()`, truncated to 32 bits |
-| Core types | Unknown: no macOS call is read. Apple silicon has P- and E-cores, and macOS gives no thread affinity, so `pin=none` is all the header can do |
+The scheduling ladder, the pump's precedence, the condition waits, the
+per-user folders and the thread id work on the M2 Mac mini without
+privilege; the core type is unknown, since macOS gives no thread
+affinity ([The rest of the macOS path: checks](#the-rest-of-the-macos-path-checks)).
 
 ### The wait on macOS
 
@@ -831,7 +825,7 @@ Decision column gives the choice and its reason.
 |---|---|---|
 | The ring's `used` and `head` counters on one cache line | Mean ns a push, 8 producers and one drainer, 3 runs: one line 427 to 573 (MSVC) and 689 to 821 (gcc, WSL2); two lines 405 to 476 and 588 to 627. The Windows laptop ([The counters on one line or two](#the-counters-on-one-line-or-two)) | Deleted. The counters are on separate lines |
 | A mutex around the ring | An elevated producer at 1 kHz beside 7 others, p99.9 a push: 116 to 553 us with the mutex, 1.5 to 2.2 us wait-free (MSVC and MinGW, the Windows laptop) ([The ring bench](#the-ring-bench)) | Rejected. The push is wait-free: fetch-add on two counters ([The push is wait-free](#the-push-is-wait-free-and-that-takes-two-counters)) |
-| One lane per producer thread (Tracy's design) | Not built: the shared counters met every bar ([Against the bars](#against-the-bars)) | The fallback only |
+| One lane per producer thread (Tracy's design) | Not measured: not built; the shared counters met every bar ([Against the bars](#against-the-bars)) | The fallback only |
 
 ### Decisions: instrumentation and correlation
 
@@ -850,7 +844,7 @@ Decision column gives the choice and its reason.
 | A refit for every pair under the line, UNBIASED too | 95,576 refits instead of 950 in the fit benchmark (the Windows laptop; [Measured on synthetic devices](#measured-on-synthetic-devices)) | A refit for a LATE or BRACKET pair under the line only. An UNBIASED pair is under the line half the time |
 | The estimators | The lower envelope against least squares: 207 against 359 us (the first row) | LATE: the lower envelope. BRACKET: the line between the bracket ends and the starts minus the quantum, with wide brackets refused ([Quantized replies](#quantized-replies)). UNBIASED: bucket means and least squares. A USB report is late, never early: least squares would put the mean delay into the map. BRACKET is PsychDataPixx's minimum-offset filter with Psychtoolbox's 1.3 ms acceptance bound (devices_spec section 2) |
 | Which line under the points | Not measured: a published estimator. The test checks it against a brute force over every pair of points, within 2 ns | The hull edge that spans the mean x (Moon, Skelly and Towsley, INFOCOM 1999). It minimizes the summed gap |
-| Thinning | `ysp/audio.h` measured 200 ms buckets ([audio.md](audio.md#the-fit)) | One point per 200 ms bucket of host time: the least late pair, or the mean. Fixed memory, and the minimum per bucket keeps what the envelope needs |
+| Thinning | The Windows laptop, `ysp/audio.h`'s fit: 200 ms buckets against 50 ms ([audio.md](audio.md#the-fit)) | One point per 200 ms bucket of host time: the least late pair, or the mean. Fixed memory, and the minimum per bucket keeps what the envelope needs |
 | Window | Not measured: a layout rule | 1024 points, fixed in the struct (about 54 KB with BRACKET's lower bounds). The struct's size must agree in every translation unit. 205 s at 200 ms |
 | Anchor | Not measured: a design rule | The newest point. A recent event maps over a short tick distance, so slope error matters less |
 | Slope | `ysp/audio.h` measured a slope from a shorter span worse than the drift (the second row) | Nominal until the points span 5 s; the offset from the last second until then. BRACKET: the end of the range of feasible slopes nearest the nominal, when the range leaves the nominal out |
@@ -956,8 +950,8 @@ The numbers are Q = 1 ms cells unless the row says otherwise.
 ## Measurements
 
 The runs of the ring bench, the instrumentation and the correlation on the
-Windows laptop, WSL2 and node have no date in the record. They are in the
-tree from commit f71a1e4c (2026-10-05). They come from
+Windows laptop, WSL2 and node have no date in the record. Git records them on
+2026-10-05. They come from
 `examples/rt/ring_bench.c`.
 
 ### The ring bench
@@ -1111,8 +1105,8 @@ event. Four seed sets (the test's, +100, +200, +300). "From 205 s" is with
 a full window.
 
 The runs are seeded simulations on a virtual clock, so the numbers do not
-depend on the machine. They are in the tree from commit 3f975bbc
-(2026-10-08); the BRACKET row is from the current estimator
+depend on the machine. Git records them on
+2026-10-08; the BRACKET row is from the current estimator
 ([Quantized replies: the tests and the users](#quantized-replies-the-tests-and-the-users)).
 
 | Scenario | Path | From 10 s, us | From 205 s, us | Rate error |
@@ -1139,7 +1133,7 @@ together, did not restart it.
 Cost, `fit_bench.c` (a scratch program, not kept): 1000 pairs a second
 with a full window, `yrt_thread_elevate()`, under the timing guard, two
 runs with MinGW gcc 16.1 -O2 and one with MSVC 19.44 /O2, the Windows
-laptop on AC, in the tree from commit 3f975bbc (2026-10-08). The BRACKET
+laptop on AC, recorded in git on 2026-10-08. The BRACKET
 row is from a build that fitted BRACKET as LATE's hull edge over the
 bracket ends; [Quantized replies: cost](#quantized-replies-cost) has the
 current estimator's refit on the Linux desktop.
@@ -1355,6 +1349,25 @@ earlier build), real clock, the two calls interleaved. 3 rounds:
 The difference is inside the run-to-run spread on every line. The flag
 test costs less than the spread of a clock read.
 
+### The rest of the macOS path: checks
+
+The M2 Mac mini, macOS 27.0.1, 2026-11-04:
+
+| Part | Result on the M2 Mac mini |
+|---|---|
+| Scheduling ladder | An unprivileged thread got `YRT_POLICY_TIME_CONSTRAINT`. `thread_policy_get()` read back what was asked, in mach units: 2 ms of 16.67 ms with a 4 ms constraint gave computation 48,000, period 400,000, constraint 96,000, not preemptible. With a 100 ms computation in a 1 s period the rung was refused and the thread got `YRT_POLICY_FIFO`, also without privilege |
+| Pump below normal | `THREAD_PRECEDENCE_POLICY` gave `YRT_POLICY_BELOW_NORMAL` |
+| Relative condition waits | The worker and pump tests, including the wait against stop and restart hammer, pass |
+| Per-user folders | `~/Library/Caches/ysp/...` and `~/Library/Application Support/ysp/...` with the real `HOME`; `HOME=/tmp` is refused (`/tmp` is a symbolic link to `/private/tmp`, 1777, and `stat()` follows it) |
+| Thread id | `pthread_threadid_np()`, truncated to 32 bits |
+| Core types | Unknown: no macOS call is read. Apple silicon has P- and E-cores, and macOS gives no thread affinity, so `pin=none` is all the header can do |
+
+### Edge mode under load
+
+The Windows laptop, MSVC Debug, 2026-10-22: 128 busy threads on 16
+logical processors. Of 10 runs of 4 edges of a 1 ms clock with a 50 ms
+timeout, 2 ran out after 3 edges or took longer than 50 ms.
+
 ### Measured on the Mac
 
 2026-11-05, 01:39 to 01:40, the M2 Mac mini (Apple M2, 4 P-cores and
@@ -1490,8 +1503,8 @@ TIME_CONSTRAINT `nanosleep()` 918 and 1964 us.
 
 ### FIFO under an rtprio grant
 
-The Linux desktop, a user with an `rtprio 50` grant, in the tree from
-commit 69e55d55 (2026-10-12). `examples/screen/flipstats.c --backend glx
+The Linux desktop, a user with an `rtprio 50` grant, recorded in git on
+2026-10-12. `examples/screen/flipstats.c --backend glx
 --patch --load 20`, 3600 frames each, one run at a time, the frame thread
 at the priority the soft RLIMIT_RTPRIO allowed (`ulimit -Sr`), 20 spinning
 load threads at SCHED_OTHER:
@@ -1510,8 +1523,8 @@ runs include that.
 ### The throttling probe
 
 The Windows laptop: Windows 11 25H2, build 26200, the Balanced power plan,
-on AC power at 99% charge unless a table says battery. The runs are in the
-tree from commit f71a1e4c (2026-10-05).
+on AC power at 99% charge unless a table says battery. Git records the runs
+on 2026-10-05.
 
 The probe is a program in the scratchpad, not in the repository. A console
 program owns no window, so the probe creates one: a 240 x 180 window in a

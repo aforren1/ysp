@@ -437,6 +437,7 @@ The delay is the filter's plus the time the noise keeps the filtered
 gaze out of the region before it first comes in
 ([The fixation check: noise near the edge](#the-fixation-check-noise-near-the-edge)).
 
+The noise can still break a fixation during the cue: the "broke" detect
 has no band. Without a filter, 3 trials at 4 px and 2 at 2 px broke
 (the break region's edge is 22 px and 20 px away). The scenario "drift"
 rests 9 px inside the break region, and 6 px of noise breaks it without
@@ -747,7 +748,7 @@ R is built call by call, in call order:
    - a barrier cancels every waiting arm. The other calls of a waiting
      group go into R right before the barrier, without the arm.
 
-   A cancelled arm is not made and is counted in `arm_ahead_cancelled`.
+   A canceled arm is not made and is counted in `arm_ahead_canceled`.
    The other calls of its group still go in by this rule, and their
    footprint for the test is the union of theirs alone. Reason: a
    disarm ends what the caller armed d for. A caller that leaves a state
@@ -939,7 +940,7 @@ get them depends on the desc:
 | `arm_past_far` | a past group whose place is before the window's oldest checkpoint: its calls are made at their call positions, the arm as described above (input later than `τ` already seen) |
 | `arm_past_full` | the same after the window's logs ran full |
 | `arm_past_off` | the same with no window (an oracle's graph counts this; it is not compared) |
-| `arm_ahead_cancelled` | a waiting arm cancelled by a disarm or a barrier (rule 3); not a fallback |
+| `arm_ahead_canceled` | a waiting arm canceled by a disarm or a barrier (rule 3); not a fallback |
 | `arm_hits_superseded`, `arm_hits_retracted` | above |
 | `arm_rows_stale`, `arm_derived_stale` | above; never in final-only mode |
 | `arm_reentry`, `call_reentry` | a call from a callback during another call: refused, not in R |
@@ -961,7 +962,7 @@ usual. A count means "not verified", not "wrong".
 Terms:
 
 - `τ` is G's time and `F(G)` its footprint.
-- `F_a(G)` is the footprint of G's arm and its disarms. For a cancelled
+- `F_a(G)` is the footprint of G's arm and its disarms. For a canceled
   arm, it is the footprint of the disarms only.
 - `N(G)` is the latest input time in R before G's place, after the last
   barrier. A reset and a trial reset set it to their `t`; a flush keeps
@@ -1004,9 +1005,9 @@ G is exact when all of these are true:
      here, whichever control it disarms: it lets G in right before
      itself, so a graph with no window makes G there, as R has it, and
      every call after it comes after G in both.
-   - (c) When a disarm or a barrier cancelled G's arm, G has no disarm.
+   - (c) When a disarm or a barrier canceled G's arm, G has no disarm.
      This one holds for any `N(G)` too: when a disarm or a barrier
-     cancelled G's arm and G has a disarm, G is not exact unless
+     canceled G's arm and G has a disarm, G is not exact unless
      `N(G) = τ`. Reason: a graph with no window makes the remaining
      disarm when the group goes in, where `N` is past `τ`; the header
      acts at `τ`.
@@ -1135,7 +1136,7 @@ and the second hand's next sample or the next frame lets it in, exact.
 
 ##### Condition 2 (c) at a barrier
 
-Condition 2 (c) counts this case: a barrier (a flush) lets in a cancelled group whose disarm completes a hold at a `τ` later than
+Condition 2 (c) counts this case: a barrier (a flush) lets in a canceled group whose disarm completes a hold at a `τ` later than
 any input. The hit is handed out at a time that no input has reached.
 That cannot be exact: the disarm meets the hold up to `τ` as if input up
 to `τ` were in, and none is. An input earlier than `τ` that fails the
@@ -1206,7 +1207,7 @@ the smaller key comes first. Calls whose footprints do not meet can be in
 either order: they commute, so R is defined up to that freedom. The
 order is acyclic: it is the order by key, restricted to pairs that meet.
 Which calls R holds is decided by rule 3: a waiting group's arm is in R
-once something lets it in, and a cancelled arm never is.
+once something lets it in, and a canceled arm never is.
 
 Rule 3's let-in, in this order: a call that lets a waiting group W
 in also lets in, right before W, every waiting group whose footprint
@@ -1324,7 +1325,7 @@ latest.
 a state call of time `t`. It ends d's arm at `t`: an arm of d at or
 before `t` goes into R before it, made, and is then ended (its hold met
 by `t` is that arm's hit, as for any disarm); an arm of d with a `τ`
-later than `t` is cancelled (below). So a disarm at a state's exit time
+later than `t` is canceled (below). So a disarm at a state's exit time
 never cancels what R gives at or before that time.
 
 `ysig_disarm_at(d, t)` lets in, right before itself, every waiting group
@@ -1349,7 +1350,7 @@ the arm's group: the disarm then comes first in R, and the arm comes
 after it, not made. That holds whether the arm still waits, or a call
 already let it in (the closure of "R as an order by key", or a past
 group's place): in R it goes after the disarm all the same, so it is
-cancelled there too, and a run again takes it out (for example W7 and
+canceled there too, and a run again takes it out (for example W7 and
 W8 of "R as an order by key" let in by the closure, then
 `ysig_disarm_at(d1, 8)` cancels W7's arm at 10). An arm whose group key
 is smaller than the disarm's is made first and then ended. At one time
@@ -1869,15 +1870,9 @@ The other exceptions:
   by time).
 - `history_skipped` (a value older than its ring's newest, not kept) and
   `time_clamped` (a detect's value whose time went back, kept at the
-  detect's last time) can differ by a few. Both are diagnostics that
-  nothing reads. In one reduced case, the header's calls against R's
-  calls on a graph with no window, every node's value agrees, and so
-  does every entry's time in every node's ring at the end (all entries
-  of all rings printed and compared, 2026-11-14), but the graph with no
-  window evaluates node 9 with its stale value twice more: 18 skipped
-  pushes against the run again's 16. In another, every value agrees, and
-  `time_clamped` is 1 against 2 after call 19, where ahead groups with a
-  recenter of role 0 at 0.377 ms go in at the input at 8.953 ms.
+  detect's last time) can differ by a few, with every value and ring
+  entry the same ([The diagnostics against R](#the-diagnostics-against-r)).
+  Both are diagnostics that nothing reads.
 
 The journal holds the calls in call order, not R. `ysig_replay()` makes
 the same calls, so it builds the same R.
@@ -1932,7 +1927,7 @@ each) would take `catchup_frames` × `catchup_calls` × 96 bytes more:
 - The player drops an ended state's hits by `arm_gen`. When a state
   ends, it disarms each of the state's controls, made or waiting, with
   `ysig_disarm_at(exit time)` ("The cancel, by key"), so a waiting arm
-  is cancelled (rule 3). It makes no plain disarm: a plain disarm in no
+  is canceled (rule 3). It makes no plain disarm: a plain disarm in no
   group takes the input time, and the next state's arm of the same
   control, made after a settle at an earlier time, would go before it
   in R and be ended by it (the model's seeds 62160, 63378, 65482, 68666,
@@ -1963,15 +1958,59 @@ node, 64 hits and 64 derived events between drains (the rest counted),
 16 adapters, 256 roles, a ring of at most 2^20 values. The arena must be
 8-byte aligned. One thread.
 
-Stack (GCC 12.2 `-fstack-usage`, x86-64, `-O2`
-and `-O0`, 2026-11-16): `ysig_open()` 14,048 bytes, `ysig_check()` 13,936
-to 13,968, `ysig_arena_size()` 13,952; a waiting group's let-in
-(`ysig__wait_place()`, 10,736 to 10,864, and `ysig__wait_blk()`, 10,432 to
-10,496), reached from `ysig_feed()`, `ysig_frame()`, `ysig_arm()` and the
-state calls, and called again for each group that a let-in lets in
-(transitively). Every other function is under 1.4 KB. A thread with a
-small stack (an audio callback, an embedded task) must have room for
-these; the depth of the nested let-ins is not measured.
+The stack is about 14 KB in `ysig_open()` and `ysig_check()`, and about
+11 KB in each nested let-in of a waiting group; a thread with a small
+stack (an audio callback, an embedded task) must have room for these
+([Stack](#stack)).
+
+### Labels in code comments
+
+Comments in ysp/sig.h, its tests and the player name some rules of "An
+arm in the past: the semantics" by a short label. Each label below is
+one rule; the section names where this page states it. The `ruling N`
+labels are the numbered list in "Rulings".
+
+| Label | Rule | Section |
+|---|---|---|
+| H1 | A raw mouse's count stamped before the last barrier goes into its counts integrators, with no run again, and counts `late_barrier`. Also: input or a gap that the window does not hold counts the group (pinned, condition 4) | "Per device"; "Pinned"; "When the header tests" |
+| H2 | A disarm's cancel is decided when the disarm goes into R | "The reference sequence R", rule 3 |
+| H8, H11 | Final-only derived events wait in the held buffer and refill the 64-event queue as it has room; a barrier can make hundreds final | "Hits, rows and derived events" |
+| H9 | A state call lets in only where the call itself goes into R | Rule 3 |
+| H10 | An arm whose place a dropped checkpoint held falls back as `arm_past_full`, not `arm_past_far` | "Hits, rows and derived events" |
+| H12 | An ahead arm lets in nothing at its call; it lets in when its group goes in, at its `τ` | Rule 3 |
+| H13 | A waiting group that a past group's call lets in goes in at that group's place, right before the call | Rule 3 |
+| H16 | At one `τ`, an arm lets in, right before itself, the waiting groups at its time that are earlier by call order and meet it, and right after itself every waiting group at its time that meets it | Rule 3; Exactness 2 (b) |
+| L1, L8 | A frame goes into R at its onset and a settle at its `t`; the bound channels hold R's values for the newest frame | "Frames and settles" |
+| L2 | A call that must follow a late call moves after it, with the calls that must follow it | "R as an order by key" |
+| L3 | A feed at or before `τ` comes before G, whatever its call order | "At one time" |
+| L5, L6 | A late call that becomes G's `L` retests 2 (a) and 2 (b); one that meets an exception group retests 2 (b) | "Exactness for late calls"; "When the header tests" |
+| L7 | `ysig_feed_n()` is `ysig_feed()` of each event in array order, with one run again | "The batch" |
+| L9 | Final-only rows and derived events after a late call | "Rows and derived events after a late call" |
+| M1 | A plain disarm lets in at `N`, in a group or not | Ruling 7 |
+| M3 | `ysig_detected_to()` and `ysig_derived_to()` | "Holding hits and derived events" |
+| O3 | After an arm, a value earlier than `τ` that fails the test makes a fresh-entry detect ready | "What an arm does at its place in R", rule 2 |
+| R1 | At one time a feed comes first, then frames, settles, state calls and groups by call order; a frame or a settle lets in the waiting groups at or before its time and is `L(G)` for a group at its time | Ruling 5 |
+| R2 | A `ysig_disarm_at` at or after `τ` that lets G in is G's `L`; a late disarm placed in a group's gap counts the group (condition 4) | Ruling 5 |
+| S1, S1' | A state call's let-in time: `N(F(c))` for a present or an ahead group or no group, the group's `τ` for a past group, `N` for a plain disarm. S1 alone names the group's `τ` for every class, which the header does not use | Ruling 7; "The let-in time of a state call"; Decisions |
+| S2 | An arm call's time for rule 3's test: the smaller of its `t` and `N`. In ruling 6: a call made before a disarm does not end its gap | Rule 3; ruling 6 |
+| S3 | At equal times rule 2 puts the earlier call first; an arm lets in groups at or before its time | Rule 3 |
+| T1 | A call that lets a waiting group in lets in, right before it, every waiting group that meets it with a smaller key, transitively | "R as an order by key" |
+| T2 | A call is late when R holds a meeting call with a greater key | "The key of a call" |
+| T3 | A state call outside a group goes into R by key; one that must precede a call in R is a late call | "State calls" |
+| T4 | `ysig_disarm_at()` makes and ends an arm at or before `t`, and cancels only one later than `t` | "`ysig_disarm_at()`" |
+| T6 | Per device, a sample that goes back is dropped, but a raw mouse's count is placed by its stamp; a group's calls share its arm's key | "Per device"; "The key of a call" |
+| T7 | A feed at a frame's onset comes before the frame | "At one time" |
+| U1 | An arm at `τ` and a disarm at `τ` give the arm, then its end | "The cancel, by key" |
+| U2 | A late state call inside a waiting group's span that meets it retests 2 (b) | "Exactness for late calls", condition 4 |
+| U3 | A plain disarm at `N` makes a lagging device's later reports late | "The cancel, by key" |
+| U5 | The cancel by key covers an arm already let in | "The cancel, by key" |
+| W1 | A waiting group whose key is smaller than a meeting call already in R goes in as a late call; a disarm at exactly a waiting arm's `τ` moves after the arm | "When the header tests"; "The cancel, by key" |
+| W2 | A disarm ends an arm of its detect made after it with a smaller key; `ysig_disarm_at()` keeps its own time | "The cancel, by key"; ruling 1 |
+| W3 | A past group's disarm cancels a later arm of its detect already in R when the disarm's key is smaller | "The cancel, by key" |
+| X1 | `ysig_disarm_at(d, t)` lets in, right before itself, every waiting group that meets `D(d)` at or before `t` | "`ysig_disarm_at()`"; ruling 5 |
+
+Other short labels in the tests (for example the player's L4 or the
+signal names S1 and S2 in a test graph) name test cases, not rules.
 
 ## Explanation
 
@@ -2410,11 +2449,11 @@ linked sections have the conditions.
 | A velocity's ring: scan from the newest value, or bisect | Linux desktop, P-core, three runs each: 16 kHz into one node, 10 ms lag (160 values a sample), 454.3 to 456.7 ns a sample (mean) with the scan (73 % in `ysig__run`, `perf`), 130.3 to 130.5 ns with the bisection | Bisect; the ring keeps a value only when it is not older than its newest, so the bisection stays correct with two sources out of order ([Cost](#cost)) |
 | A detect's output: carry its value's time, tier and sources, or not | Linux desktop, P-core, `examples/sig/bench.c`, two runs each, 2026-11-09: 144.4 and 144.5 ns a sample (median) with the metadata, 141.4 and 141.2 ns without; 8 to 15 ns a frame; the same digest. Not profiled: the metadata is the likely part of the difference | Carry them: the output can feed other ops ([Cost](#cost)) |
 | The digest: a byte at a time, or a 64-bit word at a time | Linux desktop, P-core, `examples/sig/bench.c`, machine otherwise idle, 2026-11-07: a byte at a time 156 ns a sample (18 % of the time in the digest, `perf`); a word at a time 127 ns. Without derived events, bound channels and frames in the digest: 129.4 to 129.8 ns on the P-core, 261.8 to 268.1 ns on the E-core | A word at a time; the same digest on either byte order |
-| The digest's step: a plain xor-multiply, or splitmix64's finalizer | Linux desktop, P-core, `examples/sig/bench.c`, 2026-11-07: 130.6 and 130.8 ns a sample (median, two runs) with the plain step, 141.0 and 143.6 ns with the finalizer: about 11 ns a sample for three digested values (a record row and two derived events) | The finalizer: a plain xor-multiply carries a flipped sign bit to bit 63 only, so two sign flips (or -0 for +0) cancelled |
+| The digest's step: a plain xor-multiply, or splitmix64's finalizer | Linux desktop, P-core, `examples/sig/bench.c`, 2026-11-07: 130.6 and 130.8 ns a sample (median, two runs) with the plain step, 141.0 and 143.6 ns with the finalizer: about 11 ns a sample for three digested values (a record row and two derived events) | The finalizer: a plain xor-multiply carries a flipped sign bit to bit 63 only, so two sign flips (or -0 for +0) canceled |
 | A source's match with `by_code`: one expression, or an early return before the code test | Linux desktop, `examples/sig/bench.c`, 15 s of input, pinned to CPU 2, load 1.7 to 2.6, median, 2026-12-15: 211.1 to 211.4 ns a sample with the early return, 212.3 to 213.3 without the code test, 219 to 222 with one expression (GCC laid out the per-event loops differently) | The early return ([One code per source](#one-code-per-source)) |
 | One code: a flag `by_code`, or code 0 for "any" | Not measured: `YIN_EYE_LEFT` is 0 | A flag; the rows go at the end (p6, p7), so every existing `p[]` index keeps its meaning ([One code per source](#one-code-per-source)) |
 | Parameters: names for the `p[]` rows, or constructors for the common shapes | Not measured: a constructor has five or six numbers in a fixed order, the same problem as `p[]`, and would cover few of the graphs | Names made from the table by one rule ([Why the header has these parts](#why-the-header-has-these-parts)) |
-| A running hold: end at the first value that fails the test, or go on while the value meets the test moved back by the hysteresis | Linux desktop, `trial_fixation_check --sim --edge`, 6 px noise, 5 % dropout, 5 ms latency, 20 trials a distance, 2026-12-15: with the 18 px band every distance from 24 to 2 px held in 20 of 20 trials. A build without the band, one eye, the same scenario (date not recorded): with no filter 20 trials held at 24 px (0.8 ms) and at 16 px (295 ms), none from 12 px in; at 30 Hz order 1, 11 held at 4 px (404 ms), none at 2 px | The hysteresis band; `--hysteresis 0` gives the behavior without it ([A hold with a band](#a-hold-with-a-band), [Noise near the edge](#noise-near-the-edge)) |
+| A running hold: end at the first value that fails the test, or go on while the value meets the test moved back by the hysteresis | Linux desktop, `trial_fixation_check --sim --edge`, 6 px noise, 5 % dropout, 5 ms latency, 20 trials a distance, 2026-12-15: with the 18 px band every distance from 24 to 2 px held in 20 of 20 trials. A build without the band, one eye, the same scenario (recorded in git on 2026-12-15): with no filter 20 trials held at 24 px (0.8 ms) and at 16 px (295 ms), none from 12 px in; at 30 Hz order 1, 11 held at 4 px (404 ms), none at 2 px | The hysteresis band; `--hysteresis 0` gives the behavior without it ([A hold with a band](#a-hold-with-a-band), [Noise near the edge](#noise-near-the-edge)) |
 | A hold's band: the existing hysteresis, or a new parameter | Not measured: no consumer in the tree sets both a hold and a hysteresis, and a new parameter adds a row, a name and a second band that no task needs | The existing hysteresis; add a parameter when a task needs a hold band other than the re-arm band ([A hold with a band](#a-hold-with-a-band)) |
 | A finite test: `isfinite()`, or two comparisons | Not measured: MinGW-w64's `isfinite()` converts a double to float, which `-Wfloat-conversion` reports; CI's MinGW build failed | Two comparisons (`ysig__finite()`), as ysp/timeline.h does ([Two compiler warnings](#two-compiler-warnings)) |
 | `ysig_feed()`'s footprint mask and flag: set only by the call that uses them, or set to 0 at their declaration | Not measured: MSVC reports C4701 for them, an error under `/WX` in every Windows target; GCC 12.2 and clang do not | Set to 0 at their declaration ([Two compiler warnings](#two-compiler-warnings)) |
@@ -2424,13 +2463,17 @@ linked sections have the conditions.
 | Option | Measured | Decision |
 |---|---|---|
 | An arm in the past: catch up on the input's ring, or run again from a checkpoint | Linux desktop, `-O2`, pinned to CPU 2, 2026-11-12, 27 nodes, window of 4 frames: one arm half a frame back 8.7 us at 1 kHz; 8 arms half a frame back with four 8 kHz devices 1.6 ms of a 16.7 ms frame. Not measured for the catch-up: it was right for one source with rising times only | A window of checkpoints, calls and ring writes, run again ([The window of checkpoints](#the-window-of-checkpoints), [An arm in the past: cost](#an-arm-in-the-past-cost)) |
-| A checkpoint image's hit queue: 64 plus `catchup_calls`, or 64 | GCC 12.2, a 3-node graph, machine and date not recorded: with the full room, 4 frames and 1024 calls 1.55 MB, 8 frames and 2^20 calls 1.26 GB. The cut saves `catchup_frames` x `catchup_calls` x 96 bytes | 64; a checkpoint taken with more queued is not kept ([Memory of the window](#memory-of-the-window)) |
+| A checkpoint image's hit queue: 64 plus `catchup_calls`, or 64 | GCC 12.2, a 3-node graph, machine not recorded, recorded in git on 2026-11-13: with the full room, 4 frames and 1024 calls 1.55 MB, 8 frames and 2^20 calls 1.26 GB. The cut saves `catchup_frames` x `catchup_calls` x 96 bytes | 64; a checkpoint taken with more queued is not kept ([Memory of the window](#memory-of-the-window)) |
 | Checkpoints: one at each frame, or spaced in input time | Not measured: one at each frame makes the window's span and the images' memory depend on the display's rate | Spaced by `catchup_ns / 8`, at most `catchup_frames` (1 to 8) images ([The window in time](#the-window-in-time)) |
-| Late input: the player waits for complete input, the guard stops, or the header places it at its time | Machine not recorded: with late reports kept in call order, the player's harness (player.md, "A 500 Hz display on `--sim`") stopped on the guard in 24, 41 and 58 of 1,000 cases at 500 Hz for samples 5, 10 and 20 ms late, and the window's length did not change that. Not measured: a wait alone makes drawing lag by the lateness | The header places it at its time; the window bounds the lateness it absorbs. The player waits for complete input too ([Late input](#late-input)) |
+| Late input: the player waits for complete input, the guard stops, or the header places it at its time | Linux desktop, i5-14500, the model's harness, 1,000 cases a run: with late reports kept in call order, the player (player.md, "A 500 Hz display on `--sim`") stopped on the guard in 24, 41 and 58 of 1,000 cases at 500 Hz for samples 5, 10 and 20 ms late, and the window's length did not change that. Not measured: a wait alone makes drawing lag by the lateness | The header places it at its time; the window bounds the lateness it absorbs. The player waits for complete input too ([Late input](#late-input)) |
 | `desc.catchup_ns`'s default | Not measured: no device here has a measured input lateness, and devices_spec.md takes no latency from a manual | 50 ms: a 16 ms FTDI timer, a 20 ms LSL offset and one frame at 60 Hz. The player sets the lateness plus two frame periods when a role's device has a measured lateness ([The window in time](#the-window-in-time)) |
 | A state call's let-in time: its group's `τ` for every class, or `N(F(c))` for a present or an ahead group | Not measured. The deciding case: d's arm at 19 waits (d's device's last report at 10), a present group [set d's level, arm e at 24] follows, then d's device reports 15 with a value that makes d's test false. At the group's `τ` the set lets d in at 24, and its hit at 19 is handed out, then voided | `N(F(c))`; a past group's calls at its `τ`; a plain disarm at `N` ([The let-in time of a state call](#the-let-in-time-of-a-state-call)) |
 | A plain `ysig_disarm()`'s time: `N(F(c))`, or `N` at its call | Not measured. With `N(F(c))`: C2 armed at 100, the second hand's last report at 95, the first hand's at 100 or later, then the state ends; a disarm at 95 cancels C2's entry-now hit at 100 | `N`: a caller that passes no time never cancels an arm that R makes by `N`; `ysig_disarm_at()` is for callers that know the time ([The cancel, by key](#the-cancel-by-key)) |
 | A hit that a late input voids: the split into `arm_hits_superseded` and `arm_hits_retracted`, or `late_hits_voided` whatever its time | Not measured: a late input voids a hit with no caller action, and the player takes hits at once to drive exits, so the trial can hold an exit that R does not have | `late_hits_voided`; the guard stops on it ([When R cannot be met](#when-r-cannot-be-met)) |
+| R: rules 2 and 4 (input in call order, a past group after the last call it must follow), or the order by key of "Late input" | The oracle, 1,500 cases with nothing late (machine not recorded; recorded in git on 2026-11-15, for the header that kept input in call order): 658 cases differ between the two. By part: an input first at equal times 459, a state call at `N(F(c))` 412, pins resolved by moving 9 and 267, a frame or a settle at its onset 1,255 and 845, late feeds 754. The frame and settle numbers are large because the oracle feeds past a frame's onset before the frame call; the player feeds up to the onset first (`v2_feed()`) | The order by key; each difference is a rule of "Late input" ([R as an order by key](#r-as-an-order-by-key)) |
+| 2 (b)'s exception, the order of the groups at G's `τ` that wait for one `L`: link K to H by footprints at any time | Linux desktop, i5-14500, GCC 12.2, Release, 8 processes, 2026-11-14, the oracle, seed 20261114, 3,000 cases: 21 % more `arm_unverified` in right cases, against 2.7 % more with R's order at `L` | Not taken: R's order at `L` ([Exactness](#exactness)) |
+| 2 (b)'s exception: link K to H by footprints through arms at G's `τ` | The same run: 15 % more in right cases, against 2.7 % more with R's order at `L` | Not taken |
+| 2 (b)'s exception: R's order at `L` (each arm lets in the waiting groups at its time that meet it, by call order) | The same machine and date, the oracle at 3,000 cases on seeds 777001 to 777016 and 20261114: right cases with a count 26,324 to 26,612 of 34,118, counts 75,050 to 77,067 of 1,238,987 arms (6.06 % to 6.22 %, 2.7 % more); at 20,000 cases on seed 31415, 6.13 % to 6.30 %. Without it, case 1061 of seed 777016 handed out a hit that R does not have, with no count | Taken; up to 32 groups at one `τ` for one `L(G)`, else G is counted |
 | `N(G)` for Exactness: in the header's log order, or in R's key order | Linux desktop, the oracle, mode 4 with A's checks, seed 20261115, 3,000 cases: `arm_unverified` in right cases rose from about 2.7 % of made groups to about 7 %, and every case that a graph with no window cannot run, other than its reasons 6 and 8, is counted | Key order (ruling 4) ([Ruling 4: counts](#ruling-4-counts)) |
 | `N(G)`: any input at `τ`, or only one whose footprint meets `F(G)` | Linux desktop, the oracle at ctest's switches, seed 20261115, 3,000 cases: the cases a graph with no window cannot run counted 778 of 784 with any input and 784 of 784 by footprint (late generator on), 789 of 792 and 792 of 792 (off); no wrong case with no count either way | By footprint (ruling 4) ([Ruling 4: counts](#ruling-4-counts)) |
 | Condition 3's table of armed detects (`w->lr`) | Not measured: no reader, and its overflow at 32 armed detects counted an `arm_unverified` that no shape needed | Removed ([Exactness](#exactness)) |
@@ -2463,9 +2506,10 @@ events and hits, over its 533 samples; "a frame" is 533 samples, two
 
 | Core | Per sample: mean, median, p99 | `ysig_frame()`: median, p99, max | Two `ysig_value_at()`: median, p99 | A frame, median |
 |---|---|---|---|---|
-| P-core, 2026-11-09 | 145.4 ns, 144.4 ns, 179.0 ns | 287 ns, 492 ns, 2.70 us | 107 ns, 170 ns | 77.4 us |
-| E-core, 2026-11-07, a build whose detect output carried no time, tier or sources | 276.4 ns, 275.6 ns, 309.4 ns | 551 ns, 1.55 us, 3.16 us | 152 ns, 256 ns | 147.6 us |
+| P-core, 2026-11-09, an early build: no window, no late placement, no source code test | 145.4 ns, 144.4 ns, 179.0 ns | 287 ns, 492 ns, 2.70 us | 107 ns, 170 ns | 77.4 us |
+| E-core, 2026-11-07, an earlier build: as the row above, and its detect output carried no time, tier or sources | 276.4 ns, 275.6 ns, 309.4 ns | 551 ns, 1.55 us, 3.16 us | 152 ns, 256 ns | 147.6 us |
 
+These rows are early builds; the next paragraph gives the bench on a current build.
 Unpinned, the scheduler puts the run on either kind of core. The worst
 median, 147.6 us a frame on the E-core, is under 0.9 % of a 16.7 ms
 frame at 32,000 samples a second; the budget (a trial's frame work in
@@ -2480,7 +2524,7 @@ starts at another address. Built with `-falign-functions=64`, the build
 without the hint gives 215.6 and 215.5 ns and the build with it 214.2
 and 214.4 ns: the difference is the code's placement, not its work.
 
-The bench's arena is 1,644,640 bytes (date not recorded). Most of it is history: five rings
+The bench's arena is 1,644,640 bytes with an early build of 2026-11-07 with no window and none of the later ops; the arena with the current header is not measured. Most of it is history: five rings
 of 4096 values of 64 bytes (the four hands and one cursor), 1,310,720
 bytes. The three velocity and speed rings of 256 values are 49,152
 bytes; the 32 nodes, their values and the schedules are the rest. Not measured: the
@@ -2489,6 +2533,29 @@ Windows development machine, Tracy zones per op.
 No allocation after open: the test renames `malloc`, `calloc`, `realloc`
 and `free` before the implementation, so a call fails the link; the bench
 counts this program's allocator calls during the 60 s run (glibc).
+
+### Stack
+
+GCC 12.2 `-fstack-usage`, x86-64, `-O2` and `-O0`, 2026-11-16:
+`ysig_open()` 14,048 bytes, `ysig_check()` 13,936
+to 13,968, `ysig_arena_size()` 13,952; a waiting group's let-in
+(`ysig__wait_place()`, 10,736 to 10,864, and `ysig__wait_blk()`, 10,432 to
+10,496), reached from `ysig_feed()`, `ysig_frame()`, `ysig_arm()` and the
+state calls, and called again for each group that a let-in lets in
+(transitively). Every other function is under 1.4 KB. A thread with a
+small stack (an audio callback, an embedded task) must have room for
+these; the depth of the nested let-ins is not measured.
+
+### The diagnostics against R
+
+Two reduced cases, the header's calls against R's calls on a graph with
+no window (2026-11-14). In the first, every node's value agrees, and so
+does every entry's time in every node's ring at the end (all entries of
+all rings printed and compared), but the graph with no window evaluates
+node 9 with its stale value twice more: `history_skipped` 18 against
+the run again's 16. In the second, every value agrees, and
+`time_clamped` is 1 against 2 after call 19, where ahead groups with a
+recenter of role 0 at 0.377 ms go in at the input at 8.953 ms.
 
 ### An arm in the past: cost
 
@@ -2504,23 +2571,25 @@ node with a 4,096 ring), window of 4 frames:
 
 ### The window's arena
 
-GCC 12.2, a 3-node graph (machine and date not recorded). The first
-column is a build that caught up on the input's ring with no
-checkpoints (the tree at commit c7dc717); the second gives each checkpoint image the live queue's
-room (64 plus `catchup_calls` hits and their sequence numbers, 96 bytes
-each), which the header cuts to 64 hits:
+Arena size of the first window build with each checkpoint image given the live
+queue's room (64 plus `catchup_calls` hits and their sequence numbers,
+96 bytes each), which the header cuts to 64 hits. GCC 12.2, a 3-node
+graph; the machine is not recorded, and git records the numbers on
+2026-11-13:
 
-| Window (frames, calls) | Catch-up on the ring | Images with the live queue's room |
-|---|---|---|
-| 4, 1024 | 1.06 MB | 1.55 MB |
-| 4, 16384 | 6.2 MB | 14.1 MB |
-| 8, 2^20 | 353 MB | 1.26 GB |
+| Window (frames, calls) | Images with the live queue's room |
+|---|---|
+| 4, 1024 | 1.55 MB |
+| 4, 16384 | 14.1 MB |
+| 8, 2^20 | 1.26 GB |
 
 ### The player's arms
 
-Measured on the player of 2026-11-13 (the Linux desktop, Release, a
-scratch build with counters in sig.h's public calls; `N` counted as in
-"Groups", by the input time of every node). The harness: seeds 42001 to 62000
+Measured on the player of 2026-11-13 (the Linux desktop, Release, a scratch build with counters in sig.h's public
+calls). That build of sig.h classed groups by `N`, the input time of
+every node, and kept input in call order: it had neither the order by
+key nor the classes by footprint of "Late input", so the classes below
+are not the current header's. The harness: seeds 42001 to 62000
 (19,999 cases) and `GEN_MULTI=1` 19001 to 24000 (4,999); a line per
 player run that opened a graph and exited (10,791 and 2,500). Its
 generator makes no recenter and one pointing role, so the recenter and
@@ -2536,10 +2605,10 @@ recenter shapes too) and the two 3.18 examples cover them.
 | A recenter in a past group (it would move back) | 0 | 0 | 0 | 0 |
 | A set or disarm in a past group | 0 | 0 | 0 | 0 |
 | An arm made with an earlier time while an ahead arm waits (an exit before `τ`; same detect) | 0 (0) | 0 (0) | 0 (0) | 0 |
-| Arms still waiting at the next barrier (cancelled by rule 3) | 108 in 61 runs | 10 in 8 runs | 0 | 0 |
+| Arms still waiting at the next barrier (canceled by rule 3) | 108 in 61 runs | 10 in 8 runs | 0 | 0 |
 | Past arms that would pin | 0 | 0 | 0 | 0 |
 
-So, on these runs: no take moves a recenter back, no group carries a
+So, on these runs of that build: no take moves a recenter back, no group carries a
 set, no exit comes before a waiting arm's time, and nothing pins. The
 change the player meets is the waiting itself: 33,277 ahead arms in the
 harness and 13 in `player_test.py`, every one at most 17 ms ahead, and
@@ -2549,7 +2618,7 @@ harness and 13 in `player_test.py`, every one at most 17 ms ahead, and
 
 `N(G)` in R's key order against the header's log order (the oracle,
 mode 4 with A's checks, seed 20261115, 3,000 cases, the Linux desktop,
-date not recorded): `arm_unverified` in right cases rose from about
+2026-11-15): `arm_unverified` in right cases rose from about
 2.7 % of made groups (log order) to about 7 % (key order), and the cases
 a graph with no window cannot run, other than its reasons 6 and 8, are
 all counted.
@@ -2574,7 +2643,7 @@ of 258, 250 of 251 and 263 of 266 without, all of them (246, 258, 251,
 ### Exactness: the cost of condition 4
 
 The count of condition 4 where the log lost G's gap (the oracle at
-ctest's switches, seed 20261115, the Linux desktop, date not recorded):
+ctest's switches, seed 20261115, the Linux desktop, 2026-11-16):
 counts in right cases rose from 2,788 to 2,799 of 31,205 made groups
 with the late generator on, and from 4,017 to 4,063 of 43,438 with
 `OFF=l`: 0.3 % to 1.1 % more.
@@ -2623,7 +2692,7 @@ load):
   out again.
 - A scratch search (two-node graph, random feeds, arms, disarms, sets,
   `ysig_disarm_at()` and batches): 5,000,000 sequences, no count of a
-  fallback, `late_frames`, the voided-hit sum or `arm_ahead_cancelled`
+  fallback, `late_frames`, the voided-hit sum or `arm_ahead_canceled`
   higher batched.
 - The model harness (`tests/model/diff.py --extra=--test-feed-each`
   against batches), 1,000 cases each at 60 and 500 Hz, 0 and 10 ms late:
@@ -2693,7 +2762,8 @@ checkpoints under 2 %.
 ### The fixation check: filter delay
 
 Delay of each hit past the true time, ms. `--sim` (virtual time, so the
-delays do not depend on the machine; date not recorded), pass 0 (no
+delays do not depend on the machine; recorded in git on
+2026-12-15), pass 0 (no
 noise), 1 kHz unless stated. "Held": an 8 deg jump to 0.36 deg from the point,
 minus the entry plus 0.3 s. "Held after 20 deg": a jump back from 20
 deg. "Broke": a jump from 0.22 deg to 5.83 deg, minus the jump.
@@ -2761,19 +2831,24 @@ The columns with latency also have 6 px noise and 5 % dropout. The
 largest frame in any run was 41 us.
 
 With both eyes fed and the source taking the left by code (the hold
-band in the header, not the late hint; the same day): 33.4 events a
-frame at 1 kHz (16.8 with one eye), and 3.43 us p50 at latency 0,
-against 1.86 us for one eye in a run the same day. An event that no
-source takes costs about 95 ns in `ysig_feed_n()` (the feed's fit test
-and the output's final pass, per event).
+band in the header, not the late hint; 2026-12-15): 33.4 events a frame
+at 1 kHz (16.8 with one eye), and 3.43 us p50 at latency 0, against
+1.86 us for one eye in a run the same day. An event that no source takes
+costs about 95 ns in `ysig_feed_n()` (the feed's fit test and the
+output's final pass, per event).
 
-The signal path with both eyes fed and the late hint in the header
-(2026-12-16, the same conditions, two runs): pass 0 (no latency) 2.02 to
-2.03 us p50 a frame; pass 1 (6 px noise, 5 % dropout, 5 ms latency) 4.56
-and 4.61 us, against 6.38 us for a build without the hint.
+On 2026-12-16, the same conditions, two runs of each build: pass 0 (no
+latency) 2.02 to 2.03 us p50 a frame both with and without the late
+hint. The hint cannot change pass 0, which has no late call, so the
+build without the hint gave 3.43 us on 2026-12-15 and 2.02 us on
+2026-12-16 at latency 0: the two days disagree, and the cause is not
+known. Pass 1 (6 px noise, 5 % dropout, 5 ms latency): 4.56 and 4.61 us
+with the hint, 6.38 us without it.
 
 A frame loop's lead (17 ms at 60 Hz), the signal path a frame, p50
-(p99), microseconds, measured before the late hint:
+(p99), microseconds, measured with the example's first build
+(2026-12-15): it fed one eye, and the header had neither the
+hold band nor the late hint:
 
 | Run | 1 kHz | 2 kHz |
 |---|---|---|
@@ -2786,8 +2861,9 @@ frames, at most 18 ms). Under AddressSanitizer (`sanitizers` preset) the
 
 ### Byte-identical ports: the runs
 
-Linux desktop, GCC 12.2, Release. Each port's CI `--sim` runs against
-the data files of the program before the port:
+Linux desktop, GCC 12.2, Release, 2026-11-07, an early build. Each
+port's CI `--sim` runs against the data files of the program before the
+port:
 
 | Run | Files | Result |
 |---|---|---|
