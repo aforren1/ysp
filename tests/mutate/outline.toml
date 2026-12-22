@@ -1,5 +1,5 @@
-# ysp/outline.h mutants (docs/outline.md, "Mutations"). The test runs
-# with YOL_TEST_QUICK set, so the Windows fonts are not read.
+# ysp/outline.h mutants (docs/outline.md explains the header). The test
+# runs with YOL_TEST_QUICK set, so the Windows fonts are not read.
 header = "ysp/outline.h"
 
 [test.outline]
@@ -60,7 +60,7 @@ name = "crossing kept off the arc"
 test = "outline"
 expect = "survived"
 note = "Equivalent for results: an extra event line only adds a strip. Cost only."
-why = "A root on Q's conic but off its arc is not a crossing."
+why = "A root on Q's conic but off its arc is not a crossing. Survives: an extra event line in a strip changes only the strip count, a cost."
 find = '        if (fabs(yol__qx(Q, u) - x) > 1e-7 * w->ext) continue;'
 replace = '        if (0) continue;'
 
@@ -70,7 +70,7 @@ name = "order by top only"
 test = "outline"
 expect = "survived"
 note = "Equivalent for results: the middle x decides the same ties; the bottom-x step saves computing it. Cost only."
-why = "The order at a strip's bottom breaks ties at its top before the middle x is computed."
+why = "The order at a strip's bottom breaks ties at its top before the middle x is computed. Survives: the middle x decides the same ties; the bottom-x step only saves computing it."
 find = '''
     if (fabs(a->xb - b->xb) > w->eps_x) return a->xb > b->xb;
 '''
@@ -340,7 +340,7 @@ name = "bound: approximation budget"
 test = "outline"
 expect = "survived"
 note = "The depth limit (30) ends every runaway first; the budget caps total work for a path that needs many pieces at every depth, which no test reaches in finite time."
-why = "The stroke approximation's total calls are capped."
+why = "The stroke approximation's total calls are capped. Survives: the depth limit (30) ends every runaway first; the budget caps the total work should a path need many pieces at every depth."
 find = '    if (--s->budget < 0 || depth > 30) {'
 replace = '    if (depth > 30) {'
 
@@ -629,7 +629,7 @@ why = "Moving the piece that continues past the line, not the one that ends ther
 find = '        if (ea != eb) v = ea ? b->xb : a->xb;'
 replace = '        if (ea != eb) v = ea ? a->xb : b->xb;'
 
-# v0.4.0: the parameter tables' values and defaults (T12).
+# The parameter tables' values and defaults (T12).
 
 [[mutant]]
 id = "pv-01"
@@ -655,7 +655,7 @@ why = "An enum row without values leaves the names in the doc text only."
 find = '"u8=0,u16=1,f32=2,f64=3" },'
 replace = 'NULL },'
 
-# v0.5.0: texels no glyph references (paint records for color glyphs).
+# Texels no glyph references (paint records for color glyphs).
 
 [[mutant]]
 id = "tx-01"
