@@ -31,7 +31,7 @@
  * speed (over 10 ms) and at the crossing. At the end: the mean hand angle
  * per cycle of 8 and the aftereffect (first washout cycle minus the last
  * baseline cycle). Design notes: docs/sig.md, and docs/response.md, "The
- * task examples (v0.8.0)".
+ * task examples".
  *
  * Data. --out, one row per trial: trial_index, block, cycle, target_deg,
  * rotation_deg, feedback, rt_s (the movement onset; empty after an early

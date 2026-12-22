@@ -23,8 +23,8 @@
  *   serial) or --pulse got no marker; 2 when libdpx is not found or the
  *   arguments are wrong.
  *
- *   The numbers are what docs/dpx.md, "Measure a device", asks a first run
- *   on a rig to record. None has run against a VPixx device: none was on
+ *   The numbers are what docs/dpx.md, "How-to: measure a device", asks a
+ *   first run on a rig to record. None has run against a VPixx device: none was on
  *   the development machine.
  */
 #define YSP_DPX_IMPLEMENTATION

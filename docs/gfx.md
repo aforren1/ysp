@@ -961,7 +961,7 @@ stimulus time.
 ## Calls for a trial
 
 Three calls that every trial example had written out (docs/response.md,
-"The first trial (v0.4.0)", has the decisions and the line counts):
+"The first trial", with its decisions and line counts):
 
 - `ygfx_open_screen()`: OPEN START's hook, `ygfx_open()` and
   `ygfx_prime()` in one call. The trial examples in `examples/response/`

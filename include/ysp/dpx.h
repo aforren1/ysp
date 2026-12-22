@@ -119,11 +119,11 @@
  *   DPxUpdateRegCache() with the device's DPxGetNanoTime() from the
  *   register read back, the width the round trip. The fit keeps the
  *   tightest pair of each 200 ms bucket and refuses pairs wider than
- *   1.3 ms. PsychDataPixx's syncClocks (docs/dpx.md, "Clock") also brackets
- *   a register write, but in bursts of up to 0.5 s with a marker read, and
- *   fits after the session; here the pairs cost nothing extra (the poll
- *   reads the registers anyway) and the map is online, with CLOCK records
- *   for an offline refit. Every event: t (ysp_rt ns, the map of the
+ *   1.3 ms. PsychDataPixx's syncClocks (docs/dpx.md, "The clock: continuous
+ *   pairs") also brackets a register write, but in bursts of up to 0.5 s
+ *   with a marker read, and fits after the session; here the pairs cost
+ *   nothing extra (the poll reads the registers anyway) and the map is
+ *   online, with CLOCK records for an offline refit. Every event: t (ysp_rt ns, the map of the
  *   device's timetag, never later than the read), ticks the timetag's low
  *   32 bits with YIN_DEVTICKS, unc_us the fit's widest bracket plus its
  *   spread (65535 before the fit has a map). ydpx_map() maps any device
@@ -1393,8 +1393,8 @@ YDPX_API int ydpx_subframes_get(int prog, int w, int h, int64_t period_ns, unsig
 /* Four pixels as three 32-bit words. The byte loop let GCC 12 at -O3 build
  * 16-byte vectors on the stack and read them back a byte at a time, which
  * E-cores cannot forward: 13.9 ms a 1920 x 1080 frame on an i5-14500
- * E-core, 0.87 ms this way (docs/dpx.md, "Bindings"). The word's byte order
- * is the host's, tested at run time (a constant after folding). */
+ * E-core, 0.87 ms this way (docs/dpx.md, "The M16 encoder"). The word's
+ * byte order is the host's, tested at run time (a constant after folding). */
 #define YDPX__W4(le, b0, b1, b2, b3)                                                              \
     ((le) ? ((uint32_t)(b0) | (uint32_t)(b1) << 8 | (uint32_t)(b2) << 16 | (uint32_t)(b3) << 24) \
           : ((uint32_t)(b0) << 24 | (uint32_t)(b1) << 16 | (uint32_t)(b2) << 8 | (uint32_t)(b3)))

@@ -1,7 +1,7 @@
-"""ysp.dpx: the binding's own costs (docs/dpx.md, Bindings): the M16 and C48
-encoders on a 1920x1080 frame against NumPy and against a list, and the
-per-call costs of now(), an empty poll() and pulse() on the simulated system
-(round trips of 0 s). Run it alone on a quiet machine:
+"""ysp.dpx: the binding's own costs (docs/dpx.md, "The bindings' costs"): the
+M16 and C48 encoders on a 1920x1080 frame against NumPy and against a list,
+and the per-call costs of now(), an empty poll() and pulse() on the simulated
+system (round trips of 0 s). Run it alone on a quiet machine:
 
     python bench.py            # NumPy rows when NumPy is installed
 """

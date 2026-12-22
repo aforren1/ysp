@@ -197,7 +197,7 @@ A response rule sends it from the response box's reader thread.
    `yrsp_rule_sent(&rule, &rsp)`. The result then has
    `YRSP_R_SENT_MISMATCH` (in the `rsp_flags` column) when a code went
    out that the final responses do not match, or a response has no code
-   ([response.md](response.md#codes-sent-v070)). `ydev_rule_get(&rule,
+   ([response.md](response.md#codes-sent)). `ydev_rule_get(&rule,
    &info)` gives the last fire's `code`, `t_event` (the press) and
    `t_before` (the write's start) for the row.
 7. At the end of the session, close the response box, then the rule,

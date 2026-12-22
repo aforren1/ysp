@@ -1,8 +1,7 @@
 # ysp/dpx.h mutants: the clock pairs, the DIN events, the lifecycle, the
 # outputs and their markers, the configuration checks, the sub-frame
 # layouts and the encoders. The test runs a fake libdpx on a virtual
-# clock (about 2.5 s with a 2 s reader-thread part). docs/dpx.md lists the
-# results.
+# clock (about 2.5 s with a 2 s reader-thread part).
 header = "ysp/dpx.h"
 
 [test.dpx]

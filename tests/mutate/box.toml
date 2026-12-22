@@ -1,7 +1,6 @@
 # ysp/box.h mutants: the XID frame and timer answer, the line protocol's
 # rules, the photodiode frame, resynchronization and the output reserve;
-# since v0.2.0 the StimTracker 2 frame, the O report and the encoders.
-# docs/box.md lists the results.
+# the StimTracker 2 frame, the O report and the encoders.
 header = "ysp/box.h"
 
 [test.box]

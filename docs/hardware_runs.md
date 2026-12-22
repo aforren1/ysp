@@ -248,7 +248,7 @@ back onto it for run 1b.
 **Prerequisites:**
 
 1. arduino-cli with the Teensy core. (The firmware was compiled with
-   Teensy core 1.62.0 and RP2040 core 6.3.0, docs/box.md, "Verification".)
+   Teensy core 1.62.0 and RP2040 core 6.3.0, docs/box.md, "The firmware build".)
 2. PJRC's udev rule.
 3. Find the USB type option of your core:
    `arduino-cli board details -b teensy:avr:teensy40`. Use USB type
@@ -667,7 +667,7 @@ bit changes.
 **Prerequisites:** the box on USB (FTDI 0403:6001) and the FTDI latency
 timer rule. ysp speaks XID2 only. XID1 (`ah`) boxes are not supported
 (ysp/box.h, OUTPUTS). ysp opens the port at 115200 baud. For a box at another
-rate, set the `baud` option (docs/box.md, "XID input layout: checked again").
+rate, set the `baud` option (docs/box.md, "XID input layout against its sources").
 
 **Steps:**
 
@@ -1111,7 +1111,7 @@ until the next calibration: calibrate again before the next real session.
 **Save:** the output of each run.
 
 **Pass:** about 28 ms a frame at 2 threads, inside the 33 ms of a 30 fps
-camera (docs/eye.md, "Webcam: results"). No frame is refused for a stall. The
+camera (docs/eye.md, "Webcam stage times"). No frame is refused for a stall. The
 program prints the validation error.
 
 ## Run 10: VPixx (dpx.h)
@@ -1250,7 +1250,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | Run | Open item | Source |
 |---|---|---|
 | 1 | "No family here has been checked on its device ... no board has run it" (the ysp_line part) | box.h, LIMITS |
-| 1 | The firmware is not flashed and not run | docs/box.md, "Verification"; docs/device.md, "Outputs"; docs/status.md, box row |
+| 1 | The firmware is not flashed and not run | docs/box.md, "What is not checked"; docs/device.md, "Outputs"; docs/status.md, box row |
 | 1 | "The device clock fit: no real device has fed it" | docs/status.md, rt row |
 | 1 | device.h inputs are tier UNKNOWN; a line role with `bounds` gets tier 1 | ysp/device.h, TIME; docs/device.md, "How-to: measure an input's bounds" |
 | 1b | "DRAFT. Not compiled, not flashed and not run" | ysp_hid_echo.ino, its top comment |
@@ -1270,7 +1270,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 3 | "Not measured: FTDI and other bridges, RS-232" | ysp/serial.h, MODEL |
 | 4 | The input calls of parallel.h never ran on a port | ysp/parallel.h, `ypar_read_status()` and `ypar_read_control()` |
 | 5 | XID: "No box" | docs/devices_spec.md, "10.1 Input families" |
-| 5 | No Cedrus byte | docs/box.md, "Verification"; box.h, LIMITS |
+| 5 | No Cedrus byte | docs/box.md, "What is not checked"; box.h, LIMITS |
 | 6 | "no loopback has checked an LSL source" (tier UNKNOWN) | ysp/net.h, TIME and LIMITS; docs/net.md, "Decisions" |
 | 6 | The LabStreamer; `net_labstreamer_flip` not run; the clock offset between two machines | docs/net.md, "Not done" |
 | 7 | "No tracker was attached." | docs/eye.md, "ysp/eye.h" |
@@ -1295,18 +1295,18 @@ on DOUT then records stray codes. Do step 8 after the run.
 
 | Run | Rig profile | Docs |
 |---|---|---|
-| 1 | `roles.<role>.bounds` | docs/device.md "Measurements" (a new subsection), "What needs the user's hardware", "Not done"; docs/box.md "Verification"; box.h and device.h LIMITS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
+| 1 | `roles.<role>.bounds` | docs/device.md "Measurements" (a new subsection), "What needs the user's hardware", "Not done"; docs/box.md "What is not checked"; box.h and device.h LIMITS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
 | 1b | none | docs/hid_design.md 6.2 (the descriptor values replace the assumption of section 4.3); the header comment of ysp_hid_echo.ino |
 | 2 | `display.onset_offset_s`, `display.latency` | docs/screen.md "Tiers" and "Not measured"; screen.h LIMITS; docs/rig_spec.md, "Next, in order"; docs/status.md screen row and the machine paragraph |
 | 2b | none (the profile has no audio field) | docs/audio.md "Tiers" and the Linux sections; audio.h LIMITS; docs/status.md audio row |
-| 3 | `roles.trig.latency` | docs/device.md "Measurements" (a subsection for each box) and "What needs the user's hardware"; docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its intro); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
+| 3 | `roles.trig.latency` | docs/device.md "Measurements" (a subsection for each box) and "What needs the user's hardware"; docs/box.md "What is not checked"; docs/triggers.md "What was measured"; docs/parallel.md (its intro); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
 | 4 | none | docs/parallel.md (a new section); docs/status.md parallel row |
-| 5 | `roles.resp.bounds` | docs/box.md "Verification"; docs/device.md "Measurements"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
+| 5 | `roles.resp.bounds` | docs/box.md "What is not checked"; docs/device.md "Measurements"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
 | 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Measurements" (a new table beside "Real liblsl: Windows and WSL2") and "Not done"; net.h LIMITS; docs/status.md net row; README status word for net |
-| 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table, "What a loopback must measure", "Not done"; eye.h LIMITS; docs/player.md "Results" and "Not verified"; docs/status.md eye row; README status word for eye |
+| 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Measurements", the "Reading a variable" table, "What a loopback must measure", "Not done"; eye.h LIMITS; docs/player.md "Results" and "Not verified"; docs/status.md eye row; README status word for eye |
 | 8 | `signals.<role>.late_s`; the `tcp` option | docs/eye.md "What a device run must verify" (answer each item), "Measurements", "Not done"; the width limits in eye.h if the run changes them; docs/status.md eye row |
-| 9 | none | docs/eye.md "Webcam: results" and "Not done" |
-| 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Results" and "Open questions"; dpx.h LIMITS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
+| 9 | none | docs/eye.md "Measurements" and "Not done" |
+| 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Measurements" and "Open questions"; dpx.h LIMITS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
 
 ## Reference: missing tools
 

@@ -4,7 +4,7 @@
  * yeye_cam_desc.ort_api_base (ysp/eye.h v0.3.0).
  *
  * The table fills only the OrtApi slots ysp/eye.h calls (docs/eye.md,
- * "Webcam: decisions"; indices from onnxruntime_c_api.h, which only grows).
+ * "Decisions: the webcam"; indices from onnxruntime_c_api.h, which only grows).
  * Sessions and runs go to onnxruntime-web, whose API returns Promises: the
  * calling thread (the backend's worker, a pthread) proxies each call to
  * the page's main thread and blocks until the Promise settles there. The

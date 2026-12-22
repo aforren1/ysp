@@ -1096,7 +1096,7 @@ if(TARGET SDL3::SDL3 AND YSP_BUILD_EXAMPLES)
     # ysp/sig.h graph (lowpass, distance, a hold and a break), D20's retry.
     ysp_add_program(trial_fixation_check examples/eye/trial_fixation_check.c rig devices)
     # The webcam gaze backend of ysp/eye.h, frames from SDL3's camera
-    # (docs/eye.md, "Webcam"): calibrate, validate, draw the gaze.
+    # (docs/eye.md, "The webcam backend"): calibrate, validate, draw the gaze.
     ysp_add_program(eye_webcam examples/eye/webcam.c rig devices)
 endif()
 
