@@ -132,13 +132,13 @@
  *     on time       min_rt_ns <= rt < duration_ns (no upper bound when
  *                   duration_ns is 0)
  *     LATE          rt >= duration_ns
- *   A negative min_rt_ns (v0.8) makes presses before the onset valid, with
+ *   A negative min_rt_ns makes presses before the onset valid, with
  *   a negative rt: a forced-response (timed-response) task, where a
  *   response before the stimulus is data. Presses before onset +
  *   min_rt_ns are EARLY. A press that arrives before any onset is EARLY
  *   until an onset comes; give the plan before the stimulus lands (THE
  *   ONSET) to classify it on arrival.
- *   yrsp_set_window(c, min_rt_ns, duration_ns) (v0.8) sets both for this
+ *   yrsp_set_window(c, min_rt_ns, duration_ns) sets both for this
  *   window only, after yrsp_arm(); the next arm() goes back to the desc's.
  *   One collector then serves blocks or trials with different deadlines
  *   (HELD KEYS says why one is better than two).
@@ -193,11 +193,11 @@
  *   negative min_rt_ns needs it to end the window at a press before the
  *   landing); the landing's plan and the flip record refine it, but that
  *   early plan is the first plan, so plan_residual is its residual (0).
- *   yrsp_onset_now(c, &o) (v0.8) reads the onset as it is now, plan or
+ *   yrsp_onset_now(c, &o) reads the onset as it is now, plan or
  *   final (o.final), while armed: a scripted participant or a gaze check
  *   that acts on the stimulus's onset needs no copy of the flip record.
  *   It returns false before an onset comes.
- *   WAITING FOR THE FINAL ONSET (v0.9, opt-in). yrsp_set_wait_final(c,
+ *   WAITING FOR THE FINAL ONSET (opt-in). yrsp_set_wait_final(c,
  *   max_wait_ns), after yrsp_arm(), for this window: a press does not end
  *   the window, and neither does the deadline, until the landing frame's
  *   flip record is in. yrsp_update_frame() sees that record by its index,
@@ -219,7 +219,7 @@
  *   yrsp_arm() turns it off.
  *
  *   ---------------------------------------------------------------------
- *   THE FRAME LOOP (v0.4)
+ *   THE FRAME LOOP
  *   ---------------------------------------------------------------------
  *   Inline helpers that do THE ONSET's steps, and the input's, for a frame
  *   loop on ysp/screen.h and ysp/timeline.h. Each is a few calls of this
@@ -256,13 +256,13 @@
  *   0).
  *
  *   ---------------------------------------------------------------------
- *   DATA (v0.4)
+ *   DATA
  *   ---------------------------------------------------------------------
- *   With ysp/trials.h included first: YRSP_DATA_COLS, YRSP_N_DATA_COLS
+ *   With ysp/trials.h 0.7.0 or later included first: YRSP_DATA_COLS, YRSP_N_DATA_COLS
  *   (12) columns for its data writer, and yrsp_data_set(w, &r), which
  *   sets each one the file has from a result, for the next
  *   ytr_data_write(). Columns (an empty field where the result has none);
- *   a column of seconds ends in _s (v0.5, ysp/trials.h DATA FILE): jsPsych
+ *   a column of seconds ends in _s (ysp/trials.h DATA FILE): jsPsych
  *   writes rt in ms and PsychoPy in s, and the suffix says which:
  *     response            the choice's name
  *     rt_s                rt_ns
@@ -279,12 +279,12 @@
  *   The onset's source, tier and residual are in every row, so a row whose
  *   RT came from a plan says so. A file that wants fewer declares them by
  *   name with YTR_COL_SET; yrsp_data_set() finds the columns by name. A
- *   column of the caller's row struct with one of these names (an rt_ns
- *   field is column rt_s) is the caller's: yrsp_data_set() skips it (v0.8;
- *   before, the call failed and the row was lost).
+ *   column with one of these names that takes no per-row value is the
+ *   caller's, and yrsp_data_set() skips it: a column of the caller's row
+ *   struct (an rt_ns field is column rt_s) or a YTR_COL_TEXT column.
  *
  *   ---------------------------------------------------------------------
- *   RESPONSE TRIGGERS (v0.7)
+ *   RESPONSE TRIGGERS
  *   ---------------------------------------------------------------------
  *   A code at the response (an EEG trigger per button) sent from the frame
  *   loop goes out up to a frame after the press. ysp/device.h's response
@@ -317,7 +317,7 @@
  *         of the same index
  *
  *   ---------------------------------------------------------------------
- *   CODES SENT (v0.7)
+ *   CODES SENT
  *   ---------------------------------------------------------------------
  *   yrsp_set_sent(c, s, n, total) tells the collector which presses of
  *   this window got a code before it classified them (yrsp_sent: the
@@ -352,7 +352,7 @@
  *   injection, some media keys, remote tools) from its raw and its
  *   message path, -0.1 to 34.2 ms apart (518 taps, ysp/screen.h INPUT),
  *   and a program that steps a value per key-down needs the filter as
- *   much as this collector. ysp/screen.h's yscr_event_input() (v0.4.1)
+ *   much as this collector. ysp/screen.h's yscr_event_input()
  *   drops them and counts them (yscr_get_input_stats()). A producer that
  *   is not the bridge (yin_from_sdl() in your own loop) must drop, before
  *   yrsp_feed(): a key-down that is not a repeat, of the key of a key-down
@@ -399,9 +399,9 @@
  *   is one participant's cursor: gain pixels per count, clamped to an
  *   area, no acceleration, so the gain goes in the data file.
  *   yrsp_cursor integrates the hand: the position is where the cursor was
- *   placed plus gain x the sum of the counts since then (v0.8: an int64
- *   sum per axis, so the position stays on the count grid at any gain; a
- *   float sum drifted 0.033 px off it in 160 reaches at gain 0.1). Place
+ *   placed plus gain x the sum of the counts since then (an int64 sum per
+ *   axis, so the position stays on the count grid at any gain;
+ *   docs/response.md, Decisions). Place
  *   it by setting x and y; the next sample moves from there. The clamp
  *   holds the count sum inside the area, so the cursor stops on the last
  *   grid point inside it and a move back leaves the edge at once. A
@@ -460,7 +460,7 @@
  *               hysteresis
  *     DISTANCE  (x, y) at a distance >= level from where the channel was
  *               at arm() (or its first sample after arm()): movement onset.
- *               yrsp_set_origin(c, choice, x, y) (v0.8) sets that point
+ *               yrsp_set_origin(c, choice, x, y) sets that point
  *               for this window (choice -1: every DISTANCE choice): the
  *               start circle's center, not wherever the last sample was
  *   A channel starts armed (at rest). A channel past its level at arm() is
@@ -485,7 +485,7 @@
  *   response's kind, scancode (control), keycode, device and stamp tier
  *   and bounds (stamp_lo_ns, stamp_hi_ns);
  *   the onset's time, tier, source, residual, uncertainty and frame; the
- *   first plan's residual (plan_residual, v0.4); counts; flags (YRSP_R_*).
+ *   first plan's residual (plan_residual); counts; flags (YRSP_R_*).
  *   The program writes the columns it wants, or YRSP_DATA_COLS (DATA).
  *   The entries (yrsp_entries()) hold every press of the window, in
  *   arrival order.
@@ -494,9 +494,9 @@
  *   SDL3 AND RAW MICE
  *   ---------------------------------------------------------------------
  *   ysp/input.h's adapters (yin_from_sdl, yin_from_mouse) under this
- *   header's old names (yrsp_from_sdl, yrsp_from_mouse): see there.
+ *   header's prefix (yrsp_from_sdl, yrsp_from_mouse): see there.
  *   ---------------------------------------------------------------------
- *   LIMITS, THREADS AND MEMORY
+ *   SIZES, THREADS AND MEMORY
  *   ---------------------------------------------------------------------
  *   YRSP_MAX_CHOICES 32 choices; YRSP_LOG_CAP 64 entries per window,
  *   the last YRSP_LOG_RESERVE (8) of them only for presses of a choice,
@@ -530,178 +530,23 @@
  *   and n_choices as such, sources, trace).
  *
  *   ---------------------------------------------------------------------
- *   NOT DONE
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   Output to a ysp/rt.h ring (v0.2); stimulus boxes at each flip for
+ *   Not built: output to a ysp/rt.h ring; stimulus boxes at each flip for
  *   mouse tracking; velocity-based movement onset; chords and modifiers as
  *   part of a choice (entries log the modifiers); a protocol parser for any
  *   response box; text entry.
+ *   Not verified: a key pressed by hand (screen_input --hand is the check);
+ *   the timing of mouse, touch, pen and gamepad events from a device (the
+ *   adapters are checked on filled structs only); any response box. CI
+ *   runs the tests and the examples' --sim runs on Linux, Windows and
+ *   macOS.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Nothing to link but the math library. Define YRSP_API to override the
  *   default `extern` linkage.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.9.0 - yrsp_set_wait_final(): for this window, no end on a press
- *          or a deadline until the landing frame's flip record is in,
- *          shown or not (yrsp_update_frame()), with max_wait_ns (the
- *          player's 1 s) as a safety net, so a window with no deadline
- *          cannot end on a press that the record makes early (the
- *          player, docs/player.md). Off unless called; the collector grew 24 bytes.
- *          Fix: yrsp_update()'s deadline (onset + duration_ns) and the
- *          rule's window end saturate instead of overflowing near
- *          INT64_MAX.
- *   v0.8.1 - yrsp_data_set() asks ysp/trials.h v0.7.0's
- *          ytr_data_col_settable() whether to set a column, where it read
- *          the data writer's private column record (docs/
- *          examples_findings.md, F16). A YTR_COL_TEXT column of one of its
- *          names is skipped now (the set failed). Needs ysp/trials.h
- *          v0.7.0 when both are included.
- *   v0.8.0 - From four task examples (docs/examples_findings.md). A
- *          negative desc.min_rt_ns makes presses before the onset valid,
- *          with a negative rt (a forced-response task); EARLY is now rt <
- *          0 and rt < min_rt_ns. yrsp_set_window(): this window's min_rt_ns
- *          and duration_ns, so one collector serves several deadlines.
- *          yrsp_onset_now(): the onset while armed. yrsp_set_origin(): a
- *          DISTANCE choice's reference point for this window. Fixes:
- *          YRSP_R_TIMEOUT only when the deadline ended the window (an
- *          aborted trial with no onset got TIMEOUT | NO_ONSET);
- *          yrsp_cursor sums int64 counts per axis, so its position stays
- *          on the count grid at any gain (the struct grew 24 bytes);
- *          yrsp_data_set() skips a column of the caller's row struct with
- *          one of its names (it failed, and the row was lost). HELD KEYS:
- *          every collector must see every event. THE FRAME LOOP: the
- *          early-press check goes before ytl_evaluate(). The collector's
- *          layout is unchanged.
- *   v0.7.0 - RESPONSE TRIGGERS: yrsp_rule_choices(), yrsp_rule_arm(),
- *          yrsp_rule_window() and yrsp_rule_sent(), inline where
- *          ysp/device.h came first (or with this header included again
- *          after it), for ysp/device.h v0.5's response rule. CODES SENT:
- *          yrsp_set_sent(), yrsp_sent, YRSP_R_SENT_MISMATCH and
- *          result.n_sent (the result and the collector grew 4 and 136
- *          bytes). No rule of the collector changed.
- *   v0.6.0 - PARAMETERS: yrsp_params() and yrsp_param, the table of the
- *          desc and choice fields a definition sets, with enum values.
- *          No rule changed.
- *   v0.5.0 - DATA: the columns of seconds end in _s (user decision,
- *          2026-10-20; ysp/trials.h v0.5.0 refuses a TIME_NS column
- *          without it): rt_s, rt_key_duration_s, onset_residual_s,
- *          landing_residual_s (were rt, rt_key_duration, onset_residual,
- *          landing_residual). BREAKING for a reader of those names, and
- *          for a file that declares them with YTR_COL_SET. No rule changed.
- *   v0.4.0 - THE FRAME LOOP and DATA: yrsp_update_frame(),
- *          yrsp_feed_screen(), yrsp_set_landing(), YRSP_DATA_COLS and
- *          yrsp_data_set(), inline where ysp/screen.h, ysp/timeline.h and
- *          ysp/trials.h came first; yrsp_plan_frame(). The collector keeps
- *          the first plan beside the final onset: result.plan_residual (a
- *          new field; the result and the collector grew 8 and 56 bytes).
- *          No rule changed.
- *   v0.3.0 - the repository conventions (README.md). Breaks the API:
- *          yrsp_init() is yrsp_open(), with yrsp_close(). Times are int64_t
- *          ns: desc.min_rt_ns (was minimum_valid_rt, seconds),
- *          duration_ns, max_hold_ns; result.rt_ns and rt_key_duration_ns
- *          (were seconds, NaN for none; now YRSP_NO_TIME), stamp_lo_ns and
- *          stamp_hi_ns (were us); yrsp_onset.t_ns, residual_ns and
- *          uncertainty_ns. The header defines ysp/rt.h's YRT_* macros under
- *          the same guard. Every failing call writes yrsp_error(). Needs
- *          ysp/input.h v0.4.0 (lo_ns, hi_ns). USAGE builds as C99 (C,
- *          { 0 }); the CHANGELOG moved to the end of this comment.
- *   v0.2.0 - Trimmed (docs/response.md, "What the examples show"). The
- *          second-report rule R3 moved to ysp/screen.h v0.4.1's input
- *          bridge, so every consumer of yscr_event_input() gets it, not
- *          only the collector: desc.dedup, YRSP_E_DUPLICATE and
- *          result.n_duplicates are gone (REPEATS, HELD KEYS AND DOUBLE
- *          REPORTS says what a producer that is not the bridge must do).
- *          Also gone, used by no example: yrsp_format_header() and
- *          yrsp_format_row() (each program writes its own columns) and
- *          desc.settle (a press stamped before the deadline counts
- *          whenever it is fed).
- *   v0.1.4 - YRSP_KINDS_ALL in ALL mode takes every kind but SYNC
- *          (ysp/input.h v0.3.0's YIN_KIND_SYNC: a scanner pulse, a TTL
- *          input, a photodiode edge), so a timing event never ends a trial.
- *          A mask that names the SYNC bit, or a LIST choice of kind SYNC,
- *          still takes it. YRSP_KIND_SYNC; the data row names kind 7
- *          "sync". Needs ysp/input.h v0.3.0.
- *   v0.1.3 - The input event, its constants, the source entry and the SDL
- *          and raw mouse adapters moved to ysp/input.h (yin_ names);
- *          this header includes it and keeps every yrsp_ and YRSP_
- *          name as an alias. API and behavior unchanged.
- *   v0.1.2 - Raw mice: yrsp_from_mouse() turns ysp/screen.h v0.3.5's
- *          raw mouse reports (desc.raw_mice) into mouse inputs per device
- *          (axes YRSP_AXIS_DELTA, _ABSOLUTE, _WHEEL), with
- *          yrsp_raw_mouse_source(); yrsp_cursor integrates one mouse's
- *          movement with a stated gain. SDL's mouse events with which 0
- *          (its absolute mode, message-timed) now get tier 3.
- *   v0.1.1 - Devices (DEVICES): two reports merge only when their devices
- *          are equal or one is 0, so two keyboards (or boxes) pressing one
- *          key within 50 ms are two presses; down state and releases are
- *          per device too, and a repeat of a key that only another
- *          keyboard holds is a press (SDL keeps one key state for all
- *          keyboards). The keyboard's 512-bit down table is gone: every
- *          kind uses the held table, now 64 entries.
- *   v0.1.0 - first version: the input event, the source table, choices
- *          (scancode, keycode, key names, ALL, NONE, analog crossings),
- *          the window, onset refinement, double-report removal, held keys,
- *          releases, the trace, the result and its CSV row, the SDL3
- *          adapter.
- *
- *   STATUS: v0.8.1, 2026-11-06, Linux desktop (GCC 12.2): the test with a
- *   fixed-text column of one of the names, and the compile checks pass;
- *   v8-13 caught at its new anchor. The CI --sim runs of the examples
- *   pass.
- *   STATUS: v0.8.0, 2026-11-06, Linux desktop (Debian 12, GCC 12.2): the
- *   test (21,230 checks) and the compile checks (C99, C11, C++17) pass;
- *   v8-01 to v8-13 caught, and w-03, w-12, o-04, ms-02 on the new code.
- *   The CI --sim runs of every example that includes this header pass;
- *   their data files match v0.7.0's but for the version line, the early
- *   trials' rsp_flags in trial_posner (16, was 18: no TIMEOUT) and
- *   trial_visuomotor's new defaults. trial_visuomotor --sim passes at
- *   gains 0.1, 0.3, 0.5 and 1 (v0.7.0 needed a power of 2). Not run: MSVC,
- *   MinGW, macOS, a window run.
- *   STATUS: v0.7.0, 2026-10-21: CODES SENT checked in the test (21,119
- *   checks: agreeing, each disagreement, persist, ALL mode, arguments);
- *   the rule glue in tests/adapt/device_test.c (which includes this
- *   header after ysp/device.h); MSVC 19.44, MinGW-w64 gcc 16.1 and gcc
- *   11.4 on WSL2; sent-01 to sent-10, rule-12 to rule-15 and rule-18
- *   caught.
- *   STATUS: v0.5.0, 2026-10-20: the column names only. The test (20,644
- *   checks; 20,709 with the SDL adapter) passes with MSVC 19.44 and
- *   MinGW-w64 gcc 16.1, on Linux (WSL2) and under emcc; fl-08 to fl-10
- *   caught; the CI --sim lists pass, their files' headers read with _s.
- *   STATUS: v0.4.0, 2026-10-11: the test (20,644 checks; 20,709 with the
- *   SDL adapter) and the compile checks pass with MinGW-w64 gcc 16.1 and
- *   MSVC 19.44; the frame-loop and data helpers are checked on filled
- *   structs (records, fired events, the data writer's bytes); 8 of 8 new
- *   mutants caught. The nine converted examples' --sim runs pass on both
- *   compilers; trial_keyboard moved no flip in a window or fullscreen
- *   (docs/response.md, "The first trial (v0.4.0)"). yrsp_feed_screen()
- *   runs in the examples only.
- *   STATUS: v0.3.0, 2026-10-10: the test (20,595 checks; 20,660 with the
- *   SDL adapter) and the compile checks pass with MinGW-w64 gcc 16.1 and
- *   MSVC 19.44, with new checks of close, the messages and YRSP_NO_TIME;
- *   the USAGE block compiles as C99 (C, { 0 }); every mutant whose anchor
- *   moved, and 2 new ones, caught (docs/response.md, "Times in ns").
- *   v0.2.0, 2026-10-09. Built and run on Windows 11 with MinGW-w64
- *   gcc 16.1 as C11, C99 and C++17 under -Wall -Wextra -Wpedantic -Wshadow
- *   -Werror and with MSVC 19.44 under /W4 /WX as C11 and C++17.
- *   tests/adapt/response_test.c covers every rule on synthetic streams,
- *   with 20,000 random streams against a direct reading of the entries,
- *   and the SDL adapter against SDL 3.4.0's headers (docs/response.md has
- *   the counts). Mutations: every mutant of tests/mutate/response.toml
- *   caught.
- *   examples/response/trial_keyboard.c --sim (simulated display, synthetic
- *   participant) passes its own checks on both compilers; in a window on
- *   the Iris Xe laptop, keys sent with SendInput (scan codes and
- *   virtual-key taps) went through yscr_poll(), yrsp_from_sdl() and
- *   the collector: 6 trials, final onsets from flip records of tier 1
- *   and 2, the virtual-key taps' second reports removed. NOT done: a key
- *   pressed by hand (screen_input --hand is the check); Linux and macOS
- *   (CI runs the test and the example on the simulated display); the
- *   timing of mouse, touch, pen and gamepad events; any response box.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -757,8 +602,8 @@ extern "C" {
 #define YRT_TO_S(ns)  ((double)(ns) / 1e9)
 #endif
 
-/* ysp/input.h's names under this header's prefix: ysp/response.h's API
- * as it was before the split (v0.1.2). */
+/* ysp/input.h's names under this header's prefix, so a program written
+ * against yrsp_ names alone builds. */
 typedef yin_kind   yrsp_kind;
 typedef yin_type   yrsp_type;
 typedef yin_tier   yrsp_tier;
@@ -797,7 +642,7 @@ typedef yin_source yrsp_source;
 #define YRSP_TIER_3            YIN_TIER_3
 #define YRSP_TIER_SIM          YIN_TIER_SIM
 #define yrsp_sdl_mouse_stamp   yin_sdl_mouse_stamp
-/* defined by ysp/input.h when SDL3, or ysp/screen.h v0.3.5, came first */
+/* defined by ysp/input.h when SDL3, or ysp/screen.h, came first */
 #define yrsp_sdl_ctx           yin_sdl_ctx
 #define yrsp_from_sdl          yin_from_sdl
 #define yrsp_sdl_source        yin_sdl_source
@@ -815,8 +660,8 @@ typedef struct yrsp_cursor {
     float    gain;             /* pixels per count; 0 = 1                  */
     float    w, h;             /* the area, pixels                         */
     float    x, y;             /* the position; set both to place it       */
-    float    ox_, oy_;         /* v0.8, private: where it was placed       */
-    int64_t  nx_, ny_;         /* v0.8, private: counts since then         */
+    float    ox_, oy_;         /* private: where it was placed             */
+    int64_t  nx_, ny_;         /* private: counts since then               */
 } yrsp_cursor;
 
 /* The position n counts from o, rounded to float once: the same count
@@ -914,7 +759,7 @@ typedef struct yrsp_desc {
                                      * YRSP_KINDS_ALL = every kind but
                                      * SYNC                                */
     int64_t   min_rt_ns;            /* jsPsych's minimum_valid_rt; earlier
-                                     * is ANTICIPATION, logged. v0.8: < 0
+                                     * is ANTICIPATION, logged. < 0
                                      * makes presses before the onset
                                      * valid (THE WINDOW AND RT)           */
     int64_t   duration_ns;          /* from the onset; 0 = no deadline.
@@ -957,7 +802,7 @@ typedef struct yrsp_onset {
 #define YRSP_E_LATE         0x0008u /* rt >= duration                    */
 #define YRSP_E_AFTER_END    0x0010u /* at or after the press that ended it */
 #define YRSP_E_NOT_CHOICE   0x0020u /* a press that is no choice         */
-/*      0x0040u was YRSP_E_DUPLICATE (v0.1); unused                        */
+/*      0x0040u reserved: a removed flag's bit, not reused                 */
 #define YRSP_E_HELD         0x0080u /* a held press, allow_held_key      */
 #define YRSP_E_CROSSING     0x0100u /* a threshold crossing              */
 #define YRSP_E_RECLASSIFIED 0x0200u /* its class changed after arrival   */
@@ -996,7 +841,7 @@ typedef struct yrsp_entry {
 #define YRSP_R_RECLASSIFIED 0x0080u
 #define YRSP_R_HELD_AT_OPEN 0x0100u /* a choice was down at arm()        */
 #define YRSP_R_HOLD_TIMEOUT 0x0200u /* wait_for_key_release gave up      */
-#define YRSP_R_SENT_MISMATCH 0x0400u /* v0.7: the codes sent at the presses
+#define YRSP_R_SENT_MISMATCH 0x0400u /* the codes sent at the presses
                                       * and the final responses disagree
                                       * (CODES SENT)                       */
 
@@ -1020,15 +865,15 @@ typedef struct yrsp_result {
     int64_t     onset_residual;
     int64_t     onset_uncertainty;
     int64_t     onset_frame;
-    int64_t     plan_residual;      /* v0.4: the first plan's residual (a
+    int64_t     plan_residual;      /* the first plan's residual (a
                                      * timeline event's landing residual);
                                      * YRSP_NO_TIME = no plan came         */
     int32_t     n_responses, n_early, n_anticipations, n_late, n_after_end,
                 n_not_choice, n_held, n_entries, n_lost, n_trace;
-    int32_t     n_sent;             /* v0.7: codes written (CODES SENT)    */
+    int32_t     n_sent;             /* codes written (CODES SENT)          */
 } yrsp_result;
 
-/* v0.7, CODES SENT: a code an output sent when a press came, before the
+/* CODES SENT: a code an output sent when a press came, before the
  * frame thread classified the press (ysp/device.h's response rule). */
 #define YRSP_MAX_SENT 8
 typedef struct yrsp_sent {
@@ -1064,11 +909,11 @@ typedef struct yrsp_collector {
     yrsp_entry   log[YRSP_LOG_CAP];
     int32_t        n_log, n_trace, n_lost, n_lost_trace, n_held, n_stray;
     uint32_t       held_at_open;
-    yrsp_sent      sent[YRSP_MAX_SENT];   /* v0.7: CODES SENT             */
+    yrsp_sent      sent[YRSP_MAX_SENT];   /* CODES SENT                   */
     int32_t        n_sent, n_sent_total, have_sent;
-    int64_t        wait_ns;         /* v0.9: yrsp_set_wait_final(); 0 = off  */
+    int64_t        wait_ns;         /* yrsp_set_wait_final(); 0 = off        */
     int64_t        t_now;           /* the last yrsp_update()'s time         */
-    int32_t        record_in;       /* v0.9: the plan frame's record came    */
+    int32_t        record_in;       /* the plan frame's record came          */
     int32_t        reserved2_;
     char           error[160];
 } yrsp_collector;
@@ -1096,14 +941,14 @@ YRSP_API void yrsp_arm(yrsp_collector* c, int64_t t_ns);
  * (final 0) does not replace a final onset. Returns the status. */
 YRSP_API int  yrsp_set_onset(yrsp_collector* c, const yrsp_onset* o);
 
-/* v0.8: this window's min_rt_ns and duration_ns (the desc's rules for
+/* This window's min_rt_ns and duration_ns (the desc's rules for
  * them), until the next yrsp_arm(), which goes back to the desc's. Call it
  * after yrsp_arm(); it classifies every entry again, as set_onset() does.
  * Returns the status, YRSP_ERR_ARG for a value yrsp_open() would refuse,
  * or YRSP_ERR_STATE when the collector is not open or not armed. */
 YRSP_API int  yrsp_set_window(yrsp_collector* c, int64_t min_rt_ns, int64_t duration_ns);
 
-/* v0.9: until the next yrsp_arm(), a press or the deadline ends the window
+/* Until the next yrsp_arm(), a press or the deadline ends the window
  * only once the landing frame's record is in (yrsp_update_frame()) or the
  * onset is final, or as a safety net max_wait_ns (0 = off, at most 1e6 s)
  * after the onset as yrsp_update() sees the time (WAITING FOR THE FINAL
@@ -1111,11 +956,11 @@ YRSP_API int  yrsp_set_window(yrsp_collector* c, int64_t min_rt_ns, int64_t dura
  * negative or too long wait, or YRSP_ERR_STATE when not armed. */
 YRSP_API int  yrsp_set_wait_final(yrsp_collector* c, int64_t max_wait_ns);
 
-/* v0.8: the onset as it is now (a plan, or final: out->final) into *out.
+/* The onset as it is now (a plan, or final: out->final) into *out.
  * false when not armed or no onset came since the arm. */
 YRSP_API bool yrsp_onset_now(const yrsp_collector* c, yrsp_onset* out);
 
-/* v0.8: the point a DISTANCE choice measures from in this window (choice
+/* The point a DISTANCE choice measures from in this window (choice
  * -1: every DISTANCE choice), in place of where its channel was at arm().
  * Call it after yrsp_arm(). Returns 0, YRSP_ERR_ARG for a choice that is no
  * DISTANCE choice or a coordinate that is not finite, or YRSP_ERR_STATE
@@ -1125,7 +970,7 @@ YRSP_API int  yrsp_set_origin(yrsp_collector* c, int choice, float x, float y);
 /* One input, armed or not. Returns the status, or YRSP_ERR_ARG for a
  * type or kind out of range. */
 YRSP_API int  yrsp_feed(yrsp_collector* c, const yrsp_input* in);
-/* v0.7, CODES SENT: the codes sent for presses of this window: s[0 ..
+/* CODES SENT: the codes sent for presses of this window: s[0 ..
  * n - 1] of total (total > n: some were not kept and cannot be checked).
  * Each call replaces the last; yrsp_arm() clears them. Returns 0, or
  * YRSP_ERR_ARG / YRSP_ERR_STATE with the message. */
@@ -1148,7 +993,7 @@ YRSP_API int  yrsp_finish(yrsp_collector* c, yrsp_result* out);
 /* The window's entries in arrival order; valid until the next arm(). */
 YRSP_API const yrsp_entry* yrsp_entries(const yrsp_collector* c, int* n);
 
-/* v0.4: the frame of the onset while it is a plan: the frame whose flip
+/* The frame of the onset while it is a plan: the frame whose flip
  * record makes it final (yrsp_update_frame() takes it). -1 when the onset
  * is final, is not tied to a frame (a sound, OTHER), or there is none. */
 YRSP_API int64_t yrsp_plan_frame(const yrsp_collector* c);
@@ -1158,7 +1003,7 @@ YRSP_API int64_t yrsp_plan_frame(const yrsp_collector* c);
 YRSP_API int         yrsp_scancode(const char* name);
 YRSP_API const char* yrsp_key_name(uint32_t scancode);
 
-/* v0.6: one field of yrsp_desc or of a yrsp_choice that a definition sets
+/* One field of yrsp_desc or of a yrsp_choice that a definition sets
  * (PARAMETERS). The shape of every ysp parameter table. */
 typedef struct yrsp_param {
     const char* name;     /* the desc field; "choices.key" for a choice's   */
@@ -1193,7 +1038,7 @@ static inline yrsp_onset yrsp_onset_flip(const yscr_record* r) {
     return o;
 }
 
-/* v0.4, THE FRAME LOOP: the flip record of yrsp_plan_frame()'s frame,
+/* THE FRAME LOOP: the flip record of yrsp_plan_frame()'s frame,
  * when f->done[] has it, as the final onset (yrsp_onset_flip()); then
  * yrsp_update(c, f->onset). Call it once a frame after yscr_begin().
  * Returns the status, or a code (yrsp_error() set). */
@@ -1204,7 +1049,7 @@ static inline int yrsp_update_frame(yrsp_collector* c, const yscr_frame* f) {
     for (i = 0; k >= 0 && i < f->n_done; i++)
         if (f->done[i].index == k) {
             yrsp_onset o = yrsp_onset_flip(&f->done[i]);
-            /* v0.9: shown or not, this frame's record settles a wait for
+            /* shown or not, this frame's record settles a wait for
              * the final onset (a never-shown frame gets no later one) */
             c->record_in = 1;
             yrsp_set_onset(c, &o);
@@ -1214,7 +1059,7 @@ static inline int yrsp_update_frame(yrsp_collector* c, const yscr_frame* f) {
 #endif
 
 #if defined(YSP_SCREEN_H_INCLUDED) && defined(SDL_events_h_)
-/* v0.4, THE FRAME LOOP: every event waiting on the screen's queue
+/* THE FRAME LOOP: every event waiting on the screen's queue
  * (yscr_poll()); each input (yscr_event_input(): the key path, second
  * reports dropped) goes to the n collectors of c[], and other events are
  * dropped. Returns the inputs fed. Needs SDL3's SDL_events.h before this
@@ -1266,7 +1111,7 @@ static inline yrsp_onset yrsp_onset_landing(const ytl_event* e) {
     return o;
 }
 
-/* v0.4, THE FRAME LOOP: the plan from the ONSET event of `channel` among
+/* THE FRAME LOOP: the plan from the ONSET event of `channel` among
  * fired[0 .. n - 1] (ytl_evaluate()'s output; n at most the array's
  * size), when one is there. Its landing frame is then yrsp_plan_frame().
  * Returns the event's index in fired, or -1 when none of them is it. */
@@ -1286,7 +1131,7 @@ static inline int yrsp_set_landing(yrsp_collector* c, const ytl_event* fired, in
 #if YTR_VERSION_MAJOR == 0 && YTR_VERSION_MINOR < 7
 #error "ysp/response.h v0.8.1 needs ysp/trials.h v0.7.0 or later (ytr_data_col_settable)"
 #endif
-/* v0.4, DATA: the result's columns for ysp/trials.h's data writer, in a
+/* DATA: the result's columns for ysp/trials.h's data writer, in a
  * ytr_col array: { YTR_COL(row, correct, YTR_COL_BOOL), YRSP_DATA_COLS }.
  * Times in seconds; an empty field where the result has none. */
 #define YRSP_DATA_COLS \
@@ -1307,9 +1152,9 @@ static inline int yrsp_set_landing(yrsp_collector* c, const ytl_event* fired, in
 /* Sets, for the next ytr_data_write(), each YRSP_DATA_COLS column that
  * the file has (found by name, so a file may declare some of them with
  * YTR_COL_SET). A column of that name bound to the caller's row struct, or
- * a YTR_COL_TEXT column, is the caller's and is skipped (v0.8; asked of
- * ysp/trials.h's ytr_data_col_settable() from v0.8.1). Call it between
- * trials. Returns the
+ * a YTR_COL_TEXT column, is the caller's and is skipped (asked of
+ * ysp/trials.h's ytr_data_col_settable()). Call it between trials.
+ * Returns the
  * columns set, or the first negative code (ytr_data_error() set). */
 static inline int yrsp_data_set(ytr_data* w, const yrsp_result* r) {
     int n = 0, rc = 0, col;
@@ -1348,7 +1193,7 @@ static inline int yrsp_data_set(ytr_data* w, const yrsp_result* r) {
  * ysp/device.h adds the glue (RESPONSE TRIGGERS). */
 #if defined(YSP_DEVICE_H_INCLUDED) && !defined(YRSP__DEVICE_GLUE)
 #define YRSP__DEVICE_GLUE
-/* v0.7, RESPONSE TRIGGERS: the press window of a ysp/device.h response
+/* RESPONSE TRIGGERS: the press window of a ysp/device.h response
  * rule, from the collector: [onset + min_rt, onset + duration) while it is
  * armed with an onset (the plan or the final one), the end open without a
  * duration; closed with no onset, after finish(), and after the window
@@ -1360,7 +1205,7 @@ static inline void yrsp__rule_bounds(const yrsp_collector* c, int64_t* from, int
     if (!c->ok || !c->armed || c->finished || !c->have_onset) return;
     if (c->status == YRSP_ENDED && c->ended_by != 2) return;
     *from = c->min_rt_ns > 0 && c->onset.t_ns > INT64_MAX - c->min_rt_ns ? YDEV_RULE_NEVER : c->onset.t_ns + c->min_rt_ns;
-    /* v0.9: saturated, as yrsp_update()'s deadline: no overflow near INT64_MAX */
+    /* saturated, as yrsp_update()'s deadline: no overflow near INT64_MAX */
     if (c->duration_ns > 0) *until = c->onset.t_ns > INT64_MAX - c->duration_ns ? YDEV_RULE_NEVER : c->onset.t_ns + c->duration_ns;
 }
 /* After yrsp_arm(): a new window for the rule, its fire count 0. */
@@ -1578,7 +1423,7 @@ static bool yrsp__dur(yrsp_collector* c, const char* what, int64_t ns, int64_t* 
     return true;
 }
 
-/* min_rt_ns may be negative (v0.8): valid presses before the onset. The
+/* min_rt_ns may be negative: valid presses before the onset. The
  * same bound keeps onset + min_rt_ns from overflowing. */
 static bool yrsp__min_rt_ok(int64_t ns) { return ns >= -YRT_S(1e6) && ns <= YRT_S(1e6); }
 
@@ -1758,7 +1603,7 @@ static void yrsp__reclassify(yrsp_collector* c) {
     }
 }
 
-/* v0.9: the onset may end the window: final, or waited for long enough,
+/* The onset may end the window: final, or waited for long enough,
  * or no wait asked for (WAITING FOR THE FINAL ONSET). */
 static bool yrsp__settled(const yrsp_collector* c) {
     if (!c->wait_ns) return true;
@@ -2002,7 +1847,7 @@ YRSP_API int yrsp_set_onset(yrsp_collector* c, const yrsp_onset* o) {
         c->have_plan = 1;
     }
     if (c->have_onset && c->onset.final && !o->final) return c->status;
-    /* v0.9: a plan for another frame waits for that frame's record */
+    /* a plan for another frame waits for that frame's record */
     if (!o->final && (!c->have_onset || o->frame != c->onset.frame)) c->record_in = 0;
     c->onset = *o;
     c->have_onset = 1;
