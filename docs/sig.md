@@ -1436,8 +1436,8 @@ Reason: in 0.6.x a report that comes after a call with a later time
 stays after that call in R (rule 4). A past arm at the time of a hit
 goes after the late report, so later input reaches the arm's nodes
 before it (pinned), or a waiting group sees a late report after its
-place (condition 3). The player's harness (player.md, "A 500 Hz
-display on `--sim`") stopped on the guard in 24, 41 and 58 of 1,000 cases at
+place (condition 3). The player's harness (player.md, "Decisions:
+late input and arms in the past") stopped on the guard in 24, 41 and 58 of 1,000 cases at
 500 Hz for samples 5, 10 and 20 ms late, and the window's length did not
 change that.
 
@@ -3275,7 +3275,7 @@ GCC 12.2; H1, the text of M1 to M3 and L1 to L7, M4's gate):
   `sig_ref`), so a mutant that adds a bare case still fails it (gone
   since V2FIN2, below: no bare case is allowed).
 - Stack (L7): "Limits".
-- The player's gates: docs/player.md, "Late input: measured".
+- The player's gates: docs/player.md, "Late input: exit lag and agreement".
 
 The H1 key round (V2FIN2, 2026-11-16, Linux desktop, i5-14500, GCC
 12.2; a recenter's origin is its key in R, "Per device (T6)"; one gate

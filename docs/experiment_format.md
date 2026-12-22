@@ -2724,8 +2724,8 @@ Findings:
    its own model with a test-only option, so both read the same samples.
 2. **The same order and draws.** The definition draws its target order,
    its phases and its walk from D8's streams; the C programs draw from
-   their own generators. As for the RDK (player.md, Results:
-   `--trial-seeds`), each C program needs a test-only option that takes
+   their own generators. As for the RDK (player.md, "Comparison with
+   the C programs": `--trial-seeds`), each C program needs a test-only option that takes
    the player's order and draws, or the comparison sorts rows by block
    and target.
 3. **A test rig profile with adapters**: `view` 1024 px over 320 mm,

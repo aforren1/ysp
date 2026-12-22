@@ -1071,7 +1071,7 @@ was within 2 % at the median.
 
 - A structured edit of the largest definition in the repository costs
   about 32 us, and the parse for the views 12 us. The check that follows
-  every change costs 0.2 to 7 ms (player.md, Measured), and its loader
+  every change costs 0.2 to 7 ms (player.md, "pl_check()'s time"), and its loader
   part alone 150 to 180 us. So the write of the whole text is not the
   cost of an edit; the check is.
 - At 1 MB (170 times the largest example), an edit and its parse take

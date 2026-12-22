@@ -28,7 +28,7 @@ import sys
 
 NS = 1_000_000_000
 
-# The simulated display (docs/player.md, "A 500 Hz display on `--sim`";
+# The simulated display (docs/player.md, "Explanation: a display faster than 60 Hz";
 # ysp/screen.h BACKEND_SIM).
 # GAP: player.md's allowed sections give "60 Hz" only. Measured on --sim
 # (probe 1, player 0.6.0 at 9cb7e2e): frame k's onset is 1000 s + (k + 7) x

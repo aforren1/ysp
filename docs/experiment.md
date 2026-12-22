@@ -524,7 +524,7 @@ another job was using the machine during the run.
 - No run on macOS, Windows or emcc. The unit test is not in the emcc CI
   list because it reads files; the compile check is.
 - Version 2 is lowered and run on `--sim` by the player 0.3.0
-  ([player.md](player.md), "Format version 2"); its readings are F19 to
+  ([player.md](player.md), "Comparison with the C programs"); its readings are F19 to
   F33 above. A real run with a signal role needs the device's adapter in
   the rig profile's `signals`: raw mice and eye trackers have one; an
   absolute device's map (a pen) is not built (G18).
