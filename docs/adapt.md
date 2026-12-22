@@ -104,6 +104,14 @@ synthetic observers and the expected accuracy curves.
 
 ## Decisions
 
+The table lists the options that a measurement decided: kept, reversed
+or never taken. The sections after it give the reasoning.
+
+| Option | Measured | Decision |
+|---|---|---|
+| ysp/stair.h: reset the opposite-direction counter on every response. Palamedes' `PAL_AMUD` keeps it across a response that causes no step | Replay against `PAL_AMUD` (MATLAB R2023a, fixed 80-trial sequences): identical tracks whenever `n_up` or `n_down` is 1 ([Results](#results)) | Reset on every response. The manual states the difference |
+| ysp/stair.h: the trial that causes a reversal steps by the new size (PsychoPy's order). Palamedes applies a step that the caller changes one trial later | Replay against PsychoPy's `StairHandler`, seven configurations: no proposal differs ([Results](#results)) | The new size, as in PsychoPy |
+
 ### Three headers, not one
 
 A staircase is two hundred lines with no heap. QUEST+ is a table and a
