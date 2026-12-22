@@ -45,8 +45,8 @@ Each header is `include/ysp/<name>.h`; macros use the uppercase prefix
 on one Linux desktop or on one Mac; **3 machines** ran on all three
 (docs/status.md); **no device** never ran
 on the hardware it drives.
-[docs/status.md](docs/status.md) has the platforms, the dependencies, the
-measurements and the hardware for each header.
+[docs/status.md](docs/status.md) has the platforms, the dependencies and
+the hardware for each header; `docs/<name>.md` has its measurements.
 
 Platforms: Windows 11 (Windows 10 where it costs little), Linux,
 macOS 14 (Sonoma) and later, and browsers through Emscripten. macOS 14

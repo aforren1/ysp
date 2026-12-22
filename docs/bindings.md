@@ -19,11 +19,9 @@ This page is reference: the language bindings of the headers.
   `ysp-color` gives `ysp.color` (calibration, conversions, gamut, a
   participant's luminance). `ysp-rdk` gives `ysp.rdk` (the dots of a trial
   again, bit for bit, from its seed and log); it needs NumPy at run time.
-  The bindings of 2026-10-25 are `ysp-rt`, `ysp-box`, `ysp-device`,
-  `ysp-rigfile`, `ysp-response`, `ysp-timeline`, `ysp-dataset` and
-  `ysp-pack` (sections below), and `ysp-audio` is of 2026-10-26.
-  `ysp-eye` (2026-12-13) gives `ysp.eye`, the eye trackers.
-  `ysp-dpx` is of 2026-12-13 (VPixx, below).
+  `ysp-rt`, `ysp-box`, `ysp-device`, `ysp-rigfile`, `ysp-response`,
+  `ysp-timeline`, `ysp-dataset`, `ysp-pack`, `ysp-audio`, `ysp-eye` (the
+  eye trackers) and `ysp-dpx` (VPixx) have sections below.
   `tests/compare/` runs the adaptive bindings
   beside PsychoPy, questplus and AEPsych on one response stream. CI builds
   the wheels with cibuildwheel on Linux, Windows and macOS, except
@@ -43,7 +41,7 @@ This page is reference: the language bindings of the headers.
   (`async_start`, `async_read`, `async_stop`): a C thread that stamps each
   line when it arrives. `tests/compare/serial_bench/` runs it beside
   MATLAB's `serialport` and Psychtoolbox's `IOPort` (docs/serial.md). The
-  Python `ysp.serial` has the same reader since 0.5.0.2 (`async_start`,
+  Python `ysp.serial` has the same reader (`async_start`,
   `async_read`, `async_wait`, `async_stop`, `async_stats`): a C thread that
   never takes the GIL.
 
@@ -52,10 +50,9 @@ read CSV and JSON; `ysp.trials` already takes a table), `ysp/net.h`
 (pylsl and liblsl-Matlab exist) and `ysp/outline.h` (an offline asset
 tool). `ysp/screen.h`, `ysp/gfx.h` and `ysp/video.h` are one module,
 `ysp-vis` (Python `ysp.screen`, `ysp.gfx` and `ysp.video` from one
-extension; MEX `ysp_screen`, `ysp_gfx`, `ysp_video` on one core), phase A
-since 2026-10-27, phase B (stimuli, movies) and phase C (text, laid out by
-pack/layout) since the same day
-([ysp-vis](#display-stimuli-movies-ysp-vis), below). It
+extension; MEX `ysp_screen`, `ysp_gfx`, `ysp_video` on one core): phase A (the
+display), phase B (stimuli, movies) and phase C (text, laid out by
+pack/layout) ([ysp-vis](#display-stimuli-movies-ysp-vis), below). It
 takes audio and the timeline from `ysp.audio` and `ysp.timeline` through
 their tables (Sharing one implementation across modules, below). Its host
 probe (frame loops in Python, MATLAB and Octave, DLL loading, idle
@@ -126,7 +123,7 @@ quality of both. Feeding an event allocates nothing.
 ### Eye trackers: ysp.eye, ysp_eye
 
 This section is reference and explanation. `ysp-eye` and the MEX function
-`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.4.3: EyeLink, Pupil
+`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h): EyeLink, Pupil
 Labs Neon, Pupil Labs Core, the webcam and the mouse emulation on the ysp_rt clock. Both include
 `bindings/python/ysp_eye/ysp_eye_bind.h` (the event queue, the open with
 its buffers, and the controls of the fake libeyelink_core) and compile the
@@ -144,17 +141,17 @@ the EyeLink Developers Kit, as `ysp.device.Sim` does for boxes. Calls:
 | Calibration is a poll loop that the caller drives: `cal_start`, then `cal_poll` each frame; the caller draws the target; at `CAL_RESULT`, `cal_accept` keeps and `cal_stop` discards | The header's design (docs/eye.md). A callback would need the reader to call into the interpreter. The tracker decides when a target is done; the binding only reports it |
 | A target's onset: `cal_shown(target_seq, onset)` (MEX: `'cal_shown', h, target_seq, onset`), the onset in seconds; `True` when queued, `False` when `cal_poll()` no longer shows that target, an error on every other code (`ErrorCode.NA` on Core and Neon) | The procedure can move on between the poll and the flip that drew the target, so a refusal for that reason is a normal outcome of a frame loop, not a fault; an exception there would end a loop that did nothing wrong. The `YEYE_REC_CAL_TARGET` records are not bound: the bindings do not expose the ring |
 | The mouse emulation: `Backend.MOUSE` (MEX `'mouse'`), its knobs as one `mouse=` dict (MEX: a `mouse` struct) with the C field names, times in seconds without `_ns`; the feed is `mouse_feed(x, y, t=None, blink=False, lost=False)` (MEX: `'mouse_feed', h, x, y, t, 'blink'`) and raises on every error code | The knobs belong to one backend, so one argument keeps the other backends' keywords clean; an unknown knob is refused like an unknown keyword. The feed raises on `ERR_FULL` as `mark()` does: under the GIL no second feeder exists (no `ERR_BUSY`), and the reader drains the ring every `poll` (500 us), so a full ring means a stalled reader |
-| The webcam: `Backend.WEBCAM` (MEX `'webcam'`), its settings as one `cam=` dict (MEX: a `cam` struct) with the C field names, times in seconds without `_ns` (`settle`, `capture`); `cam_feed(frame, t=None, *, format=None)`, `cam_lost(why)`, `cam_stats()` (MEX: `'cam_feed', h, img, t`, `'cam_lost'`, `'cam_stats'`). `ysp-eye` 0.5.1.1, MEX 2.2.0 | The pattern of the mouse emulation. The frame source stays the caller's (OpenCV, PsychoPy, MATLAB's `webcam`): a camera API in the binding would bring a dependency per platform, and the header takes frames, not a device |
-| Python's `cam_feed` takes any buffer of `uint8` (format `B`), H x W x 3 or 4. Since `ysp-eye` 0.5.1.2 it reads rows of tight pixels in place (`PyObject_GetBuffer`), also a crop of rows and columns, whose row stride is the pitch that `yeye_cam_feed()` takes; `yeye_cam_feed()` copies the frame into its queue, and the binding then releases the buffer. Any other view (flipped, transposed, a channel slice) is copied once into C order. The format is `PixelFormat.RGB24` for 3 channels and `RGBA32` for 4, unless `format=` names another of the same size (`BGR24` for OpenCV) | The way every binding here takes a buffer since the CPython 3.11 floor ([Reading buffers](#reading-buffers)). The 3.10 floor had no `PyObject_GetBuffer` in the Limited API, so 0.5.1.1 copied every frame through `memoryview.tobytes()`; reading in place halves the cost (below) |
+| The webcam: `Backend.WEBCAM` (MEX `'webcam'`), its settings as one `cam=` dict (MEX: a `cam` struct) with the C field names, times in seconds without `_ns` (`settle`, `capture`); `cam_feed(frame, t=None, *, format=None)`, `cam_lost(why)`, `cam_stats()` (MEX: `'cam_feed', h, img, t`, `'cam_lost'`, `'cam_stats'`). | The pattern of the mouse emulation. The frame source stays the caller's (OpenCV, PsychoPy, MATLAB's `webcam`): a camera API in the binding would bring a dependency per platform, and the header takes frames, not a device |
+| Python's `cam_feed` takes any buffer of `uint8` (format `B`), H x W x 3 or 4. It reads rows of tight pixels in place (`PyObject_GetBuffer`), also a crop of rows and columns, whose row stride is the pitch that `yeye_cam_feed()` takes; `yeye_cam_feed()` copies the frame into its queue, and the binding then releases the buffer. Any other view (flipped, transposed, a channel slice) is copied once into C order. The format is `PixelFormat.RGB24` for 3 channels and `RGBA32` for 4, unless `format=` names another of the same size (`BGR24` for OpenCV) | The way every binding here takes a buffer under the CPython 3.11 floor ([Reading buffers](#reading-buffers)). Reading in place halves the cost of a copy through `memoryview.tobytes()` (below) |
 | MEX `'cam_feed'` takes H x W x 3 `uint8` RGB, as `snapshot` and `imread` give it, and puts the pixels in rows in C (32 x 32 tiles, into a buffer the handle keeps, sized to `cam.max_w` x `max_h` at the open) | MATLAB's array is column-major and planar; the header takes rows of interleaved pixels. In C one thread does the work that `permute(img, [3 2 1])` does on six (MATLAB R2024a) and is 2x faster than Octave's permute (measured below). A second input form (3 x W x H, already permuted) would be two ways to feed a frame, and gains nothing measurable in MATLAB |
 | The capture time `t` is seconds on the ysp_rt clock; `None` (`[]`) is the time of the call | The units rule. A camera API's own time must be mapped to the ysp_rt clock by the caller; the header's 0 (the call's time) is the default |
 | `cam_stats()` returns a dict (MEX: a struct): the counters, `calibrated`, `latency` and `stalled_since` in seconds (`None`, MEX `NaN`, when no stall), and `stages`, one entry per stage named as `YEYE_CAM_*` in lower case (`wait`, `detector`, `landmarks`, `strip`, `embedding`, `total`, `queue`), each `n`, `mean`, `p50`, `p99`, `max` in seconds. Python keeps the stats of the last moment before `close()`, so `cam_stats()` after a `close()` gives them | Names in place of indices, so a reader does not need the enum. `yeye_cam_stats_get()` refuses a closed tracker; the counters at the close are what a script reports at its end |
 | `desc.cam.ort_api_base` is not bound. The runtime loads from `lib_path`, `$YSP_ONNXRUNTIME_PATH` or the platform's names | A pointer from Python or MATLAB has no type that the binding can check, and the binding cannot keep it valid until `yeye_close()`. Both hosts load a shared runtime by path, which the C loader already does |
 | `mark(text, t)` stamps at `t`, also after the fact; `command`, `record_*`, `file_*` take a timeout in seconds; timeout 0 queues and returns `None` (`[]`) | The header's request slot. A queued request reports only through `stats()["last_result"]`, `record_state` and `cal_poll`, as in C |
-| An enum has one spelling: Python takes and gives the `IntEnum` or `IntFlag` member only (`Backend.EYELINK`, `State.RUNNING`; a name or a bare int raises `TypeError`); MEX takes and gives the lower-case name only (`'eyelink'`, case-insensitive; a number is `ysp_eye:arg`). The numeric columns and the event fields stay numbers. One table in `ysp_eye_bind.h` serves both (since `ysp-eye` 0.2.0.1 and MEX 2.0.0). `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s classes since `ysp-eye` 0.2.1.1 and MEX 2.1.0 ([Shared sets](#shared-sets)) | The bindings convention, [One way: enums](#one-way-enums). The wheel ships a type stub, and MATLAB reads `functionSignatures.json` ([Type stubs](#type-stubs)) |
-| No share table yet; the plan is below | A C consumer gains freshness, not cost; the consumer side is in `ysp-vis` |
+| An enum has one spelling: Python takes and gives the `IntEnum` or `IntFlag` member only (`Backend.EYELINK`, `State.RUNNING`; a name or a bare int raises `TypeError`); MEX takes and gives the lower-case name only (`'eyelink'`, case-insensitive; a number is `ysp_eye:arg`). The numeric columns and the event fields stay numbers. One table in `ysp_eye_bind.h` serves both. `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s classes ([Shared sets](#shared-sets)) | The bindings convention, [One way: enums](#one-way-enums). The wheel ships a type stub, and MATLAB reads `functionSignatures.json` ([Type stubs](#type-stubs)) |
+| No share table; the plan is below | A C consumer gains freshness, not cost; the consumer side is in `ysp-vis` |
 | The binding starts no threads. The reader never takes the GIL and never calls into MATLAB or Octave: the sink copies events into a C ring (a priority-inheritance mutex, because the reader may run SCHED_FIFO), samples go to the header's stream ring, the newest sample to its seqlock slot. Results come back by polling only | The rule of every binding here. Every wait releases the GIL. `wait()` and `wait_running()` wait in 50 ms slices, so Ctrl+C and a `close()` on another thread end them. A request (`command`, `record_*`, `file_*`) cannot be cut short, because the header's request slot has no abort: Ctrl+C acts after it, and `close()` waits for it up to its timeout |
-| Close at interpreter exit (`atexit`, registered from C), at garbage collection, and at `clear ysp_eye` and MATLAB exit (`mexAtExit`): stop the recording, close the tracker's file and the link, end the reader | `yeye_close` does this, also for an EyeLink connect still in progress (it waits for the connect, then closes its link; `test_close_during_opening`). Measured: a script that exits with a recording open leaves the fake with no recording, no open file, no link and no library thread (`test_close_at_exit`). A `wait()` or `wait_running()` that the exit's close ends does not return (since `ysp-eye` 0.5.1.3): its thread is a daemon thread, because `threading` joins the others before `atexit` runs, and a `Closed` traceback printed while the interpreter finalized could hold the lock of `stderr` when the flush at the end needed it. The process then aborted ("Fatal Python error: _enter_buffered_busy", CI on macOS, 2026-12-15); on the Linux desktop it was printed on 250 of 250 exits. The thread stays in the wait without the GIL until the process ends, as CPython stops a daemon thread that asks for the GIL after finalization starts (`test_exit_with_a_daemon_thread_in_wait_running`) |
+| Close at interpreter exit (`atexit`, registered from C), at garbage collection, and at `clear ysp_eye` and MATLAB exit (`mexAtExit`): stop the recording, close the tracker's file and the link, end the reader | `yeye_close` does this, also for an EyeLink connect still in progress (it waits for the connect, then closes its link; `test_close_during_opening`). Measured: a script that exits with a recording open leaves the fake with no recording, no open file, no link and no library thread (`test_close_at_exit`). A `wait()` or `wait_running()` that the exit's close ends does not return: its thread is a daemon thread, because `threading` joins the others before `atexit` runs, and a `Closed` traceback printed while the interpreter finalized could hold the lock of `stderr` when the flush at the end needed it: with a thread that is not a daemon, the process aborted ("Fatal Python error: _enter_buffered_busy", CI on macOS), and on the Linux desktop the traceback was printed on 250 of 250 exits. The thread stays in the wait without the GIL until the process ends, as CPython stops a daemon thread that asks for the GIL after finalization starts (`test_exit_with_a_daemon_thread_in_wait_running`) |
 | Linux real-time: the binding leaves `no_elevate` off by default and does not touch the connect helper | The reader elevates under an `rtprio` grant; the EyeLink connect runs in the header's helper under its seccomp filter. Measured with a grant of 50: only the reader ran SCHED_FIFO, the library's thread SCHED_OTHER, and the open's SCHED_RR request failed (`test_realtime_guard`) |
 
 **The cost of `newest()`.** Measured with `bench.py`: Intel Core
@@ -170,20 +167,20 @@ MEX build runs on this machine. `test_mex_eye.m` prints the cost of
 **The cost of `cam_feed`.** Intel Core i5-14500, Linux 6.11.5
 (liquorix), a WEBCAM tracker that is FAILED (an empty model folder: the
 runtime loads, the connect fails, the feed takes frames with no worker
-beside the measurement), 2026-12-14. Python and MATLAB ran at load
+beside the measurement). Python and MATLAB ran at load
 average 1.8 to 2.6 from other jobs.
 Python: CPython 3.12.14, the benchmark pinned to CPU 4 (a P-core), random
 `uint8` frames, 2000 calls a run, 5 runs, median of the run medians.
 MATLAB R2024a and Octave 7.3: `test_mex_eye_webcam.m`, 200 calls, the
 median of each of three runs (the range); Octave's ran at load average
 6.5 to 7 from other jobs.
-Python again on 2026-12-15 at load average 0.4 to 0.5, no other job, the
-same benchmark and conditions, for `ysp-eye` 0.5.1.1 (the copy) and
-0.5.1.2 (in place), both built on CPython 3.12.14: 61.6 and 30.1 us at
+Python again at load average 0.4 to 0.5, no other job, the same
+benchmark and conditions, for the copy and for the read in place, both
+built on CPython 3.12.14: 61.6 and 30.1 us at
 640 x 480, 192.1 and 96.0 us at 1280 x 720 (two runs of 5 each, the
 range of the run medians 0.6 us or less).
 
-| Frame | Python, in place (used since 0.5.1.2) | Python, the copy (0.5.1.1) | MATLAB `'cam_feed'` | MATLAB `permute` alone | Octave `'cam_feed'` | Octave `permute` alone |
+| Frame | Python, in place (used) | Python, the copy | MATLAB `'cam_feed'` | MATLAB `permute` alone | Octave `'cam_feed'` | Octave `permute` alone |
 |---|---|---|---|---|---|---|
 | 640 x 480 | 31.2 us | 61.6 us | 188 to 297 us | 176 to 202 us | 191 to 196 us | 430 to 433 us |
 | 1280 x 720 | 97.2 us | 199.7 us | 622 to 914 us | 445 to 492 us | 683 to 918 us | 1356 to 4365 us |
@@ -199,7 +196,7 @@ MATLAB's `permute` uses its computation threads (six here): with
 in Octave twice as much. At 1280 x 720 the feed takes up to 0.9 ms of the
 frame in MATLAB. If that is too much, capture a smaller frame.
 
-**Gaze-contingent drawing with ysp-vis: the plan.** Today a frame loop
+**Gaze-contingent drawing with ysp-vis: the plan.** A frame loop
 reads `newest()` and passes the gaze to a `ysp.gfx` call: 0.13 us, and
 the sample is as old as the time from the read to the draw. A share table
 ([below](#sharing-one-implementation-across-modules)) would let `ysp-vis`
@@ -215,7 +212,7 @@ read the newest sample in C at the draw:
 - the consumer: a `ysp.gfx` option that takes a `Tracker` and moves a
   stimulus to the gaze each frame, read just before the draw.
 
-Not built in v0.1.0. From Python the read costs 0.13 us, so a C path
+Not built. From Python the read costs 0.13 us, so a C path
 gains only freshness, which is at most the time from the read in Python
 to the draw in C, well under a frame. The consumer's side is a `ysp-vis`
 change. Build it when a measured experiment needs the gaze nearer the
@@ -225,8 +222,7 @@ Not bound: `yeye_poll` and manual mode (the binding always runs the
 reader thread), `desc.now` (a test clock), `desc.cam.ort_api_base` (above), `desc.sink` (the binding's
 queue is the sink), `desc.ring` (a C consumer's record ring) and
 `desc.map` (a C function from the tracker's coordinates to the display's;
-a scene camera's homography as data is an open question). No `eyelink`
-family in the rig profile yet: open the tracker with its own arguments.
+a scene camera's homography as data is an open question).
 
 ### Timeline: ysp.timeline, ysp_timeline
 
@@ -277,7 +273,7 @@ not bound and why.
 ### VPixx: ysp.dpx, ysp_dpx
 
 `ysp-dpx` (Python `ysp.dpx`) and the MEX function `ysp_dpx` bind
-[ysp/dpx.h](../include/ysp/dpx.h) 0.1.0: a VPixx system (DATAPixx,
+[ysp/dpx.h](../include/ysp/dpx.h): a VPixx system (DATAPixx,
 VIEWPixx, PROPixx) on the ysp_rt clock, with libdpx loaded at run time.
 Both compile the fake libdpx of `tests/adapt/dpx_fake.h` too, as a
 simulated system (`ysp.dpx.Sim`, `ysp_dpx('sim_reset')`), so the tests
@@ -289,8 +285,7 @@ calls, what is not bound, the costs and the tests. The decisions:
   (`ysp_dpx('open', struct('role', r, ...))`), as `ysp.device` and
   `ysp_device` do. An enum (program, video mode, Pixel Mode, feature,
   model) is a member of its class in Python (`Seq.QUAD4X`,
-  `PixelMode.M16`) and its lower-case name in MEX (`'quad4x'`, `'m16'`),
-  since `ysp-dpx` 0.1.3.1 and MEX 2.0.0
+  `PixelMode.M16`) and its lower-case name in MEX (`'quad4x'`, `'m16'`)
   ([One way: enums](#one-way-enums)). `lib` is `None` or absent (find
   libdpx), a path, a `Sim`, or `'@sim'`.
 - **Events.** The DIN events have the shared layout (The input event,
@@ -338,9 +333,7 @@ calls, what is not bound, the costs and the tests. The decisions:
   gives n x 1 x 3 and decodes to n x 1. A list is refused: converting a
   1920 x 1080 list to `array.array` takes 18.6 ms, more than the encode.
   NumPy expressions are slower for both: M16 1.76 ms against 0.68 ms, C48
-  6.6 ms against 1.2 ms, on a P-core. (Before ysp/dpx.h v0.1.1, GCC 12 -O3
-  made the header's M16 loop 2.4 ms on a P-core and 15.5 ms on an E-core;
-  that was the compiler's code, not the stores.) These are the header's reference
+  6.6 ms against 1.2 ms, on a P-core. These are the header's reference
   encodings; the frame path is the GPU ([dpx.md](dpx.md#bindings) has
   the table).
 - **Flip-locked outputs: specified, not built.** `Dpx.trigger_channel(offset)`
@@ -349,8 +342,7 @@ calls, what is not bound, the costs and the tests. The decisions:
   list of them and copy them into `desc.triggers`. MEX would use a token
   and the exported table `ysp_dpx_api_table`, as `ysp_audio` does for
   ysp-vis. The producer is about 80 lines, but the consumer does not
-  exist: ysp-vis binds no trigger channel today, and the sub-frame work
-  is changing its screen open now. The plan is in
+  exist: ysp-vis binds no trigger channel. The plan is in
   [dpx.md](dpx.md#flip-locked-outputs-the-plan).
 - **Threads and lifetime.** The reader thread never takes the GIL and
   never calls into MATLAB: its sink writes a C ring
@@ -383,20 +375,19 @@ calls, what is not bound, the costs and the tests. The decisions:
 
 ### Display, stimuli, movies: ysp-vis
 
-Platforms: Windows x64; macOS 14 or later on arm64 (the METAL backend;
-`ysp-vis` 0.15.0 and the MEX files 1.3.0, 2026-11-05); and Linux x86_64
-on X11 (the GLX_OML backend; `ysp-vis` 0.17.0.1 and the MEX files 1.4.0,
-2026-11-06; [Linux X11](#linux-x11), below). Wayland is not supported:
-its backend in `ysp/screen.h` is a stub. Octave on macOS is not built.
-Phase A (2026-10-27) binds the frame loop of `ysp/screen.h` in full
-([screen.md](screen.md#bindings)). Phase B's gfx part (2026-10-27) binds
+Platforms: Windows x64; macOS 14 or later on arm64 (the METAL backend);
+and Linux x86_64 on X11 (the GLX_OML backend; [Linux X11](#linux-x11),
+below). Wayland is not supported: its backend in `ysp/screen.h` is a
+stub. Octave on macOS is not built. Phase A binds the frame loop of
+`ysp/screen.h` in full ([screen.md](screen.md#bindings)). Phase B's gfx
+part binds
 the stimuli of `ysp/gfx.h` as objects the binding owns, draw lists and
 bulk sets, groups, instances, textures, hit tests, capture, and timeline
 bindings to `ysp.timeline` channels that the gfx writes in C each frame,
 so a frame is three calls whatever the stimulus count
 ([gfx.md](gfx.md#bindings)).
 
-The text of phase C (2026-10-27, `ysp-vis` 0.10.2.1, MEX 1.2.0): `Gfx.font()`
+The text of phase C: `Gfx.font()`
 and `Gfx.text()` (`ysp_gfx('font')`, `('text')`) lay text out with
 pack/layout, the pinned and patched Skribidi with HarfBuzz of the pack
 tool and the player (scripts, bidi, line breaking, spans), and draw it as
@@ -411,7 +402,7 @@ the 8.6 MB of ANGLE's DLLs, and a text must reach the gfx's curve sets,
 its object list and its lifetime, which a second module would take
 through another shared table.
 
-The movies of phase B (2026-10-27): `ysp.video` (`Movie`, `SeqWriter`,
+The movies of phase B: `ysp.video` (`Movie`, `SeqWriter`,
 `probe()`, `make_index()`) and `ysp_video` play a frame sequence, MPEG-1
 (pl_mpeg, compiled in) or an MP4 (Media Foundation) on a gfx: each display
 frame shows the frame due at its predicted onset and gets a FRAME record in
@@ -490,14 +481,14 @@ clock the binding's frames and decisions equal the C path's line by line
   nothing is signed again. The header's measurements on macOS used VS
   Code's copy of Electron 43.8.3's ANGLE, which Microsoft builds and signs
   itself (other bytes, `ANGLE 2.1 git hash: unknown hash`); the zip's
-  build passed `tests/adapt/screen_metal_test.c` 42 of 42 on 2026-11-05
+  build passed `tests/adapt/screen_metal_test.c` 42 of 42
   (M2 Mac mini, macOS 27.0.1, unlocked, no Screen Sharing). The license
   notices are the same files as on Windows, ANGLE's taken from the macOS
   zip's `LICENSES.chromium.html`.
 - **macOS: the main thread.** Cocoa's windows, SDL's video, the GL
   context and ysp/screen.h's METAL backend live on the process's main
   thread; `open()` refuses another thread. Measured on the M2 Mac mini,
-  macOS 27.0.1, 2026-11-05:
+  macOS 27.0.1:
   - Python: a script's code runs on the process's main thread (the
     window tests pass through the wheel). From a `threading.Thread`, a
     window `Screen()`, `displays()`, `modes()`, `mode_multiple()` and
@@ -577,43 +568,48 @@ clock the binding's frames and decisions equal the C path's line by line
   and a gfx open (simulated, or a window) took 13 to 14 s from start to
   end, as one with nothing open (13 s): the close at exit did not wait for
   the 10 s withdrawal.
-- **Versions.** `ysp-vis` tracks `ysp/screen.h`'s version (0.17.0:
-  `ysp/screen.h` 0.17.0, the Linux X11 backend, merged over 0.16.1; 0.16.1:
-  the macOS raw mouse reader's stale values dropped; 0.16.0:
-  `ysp/screen.h` 0.16.0, its macOS panic, raw mice, gamma table and code
-  risk, no new caps or desc field; 0.15.0:
-  `ysp/screen.h` 0.15.0, `ysp/gfx.h` 0.17.3 and `ysp/video.h` 0.7.0, with
-  macOS arm64; 0.10.4 was `ysp/screen.h` 0.10.4 with the CPython 3.10
-  floor, `ysp/gfx.h` 0.17.2 and `ysp/video.h` 0.6.0; 0.10.2.1 was 0.10.2
-  with phase C, text, a binding-only change; 0.10.1.1 was 0.10.1 and phase
-  B, gfx and movies), and
+- **Versions.** `ysp-vis` tracks `ysp/screen.h`'s version, and
   `ysp.screen.HEADER_VERSION`, `ysp.gfx.HEADER_VERSION` and
   `ysp.video.HEADER_VERSION` give the three headers' own. A change to
   `ysp/gfx.h` or `ysp/video.h` alone that changes the binding adds the
-  fourth number, as a binding-only change does (0.17.0.1: the binding on
-  Linux X11). The MEX files have the
-  number 2.1.0 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4; 1.7.0 sub-frames; 1.7.1 `ysp/gfx.h` 0.23.1; 2.0.0 enums as names only, in and out ([One way: enums](#one-way-enums)); 2.1.0 `ysp_screen`'s `'find_display'` and `'display'`, and a display row's `x_display`); their `'version'` gives it
-  and the header's as the second output. `ysp-audio` and `ysp-timeline` are dependencies
-  of the same major.minor as the headers ysp-vis was built against
-  (`>=0.10,<0.11` and `>=0.9,<0.10`), the rule of the tables (below), and
-  `ysp-input` (`>=0.7.0`) and `ysp-color` (`>=0.4.1.1`) as the owners of
-  the sets ysp-vis takes ([Shared sets](#shared-sets)). 0.21.0.2 put the
-  three modules under [One way: enums](#one-way-enums), with type stubs.
-- **caps.** `caps()` (`ysp_screen('caps', h)`) gives `ysp/screen.h`
-  0.12.0's `margin` (seconds, with `margin_ns`: the presenter's least time
-  before a vblank; 0 means the core's, 2 ms on METAL) and 0.15.0's
-  `os_input_stamps` (true when keys and mouse buttons get their OS event's
+  fourth number, as a binding-only change does. The MEX files have a
+  number of their own; their `'version'` gives it and the header's as the
+  second output. `ysp-audio` and `ysp-timeline` are dependencies of the
+  same major.minor as the headers ysp-vis was built against (`>=0.10,<0.11`
+  and `>=0.9,<0.10`), the rule of the tables (below), and `ysp-input`
+  (`>=0.7.0`) and `ysp-color` (`>=0.4.1.1`) as the owners of the sets
+  ysp-vis takes ([Shared sets](#shared-sets)). The three modules follow
+  [One way: enums](#one-way-enums), with type stubs.
+- **Sub-frames.** For the PROPixx's QUAD4X and QUAD12X,
+  `Gfx.set_subframes(n, period=None, latency=None)` sets the QUAD layout
+  of the scene (`ygfx_subframes_quad()`; period and latency in seconds),
+  `Gfx.subframe(k)` gives a `Frame` whose onset is t_k,
+  `Gfx.set_lut(lut, grey=False)` sets the table, and the gfx option
+  `output` takes `Output.BITS8`, `MONO_PP` or `COLOR_PP`. A `Record`'s
+  `subframes_ns` gives each sub-frame's onset, `()` for a record of
+  another layout. It is computed when the record is read, from the layout
+  in force: `Screen.records()` called after `set_subframes()` gives `()`
+  for the records flipped under the layout before, so read a block's
+  records before the layout changes. An odd scene width or height is
+  refused with the size (the quadrants need even ones); `mono_pp` and
+  `color_pp` take an RGBA32F scene and are refused where the GPU cannot
+  blend it. A layout other than the QUAD ones is not bound: no other
+  device has one. MEX: `ysp_gfx('set_subframes', g, n, period,
+  latency)`, `'subframe'` (the slim frame of t_k), `'set_lut'` (3 x n, or
+  n with `'grey'`), the gfx option `output`, and a record's
+  `subframes_ns` (`[]` without a layout).
+- **caps.** `caps()` (`ysp_screen('caps', h)`) gives `ysp/screen.h`'s
+  `margin` (seconds, with `margin_ns`: the presenter's least time before a
+  vblank; 0 means the core's, 2 ms on METAL) and `os_input_stamps` (true when keys and mouse buttons get their OS event's
   time: METAL's NSEvent monitor). The binding's input path is
   `yscr_event_input()`, which sets `yin_sdl_ctx.os_stamps` itself from
   that, so on macOS a key or mouse button carries NSEvent.timestamp
   (`stamp` 0, the source entry's tier) and one without its NSEvent keeps
   SDL's stamp at tier 3.
-- **The frame in MATLAB and Octave.** Since 1.1.0 `ysp_screen('begin')`
-  returns the frame without its records; they come as a third output when
+- **The frame in MATLAB and Octave.** `ysp_screen('begin')` returns the frame without its records; they come as a third output when
   asked for, or from `'records'` per trial. A screen opened with
   `'frame', 'row'` gives the frame as `[onset period index vblank n_done
-  done_lost]` and the records as an n x 16 matrix (n x 15 before 1.5.0,
-  which added the extension phase). Measured per call on the
+  done_lost]` and the records as an n x 16 matrix. Measured per call on the
   simulated display (screen.md, "The frame in MATLAB and Octave"): phase
   A's frame with one record cost 22.5 us in MATLAB and 191 us in Octave,
   the struct without records 9.3 and 55 us, the row 3.8 and 13.5 us (a
@@ -678,7 +674,7 @@ pip install ./bindings/python/ysp_audio ./bindings/python/ysp_timeline ./binding
 
 In Octave or MATLAB: `cd bindings/mex; build`.
 
-What ran, on 2026-11-06, on the Linux desktop of [status.md](status.md)
+What ran on the Linux desktop of [status.md](status.md)
 (Debian 12, RX 6600, Mesa 22.3.6, Xorg with Xfwm4, 60 Hz; gcc 12.2,
 CPython 3.12.14, FFmpeg 5.1, Octave 7.3.0, MATLAB R2024a Update 7):
 
@@ -698,19 +694,19 @@ natives, X11 headers or FFmpeg headers.
 
 ### The rig's sound device and display
 
-The rig profile names the sound device and the display (ysp/rigfile.h
-0.13.0, `audio` and `monitor`), audio.h 0.10.0 gives the device's id, and
-screen.h 0.23.0 finds a display by name and says which one a window is
-on. Every binding has them since 2026-12-20:
+The rig profile names the sound device and the display (ysp/rigfile.h,
+`audio` and `monitor`), ysp/audio.h gives the device's id, and
+ysp/screen.h finds a display by name and says which one a window is on.
+The bindings give these calls:
 
 | Binding | Calls |
 |---|---|
-| `ysp-rigfile` 0.13.0.0 (Python) | `Profile.audio`, `Profile.monitor`, `set_audio()`, `clear_audio()`, `set_monitor()`, `clear_monitor()` |
-| MEX `ysp_rigfile` 3.2.0 | `'info'` gives `audio` (`device`) and `monitor` (`name`, `bounds`), each `[]` when the profile does not say; `'set_audio'`, `'clear_audio'`, `'set_monitor'`, `'clear_monitor'` |
-| `ysp-audio` 0.10.0 (Python) | `caps()["id"]`, `Capture.info()["id"]`; `device=` takes an id |
-| MEX `ysp_audio` 2.1.0 | `id` in `'caps'` and in `'capture_info'`; `device` takes an id |
-| `ysp-vis` 0.23.0.1 (Python) | `find_display(name, bounds, *, displays=None)`, `Screen.display()`, `Display.x_display` |
-| MEX `ysp_screen` 2.1.0 | `'find_display', name, bounds [, displays]`, `'display', h`, `x_display` in a display row |
+| `ysp-rigfile` (Python) | `Profile.audio`, `Profile.monitor`, `set_audio()`, `clear_audio()`, `set_monitor()`, `clear_monitor()` |
+| MEX `ysp_rigfile` | `'info'` gives `audio` (`device`) and `monitor` (`name`, `bounds`), each `[]` when the profile does not say; `'set_audio'`, `'clear_audio'`, `'set_monitor'`, `'clear_monitor'` |
+| `ysp-audio` (Python) | `caps()["id"]`, `Capture.info()["id"]`; `device=` takes an id |
+| MEX `ysp_audio` | `id` in `'caps'` and in `'capture_info'`; `device` takes an id |
+| `ysp-vis` (Python) | `find_display(name, bounds, *, displays=None)`, `Screen.display()`, `Display.x_display` |
+| MEX `ysp_screen` | `'find_display', name, bounds [, displays]`, `'display', h`, `x_display` in a display row |
 
 A PsychoPy program finds the display with
 `ysp.screen.find_display(**prof.monitor)`; a Psychtoolbox program with
@@ -722,23 +718,23 @@ A PsychoPy program finds the display with
 simulated backend and when SDL (or, on GLX_OML, the X lookup) does not
 say which display the window is on.
 
-`Display` stays an 8-item tuple: `x_display` is an attribute only
-(`n_in_sequence` 8), so code that unpacks the 8 names of 0.23.0 runs on
-0.23.0.1. `tools/gen_stubs.py` types the fields past the tuple as
+`Display` is an 8-item tuple: `x_display` is an attribute only
+(`n_in_sequence` 8), so code that unpacks 8 names works.
+`tools/gen_stubs.py` types the fields past the tuple as
 properties.
 
 SDL's video runs on one thread at a time. In Python, `displays()`,
 `modes()`, `mode_multiple()` and `find_display()` release the GIL, so
-before 0.23.0.1 two threads could start and stop SDL's video at once: 4
+two threads can start and stop SDL's video at once: with no lock, 4
 threads x 5 calls of `displays()` gave 0 displays 15 times on Linux X11.
-A lock in the extension now serializes these calls and the open and
+A lock in the extension serializes these calls and the open and
 close of every screen, SIM too: the header does not let two screens open
 or close at once (`ysp/screen.h`, MEMORY AND THREADS), so a SIM open can
 wait for a window open. The lock is taken with the GIL released, and no
 Python runs while it is held.
 
-A screen's close holds the GIL. Until 0.23.0.1 it ran with the GIL
-released, and two kinds of crash came from that. A `Gfx` or `Movie`
+A screen's close holds the GIL. A close with the GIL released gave two
+kinds of crash. A `Gfx` or `Movie`
 whose last reference another thread dropped during the close was closed
 and freed by both threads ("double free or corruption", "corrupted
 double-linked list"; `test_gfx_dropped_on_another_thread_during_close`,
@@ -784,14 +780,14 @@ The busy call frees it when it ends, with the GIL, and the screen stays
 busy until those frees end. A movie's frees can run Python that gives up
 the GIL (an `Audio`'s close); with busy cleared first, another thread's
 call could start and walk the gfx's movies while they were freed (9
-frees during another thread's call in 15 s, in a review of 41a8b983;
+frees during another thread's call in 15 s;
 `test_screen_stays_busy_while_the_drop_is_freed`). So a call on the
 screen from a finalizer that those frees run, or from another thread
 meanwhile, raises `BusyError`, on a closing screen too (not
-`ClosedError`). A dealloc that waited for that call instead (b36e4658) waited out the
-frame loop: a frame loop gives up the GIL only while it is busy, so a
-`Movie` dropped during a 4 s loop returned after 3.92 s, and "drop, then
-stop the loop" never ended. Now the drop takes 0.002 ms median, 0.008 ms
+`ClosedError`). A dealloc that waits for that call instead waits out the frame loop: a
+frame loop gives up the GIL only while it is busy, so a `Movie` dropped
+during a 4 s loop returned after 3.92 s, and "drop, then stop the loop"
+never ended. With the parking, the drop takes 0.002 ms median, 0.008 ms
 max at a 1/60 s period, and 0.001 ms median, 0.006 ms max at 2 ms (10
 drops each; `test_movie_dropped_during_a_frame_loop_returns_at_once`,
 `test_gfx_dropped_during_a_frame_loop_returns_at_once`). A parked node
@@ -812,7 +808,7 @@ the decode thread apart from `yvid_close()`, so the binding cannot start
 the join on the dropping thread. Close or drop movies on the frame
 thread, between trials.
 
-Known limit (from before 0.23.0.1): a `Stim`, `Texture`, `Text`, `Font`,
+Known limit: a `Stim`, `Texture`, `Text`, `Font`,
 or a `Gfx` or `Movie` that is not parked, freed on a thread where the
 screen's GL context is not current, calls GL with no current context.
 With glvnd those calls do nothing and the GL objects leak. Free them on
@@ -839,8 +835,8 @@ limit on a build with the release under the lock).
 
 A fork resets the lock in the child (`os.register_at_fork`), and the
 child forgets the screens that other threads opened
-(`test_forked_child_forgets_other_threads_screens`). Before, a fork
-while another thread held the lock left the child's next open waiting
+(`test_forked_child_forgets_other_threads_screens`). Without the reset, a
+fork while another thread held the lock left the child's next open waiting
 forever: the test's first fork, with a thread opening and closing SIM
 screens, hung without the reset; 40 of 40 passed with it. Only the
 binding's state is reset, not SDL's or Xlib's.
@@ -870,16 +866,16 @@ from `Gfx()`, `flip()` and `close()`); with that driver suppressed, no
 report. An AddressSanitizer build ran the SIM tests (106 passed, 19
 skipped): no report.
 
-SDL numbers the displays anew at each start of its video. Up to
-ysp/screen.h 0.23.0, the header mapped an old id through the last 16
-displays that it listed: on the 2-display Linux desktop, `modes(id)` with
-an id from a `displays()` list raised `ArgumentError` after 8 more lists.
-From 0.24.0 (ysp-vis 0.24.0), a display keeps the id of its first list
-for the process ([Display ids that hold](screen.md#display-ids-that-hold-v0240)):
-40 lists give the same ids, and `Screen(display=id)` opens the first
-list's display (`test_window.py`, `test_display_ids_hold`).
+SDL numbers the displays anew at each start of its video. A display keeps
+the id of its first list for the process
+([Display ids that hold](screen.md#display-ids-that-hold-v0240)): 40
+lists give the same ids, and `Screen(display=id)` opens the first list's
+display (`test_window.py`, `test_display_ids_hold`). A map of an old id
+through the last 16 displays listed is not enough: on the 2-display Linux
+desktop, `modes(id)` with an id from a `displays()` list raised
+`ArgumentError` after 8 more lists.
 
-What ran, on 2026-12-20, on the Linux desktop (Debian 12, gcc 12.2,
+What ran on the Linux desktop (Debian 12, gcc 12.2,
 CPython 3.12.14, Octave 7.3.0 with `octave-dev` unpacked, not
 installed; DISPLAY `:0.0`):
 
@@ -959,8 +955,8 @@ that a table carries (CLAUDE.md, "Changing a header"):
 The struct sizes and configuration values are checked too, so a layout
 change that broke the rule and changed a size is still refused. A layout
 change that keeps every size (two fields swapped) is not found: the rule
-alone covers it. Before 2026-10-27 the check asked for the exact version
-string, so every patch of an owner needed a new build of each consumer.
+alone covers it. A check of the exact version string would need a new
+build of each consumer for every patch of an owner.
 
 ### How a host finds the table
 
@@ -1030,11 +1026,10 @@ the header's does not compile, and a function the tables do not forward
 does not link. [tests/compile/share_shims.c](../tests/compile/share_shims.c)
 links `ysp/video.h`'s and `ysp/screen.h`'s implementations against the
 shims, as C11 and C++17 with warnings as errors; CMake builds it
-(`compile_share_shims_c`, `_cxx`) wherever ysp/video.h builds. It found one
-header limit: `ysp/video.h` 0.5.0 called `YAU__NOW()` and
-`YAU__SLEEP_UNTIL()` in `yvid__snd_close`, private macros of audio.h's
-implementation, and the check defined them itself. ysp/video.h 0.5.1 uses
-its own clock and sleep there, and the check defines nothing. The test
+(`compile_share_shims_c`, `_cxx`) wherever ysp/video.h builds. It keeps
+`ysp/video.h` off audio.h's private macros (`YAU__NOW()`,
+`YAU__SLEEP_UNTIL()`): ysp/video.h uses its own clock and sleep, and the
+check defines nothing. The test
 consumers are
 [bindings/python/share_test/](../bindings/python/share_test/) (23 tests) and
 [bindings/mex/tests/share_consumer.c](../bindings/mex/tests/share_consumer.c)
@@ -1104,52 +1099,34 @@ is a member of the module that takes it ([Shared sets](#shared-sets)).
 `ysp.rigfile`'s `set_option()` takes the file's JSON value (`"sdk"`,
 `"VIEWPixx"`), because it edits the file; it is not an enum argument.
 
-`ysp.eye` (`ysp-eye` 0.2.0.1, MEX `ysp_eye` 2.0.0) was the first module
-under the convention. `ysp.box`, `ysp.device`, `ysp.dpx` and
-`ysp.rigfile` and their MEX functions followed on 2026-12-14, with
-`ysp.input` for the shared input sets, and then `ysp.screen`, `ysp.gfx`
-and `ysp.video` (`ysp-vis` 0.21.0.2, MEX `ysp_screen`, `ysp_gfx` and
-`ysp_video` 2.0.0), with `ysp.color`'s `Space` and `Cones` (`ysp-color`
-0.4.1.1). Group 3 followed the same day: `ysp.rdk`, `ysp.response`,
-`ysp.timeline`, `ysp.trials`, `ysp.stair`, `ysp.quest` and `ysp.aep` and
-their MEX functions (2.0.0 each), with `ysp.rt`'s `Policy` (`ysp-rt`
-0.10.3.1). Group 4 finished the rollout the same day: `ysp.color`,
-`ysp.audio`, `ysp.rt`, `ysp.pack`, `ysp.dataset`, `ysp.serial` and
-`ysp.parallel` and their MEX functions. Every module with a binding is now
-under the convention, and each has a stub.
+Every module with a binding is under the convention, and each has a
+stub.
 
-### The rollout plan
+### The enums of each module
 
-This section is history: the rollout is complete (2026-12-14). The
-order was from the most-used string arguments to the fewest. One
-module a change, each with its stub and its `python-stubs` matrix entry
-(Type stubs, below), its MEX `functionSignatures.json` entries, and the
-version bumps of "Changing a header" in CLAUDE.md: the fourth number for
-the Python distribution, the major number for the MEX function (results
-change type). Survey of 2026-12-14; "ci" is case-insensitive, "cs"
-case-sensitive.
+This section is reference. What each module adds to the convention:
 
-| Module | Enum arguments now | Enum results now | Notes |
-|---|---|---|---|
-| `ysp-vis`, `ysp.gfx` and `ysp.text` | about 19 sets, strings only, ci: `units`, `dither`, `output`, `cones`, `place`, `anchor`, `shape`, `aperture` (two sets), `edge`, `dist`, `stroke_align`, `join`, `cap`, `blend`, texture `format`, `params(kind)` (cs), `space` (the `ysp.color` set, cs), text `align`, `dir` | stimulus attributes, `Stim.kind`, text `align`, `dir`, `resolved_dir` as strings | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_gfx` 2.0.0. Text is in `ysp.gfx` (no `ysp.text` module). `space` and `cones` are `ysp.color`'s classes. `anchor` also takes an `(ax, ay)` pair: a point, not an enum, so it stays |
-| `ysp-vis`, `ysp.video` | about 13, strings only: `light`, `chroma`, `backend`, `hw_decode`, `SeqWriter` `format`, `matrix`, `range`, `transfer`, `primaries`, `siting` (ci), `compression` (cs), `index(backend=, hw=)` | codec, format, color fields, backend, path, light, hw, and a record's kind, decision and why, as strings | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_video` 2.0.0. Python: `paused=True`. MEX keeps `'paused'` as `resume`'s one name. A FRAME record's `decision` and `why` are numbers in both (MEX gave names) |
-| `ysp-vis`, `ysp.screen` | 5, strings only, ci: `backend`, `settle`, `foreground`, `window_thread`, `patch_corner`; `mark(phase)` takes a checked int | `caps()` kind and backend as strings; `worst_tier`, `settle()` and `sync()` fields as ints | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_screen` 2.0.0. Records and events stay numbers; MEX `'constants'` gives their sets as structs. The number form of the MEX options is gone (`ysp_mex_enum.h`) |
-| `ysp-rdk` | 7, strings or unchecked ints, ci: `algorithm`, `aperture`, `signal`, `select`, `noise`, `edge`, `clock` | `events()` bits as an int | Done 2026-12-14: `ysp-rdk` 0.3.1.1, MEX `ysp_rdk` 2.0.0 (docs/rdk.md, "Enums"). `Event` is an `IntFlag` for the bits of `events()`, which stays a uint8 array. `ysp.rdk.Aperture` is not `ysp.gfx.Aperture` (other members and values). MEX `'constants'` gives `Event` only |
-| `ysp-response` | 7, names (cs) or ints checked only against 0..15 or 0..255: `event(kind=)`, a choice's `kind`, `match`, `cross`, a source's `kind`, `Collector(mode=)`, `set_onset(src=)`; `kinds=` and `trace_kinds=` take a mask, `"all"` or a list | result kind, tiers, onset source and flags as ints | Done 2026-12-14: `ysp-response` 0.9.0.1, MEX `ysp_response` 2.0.0. `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s. `kinds=` and `trace_kinds=` take a `KindMask` (`IntFlag`, one bit per kind; `ALL` is 0xFFFF, the caller's kinds 9 to 15 too, not the union of the members). `ysp-response` 0.9.0.2 and MEX 2.1.0 add the caller's kinds and their bits: `Kind.user(n)`, `KindMask.user(n)`, `'user+n'` ([Caller-reserved ranges](#caller-reserved-ranges)). Events and `data_row()` stay numbers. `AXIS_*` stay int constants: a base that an SDL axis number is added to (`PEN` equals `PEN_PRESSURE`), not a set. The eye codes are `ysp.eye`'s `Eye` and `EyeControl` |
-| `ysp-color` | 6 or 7, strings, cs: `cones`, `method`, `adapt`, `plane`, `map`; `space` a checked int; `Cal.add(gun)` a checked int | `Color.space` and `Lum.cones` as strings; gamut status and flags as ints | Done 2026-12-14: `ysp-color` 0.4.1.2, MEX `ysp_color` 2.0.0 (docs/color.md, "Enums"). Adds `LumMethod`, `Adapt`, `Plane`, `MapMethod`, `Gun` (`BLACK`, `R`, `G`, `B`, `WHITE`: the header names two of the five values, so an int for three and constants for two would be two spellings), `ErrorCode` (`Gamut.status`), and the `IntFlag` classes `Channel`, `ColorFlag`, `ConvertFlag`, `CalFlag`, `LumFlag`, `Can`; the flat constants are gone. `symmetric` is a bool in both hosts (MEX: a logical; `'one'` and `'symmetric'` are gone). The int 0 and MEX `''` for an empty name slot are gone: leave the argument out. MEX spells `display_p3` and `dkl_cart` as the table does. `convert_n()`'s flag bytes, the readings' gun column and a gamut's `below` and `above` stay numbers; MEX `'constants'` gives `Gun`, `Channel` and `ColorFlag` |
-| `ysp-aep` | 6, strings (ci) or checked ints: `lik`, `kernel`, `link`, `model`, `acq`, `dim_kind[]` | `Snapshot.stop`, `stop_reason`, `Async.policy` as ints | Done 2026-12-14: `ysp-aep` 0.17.0.1, MEX `ysp_aep` 2.0.0 (docs/adapt.md, "Enums in the aep bindings"). `Async.policy` is `ysp.rt.Policy` ([Shared sets](#shared-sets)). `ErrorCode` for `Error.code`, `Snapshot.update_rc` and `threshold_rc`; `Snapshot.proposed` stays an int (an index or a code). MEX: `'strerror'` gone, no `'constants'` (no set in a numeric array) |
-| `ysp-timeline` | 5, strings (ci, `-` and space read as `_`) or unchecked ints: `ease` (with the GSAP aliases), `interp`, an event's `kind`, an op's `op` | event kind, flags, base as ints; MEX gives kind as a name | Done 2026-12-14: `ysp-timeline` 0.8.2.1, MEX `ysp_timeline` 2.0.0. `Ease` keeps the header's names, one per curve. The GSAP names are a table in the READMEs, not members: an `IntEnum` alias is a second name for one member, which completion offers twice, and `power2.inOut` is not an identifier. A Bezier ease is the 4-tuple only (no `BEZIER` alone, no MEX `'curve'`). `ease=None`, `cycles="forever"` (now `math.inf`, `Inf`), `lead="none"`, the `overwrite` strings and op `'set'` (now `SET_VALUE`) are gone. An event's kind and flags stay numbers. A user kind (16 to 255) was an int argument in 0.8.2.1; 0.8.2.2 and MEX 3.0.0 take `Kind.USER` and `Kind.user(n)` (MEX `'user+n'`) and refuse the int ([Caller-reserved ranges](#caller-reserved-ranges)) |
-| `ysp-dpx` | 5, upper-case names in any case or unchecked ints: `pixel_mode`, `vid_mode`, `seq_set`, `subframes(prog)`, `seq_name`; `cap(feature)` a checked int | state, model, mode and seq as an int and a `*_name` string; `cap()` as `"yes"`/`"try"`/`"no"` | Done 2026-12-14: `ysp-dpx` 0.1.3.1, MEX `ysp_dpx` 2.0.0 (docs/dpx.md, "Enums") |
-| `ysp-trials` | `order=`, `interleave=` (unchecked ints), `groups` mode and order (cs strings or unchecked ints; `groups()` strings only), `Table(types=)` (cs strings or unchecked ints), jitter `dist` (strings) | `Table.types` as strings | Done 2026-12-14: `ysp-trials` 0.8.1.1, MEX `ysp_trials` 2.0.0 (docs/trials.md). Adds `JitterDist` and `ColumnType` (ysp/table.h's `ytb_type`, not `ysp-dataset`'s column types). The aliases, `FLAG_*` and `Trial.flags` (the eight bools say the same), `BALANCE_*` (`balance()`'s keywords), `DONE`, `ERR_*` and `strerror` (no call returns a code) are gone; `INVALID`, `REQUEUE`, `CONDITION` and `ANY_LEVEL` stay int values: one special value of an int field each |
-| `ysp-audio` | 3, strings only, ci: `backend`, `sample`, `noise(dist)` | caps backend and position source, stream state as strings; WAV format, tier, flags as ints | Done 2026-12-14: `ysp-audio` 0.9.1.1, MEX `ysp_audio` 2.0.0 (docs/audio.md, "Enums"). `Backend`, `Sample`, `Dist`, `Tier`, `OnsetFlag` (flag), `PosSource`, `StreamState`, `WavFormat`, all `ysp.audio`'s own: `Tier` is not `ysp.input.Tier` (`yau_tier` has `WEB`). `min_tier` takes `T1` to `T3`; leave it out for off. `preroll` is seconds only: `0` starts at once (`'none'` is gone), `None` or left out is a quarter of the ring. `devices()`'s backend is a member, or `None` for a miniaudio backend the header does not drive. `ysp-vis` reaches an `Audio` through `ysp_audio_api.h` and passes no audio enum. `FOREVER`, `MAX_VOICES` and `MAX_CHANNELS` stay ints; MEX has no `'constants'` |
-| `ysp-rigfile` | `bind(family)` (strings or checked ints), `set_signal(units=, device=)` and `units_factor` (cs strings) | `check` and `check_name`; a role's `family` and `family_id`; signal fields as strings | Done 2026-12-14: `ysp-rigfile` 0.7.0.1, MEX `ysp_rigfile` 2.0.0. The values that other modules take are their members ([Shared sets](#shared-sets)); `desc()` covers eye and dpx roles. `set_option()` takes the file's spelling and stays |
-| `ysp-box` | 2, strings (ci) or checked ints: `family`, `encode(op)` | `Decoder.family` and `family_name()` as strings, `caps()` and `Decoder.kind` as ints | Done 2026-12-14: `ysp-box` 0.3.1.2, MEX `ysp_box` 2.0.0. `ysp.box` owns `Family`, `Op` and `Cap`, which `ysp.device` and `ysp.rigfile` use |
-| `ysp-rt` | 2, strings, cs: `user_dir(kind)`, `Fit(mode)` | `Fit.add` bits as an int | Done 2026-12-14: `ysp-rt` 0.10.3.2, MEX `ysp_rt` 2.0.0 (docs/rt.md). `DirKind`, `FitMode` and the `IntFlag` `FitFlag` (what `Fit.add` returns); `FIT_POINT` to `FIT_PENDING` are gone, `FIT_POINTS` (a count) stays. MEX `'fit_add'` takes a vector of pairs, so its bits stay numbers, one per pair; `'constants'` gives `FitFlag`. `Policy` (since 0.10.3.1) is unchanged |
-| `ysp-device` | `family` (cs strings or checked ints; MEX ci), `Device(kind=)` (unchecked int), a rule choice's `kind` (int, 0..15) | state and `state_name`, family and `family_name`, kind | Done 2026-12-14: `ysp-device` 0.5.2.1, MEX `ysp_device` 2.0.0 (docs/device.md, "Decisions"). The caller's kinds 9 to 15, refused there, came in `ysp-device` 0.5.2.2 and MEX 2.1.0 as `Kind.user(n)` and `'user+n'` |
-| `ysp-pack` | `verify` (`use`, `open`, `none`; cs strings) | the `policy` getter and `Entry.kind` as strings | Done 2026-12-14: `ysp-pack` 0.5.0.2 (its first stub), MEX `ysp_pack` 2.0.0 (docs/pack.md). `Verify` and `Kind`; `verify=None` is gone (leave it out). `Entry.flags`, `F_STREAM` and the MEX `flags` field are gone: `Entry.stream` says the same |
-| `ysp-dataset` | column types (cs strings: `int`, `int64`, `double` or `float`, `bool`, `string` or `str`, `time`, `const`) | none | Done 2026-12-14: `ysp-dataset` 0.4.0.1 (its first stub), MEX `ysp_dataset` 2.0.0 (docs/dataset.md). `ColType`, `ysp/trials.h`'s `ytr_col_type` without `CHARS`: not `ysp.trials.ColumnType` (`ysp/table.h`'s `ytb_type`, other members and values). `double`, `string` and `bool` stay, the C names; `float` and `str` (MEX also `logical` and `char`) are gone |
-| `ysp-stair`, `ysp-quest` | stair `rule`, `step_type`; quest `pf`, `select`, `tiebreak`: unchecked ints | wrapped in the classes, except quest's `policy` | Done 2026-12-14: `ysp-stair` 0.3.0.2, `ysp-quest` 0.7.0.2, MEX `ysp_stair` and `ysp_quest` 2.0.0 (docs/adapt.md). The aliases are gone. stair's `Event` is an `IntFlag` (`update()`); stair has no error-code set (no call returns one), and `strerror` is gone. quest's `Async.policy` is `ysp.rt.Policy`; `ErrorCode` for `Snapshot.update_rc` |
-| `ysp-serial`, `ysp-parallel` | serial `parity`, `stop_bits`, `flow`; parallel `backend`: unchecked ints (MEX serial takes names) | serial `get_lines()` and parallel `read_status()`, `read_control()` masks; policy ints | Done 2026-12-14: `ysp-serial` 0.7.1.1, MEX `ysp_serial` 3.0.0 (docs/serial.md); `ysp-parallel` 0.4.1.2, MEX `ysp_parallel` 2.0.0 (docs/parallel.md). Serial: `Parity`, `Flow`, the `IntFlag` `Line` (`get_lines()`); `stop_bits` stays an int, 1 or 2 (a count, as `data_bits`; the header has no 1.5). Parallel: `Backend`, the `IntFlag` classes `Status` and `Control`; a register read keeps the named bits only. The policy is `ysp.rt.Policy` in both ([Shared sets](#shared-sets)); `ASYNC_*` and the other flat constants are gone. A data byte and `LPT1` to `LPT3` (addresses) stay ints. MEX: names only; `'lines'`, status and control are cells of names; `ysp_parallel`'s bare-path `'open'` is gone (`'open', 'ppdev', path`) |
+| Module | Notes |
+|---|---|
+| `ysp-vis`, `ysp.gfx` | Text is in `ysp.gfx` (no `ysp.text` module). `space` and `cones` are `ysp.color`'s classes. `anchor` also takes an `(ax, ay)` pair: a point, not an enum |
+| `ysp-vis`, `ysp.video` | Python: `paused=True`. MEX takes `'paused'` as `resume`'s one name. A FRAME record's `decision` and `why` are numbers in both hosts |
+| `ysp-vis`, `ysp.screen` | `mark(phase)` takes a checked int. Records and events stay numbers; MEX `'constants'` gives their sets as structs. MEX options take names only (`ysp_mex_enum.h`) |
+| `ysp-rdk` | docs/rdk.md, "Enums". `Event` is an `IntFlag` for the bits of `events()`, which stays a uint8 array. `ysp.rdk.Aperture` is not `ysp.gfx.Aperture` (other members and values). MEX `'constants'` gives `Event` only |
+| `ysp-response` | `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s. `kinds=` and `trace_kinds=` take a `KindMask` (`IntFlag`, one bit per kind; `ALL` is 0xFFFF, the caller's kinds 9 to 15 too, not the union of the members). The caller's kinds and their bits: `Kind.user(n)`, `KindMask.user(n)`, `'user+n'` ([Caller-reserved ranges](#caller-reserved-ranges)). Events and `data_row()` stay numbers. `AXIS_*` stay int constants: a base that an SDL axis number is added to (`PEN` equals `PEN_PRESSURE`), not a set. The eye codes are `ysp.eye`'s `Eye` and `EyeControl` |
+| `ysp-color` | docs/color.md, "Enums". `LumMethod`, `Adapt`, `Plane`, `MapMethod`, `Gun` (`BLACK`, `R`, `G`, `B`, `WHITE`: the header names two of the five values, so an int for three and constants for two would be two spellings), `ErrorCode` (`Gamut.status`), and the `IntFlag` classes `Channel`, `ColorFlag`, `ConvertFlag`, `CalFlag`, `LumFlag`, `Can`; no flat constants. `symmetric` is a bool in both hosts (MEX: a logical). For an empty name slot, leave the argument out. MEX spells `display_p3` and `dkl_cart` as the table does. `convert_n()`'s flag bytes, the readings' gun column and a gamut's `below` and `above` stay numbers; MEX `'constants'` gives `Gun`, `Channel` and `ColorFlag` |
+| `ysp-aep` | docs/adapt.md, "Enums in the aep bindings". `Async.policy` is `ysp.rt.Policy` ([Shared sets](#shared-sets)). `ErrorCode` for `Error.code`, `Snapshot.update_rc` and `threshold_rc`; `Snapshot.proposed` stays an int (an index or a code). MEX has no `'strerror'` and no `'constants'` (no set in a numeric array) |
+| `ysp-timeline` | `Ease` keeps the header's names, one per curve. The GSAP names are a table in the READMEs, not members: an `IntEnum` alias is a second name for one member, which completion offers twice, and `power2.inOut` is not an identifier. A Bezier ease is the 4-tuple only (no `BEZIER` alone, no MEX `'curve'`). Endless cycles are `math.inf` (`Inf`); the op that sets a value is `SET_VALUE`. An event's kind and flags stay numbers. A user kind (16 to 255) is `Kind.USER` or `Kind.user(n)` (MEX `'user+n'`); an int is refused ([Caller-reserved ranges](#caller-reserved-ranges)) |
+| `ysp-dpx` | docs/dpx.md, "Enums" |
+| `ysp-trials` | docs/trials.md. `JitterDist` and `ColumnType` (ysp/table.h's `ytb_type`, not `ysp-dataset`'s column types). No aliases, no `FLAG_*` or `Trial.flags` (the eight bools say the same), no `BALANCE_*` (`balance()`'s keywords), no `DONE`, `ERR_*` or `strerror` (no call returns a code). `INVALID`, `REQUEUE`, `CONDITION` and `ANY_LEVEL` are int values: one special value of an int field each |
+| `ysp-audio` | docs/audio.md, "Enums". `Backend`, `Sample`, `Dist`, `Tier`, `OnsetFlag` (flag), `PosSource`, `StreamState`, `WavFormat`, all `ysp.audio`'s own: `Tier` is not `ysp.input.Tier` (`yau_tier` has `WEB`). `min_tier` takes `T1` to `T3`; leave it out for off. `preroll` is seconds only: `0` starts at once, `None` or left out is a quarter of the ring. `devices()`'s backend is a member, or `None` for a miniaudio backend the header does not drive. `ysp-vis` reaches an `Audio` through `ysp_audio_api.h` and passes no audio enum. `FOREVER`, `MAX_VOICES` and `MAX_CHANNELS` stay ints; MEX has no `'constants'` |
+| `ysp-rigfile` | The values that other modules take are their members ([Shared sets](#shared-sets)); `desc()` covers eye and dpx roles. `set_option()` takes the file's spelling |
+| `ysp-box` | `ysp.box` owns `Family`, `Op` and `Cap`, which `ysp.device` and `ysp.rigfile` use |
+| `ysp-rt` | docs/rt.md. `DirKind`, `FitMode`, `Policy` and the `IntFlag` `FitFlag` (what `Fit.add` returns); `FIT_POINTS` (a count) is an int. MEX `'fit_add'` takes a vector of pairs, so its bits stay numbers, one per pair; `'constants'` gives `FitFlag` |
+| `ysp-device` | docs/device.md, "Decisions". The caller's kinds 9 to 15 are `Kind.user(n)` and `'user+n'` |
+| `ysp-pack` | docs/pack.md. `Verify` and `Kind`; leave `verify` out for the default. `Entry.stream` says whether an entry is a stream (no `Entry.flags`, `F_STREAM` or MEX `flags` field) |
+| `ysp-dataset` | docs/dataset.md. `ColType`, `ysp/trials.h`'s `ytr_col_type` without `CHARS`: not `ysp.trials.ColumnType` (`ysp/table.h`'s `ytb_type`, other members and values). The names are the C names, `double`, `string` and `bool`; `float` and `str` (MEX also `logical` and `char`) are refused |
+| `ysp-stair`, `ysp-quest` | docs/adapt.md. No aliases. stair's `Event` is an `IntFlag` (`update()`); stair has no error-code set (no call returns one) and no `strerror`. quest's `Async.policy` is `ysp.rt.Policy`; `ErrorCode` for `Snapshot.update_rc` |
+| `ysp-serial`, `ysp-parallel` | docs/serial.md, docs/parallel.md. Serial: `Parity`, `Flow`, the `IntFlag` `Line` (`get_lines()`); `stop_bits` is an int, 1 or 2 (a count, as `data_bits`; the header has no 1.5). Parallel: `Backend`, the `IntFlag` classes `Status` and `Control`; a register read keeps the named bits only. The policy is `ysp.rt.Policy` in both ([Shared sets](#shared-sets)); no `ASYNC_*` or other flat constants. A data byte and `LPT1` to `LPT3` (addresses) stay ints. MEX: names only; `'lines'`, status and control are cells of names; `ysp_parallel`'s `'open'` takes `'ppdev', path` |
 
 ### Shared sets
 
@@ -1159,11 +1136,11 @@ other modules import the owner's class and do not re-export it.
 
 | Owner (distribution) | Classes | Used by |
 |---|---|---|
-| `ysp.input` (`ysp-input` 0.7.0.1) | `Kind` (with a caller-reserved range), `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.response`, `ysp.rigfile`, `ysp.screen`, `ysp.video` |
-| `ysp.rt` (`ysp-rt` 0.10.3.2) | `Policy` | `ysp.quest`, `ysp.aep` (`Async.policy`), `ysp.serial` and `ysp.parallel` (the async reader's and pulser's policy) |
-| `ysp.color` (`ysp-color` 0.4.1.2) | `Space`, `Cones` | `ysp.gfx` (`space=`, `cones=`, `color()`, `dir()`) |
+| `ysp.input` (`ysp-input`) | `Kind` (with a caller-reserved range), `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.response`, `ysp.rigfile`, `ysp.screen`, `ysp.video` |
+| `ysp.rt` (`ysp-rt`) | `Policy` | `ysp.quest`, `ysp.aep` (`Async.policy`), `ysp.serial` and `ysp.parallel` (the async reader's and pulser's policy) |
+| `ysp.color` (`ysp-color`) | `Space`, `Cones` | `ysp.gfx` (`space=`, `cones=`, `color()`, `dir()`) |
 | `ysp.gfx` (`ysp-vis`) | `Align` | `ysp.video` (`Movie.draw(place=, anchor=)`) |
-| `ysp.box` (`ysp-box` 0.3.1.3) | `Family`, `Op`, `Cap` (flag) | `ysp.device`, `ysp.rigfile` |
+| `ysp.box` (`ysp-box`) | `Family`, `Op`, `Cap` (flag) | `ysp.device`, `ysp.rigfile` |
 | `ysp.eye` | `Backend`, `Clock` | `ysp.rigfile` (an eye role) |
 | `ysp.dpx` | `Model`, `PixelMode` | `ysp.rigfile` (a dpx role) |
 
@@ -1204,9 +1181,9 @@ box device and a `ysp.rigfile.Family` (`LSL`, `EYELINK`, `PUPIL_NEON`,
   `before-test` (the precedent of `ysp-vis`) and the `python-stubs`
   job's install step.
 
-Why owners and not one class per module: a class per module (the first
-plan) made a member of one module's `Kind` fail another's `isinstance`
-check, so every boundary needed `other.Kind[k.name]`, a second spelling
+Why owners and not one class per module: a class per module makes a
+member of one module's `Kind` fail another's `isinstance`
+check, so every boundary needs `other.Kind[k.name]`, a second spelling
 at each call. Why a separate `ysp.input` and not `ysp.box` as the owner
 of the input sets: `ysp.eye` and `ysp.dpx` have no use for the box
 protocols.
@@ -1290,15 +1267,13 @@ assert k is yin.Kind(12) and k.name == "USER+4"
 
 Why pseudo-members: a member for each value (`USER_1` to `USER_239`)
 puts 239 names in completion and in `list(Kind)`. A plain int for the
-range (`ysp.timeline` 0.8.2.1) is a second spelling, which the type
-checker cannot check, and `ysp.device` 0.5.2.1 refused 9 to 15 for the
-lack of a member. `user(n)` keeps one spelling for each value, keeps the
+range is a second spelling, which the type checker cannot check, and no
+member at all refuses 9 to 15. `user(n)` keeps one spelling for each value, keeps the
 static type `Kind`, and makes nothing until a value is used.
 
 ## Reading buffers
 
-Since the CPython 3.11 floor (2026-12-15), a Python binding reads a
-buffer argument with `PyObject_GetBuffer`, which the Limited API has from
+A Python binding reads a buffer argument with `PyObject_GetBuffer`, which the Limited API has from
 3.11. The helpers are in `bindings/share/ysp_buf_py.h`
 (`ysp_pbuf_get`, `ysp_pbuf_c`, `ysp_pbuf_to`, `ysp_pbuf_bytes`,
 `ysp_pbuf_release`). The rules:
@@ -1306,8 +1281,8 @@ buffer argument with `PyObject_GetBuffer`, which the Limited API has from
 - **In place.** A C-contiguous buffer with the item format and the
   alignment that the header takes goes to the header as it is.
 - **One copy for other views.** A view that is not C-contiguous (flipped,
-  transposed, strided) is copied once into C order, so every input that
-  the 3.10 bindings took still goes in. The copy is the binding's own
+  transposed, strided) is copied once into C order, so every buffer
+  layout goes in. The copy is the binding's own
   gather: `PyBuffer_ToContiguous` allocates a second temporary of the
   same size for a strided view.
 - **Held for the call only.** The binding releases the buffer when the C
@@ -1322,17 +1297,17 @@ buffer argument with `PyObject_GetBuffer`, which the Limited API has from
   keep one copy. A `ysp.video` `Movie` takes its data as `bytes` only and
   keeps the object: `bytes` cannot change, so no copy is necessary.
 - **The same checks.** The format, item size and dimension checks, and
-  their errors, did not change. A format that the header does not take
-  is converted as before (`ysp.aep` reads a non-double buffer through
+  their errors, do not depend on the path. A format that the header does
+  not take is converted (`ysp.aep` reads a non-double buffer through
   `memoryview.tolist()`; `ysp.gfx` converts `uint8` RGB and float
   textures).
 
-The readers that read in place since 2026-12-15: `ysp.eye`
+The readers that read in place: `ysp.eye`
 `cam_feed` (also a crop of rows and columns, through the pitch);
 `ysp.gfx` textures (`uint8` with 1, 2 or 4 channels, `uint16`) and their
 `update`, number arrays (converted to doubles from the caller's memory,
 with no intermediate `bytes`), the font bytes;
-`ysp.video` `SeqWriter.write` (any buffer; 0.21.0.2 took `bytes` only);
+`ysp.video` `SeqWriter.write` (any buffer);
 `ysp.color` `convert_n` (float64 rows) and the `load` of a calibration
 and of a luminance; `ysp.quest` value arrays and `load`; `ysp.aep`
 `predict_p_many`, `predict_f_many` and `load`; `ysp.dpx` the M16 and C48
@@ -1341,15 +1316,15 @@ copied first); `ysp.audio` `Stream.write` (float32); `ysp.trials` a
 table's CSV, `Table.from_bytes`, record and update arguments, `load` and
 `restore`; `ysp.pack` `xxh64` and `entry_hash`; `ysp.serial` `Port.write`;
 `ysp.box` `decode`; `ysp.stair` `load`. `ysp.dataset` takes `bytes` only
-and read them in place before.
+and reads them in place.
 
 **The cost.** Intel Core i5-14500, Linux 6.11.5 (liquorix), CPython
-3.12.14, the extensions built `-O2` by setuptools, 2026-12-15, load
+3.12.14, the extensions built `-O2` by setuptools, load
 average 0.4 to 0.8, no other job. Each benchmark pinned to CPU 4 (a
 P-core), random `uint8` data, 2000 calls a run, 5 runs, the median of the
 run medians, two runs of the benchmark (the range of the medians). The
-copy is the release before the change (`ysp-eye` 0.5.1.1, `ysp-vis`
-0.21.0.2), in place is the release after (0.5.1.2, 0.21.0.3).
+copy is a build that copies the buffer into `bytes` first; in place is
+the current build.
 `cam_feed` ran on a WEBCAM tracker that is FAILED, as in
 [Eye trackers](#eye-trackers-yspeye-ysp_eye). The simulated display does
 no upload, so its numbers are the binding's own cost. The window is
@@ -1371,13 +1346,7 @@ This section is reference and explanation. A Python module with a stub
 ships `ysp-stubs/<name>.pyi` in its wheel: the types of each class,
 method, argument and result, with the docstrings. mypy and pyright check
 calls with it before a script runs, and an editor completes members and
-dict keys. `ysp.eye` was the first (2026-12-14); `ysp.input`,
-`ysp.box`, `ysp.device`, `ysp.dpx` and `ysp.rigfile` followed the same
-day, then `ysp.color`, `ysp.screen`, `ysp.gfx` and `ysp.video`, then
-`ysp.rt`, `ysp.rdk`, `ysp.response`, `ysp.timeline`, `ysp.trials`,
-`ysp.stair`, `ysp.quest` and `ysp.aep`, then `ysp.audio`, `ysp.pack`,
-`ysp.dataset`, `ysp.serial` and `ysp.parallel`, and `ysp.color` and `ysp.rt`
-got their remaining classes: every Python module has a stub. A stub imports the owners of the
+dict keys. Every Python module has a stub. A stub imports the owners of the
 classes it names (`import ysp.input`), so the owner's stub must be
 installed too.
 
@@ -1421,8 +1390,8 @@ each distribution that has a `ysp-stubs/*.pyi` in the checkout, runs
 `gen_stubs.py --check` on its modules, then mypy's stubtest from
 outside the checkout (it imports from the working folder first). A
 failure does not stop the other distributions; the job fails at the end
-and its summary names each failure. Until 2026-12-15 this was one job per
-distribution, each of which built all of them to check one. stubtest
+and its summary names each failure. One job per distribution would build
+all of them to check one. stubtest
 compares each parameter's name and kind with the function's
 `__text_signature__`, so every method of a module with a stub has a text
 signature in its docstring (`name($self, /, ...)` then `--`). Text
@@ -1504,267 +1473,45 @@ call can poll. [Conventions](conventions.md) lists the exceptions.
 ## Versions
 
 A Python distribution's version is its header's version. A change to the
-binding alone adds a fourth number, which counts such changes and goes away
-when the header's version moves: `ysp-serial` 0.5.0.1 is `ysp/serial.h`
-v0.5.0 with the change to seconds, and `ysp-parallel` 0.4.0.1 is
-`ysp/parallel.h` v0.4.0 with the same change, and so was `ysp-rdk`
-0.2.0.1 for `ysp/rdk.h` v0.2.0 (now 0.3.1, the header's v0.3.1). `ysp-serial` 0.5.0.2 is the second
-binding-only change to `ysp/serial.h` v0.5.0: the async reader. `ysp-serial`
-0.5.1 is `ysp/serial.h` v0.5.1 (a comment change) without a fourth number,
-and has the API of 0.5.0.2; 0.6.0 is `ysp/serial.h` v0.6.0 (`pulse_async`
-without I/O, the width from the onset write's start, `min_hold`), and
-0.6.1 is `ysp/serial.h` v0.6.1 (`Port.driver`, `Port.rts_via_dtr`, the
-`driver` key of `list_ports`); 0.6.2 was `ysp/serial.h` v0.6.2 (a pulse
-width near `INT64_MAX` saturates); 0.7.0.1 was `ysp/serial.h` v0.7.0
-(closing an exclusive port releases it on Linux); 0.7.1 was `ysp/serial.h`
-v0.7.1 (its documentation only); 0.7.2 is `ysp/serial.h` v0.7.2 (a
-timed `read(all=True)` and write read the clock before they look).
-`ysp-parallel` 0.4.1 was `ysp/parallel.h`
-v0.4.1, without the fourth number, 0.5.0 was `ysp/parallel.h` v0.5.0
-(a desc field that the backend does not read raises), and 0.6.0 is
-`ysp/parallel.h` v0.6.0 (`Port()` with no port named takes the only one
-listed; `Port.name`); 0.6.1 is v0.6.1 (a build fix). The MEX `ysp_parallel` is 2.1.0 with it (`'info'`). PEP 440 accepts the fourth
-number as a release segment, and 0.5.0.1 sorts after 0.5.0 and before
-0.5.1. A post-release (0.5.0.post1) was not used: it means "no code
-changed", and this change breaks the API. Each package's tests check that
-`__version__` equals the version in `pyproject.toml`.
+binding alone adds a fourth number, which counts such changes and goes
+away when the header's version moves: for example, 0.5.0.1 is the
+header's v0.5.0 with one binding change, 0.5.0.2 with two, and 0.5.1 is
+the header's v0.5.1. PEP 440 accepts the fourth number as a release
+segment, and 0.5.0.1 sorts after 0.5.0 and before 0.5.1. A post-release
+(0.5.0.post1) is not used: it means "no code changed", and a binding
+change can break the API. Each package's tests check that `__version__`
+equals the version in `pyproject.toml`. A move of the CPython floor is a
+change of the binding alone: each package whose header did not move gets
+the next fourth number. A change that leaves the object code as it is (a
+cast, a shared table recompiled with no change of behavior) keeps the
+number.
 
-On 2026-10-27 the floor moved from CPython 3.8 to 3.10 (3.8 is past its
-end of life): `Py_LIMITED_API` 0x030A0000, `cp310-abi3` wheels and
-`requires-python >= 3.10`. CI builds each wheel on CPython 3.10 and tests
-it there and on 3.14 (ysp-vis on 3.10 only). This is a change of the binding alone, so every
-package whose header did not move got the next fourth number:
-`ysp-aep` 0.16.0.1, `ysp-box` 0.3.1.1, `ysp-color` 0.4.0.1,
-`ysp-dataset` 0.2.0.1, `ysp-device` 0.5.1.1, `ysp-pack` 0.4.0.1,
-`ysp-parallel` 0.4.1.1, `ysp-quest` 0.7.0.1, `ysp-rdk` 0.3.0.1,
-`ysp-response` 0.7.0.1, `ysp-rigfile` 0.5.1.1, `ysp-rt` 0.9.1.1,
-`ysp-serial` 0.6.2.1, `ysp-stair` 0.3.0.1, `ysp-timeline` 0.8.1.2,
-`ysp-trials` 0.6.0.1, and `ysp-vis` went to 0.10.4 with `ysp/screen.h`. `ysp-audio` is 0.7.3, the
-header's (32-bit Windows, the same day). The MEX files did not change.
+The CPython floor is 3.11: `Py_LIMITED_API` 0x030B0000, `cp311-abi3`
+wheels and `requires-python >= 3.11`. The reason is `PyObject_GetBuffer`,
+which the Limited API has from 3.11: the bindings read the caller's
+buffers in place ([Reading buffers](#reading-buffers)). CI builds each
+wheel on CPython 3.11 and tests it there and on 3.14 (ysp-vis on 3.11
+only). Under that floor, CPython's headers drop the cast in
+`Py_INCREF()`, `Py_XINCREF()`, `Py_XDECREF()` and `Py_NewRef()`, and GCC
+14 refuses a `PyTypeObject*` there (GCC 12 and Clang only warn). So the
+bindings cast to `(PyObject*)`, and every `setup.py` passes
+`-Werror=incompatible-pointer-types` to GCC and Clang, so a local build
+fails as CI does.
 
-On 2026-12-15 the floor moved from CPython 3.10 to 3.11: `Py_LIMITED_API`
-0x030B0000, `cp311-abi3` wheels and `requires-python >= 3.11`. The
-reason is `PyObject_GetBuffer`, which the Limited API has from 3.11: the
-bindings read the caller's buffers in place ([Reading
-buffers](#reading-buffers)). CI builds each wheel on CPython 3.11 and
-tests it there and on 3.14 (ysp-vis on 3.11 only). Every package got
-the next fourth number: `ysp-aep` 0.17.0.2, `ysp-audio` 0.9.1.2,
-`ysp-box` 0.3.1.4, `ysp-color` 0.4.1.3, `ysp-dataset` 0.4.0.2,
-`ysp-device` 0.5.2.3, `ysp-dpx` 0.2.0.2, `ysp-eye` 0.5.1.2,
-`ysp-input` 0.7.0.2, `ysp-pack` 0.5.0.3, `ysp-parallel` 0.4.1.3,
-`ysp-quest` 0.7.0.3, `ysp-rdk` 0.3.1.2, `ysp-response` 0.9.0.3,
-`ysp-rigfile` 0.9.0.1, `ysp-rt` 0.10.3.3, `ysp-serial` 0.7.1.2,
-`ysp-stair` 0.3.0.3, `ysp-timeline` 0.8.2.3, `ysp-trials` 0.8.1.2 and
-`ysp-vis` 0.21.0.3. The MEX files did not change.
-Under that floor, CPython's headers drop the cast in `Py_INCREF()`, `Py_XINCREF()`, `Py_XDECREF()` and `Py_NewRef()`, and GCC 14 refuses a `PyTypeObject*` there (GCC 12 and Clang only warn). The same day, `ysp-device`, `ysp-dpx`, `ysp-eye`, `ysp-response`, `ysp-timeline` and `ysp-vis` got `(PyObject*)` casts, and every `setup.py` passes `-Werror=incompatible-pointer-types` to GCC and Clang, so a local build fails as CI does. The object code does not change, so these packages keep their numbers, as for the recompiled `ysp_enum_py.h` below (`ysp-eye` moved for another reason: 0.5.1.3).
+A MEX function has a version number of its own, apart from its header's:
+`'version'` returns it, and its second output is the version of the
+header in the build. The major number moves when a result changes type or
+an input that was taken is refused, the minor number when the function
+takes or gives more, and the patch number for a fix.
 
-A MEX function that reports a version has its own number, apart from
-its header's. `ysp_serial('version')` returns 3.0.0 (2026-12-14: enums
-as names only, group 4 below; 2.0.0, 2026-10-11:
-seconds and the async reader; v1 took milliseconds and microseconds and had
-`now_us`; 2.1.0, 2026-10-12: the `min_hold` setting; 2.2.0, 2026-10-12:
-`driver` and `rts_via_dtr` in `'info'`, `driver` in `'list'` and
-`'find'`), and its second output is the version of `ysp/serial.h` in the
-build. The MEX functions of 2026-10-25 (`ysp_rt`, `ysp_box`, `ysp_rdk`,
-`ysp_device`, `ysp_rigfile`, `ysp_response`, `ysp_timeline`,
-`ysp_dataset`, `ysp_pack`) do the same: `'version'` returns 1.0.0, and
-its second output is the version of the header. `ysp_dataset` is 1.1.0
-since 2026-11-18: frames.csv's `extension_s` (ysp/dataset.h 0.3.0); the
-Python `ysp-dataset` of the same change is 0.3.0, the header's. ysp/dataset.h
-0.4.0 (2026-11-18) adds `yds_stream_check()`, which neither binding wraps:
-`ysp-dataset` is 0.4.0, the header's, with no binding change, and the MEX
-`ysp_dataset` stays 1.1.0. `ysp_pack` is 1.1.0 since
-2026-10-26: `'verify'` of one entry hashes it under `'none'` too
-(`ypak_verify_entry()`, ysp/pack.h 0.4.0). `ysp_audio` is 1.0.2 since
-2026-10-27: WAV paths are passed as UTF-8 (`mxArrayToUTF8String()`;
-ysp/audio.h 0.7.3). It was 1.0.1 since
-2026-10-27: `Inf` as the timeout of `'wait'` is `INT64_MAX` ns (ysp/audio.h
-0.7.2; 1.0.0 passed 2^62 ns). `ysp_device` is 1.0.1 since 2026-10-27:
-`Inf` as the timeout of `'wait_running'` is `INT64_MAX` ns (ysp/device.h
-0.5.1; 1.0.0 passed `INT64_MAX / 2`). `ysp_timeline` is 1.1.0 since 2026-10-26: the shared table,
-`'pins'`, `ysp_timeline:busy`, and handles from `0x544C * 2^32 + 1`. The
-Python `ysp-timeline` of the same change is 0.8.1.1 (ysp/timeline.h
-v0.8.1), and `ysp-audio` is 0.7.2, the header's. `ysp_color` had
-no number of its own until 2.0.0 (group 4, below): `'version'` returned the
-header's. The adaptive MEX functions and `ysp_trials` had none either
-until 2.0.0 (group 3, below).
-
-`ysp-eye` is 0.12.1 (2026-12-21: the header's v0.12.1, the silence and stall checks' clock order; no binding change). 0.12.0 (2026-12-21: the header's v0.12.0; `error` gives a FAILED tracker's reason without reading the state first). 0.11.0.1 (2026-12-21: the header's v0.11.0; `wait_running()` picks its last 50 ms slice by the clock before the slice). 0.10.0 (2026-12-20: the header's v0.10.0 and `stats()["probe_backoffs"]`). 0.9.0 (2026-12-18: the header's v0.9.0; `dummy` on a backend but EyeLink and `port` on EyeLink, the mouse or the webcam raise `Error`, and `address` is `""` for the mouse and the webcam). 0.8.0 (2026-12-16: the header's v0.8.0; a method or
-argument that works on one backend has the backend in its name, as the
-header's call: `eyelink_read()`, `eyelink_saved()`, `pupil_core_notify()`,
-`eyelink_restore=`, `stats()["eyelink_mode"]`; 0.7.0's names are gone).
-0.7.0 (2026-12-16: the header's v0.7.0, variable reads, save and restore,
-notifications, `commands=`). 0.6.0 (2026-12-15: the header's v0.6.0, `cal_shown()`;
-the fourth number goes away with the header's move). 0.5.1.3 (2026-12-15: binding change 3, a wait that the
-exit's close ends does not return). 0.5.1.2 (2026-12-15: binding change 2, the CPython 3.11
-floor, `cam_feed` reads the frame in place). 0.5.1.1 (2026-12-15: the
-header's v0.5.1 and binding change 1, the webcam: `Backend.WEBCAM`, `PixelFormat`, `cam=`,
-`cam_feed()`, `cam_lost()`, `cam_stats()`). 0.4.0 to 0.5.0 were the
-header's, with no binding change. 0.3.1 (2026-12-14: the header's v0.3.1, a fix in the
-EyeLink waits under `desc.now`; no binding change). 0.3.0 (2026-12-14:
-the header's v0.3.0, whose new `desc.cam.ort_api_base` the binding does
-not bind). 0.2.1.1 (2026-12-14:
-the header's v0.2.1, casts only, and
-binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
-`ysp.input`'s classes; 0.2.1 was the header's alone). 0.2.0.1 (2026-12-14): the enums as `IntEnum` and `IntFlag`
-members only, the flat constants and the `*_name` functions and fields
-removed, the stub `ysp-stubs/eye.pyi`; 0.2.0 was the header's,
-2026-12-13: `info()["serial"]`, the mouse emulation's backend, `mouse=`
-and `mouse_feed()`). `ysp_eye('version')` returns 3.1.1 (2026-12-21: `'error'` no longer reads the state first, ysp/eye.h v0.12.0; 3.1.0, 2026-12-20: `stats.probe_backoffs`, ysp/eye.h v0.10.0; 3.0.0, 2026-12-16: `'eyelink_read'`,
-`'eyelink_saved'`, `'pupil_core_notify'`, the open field
-`eyelink_restore`, `stats.eyelink_mode`; the major number moved because
-2.4.0's commands and field are renamed; 2.4.0, the same day: the
-header's v0.7.0 calls and the open field `commands`; 2.3.0, 2026-12-15: `'cal_shown'`; 2.2.0, 2026-12-14: backend `'webcam'`,
-the open field `cam`, `'cam_feed'`, `'cam_lost'` and `'cam_stats'`; 2.1.0,
-the same day: the input sets' names from the shared tables, which add `'user'` to `Kind` in
-`'constants'`; 2.0.0, the same day:
-enums as lower-case names only, in and out, `'strerror'` and the
-`*_name` fields removed, `'constants'` reduced to the numbers of the
-numeric arrays; the major number moved because results changed type, as
-`ysp_serial` 2.0.0 did; 1.1.0 added `info.serial`, the open fields
-`serial` and `mouse`, and `'mouse_feed'`), and its second output is the
-version of `ysp/eye.h`.
-`ysp-dpx` is 0.2.0.1 (2026-12-14: `ysp/dpx.h` v0.2.0, `stats()` has `flips`, `flips_failed`, `out_err` and `out_err_out`; 0.1.3.1: enums as members only, the stub; 0.1.3 is `ysp/dpx.h` v0.1.3, libdpx loaded with `RTLD_DEEPBIND` on glibc; 0.1.2 Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
-returns 2.1.0 (2026-12-14: the same four `'stats'` fields; 2.0.0: enums as names only, in and out; 1.0.1: the constants `ORIENT_REAR` and `ORIENT_CEILING`, which `test_mex_dpx.m` used and the table lacked), and its second output is the version of the header.
-
-Group 3 of the enum rollout (2026-12-14, [One way: enums](#one-way-enums))
-is binding change 1 of each header's version: `ysp-rdk` 0.3.1.1,
-`ysp-response` 0.9.0.1, `ysp-timeline` 0.8.2.1, `ysp-trials` 0.8.1.1,
-`ysp-aep` 0.17.0.1 and `ysp-rt` 0.10.3.1 (the `Policy` class and the
-stub); `ysp-stair` 0.3.0.2 and `ysp-quest` 0.7.0.2 (their second binding
-change, after the CPython 3.10 floor). The MEX `ysp_rdk`, `ysp_response`
-and `ysp_timeline` go from 1.0.0, 1.1.0 and 1.1.0 to 2.0.0; `ysp_trials`,
-`ysp_stair`, `ysp_quest` and `ysp_aep` had no number of their own and
-start at 2.0.0 (results changed type, so the major number of the
-version they would have had moves): `'version'` returns it, and its
-second output is the version of the header.
-
-Group 4, the last of the enum rollout (2026-12-14), is one more binding
-change of each header's version: `ysp-color` 0.4.1.2, `ysp-rt` 0.10.3.2,
-`ysp-pack` 0.5.0.2 and `ysp-parallel` 0.4.1.2 (the next fourth number);
-`ysp-audio` 0.9.1.1, `ysp-dataset` 0.4.0.1 and `ysp-serial` 0.7.1.1 (their
-first binding change on these header versions; `ysp-audio` now reports
-`__version__` as the header's version plus the fourth number). The MEX
-`ysp_audio`, `ysp_rt`, `ysp_pack` and `ysp_dataset` go to 2.0.0 and
-`ysp_serial` to 3.0.0 (results changed type); `ysp_color` and
-`ysp_parallel` had no number of their own and start at 2.0.0, with a
-`'version'` whose second output is the version of the header.
-
-The caller-reserved ranges (2026-12-14,
-[Caller-reserved ranges](#caller-reserved-ranges)) are one more binding
-change: `ysp-input` 0.7.0.1, `ysp-box` 0.3.1.3, `ysp-device` 0.5.2.2,
-`ysp-rigfile` 0.7.0.2, `ysp-response` 0.9.0.2 and `ysp-timeline` 0.8.2.2.
-`ysp-dpx`, `ysp-eye`, `ysp-vis` and the other modules that compile
-`ysp_enum_py.h` recompile it with no change of behavior and keep their
-numbers. The MEX `ysp_box`, `ysp_device`, `ysp_response` and
-`ysp_rigfile` go to 2.1.0: they take more names, and a result that was
-`''` is now `'user+n'`, still a name. `ysp_timeline` goes to 3.0.0: it
-refuses the numbers 16 to 255 that 2.0.0 took as a user kind.
-
-The enum change of 2026-12-14 ([One way: enums](#one-way-enums),
-[Shared sets](#shared-sets)) changed no header, so each Python
-distribution got the next fourth number and each MEX function whose
-results changed type the next major number: `ysp-input` 0.7.0 (new; the
-version of `ysp/input.h`, whose sets it holds), `ysp-box` 0.3.1.2,
-`ysp-device` 0.5.2.1, `ysp-dpx` 0.1.3.1, `ysp-rigfile` 0.7.0.1 and
-`ysp-eye` 0.2.1.1; MEX `ysp_box` 2.0.0, `ysp_device` 2.0.0, `ysp_dpx`
-2.0.0, `ysp_rigfile` 2.0.0 and `ysp_eye` 2.1.0 (its names were already
-names; `Kind` in `'constants'` gained `USER`). The ysp-vis turn of the
-same day: `ysp-vis` 0.21.0.2, `ysp-color` 0.4.1.1 (the owner of `Space`
-and `Cones`), and the MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
-`ysp_vis` 2.0.0 (from 1.7.1: results changed type, and a movie record's
-`decision` and `why` became numbers).
-
-`ysp-vis` is 0.23.0.1 (2026-12-20: the binding of `ysp/screen.h`
-0.23.0's display by name: `find_display()`, `Screen.display()` and
-`Display.x_display`; MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
-`ysp_vis` 2.1.0: `'find_display'`, `'display'`, a display row's
-`x_display`). 0.23.0 (2026-12-18: `ysp/screen.h` 0.23.0, a display by
-name and bounds and the display used, not bound; built on `ysp/audio.h`
-0.10.0, so `ysp-audio` `>=0.10,<0.11`). 0.22.0 (2026-12-17: `ysp/screen.h` 0.22.0, the input
-bridge's gate around SDL's quit; no change to the binding's API).
-0.21.0.4 (2026-12-15: built on `ysp/timeline.h` 0.9.0, so
-`ysp-timeline` `>=0.9,<0.10`). 0.21.0.3 (2026-12-15: the CPython 3.11 floor; buffers
-read in place; `SeqWriter.write` takes any buffer). 0.21.0.2 (2026-12-14: enums as `IntEnum` and `IntFlag`
-members only, `Space` and `Cones` from `ysp.color`, the stubs
-`ysp-stubs/screen.pyi`, `gfx.pyi` and `video.pyi`). 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an
-R32F scene, so `read_scene` gives green and blue 0 there; 0.21.0:
-`ysp/screen.h` 0.21.0 and `ysp/gfx.h`
-0.23.0, sub-frames for the PROPixx's QUAD4X and QUAD12X:
-`Gfx.set_subframes(n, period=None, latency=None)` (the QUAD layout of the
-scene, from `ygfx_subframes_quad()`; period and latency in seconds),
-`Gfx.subframe(k)` (a `Frame` whose onset is t_k), `Gfx.set_lut(lut,
-grey=False)`, the gfx option `output` (`'8'`, `'mono_pp'`, `'color_pp'`; `Output.BITS8`, `MONO_PP`, `COLOR_PP` since 0.21.0.2),
-and `Record.subframes_ns`, each sub-frame's onset, `()` for a record of
-another layout. `subframes_ns` is computed when the record is read, from
-the layout in force: `Screen.records()` called after `set_subframes()`
-gives `()` for the records flipped under the layout before, so read a
-block's records before the layout changes. An odd scene width or height
-is refused with the size (the quadrants need even ones); `mono_pp` and
-`color_pp` take an RGBA32F scene and are refused where the GPU cannot
-blend it. A layout other than the QUAD ones is not bound: no
-other device has one yet. `tests/test_gfx_sim.py` (`test_subframes`,
-`test_output_option`, `test_subframes_odd_size`) and `tests/test_window.py`
-(`test_subframes_in_a_window`: each square in its quadrant and channel,
-read back on the RX 6600). 0.20.0.5 was 2026-11-19: pack/layout 0.3.4, Skribidi patch
-0009: End in Skribidi's editor, which the binding does not call; the
-stamp lists nine patches. 0.20.0.4: pack/layout 0.3.3, Skribidi patch
-0008: faults of Skribidi's editor, which the binding does not call; the
-stamp lists eight patches. 0.20.0.3: pack/layout 0.3.2, Skribidi patch
-0007: text with a right-to-left override before Devanagari no longer
-gives a cluster of no codepoints; the stamp lists seven patches.
-0.20.0.2: pack/layout 0.3.1, whose stamp lists
-Skribidi patches 0005 and 0006; the text's layout does not change.
-0.20.0.1: color glyphs in the text: `ysp/gfx.h`
-0.22.0's paint records and pack/layout 0.3.0, COLR fonts in the emoji
-family and Skribidi patch 0004; a COLR font in a font list draws emoji in
-color, and an emoji no font has is counted in `missing`; the layout
-libraries' stale check now hashes pack/layout.c and pack/colr.c too.
-0.20.0 was `ysp/screen.h` 0.20.0, the extension
-phase: `PHASE_EXTENSION`, which `mark()` takes, and a `Record`'s
-`phases` of 7; `ysp/gfx.h` 0.21.0, rows and shared textures, which the
-binding does not use. 0.19.0.3 was pack/layout 0.2.0 and Skribidi patch
-0003, font fallback past the script, linked into the binding's text: a
-digit or punctuation mark in Hebrew or Arabic text comes from the next font
-of the list that has it, where it drew glyph 0. 0.19.0.2 was `ysp/gfx.h`
-0.20.1, the uniform block size by `glGetInteger64v`. 0.19.0.1 was 2026-11-11: `ysp/gfx.h` 0.20.0, `YGFX_CM`, which
-the binding's `units` option does not take yet. 0.19.0 was 2026-11-06: `ysp/screen.h` 0.19.0, Linux key
-tiers by stamp, which the binding does not use; `ysp/gfx.h` 0.19.0, the
-shape attribute `trim_set`, with which trim (0, 0) draws nothing; a gfx
-opened on a simulated display takes the screen's open option `size`,
-where it took 800 x 600, because `ygfx_open()` cannot see a simulated
-display's size. 0.18.0 was `ysp/screen.h` 0.18.0, whose new
-`desc.keep_synthetic`, `yscr_event_input_at()` and Linux `raw_mice`
-counts the binding does not use; pen events now carry SDL's `pen_state`
-in the event's `code` (`ysp/input.h` 0.6.0). 0.17.0.1 was the binding on
-Linux X11, with the open options `backend="glx_oml"`, `x_display` and
-`x11_override_redirect`; 0.17.0, 2026-11-05, was `ysp/screen.h` 0.17.0, the Linux X11 backend, with
-no change to the binding's calls): one distribution for three headers,
-so its version tracks `ysp/screen.h`'s, and a release for a change of
-`ysp/gfx.h` or `ysp/video.h` alone, or of the binding alone, adds the
-fourth number ([ysp-vis](#display-stimuli-movies-ysp-vis)). The binding
-links pack/layout and the vendored layout stack, so a change of either
-(a new `third_party/patches/` file or pin) changes what it draws and adds
-the fourth number too; `tools/vendor_vis.py` then reports the layout
-libraries as stale until they are built again (0.19.0.3 was the first such
-release). The MEX files embed the same layout and add the third number
-for it (1.4.1, the same release; not built or tested on the Linux
-desktop, where no MEX build runs). 0.10.1.1 was
-0.10.1 with phase B (the gfx and the movies), 0.10.2.1 was 0.10.2
-with phase C (the text), 0.10.4 was `ysp/screen.h` 0.10.4 with the
-CPython 3.10 floor, `ysp/gfx.h` 0.17.2 (text runs batched) and
-`ysp/video.h` 0.6.0 (UTF-8 paths, error codes), and 0.15.0 is
-`ysp/screen.h` 0.15.0, `ysp/gfx.h` 0.17.3 and `ysp/video.h` 0.7.0 with a
-macOS arm64 wheel (`cp310-abi3-macosx_14_0_arm64`), `caps()`'s `margin`
-and `os_input_stamps`, the open options `backend="metal"` and
-`color_depth`, the main-thread refusal, and `ysp-audio` 0.8 as the
-dependency. The MEX files of ysp-vis (`ysp_vis`,
-`ysp_screen`, `ysp_gfx`, `ysp_video`) are 1.7.1 (1.0.0 was phase A, 1.1.0
-phase B, 1.2.0 phase C, 1.2.1 UTF-8 paths, 1.3.0 macOS, 1.4.0 Linux X11,
-1.4.1 the layout's font fallback, 1.5.0 the extension phase: `'mark'`
-takes `'extension'`, a record's `phases` are 1 x 7 and the record row n x
-16; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1, whose stamp lists six Skribidi patches; 1.6.2 pack/layout 0.3.2, Skribidi patch 0007; 1.6.3 pack/layout 0.3.3, Skribidi patch 0008; 1.6.4 pack/layout 0.3.4, Skribidi patch 0009; syntax-checked only, no MEX build on the Linux desktop; 1.7.0 sub-frames: `ysp_gfx('set_subframes', g, n, period, latency)`, `'subframe'` (the slim frame of t_k), `'set_lut'` (3 x n, or n with `'grey'`), the gfx option `output`, and a record's `subframes_ns` (`[]` without a layout, so a record makes no array more); `gcc -fsyntax-only` against R2024a's headers only: MATLAB -batch did not start here (it opened its desktop sign-in) and Octave has no `mex`, so the new `test_mex_vis_gfx.m` block has not run; 1.7.1 ysp/gfx.h 0.23.1, M16 on an R32F scene and targets of format 0 RGBA32F under M16 and C48, syntax-checked only), one number for the four, because the thin files refuse a core
-of another build. 1.3.0 also fixes `ysp_gfx('free', obj)`, which read
-the handle's node after freeing it: on macOS the freed node's kind was
-gone, so the list or stimulus was not freed and its items kept their
-users (`test_mex_vis_gfx.m` failed there; Windows's heap kept the bytes).
+`ysp-vis` is one distribution for three headers, so its version tracks
+`ysp/screen.h`'s, and a release for a change of `ysp/gfx.h` or
+`ysp/video.h` alone, or of the binding alone, adds the fourth number
+([ysp-vis](#display-stimuli-movies-ysp-vis)). The binding links
+pack/layout and the vendored layout stack, so a change of either (a new
+`third_party/patches/` file or pin) changes what it draws and adds the
+fourth number too; `tools/vendor_vis.py` then reports the layout
+libraries as stale until they are built again. The MEX files of ysp-vis
+(`ysp_vis`, `ysp_screen`, `ysp_gfx`, `ysp_video`) have one number for the
+four, because the thin files refuse a core of another build. They embed
+the same layout and add the third number for a change of it.
