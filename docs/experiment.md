@@ -1,16 +1,21 @@
-# ysp/experiment.h
+# ysp/experiment.h design notes
 
-Status: v0.4.0, 2026-11-12. The header's top comment is the reference for
+This note explains why `ysp/experiment.h` has its current form and
+records what was measured. The header's top comment is the reference for
 the calls (USAGE, THE CHECKED FORM, REFUSALS, THE HOST, CANONICAL BYTES,
-BOUNDS AND MEMORY). This page records why the header exists, the format's
-defaults table, the decisions, and the results.
+BOUNDS AND MEMORY). How-to guides and the format references come first,
+then the gaps and readings of the format, the limits, the Decisions table
+and the Measurements.
 
 The loader reads a definition of format version 1 or 2
 ([experiment_format.md](experiment_format.md), parts 2 and 3) into a
 checked, fully defaulted form. It does not lower the form to ysp/trials.h,
 ysp/timeline.h, ysp/gfx.h, ysp/response.h or ysp/sig.h, and it runs nothing.
-The player (0.4.0) lowers both versions; version 2 runs on `--sim` when it
-has a signal role (G18).
+The player lowers both versions; version 2 runs on `--sim` when it has a
+signal role (G18).
+
+The measurements come from the Linux desktop (an Intel i5-14500 with
+Debian 12 and gcc 12.2) unless a row names another machine.
 
 ## How-to: load a definition
 
@@ -87,7 +92,7 @@ block refuses a required role with no adapter, a relative adapter under
 `position2d` without `allow_relative`, and an adapter of another type or
 units, with a message the loader prefixes with the role's name. The bit
 `YEXP_CHECK_SIGROLES` is set in `report.run` or `report.skipped` only when
-the file has signal roles, so a version 1 file's report is as before. The
+the file has signal roles, so a version 1 file's report does not change. The
 check of a `recenter` on an absolute adapter is the player's, at run time
 (D19's note).
 
@@ -194,68 +199,7 @@ page and compares every row, and requires every row that version 2 adds
 to be in 3.17 or in its list of nine with a reason (a form's own key,
 a step's verb, the signal response's keys "as 2.6", `over`'s `outcome`).
 
-## Explanation: decisions
-
-| Question | Choice and why |
-|---|---|
-| Errors: first only, or many | Many. The first pass (JSON shape, keys, types, names, the steps of a template) collects all it finds, element by element; a second pass (references, scopes, lookups, the host) runs only when the first found none, so one mistake does not report twice, and it collects too. A fixed report of 32 diagnostics; the counts go on past it |
-| Where the defaults live | One table in the header, `yexp_row`, one row per key and section, with the default as JSON text. The header reads no other header at load (D2). `yexp_defaults()` gives it to a designer |
-| Which keys the loader knows | The table's. A key that no row of the section has is refused. A stimulus key against a header's table goes through `param()`: the loader's table lists names and defaults only, so a designer with no gfx.h still gets the whole check of the file |
-| D2's open point: two texts of one double | One ID. A real goes through its double (`yjs_double()`, then `yjs_new_double()`), so `0.1` and `0.1000000000000000055` are one value, as the player reads them. An integer within int64 stays exact (a seed, a code). A number that `yjs_double()` cannot read (more than 19 significant digits, or out of range) is refused at load, naming the key, because its double is not defined |
-| One value, one form, one ID | A number whose exact decimal value is an integer in int64 range is that integer, whatever its spelling. Other reals go through the double. A real whose double is whole (above 2^53) is that integer too, because the canonical bytes hold it so. `"on": "s"` and `"on": ["s"]` write as `"on": "s"`; a choice of only a key writes as the bare string |
-| Negative values | Refused for every duration key and trigger code, literal or through a known `vars` value, except `minimum_valid_rt_s`: ysp/response.h 0.8.0 makes a negative value valid (docs/response.md) |
-| A variable's type | Checked where it is known: a literal or `choice` in `vars`, a session field, a jitter, a built-in, a rule variable, and a table column through `column()`. A table holds a boolean as an integer column of 0 and 1 only; a string column in an `if` is refused. An integer session field is accepted in `if` and `unless` (node and step): the player checks at session start that its value is 0 or 1. A rule variable's values are text; numeric text reads as a number |
-| `vars` that name each other | A real cycle search over the chain; a chain that ends is valid up to 64 |
-| A stagger on one stimulus | Valid, and left out of the canonical bytes, because it has no effect there |
-| Rules text | One statement per array element (D5): a line break inside an element is refused, or `["a", "b"]` and `["a\nb"]` would be two spellings with two IDs |
-| One cause, one error | An element that fails the first pass keeps its name, so a reference to it is not reported as dangling. A set refused whole makes its names unknown, and they are not reported either |
-| Duplicate names in a list | Linear (a stamp per name, or a sort), so a valid definition at the stated limits stays inside the work budget. A leaf costs what its own template names |
-| A response's `from` | Must be shown by a step in `events`. The response is armed at the first frame and timed from that onset, so a stimulus shown only in `after` is refused as well |
-| What a step can set | Float channels only: gfx's float fields and rdk's three update floats. `layer`, integers, `density`, `lead` and `db` are read once |
-| A key at its default in the canonical bytes | Left out, including a set that becomes empty (`display: {}`) and `record` when it equals its computed default. The form is the same whether the key is written or left out, so the round trip holds and a written default gets the same checks as a left-out one |
-| `note` in a named set | A string-valued `note` in `stimuli`, `trials`, `methods`, `devices`, `vars`, `columns`, `data` and `session.fields` is the set's note, as D1 says for any object. A member called `note` whose value is not a string is an ordinary member, so `"stimuli": {"note": {"kind": "shape"}}` is valid. In a lookup's `map`, `note` is an ordinary level key |
-| Roles: `required` by default | `true`. Refuse a session with a required role unbound rather than run without its data. devices_spec 11.1 has one role of each spelling |
-| `name` on a node | Required. A node's path names it in data and seeds (D8) |
-| `session.fields` without `participant` | Refused, because a leaf's rules take the participant from it (2.4) |
-| A container's `rules`, `tracks`, `interleave`, `track_rate`, `requeue` | Refused: only a leaf opens a `ytr_trials` (2.4), and a container's rows run in table order |
-| `$contrast_shown` with two stimuli with `{"michelson": ...}` shown in one trial | Refused: the variable has one value |
-| A variable's `phase` | Session fields at session start; a container's table columns at a child node's start; a leaf's columns, `vars`, jitters and built-ins at trial start; `response`, `rt_s`, `responded`, `correct` and `outcome` in `after`; `estimate` only in `columns` (2.3: after the update, which is after `after`) |
-| Step `set` and `to` | Numeric properties only: a timeline channel carries a float; a resource, a layout key or an enum is fixed at load |
-| `$response` in `response.trigger.code` | Known there, in a lookup: a response rule's code is per choice (G8). A bare `$response` is refused: it is text, and a code is a number (v0.1.1) |
-| A leaf with `tracks` on a template with no `response` or no `key_answer` | Refused (v0.1.1): a method hears only through a response and needs its correctness |
-| A template's `outcome` | `"correct"`, an integer or a boolean, directly or through a variable or lookup (`""` is the written default with no response). Text and a non-integer number are refused (v0.1.1): `ytr_update()` takes an integer |
-| `$rt_s` in a number or duration key | Refused (v0.1.1) where a trial with no press reads it: it has no value on a timeout. Valid (v0.1.2) where only a press reaches it: `outcome`, `method_value`, the steps of `{"if": "$responded"}` or `{"if": "$correct"}`, and a lookup's entry that only a press selects (`"true"` of `$responded` or `$correct`, `"correct"` or `"wrong"` of `$outcome`, a key of `$response`). Valid when the response has no deadline (`duration_s` 0). Valid in `columns`, where the cell is empty |
-| The empty string as a level | A lookup by `$response` needs a `""` key when the response can time out, and a lookup by `$outcome` a `"timeout"` key. A lookup by `$method` needs a `""` key on a leaf with both `tracks` and a table (v0.1.1). Where only a press reaches the lookup (the places in the row above) `$response` has no `""` level, `$outcome` no `"timeout"` and `$responded` no `"false"`; where only a track trial reaches it (`method_value`, an entry of `$method` for a method's name) `$method` has no `""` level (v0.1.2). A response's `trigger` code needs none: it is sent only for a press. The player evaluates a lookup's selected entry only, so an entry that cannot be selected never runs |
-| The levels of `$outcome` | `"correct"` and `"wrong"` with a `key_answer`, `"responded"` without one (the player's value: a press is neither correct nor wrong), and `"timeout"` when the response can time out (v0.1.3). Before v0.1.3 the loader asked for `"correct"` and `"wrong"` keys that a template with no `key_answer` never reaches, and none for `"responded"` |
-| A lookup by `$response` with no `choices` | Refused (v0.1.1): any key can be pressed, so the map cannot name them |
-| `$level` on a leaf with both `tracks` and a table | Refused in a number key (v0.1.1): empty on a condition trial. Valid where only a track trial reaches it (v0.1.2): `method_value`, and an entry of a lookup by `$method` for a method's name, also through `vars` |
-| A template's step table: sized for the longest list, or from its own steps | From its own steps. Measured: a table for the longest list cost about 41 KB a template (1024 templates: 42 MB); sized from the template's steps, about 530 bytes (1024 templates in a 22,620-byte file: 587,854 bytes). See [v0.1.0 to v0.2.0](#v010-to-v020) |
-| A response whose `minimum_valid_rt_s` is at or past its `duration_s` | Refused at load, by name. Measured on the Linux desktop: both players loaded such a file, and a silent participant ran to the session's budget, since the collector refused the window. See [the window with no time](#v051-a-window-with-no-time-2026-11-12) |
-| A cycle of states with no wait (F26): a three-level walk, or SURE and MAYBE waits with an SCC pass | The SCC pass. The walk missed a cycle when two cycles needed different variables, and a `stay_s` from a lookup (each case is a refusal file in the tests). See [F26 by SURE and MAYBE](#v050-f26-by-sure-and-maybe-f37s-variable-duration-2026-11-12) |
-| A walk2d's `step` against half the box's diagonal: squares or `hypot()` | `hypot()`, as ysp/trials.h. The squares underflowed for a box of 1e-200 (every step refused) and overflowed for one of 1e200 (every step accepted). See [a walk's box by hypot()](#v031-a-walks-box-by-hypot-2026-11-11) |
-| Large version 2 charts: work in the closure, the shared exits and `requeue_outcomes` | Linear. Measured on the Linux desktop (i5-14500, gcc 12.2 `-O2`, best of 5): 4,096 `requeue_outcomes` against 4,000 exits 2,031.2 ms quadratic, 146.5 ms linear; see the row "Linear work on large charts" below and [format version 2](#v030-format-version-2-2026-11-11) |
-
-### Version 2 (v0.3.0)
-
-| Question | Choice and why |
-|---|---|
-| One table or two | Two arrays that share their large blocks through macros: `yexp_defaults(1)` returns exactly the rows of v0.2.0, so a version 1 file reads as before; version 2's array is version 1's with part 3's changes and the new sections. The loader picks the array by the file's `version` |
-| A version 1 file's bytes and ID | Unchanged: it loads with the version 1 table and writes `"version": 1`. 3.2's migrated bytes come from `yexp_migrated()`, so the stored ID (D12) stays the version 1 bytes' and the migrated one is new |
-| Where names resolve | In the first pass: a template's names (states, flags, controls) are collected before its keys are read, so a key can name what comes later in the file. A name resolves to what it is (`yexp_ref`); each key then says what it takes (3.9's table), and the message says both |
-| A top-level control's names | Only what every template has: signal roles, stimuli, other top-level controls (finding F1). Resolved once, not per template |
-| What a template's graph holds | Its controls and the top-level controls it names, directly or through another control (`uses_top`). The second pass checks a top-level control's variables in the leaves of those templates only, as only they build its nodes (3.6) |
-| `until` | Kept as a step (`YEXP_UNTIL`); the lowering splits the steps (3.11 rule 9). The loader checks where it may go and that its control has hits |
-| A cycle of the chart | Depth first over the edges that do not wait (finding F5), linear in states and exits; 4096 chained states load in the work budget |
-| The value forms | Read where 3.10 and 3.15 allow them, with their names resolved once the template's controls exist. A lookup's entry and a choice's value take none: one form per place, as the lowering builds one node per distinct form |
-| Variables of version 2 | A walk is its five variables `NAME_x` to `NAME_deg`, not `NAME`; a uniform of n 1 is a number, of n above 1 an array, read only by a moving target's `phases` of the same n. Their levels are not known at load, so a lookup by one is not checked |
-| Flags | Booleans that resolve in a state's steps, an exit's `if` and a column (finding F14) |
-| A rule of a literal, through a variable (fix round) | The same rule: a key above 0 (`radius`, `onset`, `speed_below`, `lag_s`, `speed_lag_s`, a signal_lost's `after_s`, `until`'s `timeout_s`, an exit's `after_s`) refuses a variable that can hold 0; a point (`about`, `center`, `origin`, `recenter`'s `to`) takes a variable that holds `[x, y]` (F8's length too); an outcome takes a variable that holds text, an integer or a boolean (F6) |
-| Linear work on large charts (fix round) | A template's top-level closure walks only what it names, a list kept as names resolve; its cycle walk only its own controls; state membership in shared exits is marked once; `requeue_outcomes` meets a sorted set of the exits' outcomes; a state listed twice in one `in` is refused. Each counts in the work limit |
-| The `outcome` default with states | `1` when the template has no `key_answer` (3.11), from the template's second `outcome` row; `"correct"` with one; written at its default it is left out |
-| A written `[]` for `events` or `after` beside `states` | The default, as D2 has it, so not "with events" |
-| The sigrole bit | Set only when the file has signal roles, so the reports of version 1 files and of hosts that predate it do not change |
-
-## Explanation: gaps found in the format
+## Gaps found in the format
 
 These are the places where the format is silent or ambiguous. The list
 gives the choice the loader made; a later version of the format can
@@ -286,11 +230,12 @@ decide otherwise.
 | 2.8 | a quest axis cannot express `param[].prior`, `nuisance` or `stim[].values` as a grid of points | refused | an object axis form |
 | D10 | "a trigger at its onset" with steps in `if` | an `if` body counts as inline; `wait_s`, `at_s` and `then` end the onset | say so |
 
-### Version 2 (v0.3.0, part 3 of the format page)
+### Readings of part 3
 
 Where part 3 is not exact enough to write the loader, the loader takes the
-reading below and marks it in the code as "finding Fn". The lines are of
-[experiment_format.md](experiment_format.md) at commit b838bca.
+reading below and marks it in the code as "finding Fn". A line number
+(l.) is the line of [experiment_format.md](experiment_format.md) when the
+reading was taken and can move; the section number is the reference.
 
 | Id | Section, line | Gap | Reading taken |
 |---|---|---|---|
@@ -309,36 +254,36 @@ reading below and marks it in the code as "finding Fn". The lines are of
 | F13 | 3.14 l.2041 | A walk's variable (`aim_x`) and a vars name of the same node | Refused as a duplicate |
 | F14 | 3.12 l.1997; D20 rule 10, l.456 | Where `$FLAG` reads | A state's steps, an exit's `if`, a column; not `events` |
 | F15 | 3.11 l.1892; 3.17 | 3.17 lists `over`'s `to` and not its `outcome` | Default none, as 3.11 says |
-| F16 | 3.11 "Outcome (D36)", l.1978; 2.3 l.994 | The levels of `$outcome` where exits set the outcome, and whether `$outcome` needs a response there | DECIDED (2026-11-11): the user accepted this reading; experiment_format.md has it under D36. In a template with states, or with an `until` that has `timeout_s` (D36 templates): every outcome an exit or an `over` can set (a literal's text, a variable's or a lookup's levels), `"timeout"` of an `until` with `timeout_s`, and, only where a trial can reach `end` with no outcome set, the response's levels (`correct` and `wrong`, or `responded`, and `timeout`) or `"done"` with no response. `$outcome` needs no response there. "Can reach `end` with no outcome set" is a search over the exits, `over` and step ends that set none (the latest outcome set wins, so one set stays set); a key response with `response_ends_trial` ends any state with none. The same set decides the `requeue_outcomes` warning |
+| F16 | 3.11 "Outcome (D36)", l.1978; 2.3 l.994 | The levels of `$outcome` where exits set the outcome, and whether `$outcome` needs a response there | Decided: experiment_format.md has it under D36. In a template with states, or with an `until` that has `timeout_s` (D36 templates): every outcome an exit or an `over` can set (a literal's text, a variable's or a lookup's levels), `"timeout"` of an `until` with `timeout_s`, and, only where a trial can reach `end` with no outcome set, the response's levels (`correct` and `wrong`, or `responded`, and `timeout`) or `"done"` with no response. `$outcome` needs no response there. "Can reach `end` with no outcome set" is a search over the exits, `over` and step ends that set none (the latest outcome set wins, so one set stays set); a key response with `response_ends_trial` ends any state with none. The same set decides the `requeue_outcomes` warning |
 | F17 | 3.14 l.2044 | A `walk2d` box of zero width or height with a `step` above 0: 3.14's rule (a step below half the diagonal) holds, but a drawn direction almost never keeps the point in the box | Accepted, as 3.14 reads; the session stops at run time after 10,000 draws with its named error |
 | F18 | 3.7 l.1713; 3.9 l.1828 | A movement's `from: "response"` names the movement's own hit: the window would open at the response it collects | Accepted, as 3.9's table allows `response` in `from`; the lowering meets it |
-| F19 | 3.7 movement, l.1717 (`onset`) | The collector's DISTANCE level is fixed when it opens, and `onset` takes a variable | The player (0.3.0): `onset` must be a number; a variable is refused at load, naming the movement |
+| F19 | 3.7 movement, l.1717 (`onset`) | The collector's DISTANCE level is fixed when it opens, and `onset` takes a variable | The player: `onset` must be a number; a variable is refused at load, naming the movement |
 | F20 | 3.11 `max_visits`, l.1897; D20 rule 12 | What the state row of the visit past `max_visits` is | A visit of no time, `code` -2, then `over`'s `to` and `outcome` |
 | F21 | 3.11 exit `if`, l.1906 | Whether a state whose instant exit is taken runs its steps | No: an instant exit is taken when the state starts, before its steps |
 | F22 | 3.13 the arm, l.2018 | The collector before the movements' `from` | Armed at the trial's first frame (which clears the last trial's result), again at `from`; the DISTANCE origin is the last derived event before the second arm |
 | F23 | 3.11 "Outcome", l.1989 (D36) | "a node with `requeue`": version 1 has only `requeue: no_response` | That key is the node's requeue for `requeue_outcomes` too |
 | F24 | 3.14 `uniform`, l.2040 | Among which variables `j` ranks | The uniforms the leaf draws (its template reads them), a name's nearest node first |
 | F25 | 3.18 visuomotor `--traj` cursor, l.2309 | "Plus 512 and 384" is not exact for the cursor | The program turns the hand about (512, 384) in window px and stores a float; the definition about (0, 0) in double. At the C file's 3 decimals 765 and 726 of 42,958 rows round the other way; `cursor_end_deg` 1 of 160 at 4 decimals |
-| F26 | D35 (f) l.822; 3.11 rule 9 l.1964; D20 rule 6 | A cycle whose waiting exit is a region that is already true at its arm (`entry` `now`, `stay_s` 0) moves at one time without end | DECIDED (2026-11-12, the user; experiment_format.md D20): such a region exit, own, shared or an `until`, does not count as one that waits, and a cycle with no other waiting exit is refused at load by name, telling the author to give the region `stay_s` above 0 (ysp/experiment.h 0.3.3). `v2_instant_shared.json` relied on the hazard: its until's region now has `stay_s` 0.05. Since 0.5.0 (2026-11-12) by one rule: each wait is SURE or MAYBE (a `signal_lost`; a region whose `stay_s` rounds to 0 ns; a `stay_s` that is not a literal, unless every leaf knows every value of it at load and each rounds above 0 ns), and an SCC pass refuses every cycle with no SURE wait, by name and reason. A session field's `stay_s` on such a cycle is refused at load. The player has no trial-start check; its stop is an internal guard sized from the template |
+| F26 | D35 (f) l.822; 3.11 rule 9 l.1964; D20 rule 6 | A cycle whose waiting exit is a region that is already true at its arm (`entry` `now`, `stay_s` 0) moves at one time without end | Decided (experiment_format.md D20): such a region exit, own, shared or an `until`, does not count as one that waits, and a cycle with no other waiting exit is refused at load by name, telling the author to give the region `stay_s` above 0. The rule: each wait is SURE or MAYBE (MAYBE: a `signal_lost`; a region whose `stay_s` rounds to 0 ns; a `stay_s` that is not a literal, unless every leaf knows every value of it at load and each rounds above 0 ns), and an SCC pass refuses every cycle with no SURE wait, by name and reason. `v2_instant_shared.json` gives its until's region `stay_s` 0.05 for that reason. A session field's `stay_s` on such a cycle is refused at load. The player has no trial-start check; its stop is an internal guard sized from the template |
 | F27 | 3.15 state rows, l.2079 | An events template's `until` parts have no state name | No state rows for an events template; a state's parts and waits are one visit, one row |
 | F28 | 3.15 `code`, l.2089 | The code of an `until`'s exits, which are in no list | Its `on` stays in the state (no row); its timeout has the code after the state's own and shared exits (and the response's) |
-| F29 | 3.7 trace, l.1776 | A frame row whose record comes after the next trial reset the graph's rings | Revised by the player 0.4.0: the row keeps its values read at `planned_s` (the rings empty at the reset) and waits for its record's `t_s`. The `flags` column's bits: 2, the values were read at `planned_s`; 1, `t_s` is empty (the record did not come within 0.5 s, `PL_OUT_WAIT_NS`, 30 frames at 60 Hz, the trial rows' bound; or it came with no onset; or the session ended first). So 0 to 3. On `--sim` every record comes before the reset (0 of 33,120 rows) |
+| F29 | 3.7 trace, l.1776 | A frame row whose record comes after the next trial reset the graph's rings | The row keeps its values read at `planned_s` (the rings empty at the reset) and waits for its record's `t_s`. The `flags` column's bits: 2, the values were read at `planned_s`; 1, `t_s` is empty (the record did not come within 0.5 s, `PL_OUT_WAIT_NS`, 30 frames at 60 Hz, the trial rows' bound; or it came with no onset; or the session ended first). So 0 to 3. On `--sim` every record comes before the reset (0 of 33,120 rows) |
 | F30 | 3.15 signal roles, l.2106 (D40) | The role samples as input rows of `events.csv` | Not written yet (D40: "It can wait"); `session.json` has `signal_roles` |
 | F31 | 3.19 item 1 | The samples file's time 0 | The first trial's first frame's onset in both programs (`trial_bimanual`'s mouse setup comes before it) |
 | F32 | 3.19 item 3; G18 | The `--sim` adapter | A relative role integrates raw mouse counts at `--sim-gain` units per count; an absolute role takes positions (pen events) times `--sim-gain` (1 by default) |
 | F33 | 3.18 visuomotor `move_tier`, l.2306 | Not "Same" with no response | The program writes the result's stamp tier also with no response (trial 2, the early move): 0; `rsp_tier` is empty there |
-| F34 | 3.11 rule 10, l.1966; 3.13 `response_ends_trial` | Whether the response exit that `response_ends_trial` adds makes a state "a state with exits"; what a response's deadline does to `on: "response"` exits; what happens when the states reach `end` while the response's window is open | DECIDED (2026-11-12, the user, "wait like version 1"; experiment_format.md D20): (1) the added exit does not make a state one with exits; (2) a press or the deadline takes the `on: "response"` exits, own, shared and the added one, the deadline with outcome `timeout` unless the exit gives one; (3) a trial whose states reach `end` while the window is open (its `from` shown, or shown by a table the trial ran and not removed, and the response not ended) waits for the response's end, then ends; a `from` never shown opens no window. The player's reading where the decision is silent: a window with no deadline that a press does not end is closed by the trial's end. The loader's rules agree with no change: the cycle rule and the F16 search count only the author's exits, and `timeout` was a level wherever a response exit with no outcome can reach `end` |
+| F34 | 3.11 rule 10, l.1966; 3.13 `response_ends_trial` | Whether the response exit that `response_ends_trial` adds makes a state "a state with exits"; what a response's deadline does to `on: "response"` exits; what happens when the states reach `end` while the response's window is open | Decided (experiment_format.md D20, "wait like version 1"): (1) the added exit does not make a state one with exits; (2) a press or the deadline takes the `on: "response"` exits, own, shared and the added one, the deadline with outcome `timeout` unless the exit gives one; (3) a trial whose states reach `end` while the window is open (its `from` shown, or shown by a table the trial ran and not removed, and the response not ended) waits for the response's end, then ends; a `from` never shown opens no window. The player's reading where the decision is silent: a window with no deadline that a press does not end is closed by the trial's end. The loader's rules agree: the cycle rule and the F16 search count only the author's exits, and `timeout` was a level wherever a response exit with no outcome can reach `end` |
 | F35 | 3.11 rule 9, l.1981; 2.5 `after` | An events template whose `until` times out before the response's `from` is shown | The events end there with outcome `timeout`; `after` follows at once, since the response can no longer end. A response whose `from` has landed, or that a part's table shows (it can land in the frame the events end), is waited for, as 2.5 says: `after` starts at the later of the events' end and the response's end. A part's change is no exit: earlier parts' events and tweens go on, as version 1's `to` runs into `after` |
 | F36 | 3.12 steps `set`, `to`, `then`; ysp/timeline.h TRACKS | A property that one state tweens and another sets by a constant | Refused at load, naming the property: a channel is driven by a track or by events, never both; version 1 refuses it within its one table, and across states it stopped the session at the second state's entry. Rule 8's stop keeps the tween's track, so the channel is never free for a set |
-| F37 | 2.6 `response_ends_trial`, `duration_s`, `max_responses`; 3.13 | A response that a press does not end, with no deadline and no count, has nothing that ends it | DECIDED (2026-11-12, the user; experiment_format.md 2.6 and 3.13): F37 applies to key responses only, refused at load by name in both versions (ysp/experiment.h 0.4.0). A signal-choice response's window with no deadline closes when the trial ends (the states or the events end it), so it cannot hang and is not refused. One good corpus file was such a key response: `v2_requeue_set.json` now gives `duration_s` 2. Since 0.5.0 (2026-11-12): a variable `duration_s` with a known value that rounds to 0 ns is refused in its leaf; a session field's 0 is refused by the player before the trial runs, by the template's name, in both versions |
+| F37 | 2.6 `response_ends_trial`, `duration_s`, `max_responses`; 3.13 | A response that a press does not end, with no deadline and no count, has nothing that ends it | Decided (experiment_format.md 2.6 and 3.13): F37 applies to key responses only, refused at load by name in both versions. A signal-choice response's window with no deadline closes when the trial ends (the states or the events end it), so it cannot hang and is not refused. The good corpus file `v2_requeue_set.json` gives `duration_s` 2 for that reason. A variable `duration_s` with a known value that rounds to 0 ns is refused in its leaf; a session field's 0 is refused by the player before the trial runs, by the template's name, in both versions |
 | F38 | 3.11 rule 8, l.1972 | An event of the state's steps due at the exact time of the exit taken | The player's reading: at the exit's time the exit wins. Events strictly before it happened and land in the frame's evaluate (a flag among them holds for the next state at once); events at or after it are removed. A hit enters a state between frames: its steps count from the hit's time and its after_s from the entry frame's onset (item 4, F3), so a step 0.31 s in and an after_s 0.3 can land 2 ms before the exit, and the step stays |
-| F39 | 3.11 rule 11; D20 rule 3 | A response that becomes final in a state entered after the response's time (its landing frame's record came after a timed exit or a hit moved the trial on) | The coordinator's reading (2026-11-12): the current state's response exit is taken at the later of the response's time and the state's entry, so no state row ends before it starts. A reading, not a decision. Made precise (2026-11-13, the coordinator; the player and the reference model at 69fc52b agree): "the state's entry" is the entry of the part that runs when the response becomes final: the wait's entry in an `until`, the part's entry after one (rule 9 makes the wait a state of its own for timing). Reason: a step of an earlier part can land between the press and the response becoming final (its landing frame's record comes a frame later); with the visit's entry the row's `end_s` would be before that step's onset, against rule 8, and the part's entry never puts a landed step after the exit (`vm_resp_part_entry`) |
-| F40 | D20 rule 2 and the amendment to rule 5; 3.11 rules 2 and 9 | An `after_s` of half a frame or less lands, by the lead rule, on the state's own entry frame, so a cycle of such exits moves without the clock moving | DECIDED (2026-11-12, the user; experiment_format.md D20): a timed exit (`after_s`, an until's `timeout_s`) is never taken on its state's entry frame; it lands on the later of its lead-rule frame and the frame after the entry frame. For an until's timeout the entry frame is the wait's own (rule 9 makes the wait a state). Only instant exits leave a state within its entry frame. The exit keeps its time (`end_s`). The loader needs nothing more: F26 already counts every `after_s` as a wait. Player 0.8.0 |
-| F41 | D20 rule 2, the F40 note; 3.11 rules 1 and 9 | A timed exit (`after_s`, an until's `timeout_s`) counted from its entry frame's onset can end before its state's entry: a state entered between frames by a timed exit sits on the nearest frame (the lead rule), whose onset can be before the entry, and the onset plus a short duration falls before the entry (the reference model's GAP after-before-entry; seed 315 and 15 others in 27,000 cases) | DECIDED (2026-11-13, the user, "clamp to entry"; experiment_format.md D20): the exit's time is the later of the entry frame's onset plus the duration and the state's entry time (for a timeout, the wait's entry). The landing frame is unchanged. The loader needs nothing. Player 0.10.0 (`v2_after_t()`) |
+| F39 | 3.11 rule 11; D20 rule 3 | A response that becomes final in a state entered after the response's time (its landing frame's record came after a timed exit or a hit moved the trial on) | A reading, not a decision: the current state's response exit is taken at the later of the response's time and the state's entry, so no state row ends before it starts. The player and the reference model agree on the precise form: "the state's entry" is the entry of the part that runs when the response becomes final: the wait's entry in an `until`, the part's entry after one (rule 9 makes the wait a state of its own for timing). Reason: a step of an earlier part can land between the press and the response becoming final (its landing frame's record comes a frame later); with the visit's entry the row's `end_s` would be before that step's onset, against rule 8, and the part's entry never puts a landed step after the exit (`vm_resp_part_entry`) |
+| F40 | D20 rule 2 and the amendment to rule 5; 3.11 rules 2 and 9 | An `after_s` of half a frame or less lands, by the lead rule, on the state's own entry frame, so a cycle of such exits moves without the clock moving | Decided (experiment_format.md D20): a timed exit (`after_s`, an until's `timeout_s`) is never taken on its state's entry frame; it lands on the later of its lead-rule frame and the frame after the entry frame. For an until's timeout the entry frame is the wait's own (rule 9 makes the wait a state). Only instant exits leave a state within its entry frame. The exit keeps its time (`end_s`). The loader needs nothing more: F26 already counts every `after_s` as a wait |
+| F41 | D20 rule 2, the F40 note; 3.11 rules 1 and 9 | A timed exit (`after_s`, an until's `timeout_s`) counted from its entry frame's onset can end before its state's entry: a state entered between frames by a timed exit sits on the nearest frame (the lead rule), whose onset can be before the entry, and the onset plus a short duration falls before the entry (the reference model's GAP after-before-entry; seed 315 and 15 others in 27,000 cases) | Decided (experiment_format.md D20, "clamp to entry"): the exit's time is the later of the entry frame's onset plus the duration and the state's entry time (for a timeout, the wait's entry). The landing frame is unchanged. The loader needs nothing. The player: `v2_after_t()` |
 
-## Known gaps
+## Limits and open items
 
-| Gap | Behavior |
+| Item | Behavior or state |
 |---|---|
 | A `set` or `to` of `visible` | Does not count as showing the response's `from`, so such a template is refused |
 | `"dims": []` with `lo` of length 2 | Reads as no dims given and is accepted |
@@ -347,188 +292,157 @@ reading below and marks it in the code as "finding Fn". The lines are of
 | Two templates' traces of one name | Compared by rate and items (name, lane, lanes); a top-level trace is one control, so it agrees with itself |
 | `display.units` `cm` without the rig's `view`, a `recenter` on an absolute adapter | The player's checks at a start (3.16, D19's note) |
 | A message about a lane | Names the role or control without its lane (`'hand' gives 1 lane` for `hand.x`) |
+| Lowering and running | The player ([player.md](player.md)) lowers the checked form. Version 2 is lowered and run on `--sim` ([player.md](player.md), "Format version 2"); its readings are F19 to F33 above |
+| A real run with a signal role | Needs the device's adapter in the rig profile's `signals`: raw mice and eye trackers have one; an absolute device's map (a pen) is not built (G18). The player's host supplies `sigrole()` from the profile's `signals`; on `--sim` it checks only the roles a profile has |
+| The pack tool's host | The pack tool calls `yexp_load()` and `yexp_canonical()` (pack.md 16). It supplies entries, columns, levels and `ytr_rules()`; the rig, the parameter tables and `ytl_check_ops()` are skipped at build |
+| The host's run-time checks | The player is the host that calls `ytr_rules()`, a dry `ytr_open()` and `ytl_check_ops()` at the variables' extremes; `tests/player/` runs them against real tables and a real rig profile |
+| Other platforms | No measurement on macOS, Windows or emcc. The unit test is not in the emcc CI list because it reads files; the compile check is |
+| Format gaps | G14 to G17 are closed; G18 to G20 are open |
 
-## Results
+## Decisions
 
-### v0.5.3: a finite test without isfinite() (2026-11-16)
+The loader's choices, and the options that a measurement reversed. A row
+marked "Not measured" is a choice made from the format and the headers.
 
-No behavior change. MinGW-w64's `isfinite()` macro has a branch for a
-float argument, and on a double that branch converts it to float.
-`-Wfloat-conversion` reports this, and CI's MinGW build of the player
-failed on the test of a uniform's width. `yexp__finite()` makes the same
-test with two comparisons.
+### Decisions: format version 1 and the loader
 
-### v0.5.2: an unused count (2026-11-16)
+| Option | Measured | Decision |
+|---|---|---|
+| Errors: first only, or many | Not measured | Many. The first pass (JSON shape, keys, types, names, the steps of a template) collects all it finds, element by element; a second pass (references, scopes, lookups, the host) runs only when the first found none, so one mistake does not report twice, and it collects too. A fixed report of 32 diagnostics; the counts go on past it |
+| Where the defaults live | Not measured | One table in the header, `yexp_row`, one row per key and section, with the default as JSON text. The header reads no other header at load (D2). `yexp_defaults()` gives it to a designer |
+| Which keys the loader knows | Not measured | The table's. A key that no row of the section has is refused. A stimulus key against a header's table goes through `param()`: the loader's table lists names and defaults only, so a designer with no gfx.h still gets the whole check of the file |
+| D2's open point: two texts of one double | Not measured | One ID. A real goes through its double (`yjs_double()`, then `yjs_new_double()`), so `0.1` and `0.1000000000000000055` are one value, as the player reads them. An integer within int64 stays exact (a seed, a code). A number that `yjs_double()` cannot read (more than 19 significant digits, or out of range) is refused at load, naming the key, because its double is not defined |
+| One value, one form, one ID | Not measured | A number whose exact decimal value is an integer in int64 range is that integer, whatever its spelling. Other reals go through the double. A real whose double is whole (above 2^53) is that integer too, because the canonical bytes hold it so. `"on": "s"` and `"on": ["s"]` write as `"on": "s"`; a choice of only a key writes as the bare string |
+| Negative values | Not measured | Refused for every duration key and trigger code, literal or through a known `vars` value, except `minimum_valid_rt_s`: ysp/response.h takes a negative value as valid (docs/response.md) |
+| A variable's type | Not measured | Checked where it is known: a literal or `choice` in `vars`, a session field, a jitter, a built-in, a rule variable, and a table column through `column()`. A table holds a boolean as an integer column of 0 and 1 only; a string column in an `if` is refused. An integer session field is accepted in `if` and `unless` (node and step): the player checks at session start that its value is 0 or 1. A rule variable's values are text; numeric text reads as a number |
+| `vars` that name each other | Not measured | A real cycle search over the chain; a chain that ends is valid up to 64 |
+| A stagger on one stimulus | Not measured | Valid, and left out of the canonical bytes, because it has no effect there |
+| Rules text | Not measured | One statement per array element (D5): a line break inside an element is refused, or `["a", "b"]` and `["a\nb"]` would be two spellings with two IDs |
+| One cause, one error | Not measured | An element that fails the first pass keeps its name, so a reference to it is not reported as dangling. A set refused whole makes its names unknown, and they are not reported either |
+| Duplicate names in a list | Not measured | Linear (a stamp per name, or a sort), so a valid definition at the stated limits stays inside the work budget. A leaf costs what its own template names |
+| A response's `from` | Not measured | Must be shown by a step in `events`. The response is armed at the first frame and timed from that onset, so a stimulus shown only in `after` is refused as well |
+| What a step can set | Not measured | Float channels only: gfx's float fields and rdk's three update floats. `layer`, integers, `density`, `lead` and `db` are read once |
+| A key at its default in the canonical bytes | Not measured | Left out, including a set that becomes empty (`display: {}`) and `record` when it equals its computed default. The form is the same whether the key is written or left out, so the round trip holds and a written default gets the same checks as a left-out one |
+| `note` in a named set | Not measured | A string-valued `note` in `stimuli`, `trials`, `methods`, `devices`, `vars`, `columns`, `data` and `session.fields` is the set's note, as D1 says for any object. A member called `note` whose value is not a string is an ordinary member, so `"stimuli": {"note": {"kind": "shape"}}` is valid. In a lookup's `map`, `note` is an ordinary level key |
+| Roles: `required` by default | Not measured | `true`. Refuse a session with a required role unbound rather than run without its data. devices_spec 11.1 has one role of each spelling |
+| `name` on a node | Not measured | Required. A node's path names it in data and seeds (D8) |
+| `session.fields` without `participant` | Not measured | Refused, because a leaf's rules take the participant from it (2.4) |
+| A container's `rules`, `tracks`, `interleave`, `track_rate`, `requeue` | Not measured | Refused: only a leaf opens a `ytr_trials` (2.4), and a container's rows run in table order |
+| `$contrast_shown` with two stimuli with `{"michelson": ...}` shown in one trial | Not measured | Refused: the variable has one value |
+| A variable's `phase` | Not measured | Session fields at session start; a container's table columns at a child node's start; a leaf's columns, `vars`, jitters and built-ins at trial start; `response`, `rt_s`, `responded`, `correct` and `outcome` in `after`; `estimate` only in `columns` (2.3: after the update, which is after `after`) |
+| Step `set` and `to` | Not measured | Numeric properties only: a timeline channel carries a float; a resource, a layout key or an enum is fixed at load |
+| `$response` in `response.trigger.code` | Not measured | Known there, in a lookup: a response rule's code is per choice (G8). A bare `$response` is refused: it is text, and a code is a number |
+| A leaf with `tracks` on a template with no `response` or no `key_answer` | Not measured | Refused: a method hears only through a response and needs its correctness |
+| A template's `outcome` | Not measured | `"correct"`, an integer or a boolean, directly or through a variable or lookup (`""` is the written default with no response). Text and a non-integer number are refused: `ytr_update()` takes an integer |
+| `$rt_s` in a number or duration key | Not measured | Refused where a trial with no press reads it: it has no value on a timeout. Valid where only a press reaches it: `outcome`, `method_value`, the steps of `{"if": "$responded"}` or `{"if": "$correct"}`, and a lookup's entry that only a press selects (`"true"` of `$responded` or `$correct`, `"correct"` or `"wrong"` of `$outcome`, a key of `$response`). Valid when the response has no deadline (`duration_s` 0). Valid in `columns`, where the cell is empty |
+| The empty string as a level | Not measured | A lookup by `$response` needs a `""` key when the response can time out, and a lookup by `$outcome` a `"timeout"` key. A lookup by `$method` needs a `""` key on a leaf with both `tracks` and a table. Where only a press reaches the lookup (the places in the row above) `$response` has no `""` level, `$outcome` no `"timeout"` and `$responded` no `"false"`; where only a track trial reaches it (`method_value`, an entry of `$method` for a method's name) `$method` has no `""` level. A response's `trigger` code needs none: it is sent only for a press. The player evaluates a lookup's selected entry only, so an entry that cannot be selected never runs |
+| The levels of `$outcome` | Not measured | `"correct"` and `"wrong"` with a `key_answer`, `"responded"` without one (the player's value: a press is neither correct nor wrong), and `"timeout"` when the response can time out. The loader asks for no key that a template cannot reach: no `"correct"` and `"wrong"` without a `key_answer` |
+| A lookup by `$response` with no `choices` | Not measured | Refused: any key can be pressed, so the map cannot name them |
+| `$level` on a leaf with both `tracks` and a table | Not measured | Refused in a number key: empty on a condition trial. Valid where only a track trial reaches it: `method_value`, and an entry of a lookup by `$method` for a method's name, also through `vars` |
+| A template's step table sized for the longest list | Linux desktop, gcc 12.2, 2026-11-09: about 41 KB a template (1024 templates: 42 MB); sized from the template's own steps, about 530 bytes (1024 templates in a 22,620-byte file: 587,854 bytes) | Reversed: each template's table is sized from its own steps ([Arena use](#arena-use)) |
+| A response whose `minimum_valid_rt_s` is at or past its `duration_s`, accepted | Linux desktop, 2026-11-12: both players loaded such a file, and a silent participant ran to the session's budget in version 1 and version 2, since the collector refused the window and kept the one it had (the reference model's probe10: `duration_s` 0.003, `minimum_valid_rt_s` 0.063). Of 2,530 definitions, the rule refuses none that loaded before it | Reversed: refused at load, by name (experiment_format.md 2.6; [Definitions a new refusal affects](#definitions-a-new-refusal-affects)) |
+| A cycle of states with no wait (F26) found by a three-level walk | Linux desktop, 2026-11-12: the walk missed a cycle when two cycles needed different variables, and a `stay_s` from a lookup (each case is a refusal file in the tests). Of 1,108 definitions, the SCC pass refuses 37 that the walk loaded, all test cases written to be refused | Reversed: SURE and MAYBE waits with an SCC pass ([F26](#readings-of-part-3), [Definitions a new refusal affects](#definitions-a-new-refusal-affects)) |
+| A walk2d's `step` against half the box's diagonal by squares | Computed in IEEE double (any machine): the squares underflowed for a box of 1e-200 (every step refused) and overflowed for one of 1e200 (every step accepted) | Reversed: `2 step < hypot(dx, dy)`, as ysp/trials.h |
+| Large version 2 charts: quadratic work in the closure, the shared exits and `requeue_outcomes` | Linux desktop (i5-14500, gcc 12.2 `-O2`, best of 5), 2026-11-11: 4,096 `requeue_outcomes` against 4,000 exits 2,031.2 ms quadratic, 146.5 ms linear | Reversed: linear; see the row "Linear work on large charts" and [Large charts](#large-charts) |
 
-No behavior change. The F26 cycle check counted each SCC's size and did
-not read it. Clang reports this with `-Wunused-but-set-variable`, and
-CI's clang build failed on it (`-Werror`); gcc 12.2 does not report it.
-The count is removed. Mutant f26-15 used it; it now reads the size as
-`sp - bottom`.
+### Decisions: format version 2
 
-### v0.5.1: a window with no time (2026-11-12)
+| Option | Measured | Decision |
+|---|---|---|
+| One table or two | Not measured | Two arrays that share their large blocks through macros: `yexp_defaults(1)` returns exactly version 1's rows, so a version 1 file keeps its meaning; version 2's array is version 1's with part 3's changes and the new sections. The loader picks the array by the file's `version` |
+| A version 1 file's bytes and ID | Linux desktop, 2026-11-11: every version 1 file's ID, golden dump and pack the same under the loader that reads version 2 ([Version 1 identity](#version-1-identity)) | Unchanged: it loads with the version 1 table and writes `"version": 1`. 3.2's migrated bytes come from `yexp_migrated()`, so the stored ID (D12) stays the version 1 bytes' and the migrated one is new |
+| Where names resolve | Not measured | In the first pass: a template's names (states, flags, controls) are collected before its keys are read, so a key can name what comes later in the file. A name resolves to what it is (`yexp_ref`); each key then says what it takes (3.9's table), and the message says both |
+| A top-level control's names | Not measured | Only what every template has: signal roles, stimuli, other top-level controls (finding F1). Resolved once, not per template |
+| What a template's graph holds | Not measured | Its controls and the top-level controls it names, directly or through another control (`uses_top`). The second pass checks a top-level control's variables in the leaves of those templates only, as only they build its nodes (3.6) |
+| `until` | Not measured | Kept as a step (`YEXP_UNTIL`); the lowering splits the steps (3.11 rule 9). The loader checks where it may go and that its control has hits |
+| A cycle of the chart | Not measured | Depth first over the edges that do not wait (finding F5), linear in states and exits; 4096 chained states load in the work budget |
+| The value forms | Not measured | Read where 3.10 and 3.15 allow them, with their names resolved once the template's controls exist. A lookup's entry and a choice's value take none: one form per place, as the lowering builds one node per distinct form |
+| Variables of version 2 | Not measured | A walk is its five variables `NAME_x` to `NAME_deg`, not `NAME`; a uniform of n 1 is a number, of n above 1 an array, read only by a moving target's `phases` of the same n. Their levels are not known at load, so a lookup by one is not checked |
+| Flags | Not measured | Booleans that resolve in a state's steps, an exit's `if` and a column (finding F14) |
+| A rule of a literal, through a variable | Not measured | The same rule: a key above 0 (`radius`, `onset`, `speed_below`, `lag_s`, `speed_lag_s`, a signal_lost's `after_s`, `until`'s `timeout_s`, an exit's `after_s`) refuses a variable that can hold 0; a point (`about`, `center`, `origin`, `recenter`'s `to`) takes a variable that holds `[x, y]` (F8's length too); an outcome takes a variable that holds text, an integer or a boolean (F6) |
+| Linear work on large charts | Not measured | A template's top-level closure walks only what it names, a list kept as names resolve; its cycle walk only its own controls; state membership in shared exits is marked once; `requeue_outcomes` meets a sorted set of the exits' outcomes; a state listed twice in one `in` is refused. Each counts in the work limit |
+| The `outcome` default with states | Not measured | `1` when the template has no `key_answer` (3.11), from the template's second `outcome` row; `"correct"` with one; written at its default it is left out |
+| A written `[]` for `events` or `after` beside `states` | Not measured | The default, as D2 has it, so not "with events" |
+| The sigrole bit | Not measured | Set only when the file has signal roles, so the reports of version 1 files and of hosts without `sigrole()` do not change |
 
-A reading of 2.6 that follows ysp/response.h, from the reference model
-(its probe10: `duration_s` 0.003, `minimum_valid_rt_s` 0.063). Both
-players loaded and packed such a file; a silent participant then ran to
-the session's budget in version 1 and version 2, since the collector
-refused the window and kept the one it had (measured on the Linux
-desktop before this change). The loader now refuses it by name
-(experiment_format.md 2.6). Linux desktop, gcc 12.2:
+### Decisions: portability
 
-| Check | Result |
-|---|---|
-| Unit test | 4,677 checks pass; `run_window` (9 documents in each version: literals below, at and past the deadline, no deadline, a variable on either side, two variables and a session field, which load) |
-| Corpus | 3 new refusal files: `window_no_time` (version 1), `v2_window_no_time`, `v2_window_no_time_signal` (a signal choice) |
-| What it refuses | 2,530 definitions (the repository's, the fuzz seeds, every `player_test.py` definition) loaded with 0.5.0 and 0.5.1: none newly refused; no version 1 file in the repository |
-| Mutants | win-01 to win-04 and win-06 killed (win-05 removed: with two variables the literal side reads as 0, so it refuses nothing); `experiment.toml` 315 of 315 as expected |
+| Option | Measured | Decision |
+|---|---|---|
+| `isfinite()` for the test of a uniform's width | CI's MinGW-w64 build of the player, 2026-11-16: MinGW-w64's `isfinite()` macro has a branch for a float argument, and on a double that branch converts it to float; `-Wfloat-conversion` reports it and the build failed | `yexp__finite()`: the same test with two comparisons |
 
-### v0.5.0: F26 by SURE and MAYBE, F37's variable duration (2026-11-12)
+## Measurements
 
-The final review's round. F26 is one rule (experiment_format.md D20, the
-implementation note): each wait is SURE or MAYBE, and an SCC pass refuses
-every cycle with no SURE wait, by name and the MAYBE wait's reason. It
-replaces the three-level walk of 0.4.0, which missed a cycle when two
-cycles needed different variables (the review's n1) and a `stay_s` from a
-lookup (n8). F37: a variable `duration_s` with a known value that rounds
-to 0 ns is refused in its leaf.
+### Arena use
 
-Linux desktop (i5-14500, Debian 12), gcc 12.2:
+The Linux desktop, gcc 12.2, the smallest fixed arena that loads each
+file, no host. A definition is read once per session: a load is not on
+the frame path, and no timing claim is made for it.
 
-| Check | Result |
-|---|---|
-| Unit test | 4,644 checks pass; `run_f26` (10 documents: a session field, levels, a lookup, a uniform, literals), `run_f26b` (over, two untils, a self-loop, a chain, the reason, one error for a cycle that never waits), `run_f37` (6 more documents, both versions) |
-| Corpus | 3 new refusal files: `v2_cycle_stay_session`, `f37_var_zero`, `v2_f37_var_zero`; 5 messages reworded (`v2_cycle_*`); every good file loads unchanged |
-| What the new rule refuses | 1,108 definitions loaded with 0.4.0 and 0.5.0 (the repository's 35, the fuzz seeds, every `player_test.py` definition of the old and the new suite): 37 load with 0.4.0 and not with 0.5.0, all test cases written to be refused (`rv4_7_session0`, `rv5_sess_maybe`, `rv5_n1_far2`, `rv5_n8_lookup`, `rv5_f37_var_v1`, `rv5_f37_var_v2`). No example, corpus file or fuzz seed |
-| Mutants | 310 of 310 as expected: f26-01 to f26-07 and f26-10 to f26-17 rewritten or new against the SCC pass, f37-03, f37-05, f37-06 new, v-49 and v-50 moved; f26-04 kept as equivalent (a definition with an error leaves `f26_` unset) |
+| File | Source bytes | Arena bytes |
+|---|---|---|
+| RDK worked example (format version 1) | 1,089 | 90,400 |
+| Stroop (format version 1) | 2,739 | 116,336 |
+| Visuomotor worked example (format version 2) | 4,005 | 137,920 |
+| Bimanual worked example (format version 2) | 5,670 | 174,832 |
 
-### v0.4.0: F37, F26 completed (2026-11-12)
+That is about 60 KB of work space and about 21 bytes per byte of source.
+The loader that read version 1 only (2026-11-09) used 88,762 and 115,906
+bytes for the two version 1 files; the context of the loader that reads
+version 2 (2026-11-11) holds the version 2 table's defaults and the
+template's names, about 1.6 KB more. On 2026-11-09 a template cost about
+530 bytes: 1024 templates in a 22,620-byte file took 587,854 bytes. With
+a step table sized for the longest list a template cost about 41 KB
+(1024 templates: 42 MB). Another job used the machine during that run.
+`report.arena_need` is the size of the request that failed, not the total
+a load needs.
 
-F37 (decided; key responses only, a signal choice's window closes with
-the trial): a key response that nothing ends is refused, in both
-versions; bad corpus files `f37_persist_forever` (version 1) and
-`v2_f37_persist_forever`. Of the repository's definitions only the good
-corpus file `v2_requeue_set.json` was such a response; it now gives
-`duration_s` 2 (its golden dump with it). No v1 file, example or player
-pack is refused. F26 completed: a `signal_lost` and a region whose
-`stay_s` rounds to 0 ns do not wait; a leaf whose levels for a variable
-`stay_s` that a cycle needs hold 0 is refused (`stay_cycle_`, a struct
-change). Linux desktop, gcc 12.2: the unit test passes; mutants f37-01,
-f26-05 to f26-07.
+### Large charts
 
-### v0.3.3: F26, a cycle on regions with stay_s 0 (2026-11-12)
+The Linux desktop (i5-14500), gcc 12.2 `-O2`, 2026-11-11, one fixed
+512 MiB arena, no host, best of 5 loads. "Quadratic" is the loader whose
+closure, shared-exit membership and `requeue_outcomes` check were
+quadratic; "Linear" is the current loader.
 
-The cycle rule (D20 rule 6, F26 decided): an exit or an until on a region
-with `stay_s` 0 does not wait. Linux desktop, gcc 12.2: three new refusal
-files (`v2_cycle_now`, `v2_cycle_now_shared`, `v2_cycle_until_now`, the old
-`v2_instant_shared`); `v2_cycle_over` keeps its message (the walk runs
-first without the F26 edges); `v2_instant_shared.json` gets `stay_s` 0.05
-and its golden dump; every other good file loads unchanged. Mutants
-`f26-01` to `f26-04`.
-
-### v0.3.2: a comment (2026-11-12)
-
-The header's STATUS comment: a version 2 file with no signal role runs in a
-real window too. No code change; the version moves because every change to
-a header does (the pack tool records the version, so pack IDs move).
-
-### v0.3.1: a walk's box by hypot() (2026-11-11)
-
-The loader's test of a walk2d's `step` against half the box's diagonal is
-`2 step < hypot(dx, dy)`, as ysp/trials.h 0.8.1's. The squares underflowed
-for a box of 1e-200 (every step refused) and overflowed for one of 1e200.
-Linux desktop, gcc 12.2: `run_walk_box` in the unit test, 6 boxes (tiny,
-huge and of 2, a step that fits and one that does not); mutants `v031-01`
-(the old test) and `v031-02` (the whole diagonal): 2 of 2 killed; the
-anchor of `v-78` follows the new line. No struct change.
-
-### v0.3.0: format version 2 (2026-11-11)
-
-Linux desktop, gcc 12.2, Release and the `sanitizers` preset (ASan and UBSan,
-built and run under `setarch -R`), on the corpus in `tests/experiment/`.
-
-| Check | Result |
-|---|---|
-| `tests/adapt/experiment_test.c` | 4,547 checks pass after the review's fix round (4,380 before it), as C and as C++17, Release and ASan with UBSan. 22 corpus files load with the test host and with none, each equal to its golden dump, its canonical bytes loading back to the same form, bytes and ID |
-| Version 1 identity | The 13 version 1 golden dumps of v0.2.0 and 208 of its 209 refusal messages are unchanged; `version_newer` is now version 3 (version 2 is read now). Every version 1 file's ID is the same. 14 version 1 files (the 13 and `visible_key`, new) give migrated bytes (3.2) equal to their bytes with `"version": 2` and no `visible`, which load as version 2 and give themselves back |
-| Version 2 corpus | The two worked examples of 3.18 (`v2_visuomotor` with its table `targets.pstb` in the test host and the two `"endpoint"` warnings that 3.18 expects, in its `.warn` file; `v2_bimanual`), and the valid but unusual shapes: `v2_retry` (a cycle with a waiting exit, `max_visits` and `over`, shared exits in several states, an instant chain through three states, a state with no exits in the middle, `until` and `after_s` in one state, a flag read in a later state, `requeue_outcomes`), `v2_forms` (nested `when`, a `when` in a column, `above`, top-level controls, a region on a signal, `recenter`, a frame trace, rotation and mirror by lookup, `uniform` and an events template with `until`), `v2_instant_shared`, `v2_requeue_warn` (its warning) |
-| Negative corpus | 190 version 2 files (26 from the fix round), one per refusal of 3.16 and of the loader's rules, each against its message, line and column (399 in all) |
-| Defaults | 484 keys of `yexp_defaults(2)` written at their default give the ID of the key left out (version 1: 462, as before); 75 keys of 3.17 read from the format page against the table; every row version 2 adds is in 3.17 but nine with a reason |
-| Mutants | `tests/mutate/experiment.toml`: 289 of 289 as expected: 287 killed, 1 by the time limit (r-44, as before), 1 kept as a survivor with its reason (w-18: a guard against a subtraction between two arrays, whose result the range check after it skips too). 118 are new (v-01 to v-95, and w-01 to w-23 of the fix round); 12 of version 1's anchors follow the code. `derive.toml`: 82 of 82. `player_host.toml`: h-v2-01 killed |
-| Compile checks | C99, C11 and C++17, warnings as errors, each loading a version 2 file too; `compile_windows_macros_c` and `_cxx` pass |
-| Full ctest (Linux, pack tool, layout and player, `DISPLAY` unset) | Release: 122 of 122. Sanitizers (built and run under `setarch -R`): 121 of 121. Before the fix round `test_player_shapes` failed 4 `--allow-below-tier` cases there: LeakSanitizer reported the `--field` names the player allocates, leaked on its early returns (from before this change); the player now frees them on every return |
-| Player data (`player_test.py`, 45 cases with the new `t_v2_refused`, and `compare.py`, from scratch folders, against b838bca's build) | 439 CSV files and 717 files in all identical. 94 `session.json` files differ in `headers.experiment` (0.3.0) and `pack_id` only, 4 of them also in `rig_profile_sha256` (the test writes its rig profile again, with its date); every `experiment_id` is the same |
-| Pack IDs | 110 version 1 packs: every entry but the manifest byte-identical (223 entries); each manifest, with `ypak 0.8.0` and `ysp/experiment.h 0.2.0` put back, is byte-identical to b838bca's, so its SHA-256, the pack ID, is too |
-| Pack tool | Both worked examples build into packs (the visuomotor one with its table, warning as 3.18 says); `test_pack_tool` builds a version 2 definition and checks its entry is the canonical bytes |
-| Player | A version 2 pack is refused by name, exit 1, no data: "the definition is format version 2; this player lowers version 1" |
-| Fuzzing after the fix round | 5,005,440 inputs under ASan and UBSan, 8 processes, with the review's 155 repro files added to the seeds: 428,252 loaded (115,447 version 1, migrated; 312,805 version 2), 4,577,188 refused, no report |
-| Fuzzing (`tests/fuzz/experiment_fuzz.c`, self-driven; seeds: every good file, the version 2 ones weighted, and the 164 version 2 refusals) | 20,002,560 inputs under ASan and UBSan (`setarch -R`, 8 processes, 21 minutes), each in a 32 MiB arena with the test host and again in a small arena with a misbehaving host: 1,806,207 loaded and round-tripped (979,919 version 1, whose migrated bytes loaded as version 2 and gave themselves back; 826,288 version 2), 18,196,353 refused, 4,292,217 runs out of memory in the small arena, no report. The target now also checks `yexp_migrated()` and reads the version 2 table's keys as words |
-| Coverage of the fuzz target (gcov, `-O0`, 500,320 inputs, 45,387 loads of which 20,739 version 2) | Header: 96.99% of 4,224 lines; 97.45% of 5,092 branches executed, 86.41% taken. Every version 2 function runs, on loads that succeed as well (`yexp_migrated()` 24,648 times). Not reached in version 2's code, among others: a `when` whose test is neither a name nor a signal form, a moving target's lane that is no object, a `mean` of roles of one type but not of 2 lanes, `states` that is no array, a point inside a lookup, and the NOMEM returns |
-
-Cost: a version 1 file takes about 1.6 KB more arena than in v0.2.0 (RDK
-90,400 bytes, was 88,762; Stroop 116,336, was 115,906): the context holds
-the version 2 table's defaults and the template's names. The visuomotor
-example takes 137,920 bytes for 4,005 bytes of source and the bimanual one
-174,832 for 5,670, measured as the smallest fixed arena that loads, no host.
-Large charts, Linux desktop (i5-14500), gcc 12.2 `-O2`, one fixed 512 MiB
-arena, no host, best of 5 loads, before and after the fix round:
-
-| File | Before | After |
+| File | Quadratic | Linear |
 |---|---|---|
 | 1,024 chained top-level controls, 16 templates naming the last (49 KB) | refused for the work limit, 58.4 ms | loads, 5.6 ms |
 | 4,096 states, 256 shared exits each listing one state 4,096 times (8.5 MB) | loads, 1,146.8 ms | refused (a state twice in one `in`), 147.9 ms |
 | The same, each `in` listing s0000 to s2047 once (4.8 MB) | 320.2 ms | 65.9 ms |
 | 4,096 `requeue_outcomes` against 4,000 exits with outcomes (2.4 MB) | 2,031.2 ms | 146.5 ms |
 
-No timing claim for the frame path: a load is not on it.
+### Version 1 identity
 
-### v0.1.0 to v0.2.0
+The Linux desktop, gcc 12.2, 2026-11-11: the loader that reads version 2
+against the loader that read version 1 only, on the corpus in
+`tests/experiment/`.
 
-On 2026-11-09, Linux desktop, gcc 12.2, on the corpus in `tests/experiment/`.
+- Every version 1 file's ID is the same. The 13 version 1 golden dumps
+  and 208 of the 209 refusal messages are the same; the one that changed
+  is `version_newer`, which names version 3.
+- 14 version 1 files give migrated bytes (3.2) equal to their bytes with
+  `"version": 2` and no `visible`; those load as version 2 and give
+  themselves back.
+- 110 version 1 packs: every entry but the manifest is byte-identical
+  (223 entries). Each manifest, with the pack tool's and the header's
+  version strings put back, is byte-identical, so its SHA-256, the pack
+  ID, is too.
+- The player's data (`player_test.py` and `compare.py`): 439 CSV files
+  and 717 files in all identical. 94 `session.json` files differ in
+  `headers.experiment` and `pack_id` only, 4 of them also in
+  `rig_profile_sha256` (the test writes its rig profile again, with its
+  date); every `experiment_id` is the same.
+- 484 keys of `yexp_defaults(2)` written at their default give the ID of
+  the key left out (version 1: 462).
 
-| Check | Result |
-|---|---|
-| `tests/adapt/experiment_test.c` | v0.1.3: 2115 checks and 13 corpus files pass (v0.1.0: 1933); the same as C and C++17; ASan and UBSan clean under `setarch -R`. v0.2.0 (2026-11-11, the AEP keys `hyperparams.*`, `hyperparams_min.*` and `hyperparams_max.*`; [experiment_format.md](experiment_format.md), 2.11): the same 2115 checks pass with the renamed corpus file and its golden dump |
-| Corpus | The four worked examples of 2.14, `examples/pack/stroop/`, a kitchen-sink file, a negative minimum RT, five `relax_*` files that v0.1.1 refused and v0.1.2 accepts, and `outcome_responded` (v0.1.3): each loads with the test host and with none, equal to its golden dump; canonical bytes load back to the same form and the same bytes and ID |
-| Negative corpus | 209 files in v0.1.3 (193 in v0.1.0), one per refusal, each compared with its message and its line and column |
-| A key at its default | 462 keys of the format's table: written out or left out gives the same ID |
-| Table against headers | 923 checks: `tests/adapt/experiment_tables_test.c` |
-| Fuzzing (`tests/fuzz/experiment_fuzz.c`, self-driven, token-level mutations of the corpus) | 20,401,998 inputs under ASan and UBSan (`setarch -R`, gcc 12.2) on the final header, each loaded twice: once in a 32 MiB arena with the test host, where any NOMEM is a failure, and once in a small arena with a misbehaving host. 1,947,618 inputs loaded and round-tripped, 18,454,380 refused, 4,143,833 runs out of memory in the small arena, no report. The first version's run found one bug, `-0` staying `-0.0` in the form; an independent review then found the type confusion on a non-string `note` and the other items that this version fixes |
-| Coverage of the fuzz target (gcov, `-O0`, 500,333 inputs, 47,678 loads) | Header: 97.75% of 2574 lines; 97.64% of 2879 branches executed, 88.02% taken. Not reached: the list and nesting limits, the work limit at its default (the target lowers it), and small accessors |
-| Mutants (`tests/mutate/experiment.toml`) | v0.1.3: 171 of 171 as expected (17 new for v0.1.2 and 2 for v0.1.3, all killed): 170 killed, 1 by the time limit (an endless `column()` with its bound removed) |
-| Compile checks | C99, C11 and C++17 with warnings as errors; the unit test also as C++17 under ASan and UBSan |
-| Full ctest (Linux, with the pack tool and layout, `DISPLAY` unset, so no window) | 117 of 117 |
-| Pack tool | `test_pack_tool`, `test_pack_import`, `test_pack_derive` and `test_layout` pass on the full tool and on the core tool; CI's `ypak verify`, `list`, `rebuild` and `trial_images --sim` lines pass; the full and the core tool give one `core.ysppak` |
+### Definitions a new refusal affects
 
-Cost: arena use on the worked examples is 89 to 116 KB (88,762 bytes for
-the 1,089-byte RDK file, 115,906 for the 2,739-byte Stroop file): about 60 KB
-of work space and about 21 bytes per byte of source. A template costs about
-530 bytes: 1024 templates in a 22,620-byte file take 587,854 bytes. The first
-version took about 41 KB per template (1024 templates: 42 MB), because each
-one reserved a table for the longest list; the table is now sized from the
-template's own steps. `report.arena_need` is the size of the request that
-failed, not the total a load needs. A definition is read once per session: a
-load is not on the frame path, and no timing claim is made here because
-another job was using the machine during the run.
+The Linux desktop, gcc 12.2. Each new refusal was run over every
+definition at hand (the repository's, the fuzz seeds, every
+`player_test.py` definition) with the loader before and after it.
 
-## Not done
-
-- The player ([player.md](player.md)) lowers the checked form and runs it
-  on the simulated display. A real window and a real device are not built.
-- The pack tool calls `yexp_load()` and `yexp_canonical()` from v0.8.0
-  (pack.md 16). It supplies entries, columns, levels and `ytr_rules()`; the
-  rig, the parameter tables and `ytl_check_ops()` are skipped at build.
-- The player is the first host that calls `ytr_rules()`, a dry `ytr_open()`
-  and `ytl_check_ops()` at the variables' extremes; `tests/player/` runs them
-  against real tables and a real rig profile.
-- No run on macOS, Windows or emcc. The unit test is not in the emcc CI
-  list because it reads files; the compile check is.
-- Version 2 is lowered and run on `--sim` by the player 0.3.0
-  ([player.md](player.md), "Format version 2"); its readings are F19 to
-  F33 above. A real run with a signal role needs the device's adapter in
-  the rig profile's `signals`: raw mice and eye trackers have one; an
-  absolute device's map (a pen) is not built (G18).
-- The player's host supplies `sigrole()` from the rig profile's
-  `signals`; on `--sim` it checks only the roles a profile has.
-- G14 to G17 are closed (ysp/gfx.h 0.20.0, ysp/trials.h 0.8.1, ysp/sig.h
-  0.4.1); G18 to G20 are open.
+| Refusal | Date | Definitions | Newly refused |
+|---|---|---|---|
+| A response window with no time (`minimum_valid_rt_s` at or past `duration_s`) | 2026-11-12 | 2,530 | none; no version 1 file in the repository |
+| F26 by SURE and MAYBE waits, and F37's variable `duration_s` | 2026-11-12 | 1,108 (the repository's 35, the fuzz seeds, the old and the new `player_test.py` suites) | 37, all test cases written to be refused (`rv4_7_session0`, `rv5_sess_maybe`, `rv5_n1_far2`, `rv5_n8_lookup`, `rv5_f37_var_v1`, `rv5_f37_var_v2`); no example, corpus file or fuzz seed |
+| F37, a key response that nothing ends | 2026-11-12 | the repository's | the good corpus file `v2_requeue_set.json` only; no version 1 file, example or player pack |

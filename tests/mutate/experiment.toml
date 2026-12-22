@@ -1,6 +1,6 @@
 # ysp/experiment.h mutants: refusals, the defaults, the canonical bytes, the
-# scopes and lookups, and the host's skip records. docs/experiment.md lists
-# the results.
+# scopes and lookups, and the host's skip records. docs/experiment.md has
+# the design.
 header = "ysp/experiment.h"
 
 [test.experiment]
