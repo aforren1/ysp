@@ -532,9 +532,13 @@ showed on the vblank after next at depth 1 (see [Windows: latency](#windows-late
 a backend that holds frames a depth too large costs latency only and one
 too small drops every frame, so 2 is the safe side. In the windowed
 COMPOSITION runs of
-[Windows: held frames under stress](#windows-held-frames-under-stress),
-the path went to overlay for 2 or 3 frames at the
-start and came back; the depth followed it both ways, with no drop.
+[Windows: held frames under stress](#windows-held-frames-under-stress)
+(Iris Xe laptop, 2026-10-09), the path went to overlay for 2 or 3
+frames at the start and came back, and the depth followed it both ways
+(4 depth changes per run). Those runs dropped 1 frame (holds, idle) and
+16 (holds with load, overruns and heavy frames; the fullscreen run of
+that kind, with no depth change, dropped 17). The records do not say
+which frames dropped, so a drop at a depth change is not ruled out.
 
 ### Early flips lower the depth (DXGI_FLIP)
 
@@ -4459,7 +4463,7 @@ The sections linked give the full runs.
 | Option | Measured | Decision |
 |---|---|---|
 | Own reader or SDL's relative mode | Not measured: relative mode hides the cursor and keeps it in the window, which traps the operator's mouse and ImGui | Own reader |
-| `RIDEV_INPUTSINK` | Iris Xe laptop, the prototype reader with the flag: it worked, but it took clicks made on other programs ([Raw mice](#raw-mice)) | Not used. Reports come only while this process is in front; an operator window of this process keeps it in front |
+| `RIDEV_INPUTSINK` | Iris Xe laptop (the doc's only Windows machine), the prototype reader with the flag: it worked, but it took clicks made on other programs ([Raw mice](#raw-mice)) | Not used. Reports come only while this process is in front; an operator window of this process keeps it in front |
 | Device filter | Windows lists 3 mice on the Iris Xe laptop, the same 3 SDL lists (a count of 31 came from a probe bug). Device 0 is system-synthesized: a precision touchpad's cursor, injected input, remote desktop | SDL's list; others flagged: a report from an unlisted device gets `YSCR_MOUSE_UNLISTED` and one `YSCR_EV_DEVICE` record ("raw, not in SDL's list") |
 | Relative mode | Iris Xe laptop, injected moves, 2026-10-08: relative mode takes the registration, and its end removes it for the process | Refused at open; suspended and renewed later |
 | Guard cost | Iris Xe laptop: `SDL_GetWindowRelativeMouseMode()` 23 ns; `GetRegisteredRawInputDevices()` 0.4 to 11 us; 291 ns per frame on average | Relative mode every frame, the registration on a change and every 30th frame |
