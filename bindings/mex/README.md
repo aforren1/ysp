@@ -1675,7 +1675,7 @@ numbers: `'constants'` gives the sets they use (`Kind`, `EventType`,
 `EventFlag`, `Tier`) as structs of numbers, and `UNC_MAX` and
 `SLOW_WRITE`. `'stats'` gives `family` and `kind` as names. A negative, NaN or Inf time, a value out of
 range, a fraction where an integer is needed and bytes that are not uint8
-raise `ysp_box:arg`. [docs/box.md](../../docs/box.md) has the tests.
+raise `ysp_box:arg`. [docs/box.md](../../docs/box.md) has the design.
 
 ## ysp_rdk
 
