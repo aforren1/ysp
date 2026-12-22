@@ -5,6 +5,12 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-22: gfx.h 0.23.2, outline.h 0.5.1, ysp-vis 0.24.2.1
+
+- Error texts say what is refused, not a version: a stereo mode other than
+  MONO, a SHAPE-only shape as an aperture, a font variation instance. The
+  error codes are the same.
+
 ## 2026-12-22: audio.h 0.10.3
 
 - ALSA exclusive output (AUTO on Linux) asks for the project rate: a rate

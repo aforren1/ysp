@@ -1130,7 +1130,7 @@ static inline int yrsp_set_landing(yrsp_collector* c, const ytl_event* fired, in
 
 #if defined(YSP_TRIALS_H_INCLUDED)
 #if YTR_VERSION_MAJOR == 0 && YTR_VERSION_MINOR < 7
-#error "ysp/response.h v0.8.1 needs ysp/trials.h v0.7.0 or later (ytr_data_col_settable)"
+#error "ysp/response.h needs ysp/trials.h v0.7.0 or later (ytr_data_col_settable)"
 #endif
 /* DATA: the result's columns for ysp/trials.h's data writer, in a
  * ytr_col array: { YTR_COL(row, correct, YTR_COL_BOOL), YRSP_DATA_COLS }.

@@ -2447,7 +2447,7 @@ replace = '''    if (0) {
 
 [[mutant]]
 id = "v031-01"
-name = "a walk2d step against the squares of the box (0.3.0's test)"
+name = "a walk2d step against the squares of the box"
 test = "experiment"
 why = "hypot(), as ysp/trials.h; the squares underflow for a tiny box and overflow for a huge one (run_walk_box)."
 find = '''!(2.0 * step->num < hypot(dx, dy))'''

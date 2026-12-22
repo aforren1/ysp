@@ -795,7 +795,7 @@ replace = '''        rc = v2_feed(p, f, t);
 
 [[mutant]]
 id = "v2-95"
-name = "the window's logs at 0.10.0's 1,024 calls"
+name = "the window's logs at the 1,024-call floor"
 test = "player"
 why = "Two 8 kHz mice put 1,067 calls in four 60 Hz frames; a full log clears the window, and a past arm right after falls back (t_v2_window_8k)."
 find = '''    c = reps * roles + frames * V2_WINDOW_FRAME_CALLS;'''
@@ -803,7 +803,7 @@ replace = '''    c = 0;'''
 
 [[mutant]]
 id = "v2-96"
-name = "the window's ring writes at 0.10.0's 16,384"
+name = "the window's ring writes at the 16,384 floor"
 test = "player"
 expect = "survived"
 note = "A guard: the measured writes stay under 16,384 on every case here (t_v2_window_8k: 5,088 at the full 1,024-call log; the bimanual example at 8 kHz: 10,776). The bound is for a graph with more rings downstream of a role."

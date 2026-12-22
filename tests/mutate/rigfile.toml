@@ -255,7 +255,7 @@ replace = '''        if (ro->family_id == YRIG_FAMILY_LSL && 0)'''
 
 [[mutant]]
 id = "rig-29"
-name = "a refused role's message not in the device's place (v0.3.0)"
+name = "a refused role's message not in the device's place"
 test = "rig"
 why = "yrig_open_device() has no err buffer: a role the profile refuses must still say why, in ydev_error(dev)."
 find = '''    if (yrig_desc(p, role, &d, dev->err, sizeof dev->err) != YRIG_OK) return false;'''

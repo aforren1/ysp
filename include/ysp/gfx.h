@@ -1,4 +1,4 @@
-/* ysp/gfx.h - v0.23.1 - public domain single-header stimulus graphics library
+/* ysp/gfx.h - v0.23.2 - public domain single-header stimulus graphics library
  *   (with MIT-licensed parts: see below)
  *
  *   Stimuli on GL ES 3.0, on top of ysp/screen.h: signed-distance shapes
@@ -1619,8 +1619,8 @@
 
 #define YGFX_VERSION_MAJOR 0
 #define YGFX_VERSION_MINOR 23
-#define YGFX_VERSION_PATCH 1
-#define YGFX_VERSION_STRING "0.23.1"
+#define YGFX_VERSION_PATCH 2
+#define YGFX_VERSION_STRING "0.23.2"
 
 #include "ysp/screen.h"
 #include "ysp/color.h"
@@ -6489,7 +6489,7 @@ static bool ygfx__open_a(ygfx_gfx* g, const ygfx_desc* d) {
         return false;
     }
     if (d->stereo != YGFX_MONO) {
-        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: only MONO in v0.1");
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: stereo: only MONO opens");
         return false;
     }
     if ((unsigned)d->units > (unsigned)YGFX_CM) {
@@ -7865,7 +7865,7 @@ static uint32_t ygfx__pack(ygfx_gfx* g, const ygfx_stim* s, float* b, ygfx__cmd*
         return g->builtin[YGFX__B_VECTOR];
     }
     if (s->shape > YGFX_MASK_TEX)
-        return ygfx__refuse(g, why, YGFX_ERR_ARG, "the v0.3 kinds are SHAPE kinds, not apertures");
+        return ygfx__refuse(g, why, YGFX_ERR_ARG, "a shape after MASK_TEX (RRECT to COMPOUND) is for the SHAPE kind, not an aperture");
     shape = ygfx__geom(g, s, &hx, &hy, sp);
     switch (s->kind) {
     case YGFX_SHAPE:

@@ -87,7 +87,10 @@
  * number belongs to one screen.h; a new screen.h drops it. While there is
  * one, an #error here stops the build at a new screen.h until someone
  * drops it; with none, there is no guard. */
-#define YV_VERSION YSCR_VERSION_STRING
+#if YSCR_VERSION_MAJOR != 0 || YSCR_VERSION_MINOR != 24 || YSCR_VERSION_PATCH != 2
+#error "ysp-vis: YV_VERSION's fourth number is for ysp/screen.h 0.24.2; screen.h moved: drop it (docs/bindings.md, Versions)"
+#endif
+#define YV_VERSION YSCR_VERSION_STRING ".1"
 
 #define YV_RECORDS 4096   /* flip records kept between records() calls */
 #define YV_EVENTS  1024   /* input events kept between poll() calls    */

@@ -25,9 +25,9 @@ replace = '#define YTR__REPAIR_TRIES 63'
 
 [[mutant]]
 id = "core-02"
-name = "v0.1 partner start k + s"
+name = "a repair's partner search starts at k + s"
 test = "trials"
-why = "The v0.1 repair's partner search starts one slot later than the draw says."
+why = "The repair's partner search starts one slot later than the draw says."
 find = 'j = (k + 1 + (s + step) % (n - 1)) % n;'
 replace = 'j = (k + (s + step) % (n - 1)) % n;'
 
@@ -369,9 +369,9 @@ replace = ''
 
 [[mutant]]
 id = "j-12"
-name = "jitter snapshot of a v0.1 desc saved as format 1"
+name = "the snapshot of a desc with jitters alone saved as format 1"
 test = "trials"
-why = "Format 4 marks the jitter sections; a v0.1 desc with jitters must not claim format 1."
+why = "Format 4 marks the jitter sections; a desc with jitters must not claim format 1."
 find = 't->v6 ? YTR__SNAP_FORMAT5 : t->n_jit > 0 ? YTR__SNAP_FORMAT4'
 replace = 't->v6 ? YTR__SNAP_FORMAT5 : (t->n_jit > 0 && t->v2) ? YTR__SNAP_FORMAT4'
 

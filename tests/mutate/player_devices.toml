@@ -616,7 +616,7 @@ replace = ''''''
 
 [[mutant]]
 id = "dv-68"
-name = "a box record's room is v0.8.0's"
+name = "a box record's room keeps two bytes for the numbers, not four"
 test = "devices"
 why = "ysp/device.h keeps two bytes for the numbers: a full record of 33 characters for \"key\" would end its text."
 find = '''    room = (size_t)CAP - 4 - w;
@@ -704,7 +704,7 @@ replace = ''''''
 
 [[mutant]]
 id = "dv-78"
-name = "an eye record's room is v0.10.0's"
+name = "an eye record's room keeps two bytes for the numbers, not four"
 test = "devices"
 why = "ysp/eye.h keeps two bytes for the numbers: a full record of 33 characters for \"cmd\" would end its text."
 find = '''    room = (size_t)CAP - 4 - w;
