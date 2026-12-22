@@ -1302,7 +1302,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 3 | `roles.trig.latency` | docs/device.md "Measurements" (a subsection for each box) and "What needs the user's hardware"; docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its Status line); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
 | 4 | none | docs/parallel.md (a new section); docs/status.md parallel row |
 | 5 | `roles.resp.bounds` | docs/box.md "Verification"; docs/device.md "Measurements"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
-| 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Results" (a new table beside "Real liblsl: Windows and WSL2") and "Not done"; net.h LIMITS; docs/status.md net row; README status word for net |
+| 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Measurements" (a new table beside "Real liblsl: Windows and WSL2") and "Not done"; net.h LIMITS; docs/status.md net row; README status word for net |
 | 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table, "What a loopback must measure", "Not done"; eye.h LIMITS; docs/player.md "Results" and "Not verified"; docs/status.md eye row; README status word for eye |
 | 8 | `signals.<role>.late_s`; the `tcp` option | docs/eye.md "What a device run must verify" (answer each item), "Measurements", "Not done"; the width limits in eye.h if the run changes them; docs/status.md eye row |
 | 9 | none | docs/eye.md "Webcam: results" and "Not done" |
