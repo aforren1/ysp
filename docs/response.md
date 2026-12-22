@@ -1016,7 +1016,7 @@ with MinGW-w64 gcc 16.1 (`-Werror`), MSVC 19.44 through CMake
 ## Response triggers (v0.7.0)
 
 Gap G8 of [experiment_format.md](experiment_format.md). The rule itself is
-`ysp/device.h`'s ([decisions](device.md#response-rules-v050)); this
+`ysp/device.h`'s ([decisions](device.md#response-rules)); this
 header has the three inline helpers that keep it in step with a
 collector.
 

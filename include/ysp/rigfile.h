@@ -1443,7 +1443,7 @@ static int yrig__wopen(const wchar_t* w, const wchar_t* mode, FILE** f) {
 
 /* MoveFileExW of tmp over path; 0 or the Windows error. A program that
  * has either file open without FILE_SHARE_DELETE (a virus scanner, an
- * indexer) makes it fail for a moment (docs/device.md, "A held profile").
+ * indexer) makes it fail for a moment (docs/device.md, "Saving the profile").
  * 5 tries, 10 ms apart, as ysp/dataset.h does. */
 static unsigned long yrig__replace(const wchar_t* wt, const wchar_t* w) {
     int tries;
