@@ -155,9 +155,11 @@ through ANGLE's pbuffer on the drawable's IOSurface
 pbuffer also puts GL's row 0 at the IOSurface's row 0, the top: a
 scissored clear of GL's row 0 read back as the IOSurface's first row
 (Apple M2, ANGLE from Electron 43.8.3). So the output stage writes the
-rows top-down on METAL too. No gfx frame has been drawn on macOS yet
-(the session was locked: docs/screen.md, "macOS: the header owns the
-CAMetalLayer").
+rows top-down on METAL too. On macOS, gfx frames are drawn by the
+bindings' window tests on the M2 Mac mini (Python through the wheel, and
+`test_mex_vis_gfx.m` and `test_mex_vis_window.m` in MATLAB R2026b:
+docs/bindings.md, "macOS: the main thread"). No gfx timing has been
+measured on macOS.
 
 ## Coordinates
 
