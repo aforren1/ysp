@@ -1,6 +1,6 @@
 # ysp/response.h mutants: the window and its bounds, onset refinement, held
 # keys, releases, crossings, the trace, the log reserve and sources. The
-# double-report rule's mutants moved to screen.toml (kd-, v0.2.0). docs/response.md lists the results.
+# double-report rule's mutants are in screen.toml (kd-).
 header = "ysp/response.h"
 
 [test.response]
@@ -228,7 +228,7 @@ find = '''                    yrsp__same_dev(c->held[k].device, h->device))
 replace = '''                    yrsp__same_dev(c->held[k].device, h->device))
                     (void)0;'''
 
-# --- devices (v0.1.1) -------------------------------------------------------
+# --- devices ---------------------------------------------------------------
 
 [[mutant]]
 id = "dv-01"
@@ -361,7 +361,7 @@ why = "Key names resolve to US-layout scancodes; a lookup off by one is a wrong 
 find = '''if (ch >= 'a' && ch <= 'z') { *sc = (uint32_t)(4 + ch - 'a'); *kc = (uint32_t)ch; return true; }'''
 replace = '''if (ch >= 'a' && ch <= 'z') { *sc = (uint32_t)(3 + ch - 'a'); *kc = (uint32_t)ch; return true; }'''
 
-# --- raw mice (v0.1.2) -------------------------------------------------------
+# --- raw mice --------------------------------------------------------------
 
 [[mutant]]
 id = "ms-01"
@@ -399,7 +399,7 @@ file = "ysp/input.h"
 find = '    return (uint8_t)(which ? 0 : YIN_TIER_3);'
 replace = '    return (uint8_t)0 * which;'
 
-# --- v0.1.4: SYNC in ALL mode ---------------------------------------------------
+# --- SYNC in ALL mode ------------------------------------------------------
 
 [[mutant]]
 id = "sync-01"
@@ -409,7 +409,7 @@ why = "A scanner pulse or a photodiode edge in an ALL_KEYS trial must not end it
 find = '    if (c->d.kinds == YRSP_KINDS_ALL) c->d.kinds = (uint16_t)(c->d.kinds & ~YRSP_KIND_BIT(YRSP_KIND_SYNC));'
 replace = '    (void)0;'
 
-# v0.3.0 conventions: messages and close.
+# Conventions: messages and close.
 
 [[mutant]]
 id = "conv-01"
@@ -427,7 +427,7 @@ why = "After yrsp_close() every call must be YRSP_ERR_STATE."
 find = '    if (c) c->ok = 0;'
 replace = '    (void)c;'
 
-# v0.4.0 the frame loop and the data columns (fl-).
+# The frame loop and the data columns (fl-).
 
 [[mutant]]
 id = "fl-01"
@@ -493,7 +493,7 @@ why = "landing_residual is the plan's residual; the final onset's is onset_resid
 find = '    YRSP__DSET("landing_residual_s", ytr_data_set_time_ns(w, col, r->plan_residual))'
 replace = '    YRSP__DSET("landing_residual_s", ytr_data_set_time_ns(w, col, r->onset_residual))'
 
-# v0.5.0: the columns of seconds end in _s.
+# The columns of seconds end in _s.
 
 [[mutant]]
 id = "fl-09"
@@ -511,7 +511,7 @@ why = "A column of seconds without _s reads as ms to a jsPsych habit; ysp/trials
 find = '    YTR_COL_SET("onset_residual_s", YTR_COL_TIME_NS), \'
 replace = '    YTR_COL_SET("onset_residual", YTR_COL_TIME_NS), \'
 
-# --- the parameter table (v0.6.0) -------------------------------------------
+# --- the parameter table ---------------------------------------------------
 
 [[mutant]]
 id = "pm-01"
@@ -553,7 +553,7 @@ why = "The kind row lists every yin_kind."
 find = '"keyboard=0,mouse=1,touch=2,pen=3,gamepad=4,box=5,eye=6,sync=7,user=8"'
 replace = '"keyboard=0,mouse=1,touch=2,pen=3,gamepad=4,box=5,eye=6,sync=7"'
 
-# --- codes sent (v0.7.0): a code sent at the press against the final responses ---
+# --- codes sent: a code sent at the press against the final responses ---
 
 [[mutant]]
 id = "sent-01"
@@ -637,7 +637,7 @@ why = "With persist every VALID press is a response, and each needs its code."
 find = '''(c->d.persist || k == best) && !coded[k]) bad = 1;'''
 replace = '''(k == best) && !coded[k]) bad = 1;'''
 
-# --- v0.8: the four task examples (docs/examples_findings.md) -------------
+# --- the four task examples (docs/examples_findings.md) --------------------
 
 [[mutant]]
 id = "v8-01"
@@ -746,7 +746,7 @@ why = "B3: a column bound to the caller's row with one of the names is the calle
 find = ''' && ytr_data_col_settable(w, col)) {'''
 replace = ''') {'''
 
-# --- waiting for the final onset (v0.9.0) ------------------------------------
+# --- waiting for the final onset --------------------------------------------
 
 [[mutant]]
 id = "wf-01"
