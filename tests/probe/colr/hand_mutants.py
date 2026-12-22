@@ -6,7 +6,7 @@ the file restored, also on an error. Run nothing else in the tree meanwhile.
     uv run --no-project python tests/probe/colr/hand_mutants.py REPO [ID...]
 
 REPO's build/linux holds test_layout and test_pack_tool (YSP_BUILD_LAYOUT,
-YSP_BUILD_PACK, tests on). docs/layout.md, Checks, gives the results."""
+YSP_BUILD_PACK, tests on). docs/layout.md, Checks, says what the tests check."""
 import subprocess
 import sys
 
