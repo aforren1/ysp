@@ -806,7 +806,10 @@
  *     frames handed over less snd_pcm_status()'s delay, at its timestamp).
  *     desc.device must name it (an id like ":0,0" or "hw:0,0"); open()
  *     refuses without one (AUTO excepted), because miniaudio would take
- *     "default". A sound server holds the card on a desktop: when the open
+ *     "default". The output, shared or exclusive, asks for no rate, so
+ *     miniaudio asks for 48000 Hz and takes the nearest rate the device
+ *     offers: STRICT OPEN refuses a project at another rate.
+ *     A sound server holds the card on a desktop: when the open
  *     says busy, open() suspends PulseAudio's sinks and sources on that
  *     card (their alsa.card property; Psychtoolbox's PsychPortAudio
  *     suspends every one), and resumes them at the card's last close and

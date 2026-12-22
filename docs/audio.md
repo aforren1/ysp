@@ -1700,6 +1700,10 @@ On ALSA in exclusive mode:
   25 times in 20 s at 64 frames; with three, none. Why two periods
   confused the halt rule was not worked out.
 - A failed open names `pasuspender`.
+- The rate. The output asks for none, so miniaudio asks the PCM for its
+  default of 48000 Hz and takes the nearest rate the card offers. The
+  strict open refuses a project at another rate. An input of its own
+  asks for the desc's rate.
 
 On Linux the device thread also takes ysp/rt.h's ladder at its first
 callback (SCHED_FIFO 1 under the rtprio grant of 50): miniaudio's
