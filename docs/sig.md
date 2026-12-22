@@ -2310,6 +2310,27 @@ state calls, and called again for each group that a let-in lets in
 small stack (an audio callback, an embedded task) must have room for
 these; the depth of the nested let-ins is not measured.
 
+## Decisions
+
+Options measured, kept or reversed. Numbers are from the Linux desktop
+(Intel Core i5-14500, GCC 12.2, `-O2`) unless a row says otherwise; the
+linked sections have the conditions.
+
+| Option | Decision | Why |
+|---|---|---|
+| A view at a frame: run to the frame's planned onset, or to the poll | To the poll; a velocity reads 0 only after the input was silent for the lag up to the poll | To the onset, a hand moving at 1000 px/s read as slower, and a "speed under 50" detect hit 29 times in 30 frames while the hand moved ([Why the header has these parts](#why-the-header-has-these-parts)) |
+| A velocity's ring: scan from the newest value, or bisect | Bisect; the ring keeps a value only when it is not older than its newest | 16 kHz into one node, 10 ms lag: 454.3 to 456.7 ns a sample with the scan (73 % in `ysig__run`), 130.3 to 130.5 ns with the bisection, P-core ([Cost](#cost-1)) |
+| An arm in the past: catch up on the input's ring, or run again from a checkpoint | A window of checkpoints, calls and ring writes, run again | The catch-up was right for one source with rising times only. Cost, 27 nodes, window of 4 frames: one arm half a frame back 8.7 us at 1 kHz; 8 arms half a frame back with four 8 kHz devices 1.6 ms of a 16.7 ms frame ([An arm in the past](#an-arm-in-the-past-v060)) |
+| A checkpoint image's hit queue: 64 plus `catchup_calls`, or 64 | 64; a checkpoint taken with more queued is not kept | 3-node graph, 4 frames and 1024 calls: 1.55 MB as first built; 8 frames and 2^20 calls: 1.26 GB. The cut saves `catchup_frames` x `catchup_calls` x 96 bytes ([Memory](#memory-f)) |
+| Late input: the player waits for complete input, the guard stops, or the header places it at its time | The header places it at its time; the window bounds the lateness it absorbs | A wait makes drawing lag by the lateness. Placed after later calls, a late report pinned a past arm: the player's harness stopped on the guard in 24, 41 and 58 of 1,000 cases ([Late input](#late-input-070)) |
+| Condition 3's table of armed detects (`w->lr`) | Removed | No reader, and its overflow at 32 armed detects counted an `arm_unverified` that no shape needed ([Exactness](#exactness-arm_unverified)) |
+| A running hold: end at the first value that fails the test, or at the test moved back by the hysteresis | The hysteresis band | Gaze 6 px noise, no filter, 18 px hysteresis: with the band every distance from 24 to 2 px held in 20 of 20 trials; without it none held from 12 px in ([Noise near the edge](#noise-near-the-edge)) |
+| A late input before a plain disarm: count `late_unverified` at once, or when the next arm closes the disarm's gap with no input | When the next arm closes the gap | `trial_fixation_check --sim --latency-ms 2` with a plain disarm counted 12, and the player's guard stops on that count ([The fixation check's changes](#v080)) |
+| The count at once with state calls after the disarm | Kept | `tests/adapt/sig_arm_ref.c` finds no wrong case that needs it, but removing it changes ctest's counts |
+| A frame ahead of its samples: test the key before the footprint (A), resume the scan at the last late call (B), key the frame at its poll (C), cap the late samples (D), a smaller frame footprint (E) | A and B | 1 kHz, 17 ms lead: 10.1 us a frame, 6.1 with A, 3.9 with A and B; 2 kHz: 30.4, 17.4, 8.9. Same placement. C changes the semantics; D and E change results ([A frame ahead of its samples](#a-frame-ahead-of-its-samples-the-cost), [Options A and B](#v081)) |
+| A source's match with `by_code`: one expression, or an early return before the code test | The early return | `examples/sig/bench.c`, median: 211.1 to 211.4 ns a sample with the early return, 212.3 to 213.3 without the code test, 219 to 222 with one expression (load 1.7 to 2.6) ([The fixation check's changes](#v080)) |
+| A finite test: `isfinite()`, or two comparisons | Two comparisons (`ysig__finite()`) | MinGW-w64's `isfinite()` converts a double to float, which `-Wfloat-conversion` reports; CI's MinGW build failed ([Compiler warnings](#v071-and-v072-compiler-warnings)) |
+
 ## Design notes
 
 ### Why the header has these parts

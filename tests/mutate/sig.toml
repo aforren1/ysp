@@ -2772,10 +2772,10 @@ id = "323"
 name = "a waiting group's disarm before its other calls"
 test = "sig"
 why = "S1: in a waiting (ahead) group the disarms go after the group's other calls, as the gap's end (the oracle's case 3578 of seed 31415; test_disarm_at_gap_end, the ahead group)."
-find = '''     * group) */
+find = '''     * group's recenters, in a present or a past group) */
     ysig__dis_last(g);
     if (cu && w->n) {'''
-replace = '''     * group) */
+replace = '''     * group's recenters, in a present or a past group) */
     if (cu && w->n) {'''
 
 [[mutant]]
@@ -3145,7 +3145,7 @@ why = "T1: the closure takes the waiting groups with a smaller key (ruling 2 ext
 find = '''        int64_t kk = ysig__kt(g, w->a[k].t), kb = 0;
         ysig__wait_fp(g, &w->a[k], fk);
         for (j = 0; j < w->n; j++) {
-            /* by key, not raw time (ruling 2 extended): two groups before
+            /* by key, not raw time (build rule 8): two groups before
              * the last barrier key at its time and call order decides, as
              * R orders them where their footprints meet */
             int64_t kj = ysig__kt(g, w->a[j].t);'''

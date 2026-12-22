@@ -288,6 +288,24 @@ listed, and opens a port only with `YSP_PARALLEL_TEST_PORT=1`. It did not
 run here (no MATLAB license, no `mkoctfile`); the C file passed
 `gcc -fsyntax-only` against MATLAB R2024a's `mex.h`.
 
+## Decisions
+
+No row here rests on a timing measurement: no port has been driven. The
+rows are choices between designs, with the case that decided each.
+
+| Option | Decision | Why |
+|---|---|---|
+| A pulse width whose deadline passes `INT64_MAX`: refuse it, or saturate | Saturate: `ypar_pulse_async()` holds the value, `ypar_pulse()` waits without end | The plain sum overflowed into a past deadline and wrote the 0 at once. The contract refuses only a negative width ([A pulse without end](#a-pulse-without-end-v041)). |
+| A set desc field the backend does not read: drop it, or refuse it | Refuse it, with the field to give | Dropped, `base_addr = 0x378` on ppdev opened `/dev/parport0`, and `device = "LPT2"` on InpOut wrote to 0x378: triggers on the wrong port, no error ([Fields each backend reads](#fields-each-backend-reads-v050)). |
+| `exclusive` on direct and InpOut | Refused | Only ppdev can claim a port (`PPEXCL`). |
+| An empty desc: a fixed default (`/dev/parport0`, 0x378), or the only port listed | The only port listed; none or several fail with each port found | A PCIe card is often `/dev/parport1` or 0xD010, so the default opened a missing port or, with two ports, maybe the other one ([The only port listed](#the-only-port-listed-v060)). |
+| direct with an empty desc: keep 0x378 | Rejected: the bases in `/proc/sys/dev/parport` | As root, raw port I/O writes to whatever device owns a wrong base. |
+| The Windows base: the lowest allocated I/O range, or the first | The first | A PCIe card's ECP range can be below its SPP base. From the documentation; no card has been read. |
+| The Windows lookup: link `cfgmgr32` and `advapi32`, or load them at run time | Load at run time from System32 | The link line does not change. |
+| The data direction at open | Forced to forward on every backend | A port left in reverse mode by a previous client tri-states the data pins, so every trigger floats. |
+| A refused DIRECT grant on the worker thread: report it as `async_write_failed` on the first trailing edge, or fail `ypar_open()` | Fail `ypar_open()`: the worker asks for its grant in `yrt_worker_desc.on_start` | A late flag shows up trials after the open; the open is where the caller can act. |
+| The clock, waits and worker: copies in this header, or `ysp/rt.h`'s | `ysp/rt.h`'s | Every ysp header times against one implementation. |
+
 ## Bindings
 
 ### Enums

@@ -75,10 +75,10 @@
  *   ---------------------------------------------------------------------
  *     lsl:<name>:<type>:<source_id>:<hostname>
  *   LSL's stream properties, set by whoever makes the stream. Escapes
- *   (v0.4.0, ysp/device.h's rule): '%' and two hex digits is one byte.
+ *   (ysp/device.h's rule): '%' and two hex digits is one byte.
  *   ynet_key_format() writes '%', ':', a space, control bytes and bytes
- *   above 0x7E of every field as %XX, upper-case; a key without them is
- *   the same as before v0.4.0. Stream "a:b" of host "lab pc" is
+ *   above 0x7E of every field as %XX, upper-case; a field without them is
+ *   its plain text. Stream "a:b" of host "lab pc" is
  *   lsl:a%3Ab:::lab%20pc. Parsing decodes; hex digits may be either case,
  *   a '%' without two hex digits is itself, %00 is refused. Each field
  *   ends at its ':', the hostname too (a host name set by hand can hold
@@ -149,10 +149,10 @@
  *   inlet ends FAILED (a wrong stream) or is CLOSED, with the reason in
  *   ynet_inlet_error(). A wait that ends after the inlet became FAILED
  *   gives YNET_ERR_STATE and the reader's reason, also when its deadline
- *   passed first (v0.4.2). In manual mode it calls ynet_inlet_poll() itself.
+ *   passed first. In manual mode it calls ynet_inlet_poll() itself.
  *   The timeout comes from the clock read before each look at the state,
  *   so a caller preempted after a look still sees a stream that ran
- *   meanwhile (v0.4.1). So the wait can end one look past its deadline:
+ *   meanwhile. So the wait can end one look past its deadline:
  *   in manual mode that look is a ynet_inlet_poll(), which can be a whole
  *   open when retry_ns has passed: a resolve (resolve_ns, 500 ms), the
  *   stream's open (resolve_ns + 1 s) and the first time correction (up to
@@ -256,128 +256,19 @@
  *   running ysp/device.h instance has the role).
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.4.3 - A FAILED inlet's snapshot is the reader's whole stats
- *          (ysp/device.h 0.9.3). v0.4.2 published only the state with the
- *          message: until the step's end, ynet_inlet_stats() gave
- *          FAILED with the stats of the last publish (no stream name, uid
- *          or resolves), while ynet_inlet_error() named the stream. No API
- *          or layout change.
- *   v0.4.2 - A FAILED inlet's reason is what the wait reports
- *          (ysp/device.h 0.9.2). The reader wrote its message ("has
- *          format", "edge reads channel"), then published FAILED; a
- *          ynet_inlet_wait_running() that looked between the two
- *          (OPENING) and timed out wrote its TIMEOUT message over the
- *          reason, and the next wait found FAILED and kept that message.
- *          Now the reader writes the message and the published state in
- *          one hold of the lock, and a wait's message goes by the
- *          published state: a wait that ends after FAILED returns
- *          YNET_ERR_STATE with the reader's reason, also on its TIMEOUT
- *          path. From v0.2.0. No API or layout change.
- *   v0.4.1 - The waits read the clock before they look (ysp/eye.h
- *          0.10.0's rule). ynet_inlet_wait_running() read the state, then
- *          the clock: a caller stalled between the two (preempted) got
- *          YNET_ERR_TIMEOUT for a stream that became RUNNING in the
- *          stall. Now the timeout comes from the clock read before the
- *          look, so the wait can end one look after its deadline (in
- *          manual mode a ynet_inlet_poll(): up to a whole open, about 4 s
- *          with the defaults). A
- *          regular stream is SILENT when no sample came for silent_ns
- *          before the start of an empty pull (was: before a clock read
- *          after it, so a reader stalled after the pull made a sending
- *          stream LOST); LOST comes up to one pull timeout later. No API
- *          change.
- *   v0.4.0 - MATCH KEYS, ESCAPES (ysp/device.h 0.6.0's rule): a field's
- *          '%', ':', space, control bytes and bytes above 0x7E are %XX,
- *          and parsing decodes them. A stream field with ':' moved the
- *          fields, so a key matched the wrong stream or none, and
- *          ynet_resolve_all() wrote such bytes (and ') as '_', a key that
- *          named no stream. Keys without those bytes are unchanged. New
- *          ynet_key_format(). ynet_key_parse() takes ' and control bytes;
- *          ynet_key_predicate() puts a field with ' in double quotes and
- *          refuses one with both quotes or a control byte, so a decoded
- *          field cannot end the XPath literal and add terms; an outlet
- *          refuses control bytes. YNET_KEY_MAX is 668 (was 240), the
- *          longest escaped key: ynet_found, ynet_outlet and ynet_inlet
- *          grow. A found field too long for ynet_key gives an empty key,
- *          not a cut one. The inlet's name, type, source and host TEXT
- *          records are escaped (were cleaned to '_').
- *   v0.3.2 -TEXT records keep every character. A record holds 34
- *          characters of text, or what "<what> " leaves of the 40-byte
- *          payload; the next record starts where this one stopped. Before,
- *          each record stepped 34 characters on, and a long `what` lost the
- *          rest: 2 characters a record of an "outlet", "inlet" or "source"
- *          text, 5 of an "ambiguous" message. "mark" and "in" records are
- *          unchanged. gcc 15 reported the truncation (-Wformat-truncation),
- *          which failed the -Werror build. No API change.
- *   v0.3.1 - Times near INT64_MAX. ynet_inlet_wait_running() with
- *          INT64_MAX ("forever") waits, and a desc.retry_ns or
- *          desc.correct_ns near INT64_MAX is "never": now plus the time
- *          saturates at INT64_MAX. The plain sum overflowed (undefined
- *          behavior) and in practice gave a time in the past: the wait
- *          timed out at once, and a resolve or a correction came at every
- *          poll. No API change.
- *   v0.3.0 - ynet_stats.lsl_offset_s and lsl_rtt_s (double seconds) are
- *          lsl_offset_ns and lsl_rtt_ns (int64_t, rounded to the nearest
- *          ns at the liblsl call): every time in the C API is int64_t ns
- *          (README.md, Conventions). The YNET_REC_OFFSET record's offset
- *          is the same rounded value (it was truncated). Breaks the API;
- *          the struct's size and layout do not change.
- *   v0.2.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          ynet_lsl_load() and ynet_lsl_unload() are bool ynet_lsl_open()
- *          and void ynet_lsl_close(), with ynet_lsl_error() (do not read
- *          lib.error). ynet_outlet_start/stop() and ynet_inlet_start/stop()
- *          are ynet_outlet_open/close() and ynet_inlet_open/close(). Times
- *          are int64_t ns: ynet_resolve_all(..., wait_ns),
- *          ynet_inlet_poll(in, timeout_ns), desc.read_timeout_ns (was
- *          read_timeout_ms). desc.buffer_s is desc.lsl_max_buflen, and
- *          ynet_stats.offset_s and rtt_s are lsl_offset_s and lsl_rtt_s:
- *          liblsl's own values, named so. ynet_stream_init() returns 0 or
- *          YNET_ERR_ARG. New ynet_inlet_wait_running() and
- *          YNET_ERR_TIMEOUT. The outlet and the inlet copy desc.key and
- *          desc.role into the handle (YNET_KEY_MAX, YNET_ROLE_MAX): the
- *          reader thread read the caller's key again at every reconnect.
- *   v0.1.0 - first version: the run-time loader, string, int32 and float32
- *          outlets, inlets with the lifecycle, two clock fits, marker and
- *          edge events, the stream ring; the ysp/screen.h trigger channel
- *          and the ysp/device.h role glue.
- *
- *   STATUS: v0.4.3, 2026-12-21 (docs/net.md, "A FAILED inlet's
- *   snapshot"): tests/adapt/net_test.c reads the snapshot right after the
- *   reader's FAILED (a wrong format, an edge past the last channel),
- *   against the fake liblsl; with no_elevate it also passes on one CPU
- *   under an rtprio grant; Linux, GCC 12.2.
- *   STATUS: v0.4.2, 2026-12-21 (docs/net.md, "A FAILED inlet's
- *   reason"): tests/adapt/net_test.c holds the reader between its FAILED
- *   state and its message, and a caller between its look and its
- *   message, on the reader thread, against the fake liblsl; Linux, GCC
- *   12.2.
- *   STATUS: v0.4.1, 2026-12-21 (docs/net.md, "The clock before the
- *   look"): tests/adapt/net_test.c stalls a caller inside the wait on the
- *   reader thread, and the reader's clock after an empty pull on the
- *   virtual clock, against the fake liblsl; Linux, GCC 12.2.
- *   STATUS: v0.4.0, 2026-12-16 (docs/net.md, "Match key escapes"):
- *   tests/adapt/net_test.c on Linux (GCC 12, also ASan and UBSan),
- *   tests/fuzz/net_key_fuzz.c, and tests/loopback/net_loopback.c's keys
- *   part against liblsl 1.16.2 (escaped names resolved; two keys that
- *   try to add a term to the query find nothing).
- *   STATUS: v0.3.1, 2026-10-27 (docs/net.md, "Times without end"):
- *   tests/adapt/net_test.c waits with INT64_MAX and INT64_MAX - 1 ms, and
- *   runs retry_ns and correct_ns of INT64_MAX and a caller's clock near
- *   its end; MSVC, MinGW-w64, WSL2 gcc with ASan and UBSan.
- *   STATUS: v0.1.0, 2026-10-09. Built with MSVC 19.44 (/W4 /WX, C11 and
- *   C++17), MinGW-w64 gcc 16.1 and gcc 11.4 on WSL2 (C99, C11, C++17,
- *   -Werror). tests/adapt/net_test.c runs every path against a fake liblsl
- *   (a table of functions in the test): marker round trips, both fits
- *   against known offsets, drift and round trips, a 10 kHz stream on the
- *   reader thread, resolve timeouts, an ambiguous key, a wrong stream, a
- *   stream that disappears and returns, and the loader without liblsl.
- *   tests/loopback/net_loopback.c ran against the real liblsl, 1.17.7 on
- *   Windows (tools/vendor_lsl.py) and 1.17.5 and 1.17.7 on WSL2, in one
- *   process and in two; tests/compile/lsl_abi.cpp checks the declarations
- *   against lsl_c.h. No LabStreamer was attached: docs/net.md has the
- *   numbers and what that leaves open.
+ *   - ynet_inlet_source() is tier UNKNOWN: no loopback has checked an LSL
+ *     source end to end, and no LabStreamer was attached.
+ *   - liblsl's offset for a stream of the same machine is not 0 (-7 to
+ *     -26 us measured, docs/net.md); the header uses it as given.
+ *   - Real liblsl ran on Windows and Linux (WSL2, Debian 12); macOS runs
+ *     only the fake-liblsl test.
+ *   - Not in this header: rig_spec 4.7's UDP triggers and the clock offset
+ *     between two ysp machines; an LSL marker from ydev_out_mark().
+ *   - Under load, liblsl's local TCP was seen to deliver a 10 kHz stream
+ *     at 0.2 to 1.4 kHz with seconds of lag; the cause was not found.
+ *     Run tests/loopback/net_loopback.c before a session.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -1648,11 +1539,10 @@ static void ynet__publish(ynet_inlet* in) {
     ynet__unlock(ynet__imx(in));
 }
 
-/* FAILED's message and the whole snapshot in one hold of the lock: a
- * wait between a message and the state wrote its TIMEOUT message over it,
- * and the next wait found FAILED and kept that (v0.4.2); a snapshot of
- * FAILED had the stats of the last publish, without the stream the
- * message names (v0.4.3). */
+/* FAILED's message and the whole snapshot in one hold of the lock: else a
+ * wait between the message and the state would write its TIMEOUT message
+ * over the reason, and a snapshot of FAILED would have the stats of the
+ * last publish, without the stream the message names. */
 static void ynet__fail(ynet_inlet* in, const char* why) {
     ynet__refresh(in);
     ynet__lock(ynet__imx(in));
@@ -1946,9 +1836,9 @@ static void ynet__pull(ynet_inlet* in, int64_t timeout_ns) {
     int64_t t_read, t_done;
     double tmo = (double)timeout_ns / 1e9;     /* liblsl takes seconds */
     int n = 0;
-    /* silence is judged by the clock before the pull: a reader stalled
-     * between an empty pull and a clock read after it called a stream that
-     * sent in the stall SILENT (v0.4.1). The pull itself then adds up to
+    /* silence is judged by the clock before the pull: with a clock read
+     * after an empty pull, a reader stalled between the two would call a
+     * stream that sent in the stall SILENT. The pull itself then adds up to
      * its timeout to silent_ns */
     bool judge = in->d.silent_ns > 0 && in->period_s > 0;
     int64_t t0 = judge ? ynet__inow(in) : 0;
@@ -2156,8 +2046,8 @@ YNET_API int ynet_inlet_poll(ynet_inlet* in, int64_t timeout_ns) {
 static int ynet__wait_fail(ynet_inlet* in, int rc, int state) {
     ynet__lock(ynet__imx(in));
     /* the published state, not the look's: a reader that failed after the
-     * look has written its message, and the TIMEOUT one went over it
-     * (v0.4.2). The reader writes both in this lock's hold. */
+     * look has written its message, and a TIMEOUT message must not go over
+     * it. The reader writes both in this lock's hold. */
     if (in->snap.state == YNET_FAILED)
         rc = YNET_ERR_STATE;
     else
@@ -2176,9 +2066,9 @@ YNET_API int ynet_inlet_wait_running(ynet_inlet* in, int64_t timeout_ns) {
     }
     end = ynet__after(ynet__inow(in), timeout_ns > 0 ? timeout_ns : 0);
     for (;;) {
-        /* the clock before the look: a caller stalled between the look and
-         * a clock read after it gave up on a stream that ran in the stall
-         * (v0.4.1) */
+        /* the clock before the look: with a clock read after it, a caller
+         * stalled between the two would give up on a stream that ran in the
+         * stall */
         int64_t before = ynet__inow(in);
         int s = in->d.manual ? ynet_inlet_poll(in, 0) : ynet_inlet_state(in);
         if (s == YNET_RUNNING) return YNET_RUNNING;

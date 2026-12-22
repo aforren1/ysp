@@ -69,7 +69,7 @@
  *   Ops (lanes in, out):
  *     source     0, 1..4   the samples of one kind, type, control and
  *                          device (0 = any), and optionally one code
- *                          (v0.8.0: by_code one; an eye of a binocular
+ *                          (by_code one; an eye of a binocular
  *                          tracker): fields x, y, value, aux
  *     role       0, type   a role's value (ROLES AND ADAPTERS)
  *     integrate  n, n      a raw mouse's DELTA (kind MOUSE): an int64 count
@@ -214,12 +214,12 @@
  *   start + hold, found by the next value (before it is tested) or by a
  *   frame whose onset is at or after it, so a still hand that sends no
  *   samples completes a hold. A running hold goes on while the value
- *   meets the test moved back by the hysteresis (v0.8.0; 0.7.x ended it
- *   at the first value that failed the test itself), so noise near the
- *   level does not restart a fixation's hold. A hold armed while its test is true counts
+ *   meets the test moved back by the hysteresis, so noise near the
+ *   level does not restart a fixation's hold. A hold armed while its test
+ *   is true counts
  *   from the arm (p12 entry arm, 0: a hand already on the start), or
  *   waits for the test to fail and come true again (entry fresh, 1).
- *   AN ARM IN THE PAST (v0.6.0): ysig_arm() at a time t before input the
+ *   AN ARM IN THE PAST: ysig_arm() at a time t before input the
  *   graph already has (N: the newest input's time since the last reset,
  *   or the reset's time). The result is that of a reference order R of
  *   the same calls (docs/sig.md, "An arm in the past: the semantics"):
@@ -260,7 +260,7 @@
  *   detect's at any time too, in ysig_stats.arm_hits_retracted (a caller
  *   may have taken it: the caller must watch this). on_row does not get
  *   the window's rows again; a change in any of their columns is counted
- *   (arm_rows_stale). v0.7.0: a hit or a derived event is the caller's
+ *   (arm_rows_stale). A hit or a derived event is the caller's
  *   once ysig_detected_to() or ysig_derived_to() handed it out; the run
  *   again makes the queued ones again (no count) and queues what it gives
  *   that the caller does not have. Only handed-out ones count: hits as
@@ -311,7 +311,7 @@
  *   test; a later evaluation of a standing hit is at its own time, with
  *   its input's sources, as any value. ysig_arm() takes it to 0 for its users at
  *   once, at the arm's time, so the next hit is a new rise. Before that,
- *   an arm at t completes a sample-rate hold met by t (v0.6.0, as
+ *   an arm at t completes a sample-rate hold met by t (as
  *   ysig_settle() at t would): the hold ended under the earlier arm, so it
  *   is that arm's hit, also when no input after it has found it yet.
  *   CROSSINGS AND LATCHES: a latch takes its value when the trigger's lane
@@ -397,7 +397,7 @@
  *   YSIG_OP_ABI.
  *
  *   ---------------------------------------------------------------------
- *   LIMITS, THREADS AND MEMORY
+ *   THREADS AND MEMORY
  *   ---------------------------------------------------------------------
  *   YSIG_MAX_NODES (512) nodes with the adapters'; 64 hits and 64 derived
  *   events between drains; 4 lanes. Nothing is allocated: the arena holds
@@ -406,259 +406,23 @@
  *   ysig_error(); ysig_check() writes the caller's buffer.
  *
  *   ---------------------------------------------------------------------
- *   NOT DONE
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   The ops rectify, envelope, curve and units; pose (7 values); a stream
- *   sample source (ysig_stream_sample is defined, not read); prediction;
- *   the JSON loader and the rig profile's adapter block; a second latch in
- *   one trial; ysig_recenter() through an affine.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.8.1 - (2026-12-16, docs/sig.md, "v0.8.1") a frame ahead of its
- *          samples costs less: the late placement tests the key before
- *          the footprint, and in a ysig_feed_n() batch it starts where
- *          the batch's last late call went (the same results; 1 kHz, a
- *          17 ms lead: 10.1 to 3.9 us a frame). A gap's call that placing
- *          an earlier call of the gap moved below the gap's start is
- *          placed too: 0.8.0 left it, and a hit it voids in R stood with
- *          no count. YSIG_DEBUG_LATE_HINT checks each hinted scan.
- *   v0.8.0 - (2026-12-15, docs/sig.md, "v0.8.0") a late input before a
- *          plain disarm in no group that is the newest call counts
- *          late_unverified only when the next ysig_arm() closes that
- *          disarm's gap with no input in it, the one case where R differs
- *          (0.7.x counted every such input: a frame loop that disarmed
- *          after a frame counted every sample after it). With state calls
- *          after the disarm it counts at once, as before. A running hold goes on while the value meets the
- *          test moved back by the hysteresis. source by_code and code
- *          (p6, p7): one code only, an eye of a binocular tracker.
- *   v0.7.2 - no behavior change (2026-11-16): the finite tests are
- *          comparisons, not isfinite(), whose MinGW-w64 macro fails
- *          -Wfloat-conversion on a double.
- *   v0.7.1 - no behavior change (2026-11-16): ysig_feed() sets its
- *          footprint mask and flag at their declaration. MSVC's C4701
- *          (an error under /WX) did not see that they are set on
- *          every path that reads them.
- *   v0.7.0 - late input (docs/sig.md, "Late input"): a call goes to its
- *          place in R by its key (time, class, call order), as an arm in
- *          the past does, and the window runs again; the window bounds
- *          the lateness it can absorb (catchup_ns). A feed comes first at
- *          one time; frames, settles, state calls and groups go by call
- *          order (R1). Classes by footprint: input of another device does
- *          not make a group past, and pending groups go. A frame or a
- *          settle lets in the groups at its time and is their L (R2).
- *          ysig_disarm_at() ends an arm at a time and lets in the groups
- *          at or before it (X1); ysig_feed_n() runs the window again once
- *          for a batch; ysig_detected_to() and ysig_derived_to() hand out
- *          what is due by a time. A state call lets in at N(F(c)) (S1');
- *          a call before the last barrier keys at the barrier (ruling 2
- *          extended); N(G) by footprint, up to G (ruling 4). Exactness for
- *          late calls: 2 (b) at a late group's place, 2 (c) at a cancel by
- *          key, a late L retests every group whose L it is. Counts
- *          late_far, _full, _barrier, _off, _frames, _unverified,
- *          late_hits_voided; queues of 64 + catchup_calls; checkpoints
- *          spaced by input time (struct changes: ysig__wt, ysig__ux, the
- *          stats). The release gates: the checkpoint spacing saturates at
- *          the ends of int64 (found by the fuzz); ysig_feed_n() runs the
- *          window again before an event that could end its window, or let
- *          a waiting group in, or after a run for late state calls only,
- *          so a batch never falls back where per-event feeding does not
- *          (format 3.11 rule 4, DECIDED 2026-11-15); its bound on one
- *          feed's log use is checked in a YSIG_DEBUG_FEED_BOUND build.
- *          Condition 4 at a past group's place skips a disarm at the
- *          group's own time, as the text and ysig__c4() do. A cancel by
- *          key that takes an arm out of R tests condition 4 again for the
- *          group whose arm comes next (ysig__c4_next()). T1's closure
- *          compares keys (the barrier clamp, then call order), not raw
- *          times; so do the other picks among waiting groups (a let-in,
- *          a past group's block, a present group's ties, a barrier) and
- *          the arm's two reason-4 tests (ysig__wa_before()).
- *          Condition 4 where the log no longer holds the gap: the key
- *          times of the disarms the log lost since the last barrier
- *          count G when one can lie in its gap (ysig__lost_add()).
- *          "N(G) earlier than tau" is a flag, not tau - 1 (a signed
- *          overflow at an arm at INT64_MIN).
- *          Condition 3's table of armed detects (w->lr) went: no reader,
- *          and an arm_unverified on its overflow at 32 armed detects.
- *          The final review (2026-11-16): a raw mouse's count stamped
- *          before the last barrier goes into its counts integrators
- *          (live and in every checkpoint image) with no run again, and
- *          counts late_barrier, unless the integrator was reset or
- *          recentered after its stamp (H1; ysig__int_st.t_org).
- *          A recenter's origin (t_org) is its key in R, max(N(F), the
- *          last barrier), not the time passed: a recenter after the last
- *          barrier never takes a count from before it, with or without a
- *          barrier between, and a run again gives the same as the calls
- *          in time order (the third review of bdb8ff1: rc.c, rc2.c).
- *   v0.6.1 - pending groups (docs/sig.md, "Pending groups"): a past group
- *          of an arm and disarms only, whose input time at its place is
- *          before its time and with no L in R yet, is made at its place
- *          as before and decided later instead of counted at once: at its
- *          call when a read sees a change, at L or a state call at the
- *          input time (exact), counted at an input at or before its time,
- *          a call of another waiting group or a barrier. Two hands: the
- *          second hand's control, armed at a hit the first hand's sample
- *          found, counted one arm_unverified at each entry. No API or
- *          struct change.
- *   v0.6.0 - an arm in the past is exact: the review of 0.5.0 found its
- *          catch-up right for one source with rising times only. Now a
- *          window (desc.catchup_frames, _calls, _writes) of checkpoints,
- *          calls and ring writes, and an arm in the past runs the graph
- *          again from a checkpoint with the arm placed where it would have
- *          been made. ysig_settle(): holds that input fed up to a time
- *          completes, journaled (YSIG_J_SETTLE); an arm at t does the
- *          same for its detect first (any detect; ahead of the input, up
- *          to the newest input). A reset is a barrier. The third review
- *          (2026-11-13): the arm's place by time order (after sets,
- *          disarms, recenters and arms at or before t, after a late
- *          report at or before t), a run again's queue room,
- *          every column hashed for the stale counts, ysig_set() of a
- *          channel node above the open's channels refused,
- *          ysig_stats.arm_reentry (a callback's ysig_arm() refused).
- *          The second review of that round: a standing hit output's later
- *          evaluations are at their own time again (the round had kept
- *          the hit's time, so a hold on the output did not complete from
- *          samples and a late report's hit skipped every later ring
- *          entry); another detect's hit that a run again voids is
- *          retracted, not superseded; ysig_feed(), ysig_frame(),
- *          ysig_set() and every other call that changes the graph are
- *          refused from a callback, custom ops included
- *          (ysig_stats.call_reentry, a struct change).
- *          The semantics written for an independent oracle
- *          (docs/sig.md): groups, footprints, the reference order's
- *          placement, pinned groups (arm_past_pinned), arms ahead of the
- *          input that wait and their cancels (arm_ahead_cancelled), an
- *          arm's change through every user, the input time after a reset
- *          its time, a disarm's hold, final-only rows and derived events
- *          (desc.rows_final, derived_final, catchup_rows), ysig_flush()
- *          (YSIG_J_FLUSH), images that keep 64 hits (struct changes).
- *          The oracle's rounds: an ahead group waits whole, its triggers
- *          too, and its arm lets in only when the group goes in; a past
- *          group's calls let waiting groups in at its place; final-only
- *          events in the queue or handed out during a run again stay; a
- *          checkpoint dropped for held rows is a full log; an arm going
- *          in lets an equal time's later group in after itself; a past
- *          arm lets in at its place; with no checkpoint the log is not
- *          read; a gap's disarms at its end in the log too. The bound of
- *          what is verified: ysig_stats.arm_unverified (a struct change),
- *          the conditions of docs/sig.md, "Exactness". The reviewer's
- *          oracle and spec cases are in ctest. The check round: 2 (b)'s
- *          exception needs G's arm in R before H's calls, by R's order of
- *          the groups at G's time that wait for its L (the oracle's case
- *          1061), tested again over every call between G and L; a waiting
- *          group's disarms after its other calls, as a gap's (3578).
- *          Stats arm_caught_up, arm_past_off, _far, _full,
- *          arm_hits_retracted, arm_hits_superseded (the armed detect's own
- *          hits at or after the arm's time: its earlier arm's),
- *          arm_rows_stale, arm_derived_stale replace 0.5.0's two; the
- *          graph's framed goes, t_cover and cu come (struct changes).
- *   v0.5.0 - an arm in the past (AN ARM IN THE PAST, under DETECTORS): a
- *          sample-rate detect armed before its input's newest value or a
- *          frame's onset that tested it catches up on the input's ring;
- *          a hold a frame already covers is a hit at start + hold at the
- *          arm's call (the experiment format's 3.11 rule 2 in the
- *          player). ysig_stats.arm_caught_up and arm_no_history, and the
- *          graph's framed flag (struct changes).
- *   v0.4.1 - the review of 0.3.0 and 0.4.0: an entry-now hit at a reset
- *          rises after every node's reset, so a latch freezes and a peak's
- *          gate restarts, as at ysig_arm(); no entry-now hit at an arm on
- *          an input with no sample since its reset (tier UNKNOWN): the
- *          first value is tested, ready; ysig_set()'s recompute changes
- *          the lanes only (t, sources and tier stay) and gives a node
- *          with a ring an entry at the set's time, the later of the
- *          newest event fed and the last frame's onset, so
- *          ysig_value_at() at or after it gives the new value and before
- *          it the old (a node computed from its inputs at a past time
- *          uses the parameters it has now).
- *   v0.4.0 - ysig_set() on a stateless node recomputes its held value
- *          and its stateless users' from their inputs' held values at
- *          once (gap G17 of the experiment format), journaled as before,
- *          so a block's new transform reaches a still hand's cursor
- *          before its next report. No ring entry is added.
- *   v0.3.0 - detect's entry now (2, YSIG_ENTRY_NOW; gap G16 of the
- *          experiment format, D35 (f)): with no hold, a test true at the
- *          arm is a hit at the arm's time, its output rising then; at
- *          frame rate the next onset tests it. Arm and fresh unchanged.
- *   v0.2.1 - a ring push returns at once on a ring of no capacity, so
- *          MSVC /W4 /WX (C4724, "potential mod by 0") builds it; no
- *          ring has capacity 0, so nothing else changes.
- *   v0.2.0 - the ops mux, latch, distance, peak, all and silent (D17,
- *          D18, the paper test); detect's output as an input, and
- *          detect's `out` row (hit); ysig_reset_trial() and ysig_recenter()
- *          (D19, journaled); the C++20 enum-float comparisons fixed.
- *   v0.1.0 - first version: the ops above, the schedules, detectors,
- *          derived events, records, journal and replay, roles and
- *          adapters, custom ops, parameter tables, and a name for
- *          each p[] index (YSIG_<OP>_<ROW>).
- *
- *   STATUS: v0.8.1, 2026-12-16, Linux desktop (i5-14500, GCC 12.2): the
- *   oracle's ctest runs and the 0.8.0 gates give 0.8.0's output, but for
- *   one case at seed 20261123, late off (case 1905, now counted
- *   late_hits_voided); the examples' --sim CI lines byte for byte;
- *   sig_test with the new cases; sig_fuzz with the hint's check; the new
- *   mutants (docs/sig.md, "v0.8.1").
- *   v0.8.0, 2026-12-15, Linux desktop (i5-14500, GCC 12.2): the
- *   oracle at 3,000 cases on seeds 20261115, 20261123 and 20261124, late
- *   generator on and off, no wrong case without a count (ctest's bounds
- *   rebased: the hold band changes the cases it makes);
- *   sig_test with the new cases; ctest Release and sanitizers; the
- *   examples' --sim CI lines; the new mutants killed (docs/sig.md).
- *   v0.7.2 (no behavior change since v0.7.0; v0.7.0's gates). v0.7.0, 2026-11-16, Linux desktop (i5-14500, GCC 12.2): the
- *   oracle at 3,000 cases on seeds 20261115, 20261123 and 20261124, late
- *   generator on and off: every case its B cannot run counted, every
- *   wrong case with a count but the one H1 declares (a raw mouse's count
- *   before the last barrier, which the oracle's R drops; docs/sig.md,
- *   "Per device"); its feed_n mode; ctest Release and the sanitizers
- *   tree; sig_fuzz 10,000,000 inputs under ASan and UBSan; the mutants;
- *   docs/sig.md, "Tests, fuzzing and mutations", has the numbers. Stack:
- *   ysig_open(), ysig_check() and ysig_arena_size() take about 14 KB of
- *   stack, and a waiting group's let-in (in ysig_feed(), ysig_frame(),
- *   ysig_arm() and the state calls) about 11 KB a nested group (GCC 12.2,
- *   -fstack-usage); give a small thread stack room for that.
- *   STATUS: v0.6.1, 2026-11-14, the same machine: the oracle at 3,000
- *   cases on seeds 20261114 and 778001 to 778004 and at 20,000 on 61441:
- *   both targets hold, the same wrong cases as 0.6.0, 32 % fewer arms
- *   counted in right cases; ctest Release and the sanitizers tree pass;
- *   323 of 323 mutants as expected; docs/sig.md has the numbers.
- *   STATUS: v0.6.0, the check round, 2026-11-14, the same machine: the
- *   oracle at 3,000 cases on 17 seeds and at 20,000 on seed 31415
- *   (Release): every case its B cannot run counted (23,218), every wrong
- *   case with a count (98; case 2201 by arm_past_pinned, which the
- *   oracle's own tally leaves out); ctest Release and the sanitizers
- *   tree pass; 315 of 315 mutants as expected.
- *   STATUS: v0.6.0, 2026-11-14, Linux desktop (i5-14500, GCC 12.2):
- *   sig_test as C, and as C and C++17 under ASan and UBSan; the
- *   reviewer's oracle (tests/adapt/sig_arm_ref.c, written from
- *   docs/sig.md) at 20,000 cases under ASan and UBSan: every case its B
- *   cannot run counted in arm_unverified (6,406), every wrong case
- *   counted (16), no sanitizer report; its spec cases; sig_fuzz 10,000,000
- *   inputs; 311 of 311 mutants as expected; docs/sig.md has the numbers.
- *   STATUS: v0.5.0, 2026-11-12, Linux desktop (GCC 12.2):
- *   test_arm_catch_up as C and as C++ under ASan and UBSan, the compile
- *   checks, the fuzz target, the mutants (docs/sig.md, "Tests, fuzzing
- *   and mutations").
- *   STATUS: v0.4.1, 2026-11-11, Linux desktop (GCC 12.2):
- *   test_review_fixes as C and as C++ under ASan and UBSan; 203 of 203
- *   mutants as expected (206 to 209 new).
- *   STATUS: v0.4.0, 2026-11-11, Linux desktop (GCC 12.2):
- *   test_set_recompute as C and as C++ under ASan and UBSan; mutants 202
- *   to 205 killed.
- *   STATUS: v0.3.0, 2026-11-11, Linux desktop (GCC 12.2): test_entry_now
- *   as C and as C++ under ASan and UBSan, the compile checks, 195 of 195
- *   mutants as expected (193 to 201 new, killed).
- *   STATUS: v0.2.0, 2026-11-09, Linux desktop (Debian 12, GCC 12.2):
- *   tests/adapt/sig_test.c (the new ops beyond closed forms: late reports,
- *   a planned onset ahead of the poll, past reads, resets, extreme times,
- *   replay), the compile checks (C99, C11, C++17, C++20), the fuzz target
- *   under ASan and UBSan (20 million inputs, the new ops and calls, valid
- *   adapter graphs), 183 of 184 mutants killed (one is a cost only: docs/sig.md),
- *   and trial_visuomotor and
- *   trial_bimanual
- *   byte-identical to v0.1.0's CI data. Four raw mice at 8 kHz into 32
- *   nodes: 144 ns a sample and 0.29 us a ysig_frame() at the median on a
- *   performance core of the i5-14500, no allocator call (docs/sig.md,
- *   "Cost"). Not run: MSVC, macOS, a window, a real device.
+ *   - Not built: the ops rectify, envelope, curve and units; pose (7
+ *     values); a stream sample source (ysig_stream_sample is defined, not
+ *     read); prediction; the JSON loader and the rig profile's adapter
+ *     block; a second latch in one trial; ysig_recenter() through an
+ *     affine; a frame-rate integrate, lowpass, velocity, speed, delay, peak
+ *     or silent.
+ *   - An arm or a late input past the window, or in a shape outside
+ *     docs/sig.md, "Exactness", is made at its call and counted.
+ *   - A re-arm stamped before a hit detect's last ring entry pushes no
+ *     entry: ysig_value_at() after it reads the old value.
+ *   - Stack: ysig_open(), ysig_check() and ysig_arena_size() take about
+ *     14 KB, and each nested let-in of a waiting group about 11 KB (GCC
+ *     12.2); give a small thread stack room.
+ *   - macOS and Windows (MSVC): CI's tests only. Not run in a window or
+ *     with a real device.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -884,7 +648,7 @@ typedef struct ysig_hit {
 typedef enum ysig_entry_kind {
     YSIG_J_RESET = 1, YSIG_J_SET, YSIG_J_SET_DATA, YSIG_J_ARM, YSIG_J_DISARM, YSIG_J_FEED, YSIG_J_FRAME,
     YSIG_J_RESET_TRIAL, YSIG_J_RECENTER, YSIG_J_SETTLE, YSIG_J_FLUSH,
-    YSIG_J_DISARM_AT            /* v0.7.0: node, t                       */
+    YSIG_J_DISARM_AT            /* node, t                       */
 } ysig_entry_kind;
 
 /* One journal entry (RECORDS AND REPLAY). */
@@ -920,7 +684,7 @@ typedef struct ysig_stats {
     int64_t  late_poll_max_ns;  /* the largest such excess                */
     int64_t  time_clamped;      /* a detect held its hold clock where a
                                  * value's t went back                    */
-    int64_t  arm_caught_up;     /* v0.6.0: arms before input the graph
+    int64_t  arm_caught_up;     /* arms before input the graph
                                  * already had, run again from a
                                  * checkpoint (AN ARM IN THE PAST)        */
     int64_t  arm_past_off;      /* such arms with no window (desc.
@@ -958,7 +722,7 @@ typedef struct ysig_stats {
     int64_t  arm_unverified;    /* arms whose group is outside the shapes
                                  * whose result is verified (docs/sig.md,
                                  * "Exactness"): R is made, not checked   */
-    /* v0.7.0, docs/sig.md "Late input": calls whose place in R (the order by key) is
+    /* docs/sig.md "Late input": calls whose place in R (the order by key) is
      * before a call the graph already had that shares a node with them */
     int64_t  late_far;          /* placed before the window's oldest
                                  * checkpoint: made at the end of R       */
@@ -976,9 +740,10 @@ typedef struct ysig_stats {
                                  * result is verified (docs/sig.md,
                                  * "Exactness for late calls")            */
     int64_t  late_hits_voided;  /* hits handed out that a late call's run
-                                 * again does not give (the coordinator's
-                                 * ruling, 2026-11-15): the caller may
-                                 * have acted on them; the guard stops    */
+                                 * again voids: the caller may have acted
+                                 * on them, so they are counted, not
+                                 * retracted; the player's guard stops on
+                                 * this count                             */
     uint64_t digest;            /* FNV-1a: rows, hits, events, binds,
                                  * frames                                */
 } ysig_stats;
@@ -1000,7 +765,7 @@ typedef struct ysig_desc {
     void (*on_row)(void* user, const ysig_row* row);
     void (*journal)(void* user, const ysig_entry* e);
     void*                         user;
-    /* v0.6.0, AN ARM IN THE PAST: how far back an arm may be run again,
+    /* AN ARM IN THE PAST: how far back an arm may be run again,
      * and the logs that window holds (arena: ysig_arena_size()). 0 frames
      * (a zeroed desc): no window, an arm tests the newest value. */
     int                           catchup_frames;   /* checkpoints, 1 to 8   */
@@ -1012,7 +777,7 @@ typedef struct ysig_desc {
     bool                          rows_final;
     bool                          derived_final;
     int                           catchup_rows;
-    /* v0.7.0, docs/sig.md "Late input": the window's span in input time; checkpoints
+    /* docs/sig.md "Late input": the window's span in input time; checkpoints
      * are spaced catchup_ns / 8 apart (0: 50 ms) */
     int64_t                       catchup_ns;
 } ysig_desc;
@@ -1054,20 +819,20 @@ typedef struct ysig_graph {
     void (*journal)(void* user, const ysig_entry* e);
     void*             user;
     struct ysig__cu*  cu;         /* the arm's window, NULL with none     */
-    int               ch_hi;      /* v0.6.0: 1 + the highest channel a
+    int               ch_hi;      /* 1 + the highest channel a
                                    * channel node read at the open         */
-    int               busy;       /* v0.6.0: in a callback (its ysig_arm()
+    int               busy;       /* in a callback (its ysig_arm()
                                    * is refused)                            */
-    uint64_t*         down;       /* v0.6.0: each node's downstream set, dw
+    uint64_t*         down;       /* each node's downstream set, dw
                                    * words a node (the footprints)          */
     int               dw;
     struct ysig__wt*  wt;         /* arms that wait for their input        */
-    int64_t           bar_t;      /* v0.7.0: the last barrier's time       */
-    uint64_t          cs;         /* v0.7.0: the call number of the disarm
+    int64_t           bar_t;      /* the last barrier's time       */
+    uint64_t          cs;         /* the call number of the disarm
                                    * made now (the cancel by key)          */
-    int64_t           tk;         /* v0.7.0: the key time of the state call
+    int64_t           tk;         /* the key time of the state call
                                    * being made                            */
-    uint64_t          ko;         /* v0.7.0: the key's call order of the
+    uint64_t          ko;         /* the key's call order of the
                                    * call being made                       */
     char              err[256];
 } ysig_graph;
@@ -1137,7 +902,7 @@ YSIG_API bool ysig_set_data(ysig_graph* g, int node, int index, double v);
 /* Every input event. Returns how many sources took it (0 or more), -1 for
  * a bad argument. */
 YSIG_API int ysig_feed(ysig_graph* g, const yin_event* e);
-/* v0.7.0: ysig_feed() of each event in array order, the window run again
+/* ysig_feed() of each event in array order, the window run again
  * once at the end for the late ones (docs/sig.md, "Late input", "The
  * batch"), or earlier where the next event could end the window. Returns
  * the sum of ysig_feed()'s results, the sources that took each event (an
@@ -1161,7 +926,7 @@ YSIG_API int ysig_frame(ysig_graph* g, const ysig_frame_in* f);
  * disarm, and gives no hit after it (with no window: made at R's end and
  * counted, late_off). */
 YSIG_API bool ysig_arm(ysig_graph* g, int node, int64_t t_ns);
-/* v0.6.0: the caller has fed all input up to t: a sample-rate detect's
+/* the caller has fed all input up to t: a sample-rate detect's
  * hold that the held value meets by t is a hit now, at start + hold, as
  * a frame's pass would find it (no frame rows, no views). Journaled. */
 YSIG_API int  ysig_settle(ysig_graph* g, int64_t t_ns);
@@ -1170,19 +935,20 @@ YSIG_API int  ysig_settle(ysig_graph* g, int64_t t_ns);
  * frame just made, ahead of the samples still to come, which can still
  * give a hit. A later input before such a disarm, with no other call
  * after the disarm, counts late_unverified only when an arm follows with
- * no input between (v0.8.0; docs/sig.md, "v0.8.0"). In a group it lets waiting groups in at N, which can be before
+ * no input between (docs/sig.md, Decisions). In a group it lets waiting
+ * groups in at N, which can be before
  * the input of their own device is complete: a later report of that
  * device can then void a hit already handed out (late_hits_voided and
  * arm_unverified, a guard stop). A caller that knows the time uses
  * ysig_disarm_at(). */
 YSIG_API bool ysig_disarm(ysig_graph* g, int node);
-/* v0.7.0: a disarm at the caller's time t: an arm of node at or before t
+/* a disarm at the caller's time t: an arm of node at or before t
  * is made, then ended at t; one later than t, made before this call, is
  * cancelled (docs/sig.md, "Late input", "The cancel, by key"). An arm of
  * node made after this call with a t earlier than this t is made and
  * ended at once (W2, ysig_arm()). Journaled. */
 YSIG_API bool ysig_disarm_at(ysig_graph* g, int node, int64_t t_ns);
-/* v0.6.0: a barrier that resets nothing: no arm goes before it, waiting
+/* a barrier that resets nothing: no arm goes before it, waiting
  * arms are cancelled, and every row and derived event so far is final
  * (handed out now in desc.rows_final, desc.derived_final). Journaled. */
 YSIG_API bool ysig_flush(ysig_graph* g);
@@ -1190,7 +956,7 @@ YSIG_API bool ysig_flush(ysig_graph* g);
 /* The queues since the last call: hits, derived events. */
 YSIG_API int ysig_detected(ysig_graph* g, ysig_hit* out, int cap);
 YSIG_API int ysig_derived(ysig_graph* g, yin_event* out, int cap);
-/* v0.7.0: the same, only the queued ones at or before t_ns, in the
+/* the same, only the queued ones at or before t_ns, in the
  * queue's order; the rest stay queued and are not handed out. A queued
  * hit or event is the caller's only once handed out: a run again that no
  * longer gives it removes it with no count, and arm_hits_superseded,
@@ -1291,7 +1057,7 @@ typedef struct ysig__nd {
     ysig__ring            hist;
     int64_t               pass;        /* the evaluation it last ran in     */
     int64_t               sink_t;      /* a detect's hold clock: never back */
-    /* v0.7.0: of the calls in R since the last barrier that reach this
+    /* of the calls in R since the last barrier that reach this
      * node, the greatest key (kt, kc: time and class, 0 a feed, 1 any
      * other call: a frame, a settle, a state call or a group, by call
      * order, R1) and the newest input time (nt): N(F) is nt's largest
@@ -1341,15 +1107,15 @@ typedef struct ysig__det_st {
 } ysig__det_st;
 typedef struct ysig__latch_st { int latched, prev; } ysig__latch_st;
 
-/* v0.6.0, an arm in the past: checkpoints of the graph's state after
+/* an arm in the past: checkpoints of the graph's state after
  * frames and resets, the calls since the oldest, the ring slots those
  * calls wrote (their old values), and the hits they queued. Indices are
  * absolute counts; a slot is the index modulo the capacity. */
 #define YSIG__FPW_ 8   /* a footprint's words: 512 nodes */
 typedef struct ysig__ck {
     uint64_t call, undo, hit;   /* the logs' heads when it was taken     */
-    uint64_t der;               /* v0.7.0: the derived log's head        */
-    uint64_t hseq, dseq;        /* v0.7.0: the last sequence given then: a
+    uint64_t der;               /* the derived log's head        */
+    uint64_t hseq, dseq;        /* the last sequence given then: a
                                  * queued entry at or below it was made
                                  * before, so a run again keeps it       */
     int64_t  cover;             /* t_cover then                          */
@@ -1378,7 +1144,7 @@ typedef struct ysig__call {
     uint64_t   gid;         /* its group's arm's call number (0: an input,
                              * a barrier, a state call in no group)        */
     int64_t    n_at;        /* the input time at the call (rule 3's test)   */
-    /* v0.7.0: the key's call order (a group's: its arm's), and a frame's
+    /* the key's call order (a group's: its arm's), and a frame's
      * bound channels as made (late_frames counts a frame once: lf) */
     uint64_t   ko, chh;
     int        lf, kcls;    /* kcls: the key's class                       */
@@ -1413,7 +1179,7 @@ typedef struct ysig__cu {
     struct ysig__call* blk;     /* a past group's block (YSIG__BLK)       */
     uint64_t    next_seq;       /* the last given                        */
     uint64_t    row_h;
-    /* v0.7.0: derived events as hits (at-once mode, a graph with an emit):
+    /* derived events as hits (at-once mode, a graph with an emit):
      * the log since the oldest checkpoint, DC entries, and each queued
      * event's sequence and log index (64 + C) */
     ysig__dl*   dl;
@@ -1441,7 +1207,7 @@ typedef struct ysig__cu {
     ysig__rbuf* rb;
     ysig__dbuf* db;
     uint64_t    rb_tail, rb_head, db_tail, db_head;
-    /* v0.7.0, docs/sig.md "Late input" */
+    /* docs/sig.md "Late input" */
     int64_t     span_ns;        /* desc.catchup_ns                       */
     ysig__call* mv;             /* C calls: those a late call moves      */
     uint64_t    late_f[YSIG__FPW_];   /* a run again for late calls: the
@@ -1458,12 +1224,12 @@ typedef struct ysig__cu {
      * disarms it dropped, or did not log, since the last barrier */
     int64_t     lost_lo, lost_hi;
     int         lost_n;
-    /* v0.8.0: a late input went before a plain disarm in no group that
+    /* a late input went before a plain disarm in no group that
      * the header made at that input's call: the newest such disarm's call
      * number (0: none). In R its gap is open again; only an arm can close
      * it into a group, so ysig_arm() decides (ysig__dis_open_arm()) */
     uint64_t    dis_open;
-    /* v0.8.1: the last late unit a batch placed (ysig__late_place()): no
+    /* the last late unit a batch placed (ysig__late_place()): no
      * call from the log's tail up to lh_at must follow it, so none must follow a unit
      * with the same footprint and a key at least as great. A frame ahead
      * of its samples makes each sample of the batch late, and without
@@ -1488,7 +1254,7 @@ typedef struct ysig__cu {
 #define YSIG__DBG_USE(cu, k) ((void)0)
 #endif
 
-/* v0.6.0: the arms that wait for input past their time (rule 3) and the
+/* the arms that wait for input past their time (rule 3) and the
  * calls of their groups; the disarms of the open gap. Live state only: a
  * run again does not change it (no image copies it). */
 #define YSIG__WAIT_CAP 32
@@ -1529,8 +1295,8 @@ typedef struct ysig__ucc { uint64_t gid; int64_t t; int kind, node; } ysig__ucc;
 #define YSIG__UFP (2 * YSIG__UCG)
 typedef struct ysig__wt {
     int        n, nc, n_dis, gap_n, fired;   /* fired: one went in this gap */
-    uint64_t   gap_f[YSIG__FPW];            /* v0.7.0: the open gap's footprint */
-    int64_t    nfg;                         /* v0.7.0: N(F(G)) of the arm made now */
+    uint64_t   gap_f[YSIG__FPW];            /* the open gap's footprint */
+    int64_t    nfg;                         /* N(F(G)) of the arm made now */
     uint64_t   seq;                         /* calls made, numbered      */
     ysig__wa   a[YSIG__WAIT_CAP];
     ysig_entry calls[YSIG__WAIT_CALLS];
@@ -1678,7 +1444,7 @@ static const ysig__dl* ysig__der_seen(ysig__cu* cu, const yin_event* e) {
     }
     return NULL;
 }
-/* v0.7.0: the queues hold 64, and the window's room with one: a caller
+/* the queues hold 64, and the window's room with one: a caller
  * that holds hits or events past a horizon keeps them in sig.h */
 #define YSIG__QCAP(g) (YSIG_QUEUE_CAP + ((g)->cu ? (g)->cu->C : 0))
 typedef struct ysig__peak_st { double best; int has, prev, seen, reserved_; } ysig__peak_st;
@@ -2422,7 +2188,7 @@ static size_t ysig__layout(const ysig_desc* d, const ysig__an* a, ysig_graph* g,
     if (g) g->hitq = (ysig_hit*)(void*)(base + at);
     at = ysig__al(&off, sizeof(yin_event) * (size_t)(YSIG_QUEUE_CAP + (d->catchup_frames > 0 ? (d->catchup_calls ? d->catchup_calls : 1024) : 0)));
     if (g) g->derq = (yin_event*)(void*)(base + at);
-    /* v0.6.0: the downstream sets (footprints) and the waiting arms */
+    /* the downstream sets (footprints) and the waiting arms */
     at = ysig__al(&off, sizeof(uint64_t) * (size_t)n * (size_t)((n + 63) / 64));
     if (g) { g->down = (uint64_t*)(void*)(base + at); g->dw = (n + 63) / 64; }
     at = ysig__al(&off, sizeof(ysig__wt));
@@ -2453,7 +2219,7 @@ static size_t ysig__layout(const ysig_desc* d, const ysig__an* a, ysig_graph* g,
         }
     }
     if (d->catchup_frames > 0) {
-        /* v0.6.0: the window of an arm in the past (AN ARM IN THE PAST) */
+        /* the window of an arm in the past (AN ARM IN THE PAST) */
         int K = d->catchup_frames, C = d->catchup_calls ? d->catchup_calls : 1024;
         int W = d->catchup_writes ? d->catchup_writes : 8192, nfv = 0, k;
         size_t img = 0;
@@ -2470,7 +2236,7 @@ static size_t ysig__layout(const ysig_desc* d, const ysig__an* a, ysig_graph* g,
              * not run full before the call log (its full is the window's) */
             if (nd->op == YSIG_OP_EMIT && !d->derived_final) DC += C;
         }
-        /* v0.7.0: no queue in an image: a run again keeps the live queue's
+        /* no queue in an image: a run again keeps the live queue's
          * entries made before its checkpoint and makes the rest again */
 #undef YSIG__A8
         at = ysig__al(&off, sizeof(ysig__cu));
@@ -2875,7 +2641,7 @@ static void ysig__hit(ysig_graph* g, int node, int64_t t, int64_t t_found, const
         }
     }
     /* 64 queued, and the window's room (finding 6: the caller drains after
-     * the arm; v0.7.0: a caller holds hits past its horizon) */
+     * the arm; a caller holds hits past its horizon) */
     if (g->n_hit >= YSIG__QCAP(g)) { g->st.hits_lost++; return; }
     h = &g->hitq[g->n_hit++];
     memset(h, 0, sizeof *h);
@@ -2982,7 +2748,7 @@ static int ysig__det_arm(ysig_graph* g, int i, int64_t t, const ysig_value* v) {
     return 0;
 }
 
-/* v0.8.0: a running hold goes on while the value passes the test moved
+/* a running hold goes on while the value passes the test moved
  * back by the hysteresis (le: at most level + hysteresis; a rectangle
  * grown by it for in, shrunk for out), the band that "ready again" also
  * uses: noise near the level must not restart a fixation's hold. A
@@ -3109,7 +2875,7 @@ static int64_t ysig__sink_t(ysig_graph* g, ysig__nd* n, int64_t t) {
     return t;
 }
 
-/* v0.6.0, final-only rows and derived events: held with the call that
+/* final-only rows and derived events: held with the call that
  * made them until no arm can change them, that is until that call is
  * older than the oldest the window can run again. */
 static uint64_t ysig__final_limit(const ysig__cu* cu) {
@@ -3216,7 +2982,7 @@ static void ysig__emit(ysig_graph* g, int i, const ysig_value* v) {
         else e->aux = f;
     }
     if (g->cu && g->cu->derived_final) { ysig__db_push(g, &held); return; }
-    /* v0.7.0: as a hit: one the caller already had that a run again makes
+    /* as a hit: one the caller already had that a run again makes
      * again is not queued twice */
     if (g->cu && g->cu->replaying) {
         const ysig__dl* seen = ysig__der_seen(g->cu, &held);
@@ -3729,16 +3495,17 @@ static void ysig__gen_meta(ysig_value* o, int i, int64_t t) {
  * nodes then read. */
 static void ysig__settle(ysig_graph* g, int from, int64_t t);
 
-/* v0.7.0: a call of key (t, cls) went into R reaching the nodes of f
+/* a call of key (t, cls) went into R reaching the nodes of f
  * (NULL: every node). Maxima only, so the order calls note in does not
  * matter, and an image keeps them with the nodes. */
 /* cls: 0 a feed, 1 a frame or a settle, 2 a state call or a group. The
- * key's class is 0 for a feed and 1 for the rest (R1, 2026-11-15): a frame,
+ * key's class is 0 for a feed and 1 for the rest (R1): a frame,
  * a settle and a state call at one time are the caller's own moments, in
- * the caller's order, as in 0.6.x; a feed at a time carries the input that
+ * the caller's order; a feed at a time carries the input that
  * the others at that time read (L3, T7) */
 #define YSIG__OC(cls) ((cls) > 0)
-/* Ruling 2 extended (case 350, 2026-11-15): a call whose time is before
+/* Build rule 8 (docs/sig.md, "Rulings while building"; ruling 2
+ * extended): a call whose time is before
  * the last barrier takes the barrier's time as its key time; call order
  * decides among them. It holds for the key, the cancel by key and the
  * let-in tests, not for what a call does at its time (an arm tests its
@@ -3749,7 +3516,7 @@ static int64_t ysig__kt(const ysig_graph* g, int64_t t) {
 }
 /* Waiting groups go in by key, (ysig__kt(tau), call order), not by raw
  * tau: two groups before the last barrier both key at its time and the
- * one made first goes first, as R orders them (ruling 8, T1) */
+ * one made first goes first, as R orders them (build rule 8, T1) */
 static int ysig__wa_before(const ysig_graph* g, const ysig__wa* a, const ysig__wa* b) {
     int64_t ka = ysig__kt(g, a->t), kb = ysig__kt(g, b->t);
     return ka < kb || (ka == kb && a->seq < b->seq);
@@ -4198,7 +3965,7 @@ static bool ysig__set_ok(const ysig_graph* g, const ysig__nd* n, int param, doub
 static void ysig__recompute(ysig_graph* g, int from) {
     uint8_t reach[YSIG_MAX_NODES];
     int k, j, pos = -1;
-    /* the newest input that reaches the set at its place in R (v0.7.0),
+    /* the newest input that reaches the set at its place in R,
      * not the newest event fed: input that does not reach the set commutes
      * with it, so it must not move its entry; a run again computes it at
      * the set's place, as a graph with no window does at its call */
@@ -4321,9 +4088,9 @@ static void ysig__lower_late(ysig_graph* g, int64_t poll) {
 
 static int ysig__source_takes(const ysig__nd* n, const yin_event* e) {
     uint32_t type = n->p[5] != 0 ? (uint32_t)n->p[5] : (uint32_t)YIN_SAMPLE;
-    /* the early return keeps the per-event loops' code as fast as 0.7.2's
-     * with the code test added (sig_bench: 212 ns a sample both, 220 with
-     * one expression; docs/sig.md, "v0.8.0") */
+    /* the early return keeps the per-event loops' code as fast with the
+     * code test as without it (sig_bench: 212 ns a sample both, 220 with
+     * one expression; docs/sig.md, Decisions) */
     if (e->kind != (uint8_t)n->p[0] || e->control != (uint32_t)n->p[1]) return 0;
     return e->type == type && (n->p[2] == 0 || e->device == (uint32_t)n->p[2]) &&
            (n->p[6] == 0 || e->code == (uint32_t)n->p[7]);
@@ -4412,7 +4179,7 @@ static int ysig__late_fix(ysig_graph* g, uint64_t a);
 static void ysig__late_nolog(ysig_graph* g);
 static size_t ysig__st_bytes(const ysig__nd* n);
 
-/* v0.7.0 (H1): a raw mouse's count before the last barrier. With no
+/* H1: a raw mouse's count before the last barrier. With no
  * bounds the sum does not depend on the order of its terms, so the count
  * goes into each counts integrator of a source that takes it, with no
  * run: the live state and every checkpoint image, so a run again from any
@@ -4476,7 +4243,7 @@ YSIG_API int ysig_feed(ysig_graph* g, const yin_event* e) {
         if (!ysig__feed_fp(g, e, f, &mask, &all)) takers = 0;
     }
     if (takers && e->t < g->bar_t) {
-        /* v0.7.0: before the last barrier: R does not have it either
+        /* before the last barrier: R does not have it either
          * (a raw mouse's count goes into its integrators all the same) */
         if (g->journal) {
             memset(&j, 0, sizeof j);
@@ -4591,7 +4358,7 @@ YSIG_API int ysig_frame(ysig_graph* g, const ysig_frame_in* f) {
     ysig__journal(g, &e);
     g->wt->seq++;
     g->ko = g->wt->seq;
-    /* v0.7.0: a frame is at its onset in R; one after a feed later than
+    /* a frame is at its onset in R; one after a feed later than
      * it (the frame loop fed past the onset first) is late */
     ysig__before_input(g, f->onset_ns, NULL, 1);
     /* one before the last barrier goes right after it (every call since
@@ -4629,7 +4396,7 @@ static void ysig__settle(ysig_graph* g, int from, int64_t t) {
     }
 }
 
-/* --- an arm in the past: the window (v0.6.0) ------------------------------- */
+/* --- an arm in the past: the window --------------------------------------- */
 
 /* A node's state that a checkpoint copies: a ring op's slots are not
  * copied (the undo log restores the ones written since). */
@@ -4687,7 +4454,7 @@ static void ysig__ck_take(ysig_graph* g) {
     uint64_t call;
     if (!cu) return;
     call = cu->replaying ? cu->c_pos : cu->c_head;
-    /* v0.7.0: spaced in input time, catchup_ns / 8 apart (a barrier's
+    /* spaced in input time, catchup_ns / 8 apart (a barrier's
      * always), so the images do not grow with the display's rate */
     if (cu->n_ck && !cu->at_bar && ysig__sub(g->t_cover, cu->ck[(cu->ck0 + cu->n_ck - 1) % cu->K].cover) < cu->span_ns / 8) return;
     if (cu->n_ck == cu->K) {
@@ -4757,8 +4524,8 @@ static int ysig__log(ysig_graph* g, const ysig_entry* e) {
     /* its time in the reference order: an input's own, an arm's t, a
      * state call's input time now (its group's, if an arm closes one) */
     if (!ysig__input_t(e, &c->tr)) c->tr = e->kind == YSIG_J_ARM || e->kind == YSIG_J_DISARM_AT ? e->t : g->t_cover;
-    /* v0.7.0: a set, set_data or recenter outside a group is at N(F(c)),
-     * the newest input that reaches it; a plain disarm at N (the ruling) */
+    /* a set, set_data or recenter outside a group is at N(F(c)),
+     * the newest input that reaches it; a plain disarm at N (build rule 7) */
     if (e->kind == YSIG_J_SET || e->kind == YSIG_J_SET_DATA) c->tr = ysig__nf(g, ysig__down(g, e->node));
     if (e->kind == YSIG_J_RECENTER) c->tr = ysig__nf(g, ysig__down(g, ysig__recenter_node(g, e->node)));
     if (e->kind == YSIG_J_DISARM) c->e.t = c->tr;   /* a disarm acts at its time */
@@ -4773,7 +4540,7 @@ static int ysig__log(ysig_graph* g, const ysig_entry* e) {
     c->gid = 0;
     c->cseq = g->wt->seq;
     /* rule 3's time of the call when it goes in (H9): its key time at its
-     * call (v0.7.0: N(F(c)) for a set, set_data, recenter; N for the rest) */
+     * call (N(F(c)) for a set, set_data, recenter; N for the rest) */
     c->n_at = e->kind == YSIG_J_SET || e->kind == YSIG_J_SET_DATA || e->kind == YSIG_J_RECENTER ? c->tr : g->t_cover;
     if (e->kind == YSIG_J_FRAME) {
         /* the caller's values may change: the channels a node reads */
@@ -4811,8 +4578,8 @@ static void ysig__do_reset(ysig_graph* g, int64_t t, int exp_only) {
     ysig__ck_take(g);
 }
 
-/* An arm with the newest held value: 0.4.1's arm, and the arm placed
- * where no input later than t has come. */
+/* An arm with the newest held value: the arm with no window, and the arm
+ * placed where no input later than t has come. */
 static void ysig__settle_det(ysig_graph* g, int i, int64_t t, int any);
 /* An arm at t_ns; ts: the time input is known to (t_ns for an arm in the
  * past, whose later input is fed; the newest input for one ahead of it). */
@@ -4857,7 +4624,7 @@ static void ysig__arm_plain(ysig_graph* g, int node, int64_t t_ns, int64_t ts) {
  * of the detect starts its own, which the caller had */
 static void ysig__arm_made(ysig_graph* g, int node, int64_t t, int64_t ts, uint64_t at) {
     ysig__cu* cu = g->cu;
-    /* v0.7.0, the cancel by key: a disarm made after this arm's call that
+    /* the cancel by key: a disarm made after this arm's call that
      * R puts before it ends what the caller armed it for: not made. Only a
      * run again has R's order: at R's end such a disarm is the later key
      * (the arm is late and moves before it, or with no window late_off) */
@@ -4951,7 +4718,7 @@ static int ysig__grp_ends(const ysig__cu* cu, int node, int hit_node) {
     return 0;
 }
 
-/* v0.7.0: a logged call's key (docs/sig.md, "Late input", "The key of a call"): its
+/* a logged call's key (docs/sig.md, "Late input", "The key of a call"): its
  * time tr, its class, its call order (a group's calls: their arm's) */
 static int ysig__kcls(int kind) {
     return kind == YSIG_J_FEED ? 0 : kind == YSIG_J_FRAME || kind == YSIG_J_SETTLE ? 1 : 2;
@@ -5037,8 +4804,8 @@ static void ysig__rerun(ysig_graph* g, int kslot, int node, int64_t t) {
     for (i = 0; i < cu->n_tmp; i++)
         if (cu->tmp[i].seq != UINT64_MAX) {
             int hn = cu->tmp[i].h.node;
-            /* a late input voids it with no caller action (the ruling of
-             * 2026-11-15); a late disarm, as any disarm, as in 0.6.x */
+            /* a late input voids it with no caller action, so it counts
+             * as voided; a late disarm, as any disarm */
             if (cu->late_on && cu->late_in) keep.late_hits_voided++;   /* whatever its time */
             else if (cu->tmp[i].h.t > t && ysig__grp_ends(cu, node, hn)) keep.arm_hits_superseded++;
             else keep.arm_hits_retracted++;
@@ -5068,7 +4835,7 @@ static void ysig__rerun(ysig_graph* g, int kslot, int node, int64_t t) {
     cu->n_lf = 0;
     /* final-only rows (events) were not handed out yet: none is stale */
     g->st.arm_rows_stale = keep.arm_rows_stale + (!cu->rows_final && cu->row_h != rh);
-    /* v0.7.0: an event handed out that the new history does not give as
+    /* an event handed out that the new history does not give as
      * it was, at its place in its node's sequence (the new one is queued);
      * not one the caller did not have */
     stale = cu->d_stale;
@@ -5143,19 +4910,19 @@ static int ysig__fp_entry(ysig_graph* g, const ysig__call* c, uint64_t* f) {
     }
 }
 
-/* Ruling 4 by footprint: N(G) is tau when R holds, before G by key, an
+/* Build rule 4 by footprint: N(G) is tau when R holds, before G by key, an
  * input at tau that meets F(G) (a frame or a settle meets every node; a
  * reset at tau sets every node's input time). An input of another device
  * at tau does not let G in, so a graph with no window, given R, still
- * keeps G waiting there and conditions 2 (a) and 2 (b) decide it (the
- * oracle's cases 169 and 237 of seed 20261115: such an input read as
- * N(G) = tau, and a set that R makes after G, and the graph with no
- * window before it, was not counted). From the image of checkpoint k
+ * keeps G waiting there and conditions 2 (a) and 2 (b) decide it (read
+ * as N(G) = tau, such an input would leave uncounted a set that R makes
+ * after G and the graph with no window before it). From the image of
+ * checkpoint k
  * when its input time is tau (the nodes' input times then; NULL: none),
  * and the log from call from up to G's first logged call (to): an input
  * at tau logged after G is after it in R (a frame or a settle at tau that
- * is G's L by R1; the reviewer's c2_frame, where it read N(G) = tau at a
- * cancel by key and 2 (c) went uncounted). Only ever false where the
+ * is G's L by R1: read as N(G) = tau at a cancel by key, it would leave
+ * 2 (c) uncounted; sig_test's test_v2_c2_cancel). Only ever false where the
  * reading over every footprint was false too. */
 static int ysig__n_tau(ysig_graph* g, const ysig__ck* k, uint64_t from, uint64_t to, const uint64_t* F, int64_t t) {
     const ysig__cu* cu = g->cu;
@@ -5247,16 +5014,15 @@ static int ysig__cas_group(ysig_graph* g, const ysig__wa* a, const ysig_entry* c
     c->n_at = ysig__nf(g, c->F);
     c->early = 0;
     if (c->n_at >= a->t) {
-        /* ruling 4: N(G) in R's key order, which puts every input later
-         * than tau after G, whatever its footprint: tau when R holds an
-         * input at tau, else earlier (G waits at its place, condition 2).
-         * An input of another device later than tau made it read as past
-         * (the oracle's case 218 of seed 20261121, OFF=l: L met F(G) but
-         * not F_a(G), 2 (a), and nothing was counted). The input at tau
-         * must meet F(G) (ysig__n_tau()). With no window too: t_cover
-         * there read every footprint, outside key order, and made G exact
-         * by 2 where the text tests 2 (a) and 2 (b) (the second
-         * reviewer's nowin.c: a set between G and L, arm_unverified 0) */
+        /* build rule 4: N(G) in R's key order, which puts every input
+         * later than tau after G, whatever its footprint: tau when R holds
+         * an input at tau, else earlier (G waits at its place, condition
+         * 2). Outside key order, an input of another device later than tau
+         * would make it read as past, and a G whose L meets F(G) but not
+         * F_a(G) (2 (a)) would go uncounted. The input at tau must meet
+         * F(G) (ysig__n_tau()). With no window too: t_cover read over
+         * every footprint, outside key order, would make G exact by 2
+         * where the text tests 2 (a) and 2 (b) (a set between G and L) */
         const ysig__cu* cu = g->cu;
         c->n_at = a->t;
         c->early = !ysig__n_tau(g, cu && cu->n_ck ? &cu->ck[cu->ck0] : NULL, cu ? cu->c_tail : 0, cu ? cu->c_head : 0, c->F, a->t);
@@ -5458,7 +5224,7 @@ static void ysig__state_fp(ysig_graph* g, const ysig_entry* e, uint64_t* f);
  * of it first lets in what it lets in at its own call's input time (rule
  * 3: its trigger takes effect when it goes into R, H9). In an open gap the
  * logged calls are marked (wp): they are not that gap's group. */
-/* v0.7.0, T1's closure: the waiting group with call number seq goes in
+/* T1's closure: the waiting group with call number seq goes in
  * now; first, right before it, every waiting group that meets it with a
  * smaller key (time, call order), smallest first, each with its own
  * closure. Returns its index again (the list changed), or -1 when one
@@ -5471,11 +5237,10 @@ static void ysig__c4(ysig_graph* g, uint64_t gid, int64_t t);
  * (W1): the cascade tested it at R's end, where nothing lay between G and
  * the input that lets it in. At its place the calls it went before lie
  * between G and L(G) (L is logged after them): a state call there of
- * another group, or of none, that meets F(G) counts G (the oracle's cases
- * 297 and 616 of seed 20261121, OFF=l: a present group's set made while G
- * waited). A disarm_at at or after tau is not counted (X1). The 2 (b)
- * exception (a later group H of arms and disarms) is not ordered here:
- * such a call counts G too. */
+ * another group, or of none, that meets F(G) counts G (a present group's
+ * set made while G waits). A disarm_at at or after tau is not counted
+ * (X1). The 2 (b) exception (a later group H of arms and disarms) is not
+ * ordered here: such a call counts G too. */
 static void ysig__late_2b(ysig_graph* g, uint64_t gid, int64_t t, const uint64_t* F) {
     ysig__cu* cu = g->cu;
     const uint64_t C = (uint64_t)cu->C;
@@ -5520,7 +5285,7 @@ static void ysig__wait_place(ysig_graph* g, int k, int with_arm) {
         ysig_entry e = calls[i];
         uint64_t f[YSIG__FPW];
         ysig__state_fp(g, &e, f);
-        /* S1' (2026-11-15): an ahead group's state call lets in at its
+        /* S1': an ahead group's state call lets in at its
          * call's N(F(c)), not at tau: at tau it would let a group in on
          * input of another device that is not complete yet, and that
          * device's next report would void a hit already handed out */
@@ -5583,8 +5348,8 @@ static void ysig__wait_place(ysig_graph* g, int k, int with_arm) {
                 ysig__late_nolog(g);
                 /* no window: R puts G before the meeting call R holds, a
                  * state call between G and L(G), and 2 (b) counts G as
-                 * ysig__late_2b() does (the second reviewer's nowin.c:
-                 * late_off alone, arm_unverified 0). No log to read the
+                 * ysig__late_2b() does (else late_off alone counts it, and
+                 * arm_unverified stays 0). No log to read the
                  * call from: the exceptions late_2b skips are not seen
                  * (a disarm_at at or after tau lets G in before itself,
                  * so it is not such a call) */
@@ -5596,9 +5361,9 @@ static void ysig__wait_place(ysig_graph* g, int k, int with_arm) {
         g->st.arm_ahead_cancelled++;
     } else if (late) {
         /* a group whose arm a disarm cancelled goes in with its other
-         * calls at its key all the same: to its place, as above (the
-         * oracle's case 971: such a group's set, made at R's end after a
-         * later group's set of the same node, left the older value) */
+         * calls at its key all the same: to its place, as above (made at
+         * R's end, after a later group's set of the same node, such a
+         * group's set would leave the older value) */
         if (g->cu && h0 < g->cu->c_head && all_logged && !g->cu->replaying) (void)ysig__late_place(g, h0, g->cu->c_head, g->cu->c_tail, a.t, 2, a.seq);
         else ysig__late_nolog(g);
     }
@@ -5637,7 +5402,7 @@ static void ysig__wait_fire(ysig_graph* g, int64_t t, const uint64_t* f, uint64_
         int k, best = -1;
         for (k = 0; k < w->n; k++) {
             uint64_t fa[YSIG__FPW];
-            int64_t at = ysig__kt(g, w->a[k].t);   /* ruling 2 extended */
+            int64_t at = ysig__kt(g, w->a[k].t);   /* build rule 8 */
             if (incl ? at > kt || (at == kt && w->a[k].seq > incl) : at >= kt) continue;
             if (f) {
                 ysig__wait_fp(g, &w->a[k], fa);
@@ -5650,9 +5415,9 @@ static void ysig__wait_fire(ysig_graph* g, int64_t t, const uint64_t* f, uint64_
     }
 }
 /* The open gap's disarms take effect at its end (S1): in the log they go
- * after the gap's other calls, so a run again makes them there too (the
- * reviewer's 2192: a recenter after a disarm in one group; the run again
- * met the hold before the recenter) */
+ * after the gap's other calls, so a run again makes them there too (a
+ * recenter after a disarm in one group: else the run again meets the
+ * hold before the recenter) */
 static void ysig__dis_last(ysig_graph* g) {
     ysig__cu* cu = g->cu;
     uint64_t s, wr, from;
@@ -5669,7 +5434,7 @@ static void ysig__dis_last(ysig_graph* g) {
     }
     for (i = 0; i < n; i++) cu->calls[(wr + (uint64_t)i) % (uint64_t)cu->C] = tmp[i];
 }
-/* v0.7.0 (T3): the open gap ends in no group. Each of its state calls is
+/* T3: the open gap ends in no group. Each of its state calls is
  * in R at its own key (a set, set_data or recenter at N(F(c)) at its call,
  * a plain disarm at N): one that a call already in R must follow is a
  * late call, placed before it (the run again at the API call's end) */
@@ -5692,12 +5457,11 @@ static void ysig__gap_late(ysig_graph* g) {
         const ysig__call* c;
         /* from the log's tail: placing one of the gap's calls moves the
          * gap's later calls down, below the gap's start too when a call
-         * before the gap moves after the placed one. 0.8.0 searched from
-         * the gap's start, missed such a call and left it unplaced (the
-         * oracle, seed 20261123 with the late generator off, case 1905: a
-         * plain disarm stayed after a ysig_disarm_at() of its detect with
-         * a greater key, so the run again kept a hit that R does not
-         * have, and no count rose) */
+         * before the gap moves after the placed one. A search from the
+         * gap's start misses such a call and leaves it unplaced (a plain
+         * disarm would stay after a ysig_disarm_at() of its detect with a
+         * greater key, so the run again would keep a hit that R does not
+         * have, and no count would rise) */
         for (s = cu->c_tail; s < cu->c_head && (cu->calls[s % (uint64_t)cu->C].cseq != seqs[i] || cu->calls[s % (uint64_t)cu->C].wp); s++) { }
         if (s == cu->c_head) continue;
         c = &cu->calls[s % (uint64_t)cu->C];
@@ -5721,8 +5485,8 @@ static void ysig__before_input(ysig_graph* g, int64_t t, const uint64_t* f, int 
     ysig__dis_last(g);
     ysig__gap_disarms(g, g->t_cover, 1);
     ysig__gap_late(g);
-    /* v0.7.0: a late report of an arm in R (0.6.x's condition 3) goes to
-     * its place by key now (ysig_feed()), or falls back counted */
+    /* a late report of an arm in R goes to its place by key
+     * (ysig_feed()), or falls back counted */
     if (w->n) {
         ysig__cas_begin(g, YSIG__CAS_INPUT, t, f);
         w->cas_dis = dis;
@@ -5772,7 +5536,7 @@ static void ysig__before_state(ysig_graph* g, int node, int64_t t) {
     }
     for (w = 0; w < g->dw; w++) f[w] = 0;
     ysig__fp_or(g, f, node);
-    /* v0.7.0: at the call's key time (N(F(c)); a plain disarm's N) */
+    /* at the call's key time (N(F(c)); a plain disarm's N) */
     ysig__cas_begin(g, YSIG__CAS_STATE, t, f);
     g->wt->cas_dis = g->wt->n_dis > 0 || g->wt->gap4_wp;
     ysig__wait_fire(g, t, f, 0);
@@ -5803,7 +5567,7 @@ static void ysig__before_barrier(ysig_graph* g) {
     if (g->cu) g->cu->dis_open = 0;   /* it ends a gap R opened again, in no group */
 }
 
-/* v0.8.0: an arm with a gap that a late input opened again in R
+/* an arm with a gap that a late input opened again in R
  * (ysig__late_place()): R puts that plain disarm in this arm's group,
  * where the header made it in no group. Counted once (late_unverified)
  * unless an input later in R closed the gap first. A disarm the log no
@@ -5833,7 +5597,7 @@ static int ysig__ck_at(const ysig__cu* cu, uint64_t pos, int64_t t) {
     return -1;
 }
 
-/* v0.7.0: a call of key (t, cls, ord) with footprint F must go before a
+/* a call of key (t, cls, ord) with footprint F must go before a
  * call older than checkpoint k (R holds, before k, a call that meets F
  * with a greater key): the image's nodes keep those keys */
 static int ysig__ck_late(const ysig_graph* g, int kslot, const uint64_t* F, int64_t t, int cls, uint64_t ord) {
@@ -5853,7 +5617,7 @@ static int ysig__ck_late(const ysig_graph* g, int kslot, const uint64_t* F, int6
 
 /* The unit goes to its place: the calls from p0 that must follow it
  * (they reach F with a greater key, or follow one that moves and share a
- * node with it: the reviewer's L2) move after it, in their order; the
+ * node with it: L2) move after it, in their order; the
  * rest stay before it. A group moves whole. */
 static uint64_t ysig__late_move_k(ysig_graph* g, uint64_t a, uint64_t p0, const uint64_t* F, int64_t t, int cls, uint64_t ord) {
     ysig__cu* cu = g->cu;
@@ -5911,7 +5675,7 @@ static void ysig__late_run(ysig_graph* g) {
     cu->late_on = cu->late_in = 0;
     cu->n_grp_dis = 0;
 }
-/* v0.7.0: the calls of R a disarm of node with call number dseq cancels,
+/* the calls of R a disarm of node with call number dseq cancels,
  * from log index a on (an arm of node made before it, after it in R):
  * each counted once (arm_ahead_cancelled), the run again does not make
  * them (ysig__arm_made()) */
@@ -5924,7 +5688,7 @@ static void ysig__cx_count(ysig_graph* g, uint64_t a, int node, uint64_t dseq) {
             c->cx = 1;
             g->st.arm_ahead_cancelled++;
             if (c->gid) {
-                /* 2 (c) at the cancel by key (the reviewer's spec case
+                /* 2 (c) at the cancel by key (sig_disarm_at_cases.c,
                  * "2c-at-cancel-by-key"): a group made in R whose arm a
                  * disarm with a smaller key cancels is a cancelled group
                  * now; with a disarm, it is exact only when N(G) is tau.
@@ -5946,7 +5710,7 @@ static void ysig__cx_count(ysig_graph* g, uint64_t a, int node, uint64_t dseq) {
         }
     }
 }
-/* v0.7.0: the unit [a, b) of the log (a call, or a group's calls, which
+/* the unit [a, b) of the log (a call, or a group's calls, which
  * share one key t, cls, ord), made at the end of R, goes to its place: the
  * calls logged before it (from lo on) that must follow it move after it
  * (L2), and the window runs again (now, or at the API call's end: def_*).
@@ -6042,13 +5806,11 @@ static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, 
          * With the disarm the newest call, R differs only when an arm
          * closes that gap into its group: an input later in R or a
          * barrier ends it in no group, as the header made it. So the next
-         * ysig_arm() decides (v0.8.0; 0.7.x counted late_unverified here,
-         * and a frame loop that disarms after a frame whose onset is ahead
-         * of its samples counted every sample that arrived after the
-         * disarm). With state calls after it in its gap, counted now, as
-         * in 0.7.x: a ysig_disarm_at() ahead of the input there can hand
-         * out a hit that the late call voids (the oracle, seed 20261123
-         * with the late generator off, case 1905) */
+         * ysig_arm() decides: a count here would count every sample that
+         * arrives after a disarm that a frame loop makes after a frame
+         * whose onset is ahead of its samples. With state calls after it
+         * in its gap, counted now: a ysig_disarm_at() ahead of the input
+         * there can hand out a hit that the late call voids */
         uint64_t dis = UINT64_MAX;
         int64_t ti;
         for (s = at + n; s < cu->c_head; s++) {
@@ -6081,7 +5843,7 @@ static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, 
     for (w = 0; w < g->dw; w++) cu->late_f[w] |= F[w];
     return 1;
 }
-/* v0.7.0, "Exactness for late calls", conditions 2 to 4: a late unit
+/* "Exactness for late calls", conditions 2 to 4: a late unit
  * placed at [at, at + n) of the log with footprint F, key time t, class
  * cls. For each open group G (placed waiting at its place, its L in the
  * log) whose span, from its calls to L, holds the unit and whose footprint
@@ -6121,8 +5883,8 @@ static void ysig__late_unv(ysig_graph* g, uint64_t at, uint64_t n, const uint64_
      * then each is retested: 2 (b)'s order at L reads the groups whose L
      * it is, and the table is in no call order (ysig__op_add() and the
      * drops swap entries), so a group K made before G but retested after
-     * it would still hold the old L there and be left out (the reviewer:
-     * K's arm can let in H before G, the 1061 shape) */
+     * it would still hold the old L there and be left out (K's arm can
+     * let in H before G) */
     for (i = 0; i < w->n_op; i++) {
         ysig__ux* o = &w->op[i];
         uint64_t zl, li;
@@ -6163,8 +5925,8 @@ static void ysig__late_unv(ysig_graph* g, uint64_t at, uint64_t n, const uint64_
                  * player's 60 Hz seed 102401 (an until's arm of r0 at tau, then
                  * a second until's arm of r0 at tau, then the state's
                  * disarm_at at tau). With an input as L (L5): 2 (b) is one
-                 * condition, here as at G's going-in (the reviewer, 2026-11-15;
-                 * left out, it only counted more) */
+                 * condition, here as at G's going-in (left out, it only
+                 * counts more) */
                 if (ysig__unv_x_ok(g, s, o->gid, o->t, nx, 0, at, dax)) continue;
                 ok = 0;
             }
@@ -6185,7 +5947,7 @@ static int ysig__late_fix(ysig_graph* g, uint64_t a) {
     const ysig__call* c0 = &cu->calls[a % (uint64_t)cu->C];
     return ysig__late_place(g, a, cu->c_head, cu->c_tail, c0->tr, ysig__kcls(c0->e.kind), ysig__call_ko(c0));
 }
-/* v0.7.0, condition 4 in R's order by key: R is defined up to the order
+/* condition 4 in R's order by key: R is defined up to the order
  * of calls that do not meet, and a graph with no window joins a disarm
  * to the gap an arm closes whatever their footprints. So the gap of the
  * group with key (t, a group, gid) is read in the order by key over every
@@ -6197,12 +5959,12 @@ static void ysig__unv(ysig_graph* g, uint64_t gid);
 static const ysig__call* ysig__c4_best(ysig_graph* g, uint64_t gid, int64_t t);
 /* A disarm the log no longer holds can lie in the gap when its key time
  * is between the gap's end found (or the last barrier) and G's: G is not
- * verified, as an input before the window pinned a group in 0.6.x (H1).
- * The oracle's case 1928 of seed 20261124, SIG_ORACLE_PAST_GROUPS=1: the
- * 64-call log ran full at call 54 and kept nothing until the next frame;
- * a disarm in no group at 27.458 ms, device 1 at 31.561 ms, then an arm
- * at 30.561 ms that a settle let in. By key the input is after the arm
- * and the disarm in its gap. */
+ * verified (H1).
+ * A case (sig_arm_ref.c, seed 20261124, case 1928,
+ * SIG_ORACLE_PAST_GROUPS=1): the 64-call log runs full at call 54 and
+ * keeps nothing until the next frame; a disarm in no group at 27.458 ms,
+ * device 1 at 31.561 ms, then an arm at 30.561 ms that a settle lets in.
+ * By key the input is after the arm and the disarm in its gap. */
 static void ysig__c4(ysig_graph* g, uint64_t gid, int64_t t) {
     const ysig__call* best = ysig__c4_best(g, gid, t);
     ysig__cu* cu = g->cu;
@@ -6227,8 +5989,8 @@ static void ysig__c4_late_dis(ysig_graph* g, uint64_t cseq) {
 }
 /* A cancel by key took arm c out of R: the gap of the group whose arm
  * comes next after it by key now reaches back past it, to calls the arm
- * bounded before (the reviewer's case 2107 of seed 20261124: that group's
- * gap took in the cancelled group's disarm at another time). Condition 4
+ * bounded before (that group's gap can take in the cancelled group's
+ * disarm at another time). Condition 4
  * again for that group; for any other the removed arm was not the call
  * before its gap's end, so the test gives what it gave. */
 static void ysig__c4_next(ysig_graph* g, const ysig__call* c) {
@@ -6360,7 +6122,7 @@ static void ysig__wait_fire_blk(ysig_graph* g, int64_t t, const uint64_t* f, uin
         int k, best = -1;
         for (k = 0; k < w->n; k++) {
             uint64_t fa[YSIG__FPW];
-            int64_t at = ysig__kt(g, w->a[k].t);   /* ruling 2 extended */
+            int64_t at = ysig__kt(g, w->a[k].t);   /* build rule 8 */
             if (incl ? at > kt || (at == kt && w->a[k].seq > incl) : at >= kt) continue;
             ysig__wait_fp(g, &w->a[k], fa);
             if (!ysig__fp_meets(g, fa, f)) continue;
@@ -6381,7 +6143,7 @@ static int ysig__wait_closure(ysig_graph* g, uint64_t seq, int blk, int* nb) {
         int64_t kk = ysig__kt(g, w->a[k].t), kb = 0;
         ysig__wait_fp(g, &w->a[k], fk);
         for (j = 0; j < w->n; j++) {
-            /* by key, not raw time (ruling 2 extended): two groups before
+            /* by key, not raw time (build rule 8): two groups before
              * the last barrier key at its time and call order decides, as
              * R orders them where their footprints meet */
             int64_t kj = ysig__kt(g, w->a[j].t);
@@ -6411,15 +6173,14 @@ static void ysig__arm_wait(ysig_graph* g, int node, int64_t t, uint64_t seq) {
     int stays;
     uint64_t lastw = 0;
     /* S1: the gap's disarms take effect at its end, so in the waiting
-     * group they go after its other calls (the oracle's case 3578 of seed
-     * 31415: a disarm made before the group's recenters; 2192 for a past
-     * group) */
+     * group they go after its other calls (a disarm made before the
+     * group's recenters, in a present or a past group) */
     ysig__dis_last(g);
     if (cu && w->n) {
         /* a graph with no window makes this group's sets, set_data and
          * recenters at once, before the waiting groups they meet with a
          * smaller key go in (R makes them with this group, after those):
-         * those groups are not verified (the oracle's B, reason 4) */
+         * those groups are not verified */
         uint64_t fs[YSIG__FPW], fx[YSIG__FPW], fa[YSIG__FPW];
         int q, any = 0;
         for (q = 0; q < g->dw; q++) fs[q] = 0;
@@ -6581,7 +6342,7 @@ static int ysig__unv_x_ok(ysig_graph* g, uint64_t xi, uint64_t gid, int64_t t, i
     /* the exception of 2 (b): the call is of a group H that holds its arm
      * and disarms only, later than G by (time, call order), that waits at
      * its place too, and whose own L is G's: L lets H in, and no input
-     * between H and L does (the reviewer's 489). n_below: N is just
+     * between H and L does. n_below: N is just
      * before n_x (a group that waits at its place), not n_x */
     ysig__cu* cu = g->cu;
     const ysig__call* x = &cu->calls[xi % (uint64_t)cu->C];
@@ -6699,7 +6460,7 @@ static void ysig__unv_place(ysig_graph* g, int kslot, uint64_t pos, int nb) {
             if (c->e.kind == YSIG_J_DISARM) ysig__fp_or(g, Fa, c->e.node);
         }
         {
-            /* v0.7.0: N(G) in R's order by key, which puts every input
+            /* N(G) in R's order by key, which puts every input
              * later than t after G, whatever its footprint: t when an input
              * at t that meets F(G) is in R (ysig__n_tau()), else before t
              * (G waits at its place) */
@@ -6737,8 +6498,8 @@ static void ysig__unv_place(ysig_graph* g, int kslot, uint64_t pos, int nb) {
                     if (nx_below ? ti >= nx : ti > nx) { nx = ti; nx_below = 0; }
                 }
             }
-            /* v0.7.0: a past group by its footprint has its L in R (the
-             * input that made it past); pending groups no longer arise */
+            /* a past group by its footprint has its L in R (the
+             * input that made it past); pending groups do not arise */
             if (!bad && li == UINT64_MAX) bad = 1;
             if (!bad && li != UINT64_MAX) {
                 const ysig__call* l = &cu->calls[li % (uint64_t)cu->C];
@@ -6867,7 +6628,7 @@ static void ysig__arm_past(ysig_graph* g, ysig_entry* e, uint64_t seq) {
         for (w = 0; w < g->dw; w++) F[w] |= f[w];
         ng++;
     }
-    /* v0.7.0, the place by key (time t, a group, its arm's call order):
+    /* the place by key (time t, a group, its arm's call order):
      * before the first logged call that meets F with a greater key; the
      * calls that must follow the group move after it (L2). Its own calls
      * alone set it: a waiting group placed in the gap goes in again with
@@ -6882,7 +6643,7 @@ static void ysig__arm_past(ysig_graph* g, ysig_entry* e, uint64_t seq) {
     }
     /* a call before the window that must follow the group (the oldest
      * image's keys): its place is before the window (arm_past_far below).
-     * v0.7.0 never pins: the calls that must follow it move */
+     * It never pins: the calls that must follow it move */
     if (!cu->n_ck || ysig__ck_late(g, cu->ck0, F, t, 2, seq)) pinned = 1;
     /* nothing logged must follow it but the gap's let-ins: made where it
      * is. With no checkpoint the log is not kept (a clear inside a run
@@ -7006,7 +6767,7 @@ YSIG_API bool ysig_arm(ysig_graph* g, int node, int64_t t_ns) {
     ysig__dis_open_arm(g);
     g->wt->gap_off = 0;   /* the gap's calls take the group's key */
     {
-        /* v0.7.0: the class is by the group's footprint (its arm's and
+        /* the class is by the group's footprint (its arm's and
          * its gap's calls): input of another device that does not reach
          * the group makes it neither past nor present */
         int w;
@@ -7049,8 +6810,8 @@ YSIG_API bool ysig_arm(ysig_graph* g, int node, int64_t t_ns) {
          * frame or a settle let in at a later tau, or that disarm_at
          * itself). At R's end the group would follow it, and a later call
          * placed by key before it (a frame) would run again before the
-         * group's calls: it goes to its place (the oracle's case 438: a
-         * set of a channel's index lost by a run again) */
+         * group's calls: it goes to its place (else a run again can lose
+         * a set of a channel's index) */
         /* S1': a present group's calls let in at their call (N(F(c))),
          * as made, but inclusive by key (b): a waiting group at a call's
          * N(F(c)) that it meets goes in right before it, which the call,
@@ -7107,15 +6868,15 @@ static void ysig__arm_now(ysig_graph* g, ysig_entry* ep, uint64_t seq, int late)
                 if (c->wp) continue;
                 ysig__set_tr(c, t_ns);
                 c->gid = seq;
-                /* v0.7.0: in R the gap's calls have the group's key now */
+                /* in R the gap's calls have the group's key now */
                 (void)ysig__fp_entry(g, c, f);
                 ysig__key_note(g, f, t_ns, 2);
             }
         } else {
             /* with no window too: in R the gap's calls have the group's key,
              * so a waiting group let in later that meets them is a late call
-             * (late_off), not silently made after them (the oracle's case 334:
-             * a set of a detect's level made before that detect's earlier arm) */
+             * (late_off), not silently made after them (for example, a set
+             * of a detect's level made before that detect's earlier arm) */
             ysig__key_note(g, g->wt->gap_f, t_ns, 2);
         }
         ysig__gap_disarms(g, t_ns, 1);
@@ -7186,7 +6947,7 @@ YSIG_API bool ysig_disarm(ysig_graph* g, int node) {
     e.kind = YSIG_J_DISARM;
     e.node = node;
     ysig__journal(g, &e);
-    ysig__before_state(g, node, g->t_cover);   /* a plain disarm at N (the ruling) */
+    ysig__before_state(g, node, g->t_cover);   /* plain disarm at N: build rule 7 */
     w = g->wt;
     w->seq++;
     g->ko = w->seq;
@@ -7211,7 +6972,7 @@ YSIG_API bool ysig_disarm(ysig_graph* g, int node) {
     return true;
 }
 
-/* v0.7.0: a disarm with the caller's time, a state call of time t in no
+/* a disarm with the caller's time, a state call of time t in no
  * group (docs/sig.md, "Late input", "ysig_disarm_at()"). The open gap ends here, in no
  * group, as at an input; the waiting groups at or before t that meet the
  * detect go in first (X1); a waiting arm of it later than t, made
@@ -7271,7 +7032,7 @@ YSIG_API bool ysig_disarm_at(ysig_graph* g, int node, int64_t t_ns) {
     return true;
 }
 
-/* v0.7.0: the next feed of a batch cannot end the deferred run's window.
+/* the next feed of a batch cannot end the deferred run's window.
  * Fed alone, a late event's run again is done before the next event; a
  * batch that let the logs run full first would lose its checkpoint
  * (late_full) where per-event feeding does not. A feed that lets in no
@@ -7343,7 +7104,7 @@ static void ysig__dbg_feed_check(const ysig_graph* g, const uint64_t* need, cons
 }
 #endif
 
-/* v0.7.0: ysig_feed() of each event, the window run again once at the end
+/* ysig_feed() of each event, the window run again once at the end
  * for the late ones ("The batch"), or earlier when the next event
  * could end its window (ysig__feed_fits()). */
 YSIG_API int ysig_feed_n(ysig_graph* g, const yin_event* e, int n) {

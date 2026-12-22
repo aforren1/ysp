@@ -70,7 +70,7 @@
  *                              (default 100.1.1.1); desc.port must be 0.
  *                              desc.dummy opens the library's own
  *                              simulation (no tracker, no samples); the
- *                              other backends refuse it (v0.9.0).
+ *                              other backends refuse it.
  *                              One EyeLink instance per process:
  *                              the library keeps one global connection.
  *     YEYE_BACKEND_PUPIL_NEON  Pupil Labs Neon through the Companion app's
@@ -102,7 +102,7 @@
  *                              later), loaded at run time or handed in
  *                              (desc.cam.ort_api_base); the models come
  *                              from tools/vendor_eye_cam.py, as a folder
- *                              or as one bundle file (v0.5.0). The caller
+ *                              or as one bundle file. The caller
  *                              feeds frames (yeye_cam_feed(), or the SDL3
  *                              glue); a worker thread runs the models.
  *                              desc.cam (a yeye_cam_desc, NULL: defaults);
@@ -114,13 +114,11 @@
  *                              is a stall, seen at once, not LOST (the
  *                              caller's loop stopped, not a link). A
  *                              camera gone for good: yeye_cam_lost().
- *   No device of either Pupil type and no camera was attached: the Pupil backends ran against
- *   tests/eye's mocks, which the vendors' own clients check (docs/eye.md).
  *   yeye_backend_name() names one. What a backend provides is in docs/eye.md,
  *   "The backend contract".
  *
  *   ---------------------------------------------------------------------
- *   MOUSE (YEYE_BACKEND_MOUSE, v0.2.0)
+ *   MOUSE (YEYE_BACKEND_MOUSE)
  *   ---------------------------------------------------------------------
  *   A program written for a tracker runs on it unchanged, with no tracker:
  *   the lifecycle, samples, events, clock fits, marks, recording and the
@@ -232,14 +230,14 @@
  *              the loss and the time it ran again. No sample is invented
  *     FAILED   the library refused the tracker (EyeLink: wrong link
  *              version), or a connect found another unit than desc.serial
- *              (v0.2.0; checked at each connect, before any sample; a unit
- *              that reports no serial counts as another unit). No retry;
+ *              (checked at each connect, before any sample; a unit that
+ *              reports no serial counts as another unit). No retry;
  *              yeye_info then names the unit that answered
  *     CLOSED   closed
  *   yeye_wait_running(e, timeout_ns) waits for RUNNING. A loss during a
  *   recording ends the recording (record state OFF, reason LOST); after
  *   the reconnect the caller starts it again.
- *   Why a connect failed (v0.12.0): while the tracker is FAILED,
+ *   Why a connect failed: while the tracker is FAILED,
  *   yeye_error() gives the reason, whatever call came after (a wait
  *   whose deadline passed first, a request that the reader refused with
  *   YEYE_ERR_STATE, a call refused with YEYE_ERR_ARG, whose own message
@@ -438,7 +436,7 @@
  *   A call that works on one backend only has the backend in its name
  *   (yeye_eyelink_read, yeye_pupil_core_notify, yeye_mouse_feed,
  *   yeye_cam_feed); so do desc fields and stats of one backend.
- *   yeye_eyelink_read(e, name, reply, cap, timeout_ns) (v0.7.0) asks
+ *   yeye_eyelink_read(e, name, reply, cap, timeout_ns) asks
  *   EyeLink for the value of one of its variables ("sample_rate",
  *   "screen_pixel_coords") on the same slot and with the same results and
  *   timeout as yeye_command(); reply holds the value as the tracker writes
@@ -451,7 +449,7 @@
  *   argument checks (a bad name is YEYE_ERR_ARG on every backend).
  *   yeye_stats.eyelink_mode has EyeLink's mode bits (YEYE_EL_MODE_*),
  *   read every 50 ms.
- *   yeye_pupil_core_notify(e, subject, payload, n, timeout_ns) (v0.7.0)
+ *   yeye_pupil_core_notify(e, subject, payload, n, timeout_ns)
  *   sends Pupil Core a notification through Pupil Remote, as Capture's own
  *   plugins send them: topic "notify.<subject>", payload {"subject":
  *   subject} and the pairs of the caller's msgpack map (n bytes, at most
@@ -468,7 +466,7 @@
  *   backend); MOUSE logs it and ignores it, as a command.
  *
  *   ---------------------------------------------------------------------
- *   SAVE AND RESTORE (v0.7.0)
+ *   SAVE AND RESTORE
  *   ---------------------------------------------------------------------
  *   The tracker keeps its settings after a session. desc.eyelink_restore
  *   names EyeLink variables to put back at the end, one a line:
@@ -478,15 +476,16 @@
  *   The first connect reads each one before eye.h sends any command (its
  *   own screen_pixel_coords included), 500 ms at most each, on the connect
  *   helper. yeye_eyelink_saved(e, k, value, cap) gives what it read.
- *   yeye_close() stops a recording (eye.h's, or one the tracker reports:
- *   v0.8.1) and ends a calibration, then sends "<name> = <value>" for each
- *   value it read, in order, before it closes the link. A value that is
- *   empty or only spaces, has a control byte, or makes a command past 240
+ *   yeye_close() stops a recording (eye.h's, or one the tracker reports)
+ *   and ends a calibration, then sends "<name> = <value>" for each value
+ *   it read, in order, before it closes the link. A value that is empty or
+ *   only spaces, has a control byte, or makes a command past 240
  *   characters is refused at the save (YEYE_ERR_ARG); a line end at its
  *   end is left out of the command written back, not out of
- *   yeye_eyelink_saved() or the SAVE record (v0.8.1). A reconnect reads nothing again (the tracker then holds
- *   this session's settings). A name the tracker refuses or does not answer is logged and
- *   skipped; the connect goes on. The value goes back as the tracker wrote
+ *   yeye_eyelink_saved() or the SAVE record. A reconnect reads nothing
+ *   again (the tracker then holds this session's settings). A name the
+ *   tracker refuses or does not answer is logged and skipped; the connect
+ *   goes on. The value goes back as the tracker wrote
  *   it, except that numbers between commas ("0.000000,0.000000,1023.000000,
  *   767.000000") go with spaces; docs/eye.md, "Save and restore", says why.
  *   A link that is down at the close writes nothing
@@ -499,7 +498,7 @@
  *   takes back as a command is the tracker's: not checked on a tracker.
  *
  *   ---------------------------------------------------------------------
- *   CONNECT COMMANDS (v0.7.0)
+ *   CONNECT COMMANDS
  *   ---------------------------------------------------------------------
  *   desc.commands holds commands the tracker gets at every connect, a
  *   reconnect too, after eye.h's own and before RUNNING, one a line:
@@ -511,8 +510,8 @@
  *   start_plugin. Each has 500 ms on EyeLink; on Core, Pupil Remote's
  *   request time-out, 1 s, and up to 1 s more to open the socket again
  *   after a time-out. All on the connect helper, after the connect's
- *   real-time fix-up (v0.8.1). A yeye_close() during a connect ends the
- *   reads and commands between two of them (v0.8.1): the close waits for
+ *   real-time fix-up. A yeye_close() during a connect ends the reads and
+ *   commands between two of them: the close waits for
  *   one at most; names not read are YEYE_ERR_STATE, and what was read and
  *   sent is logged and written back. A command the
  *   tracker refuses or does not answer is logged (COMMAND record
@@ -574,7 +573,7 @@
  *     yeye_cal_stop(e)                end it, a RESULT discarded (EyeLink:
  *                                     Escape), ABORTED; the tracker goes
  *                                     off line
- *     yeye_cal_shown(e, seq, onset)   v0.6.0: target seq appeared at onset
+ *     yeye_cal_shown(e, seq, onset)   target seq appeared at onset
  *                                     (ysp_rt ns), the flip record's onset
  *                                     of the first frame that drew it.
  *                                     YEYE_ERR_STATE when yeye_cal_poll()
@@ -616,7 +615,7 @@
  *   YEYE_ERR_NA. A backend without a screen calibration (Neon) returns
  *   YEYE_ERR_NA, and yeye_info.calibration is false.
  *   WEBCAM: CALIBRATE shows saccade.js's 13 targets, VALIDATE its 9 (it
- *   needs a kept calibration), DRIFT (v0.6.0; a kept calibration too) the
+ *   needs a kept calibration), DRIFT (a kept calibration too) the
  *   one point given, in display px. Each target's capture window starts
  *   desc.cam.settle_ns (1 s) after the reader put it up and lasts
  *   capture_ns (0.5 s); a frame belongs to it by its capture time.
@@ -656,19 +655,19 @@
  *   newest sample's arrival minus its t; u32[8] BRACKET pairs, u32[9]
  *   probes without a reply), CAL (at RESULT and at the end: i32[0] what,
  *   i32[1] result, f32[2] mean, f32[3] max error, i32[4] the state; TEXT
- *   "cal ..."), COMMAND (i32[0] result, u32[1] YEYE_CMD_* (v0.7.0): COMMAND,
+ *   "cal ..."), COMMAND (i32[0] result, u32[1] YEYE_CMD_*: COMMAND,
  *   RESTORE and CONNECT with TEXT "cmd", READ and SAVE with TEXT "read",
  *   NOTIFY with TEXT "notify", then "reply"), FILE (u32[0] the operation,
  *   i32[1] the result, i64[1] bytes; TEXT "file"), CAM (the webcam, per frame: u32[0] the frame's number,
  *   u32[1] bits 1 face, 2 strip, 4 detector ran, 8 gaze; u16[4..9] the
- *   YEYE_CAM_* stage times 0 to 5 in 10 us, saturated, and (v0.4.0)
+ *   YEYE_CAM_* stage times 0 to 5 in 10 us, saturated, and
  *   u32[1] >> 16 YEYE_CAM_QUEUE's; f32[5] the face score,
  *   f32[6] the frame's weight, u32[7] frames dropped in all, i64[4] the
  *   capture time); a webcam stall is a TEXT "stall" when seen and a GAP
  *   record when frames come back (i64[0] the last capture time fed
- *   before the gap, i64[1] the first after; v0.4.2: from the feed, not
+ *   before the gap, i64[1] the first after; from the feed, not
  *   from the frames processed); TEXT "cpus" gives the worker's CPUs and TEXT
- *   "camera" the reason of yeye_cam_lost(). CAL_TARGET (v0.6.0, kind 41,
+ *   "camera" the reason of yeye_cam_lost(). CAL_TARGET (kind 41,
  *   every backend that shows targets: EyeLink, MOUSE, WEBCAM): one per
  *   target, written when the target ended (the next target, RESULT, a stop,
  *   a loss, a new procedure, yeye_close) and its frames are in (WEBCAM: a frame
@@ -683,7 +682,7 @@
  *   more than 16 targets waiting for frames write the oldest at once
  *   (YEYE_TGT_PARTIAL). The fits' CLOCK and FIT records go to the same ring
  *   (YRT_SRC_RT).
- *   TEXT (v0.11.0, the layout of ysp/device.h v0.9.0's): "<what> <text>"
+ *   TEXT (the layout of ysp/device.h's): "<what> <text>"
  *   with its NUL at u.text[37] at the latest, then u.bytes[YEYE_TEXT_NO]
  *   the text's number (the instance's count of texts since yeye_open(),
  *   mod 256, from 0) and u.bytes[YEYE_TEXT_PIECE] the record's index in
@@ -714,8 +713,8 @@
  *   helper first takes a seccomp filter that refuses SCHED_FIFO and
  *   SCHED_RR (EPERM), to root too, and that every thread the library
  *   starts from it inherits: under an rtprio grant the library's thread
- *   still runs SCHED_OTHER (a busy inherited real-time thread froze the
- *   PDS-kernel rig, CLAUDE.md). The rest of the process keeps its grant.
+ *   still runs SCHED_OTHER (a busy inherited real-time thread froze a
+ *   PDS-kernel rig, docs/rt.md). The rest of the process keeps its grant.
  *   Without seccomp (yeye_stats.rt_filter false), a thread the connect
  *   started on SCHED_RR or SCHED_FIFO goes back to SCHED_OTHER as soon as
  *   the open returns (yeye_stats.demoted). Windows: a priority class the
@@ -733,18 +732,18 @@
  *   but a step holds the caller for what the reader would do: a time probe
  *   (up to 5 ms, EyeLink), a mark's send, a file transfer (the whole
  *   copy). desc.now replaces yrt_now_ns() (tests); a wait on a desc.now
- *   that does not move ends after its time on the real clock (v0.4.3),
- *   yrt_real_ns(), also on ysp/rt.h's virtual clock (v0.6.2).
- *   On ysp/rt.h's virtual clock (v0.6.3): the header's threads (the
+ *   that does not move ends after its time on the real clock,
+ *   yrt_real_ns(), also on ysp/rt.h's virtual clock.
+ *   On ysp/rt.h's virtual clock: the header's threads (the
  *   reader, the connect helper, the webcam's workers) and the naps of its
  *   waits and of a feed's close sleep on the real counter. A sleep does
  *   not wait for the driver to move the clock, and a wait in this header
  *   (yeye_wait_running(), a request's wait) does not move it. Costs
  *   (yeye_stats.busy_ns, the webcam's stage times) read yrt_real_ns().
- *   Times in samples, events, records and files read the clock as before:
- *   desc.now, else yrt_now_ns(). So, on the virtual clock:
+ *   Times in samples, events, records and files read desc.now, else
+ *   yrt_now_ns(). So, on the virtual clock:
  *     desc.manual with desc.now (trial_fixation_check --sim): a run
- *       repeats, as before v0.6.3.
+ *       repeats.
  *     desc.manual without desc.now: the stamps read yrt_now_ns().
  *     threaded: the reader steps on its real poll_ns sleeps and stamps
  *       with the virtual time it reads then, so the stamps depend on when
@@ -752,12 +751,12 @@
  *       flow, not for output that must repeat.
  *   Every mode opens, runs and closes. A retry after a failed connect is
  *   due retry_ns later on the clock, so it waits for the driver to move
- *   the clock. Until v0.6.3 the sleeps waited for the driver, so a
- *   yeye_close() on the driver while one of them slept waited forever.
+ *   the clock. A sleep that waited for the driver would hang a
+ *   yeye_close() called on the driver's thread.
  *   yeye_close() stops the reader, which stops a recording, closes a file
  *   it opened, and closes the link; a connect in progress delays it by the
  *   library's time-out.
- *   The webcam backend adds two worker threads per instance (v0.4.0; one
+ *   The webcam backend adds two worker threads per instance (one
  *   with desc.cam.workers 1): the first runs the face models, the eye
  *   strip and the calibration's fit, the second the eye-embedding model,
  *   so one frame's embedding overlaps the next frame's face stages. The
@@ -778,12 +777,12 @@
  *   then in SR Research's default folders (Windows),
  *   /Library/Frameworks/eyelink_core.framework/eyelink_core (macOS). The
  *   35 functions it needs are YEYE_EYELINK_SYMBOLS; checked against
- *   libeyelink_core 2.0.0.548, and v0.7.0's two (eyelink_read_request,
+ *   libeyelink_core 2.0.0.548, and the read's two (eyelink_read_request,
  *   eyelink_read_reply) against 1.7, 1.9 and 2.0 (docs/eye.md). desc.eyelink_fns, a filled
  *   yeye_eyelink_fns, replaces the library (tests).
  *   WEBCAM: ONNX Runtime from desc.lib_path, else $YSP_ONNXRUNTIME_PATH,
- *   else the platform's names (docs/eye.md). desc.cam.ort_api_base
- *   (v0.3.0), an OrtApiBase*, replaces the library: a runtime linked into
+ *   else the platform's names (docs/eye.md). desc.cam.ort_api_base,
+ *   an OrtApiBase*, replaces the library: a runtime linked into
  *   the program, or a table of one's own (examples/web/ort_web.h forwards
  *   one to onnxruntime-web in a browser). yeye_info.lib_path is then
  *   "(desc.cam.ort_api_base)".
@@ -800,459 +799,20 @@
  *   webcam.c).
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.12.3 - The webcam's wait for the last calibration target's frames
- *          looks once more past its end (v0.10.0's rule for the waits).
- *          The reader read the results, then the calibration poll read
- *          the clock and ended the wait 1 s after the last window: a
- *          reader stalled between the two ended it without the frames
- *          that the worker put in the ring in the stall, and the last
- *          target lost its rows. Now a poll past the end that finds
- *          results unread ends the wait at the next step's poll, after
- *          that step's read. The webcam workers' own waits and EyeLink's
- *          command wait on the connect helper already decided from a look
- *          after the clock; the command wait has its first test. No API
- *          or layout change.
- *   v0.12.2 - The Pupil backends' socket wait gives poll() each socket
- *          once. Neon over TCP put its connection in three slots; macOS's
- *          poll() runs on kqueue, which keeps one registration per socket
- *          and gives revents to the last slot only, so the stream read
- *          nothing: SILENT, then LOST, or with silent_ns 0 a reader that
- *          spun in the poll. Since v0.1.0 on macOS; Linux's poll()
- *          gives each slot the result. Test-only seam YEYE__PL_POLL. No
- *          API or layout change.
- *   v0.12.1 - The silence and stall checks read the clock before the look
- *          that decides (v0.10.0's rule for the waits). A reader stalled
- *          between an empty read and its clock read called a sending
- *          tracker silent: Pupil Core's poll (SILENT, then LOST), Neon's
- *          poll (both checks), and the reader's silent_ns check, which now
- *          takes the step's first clock read (LOST comes up to one step
- *          later). The webcam's reader read fed before the clock and
- *          counted a stall while frames came in; now a clock that says
- *          stalled gets a second look at fed, and a feed it sees a clock
- *          read after it. yeye_newest() looked at a write in progress and
- *          gave up after a clock read that came after the write ended.
- *          The Pupil socket calls (send, ZMTP READY, HTTP, RTSP) past
- *          their deadline make one more send or read that does not wait,
- *          and ZMTP READY reads the bytes in hand before the clock.
- *          Test-only seams (YEYE__PL_REAL, YEYE__PL_NOW,
- *          YEYE__NEWEST_STALL, YEYE__NEWEST_COPY). No API or layout
- *          change.
- *   v0.12.0 - A FAILED tracker's reason is what a wait reports, and only
- *          the caller's calls write yeye_error(). The connect helper wrote
- *          its reason (a wrong link version, the webcam's models) into the
- *          caller's buffer, and the reader published FAILED at the end of
- *          a later step. A yeye_wait_running() that looked between the
- *          two (OPENING) and was late wrote its TIMEOUT message over the
- *          reason; the next wait found FAILED with a message there and
- *          kept it: "not running within the wait (state opening)" for a
- *          wrong link version (ysp/device.h 0.9.2 and ysp/net.h 0.4.2 had
- *          the same race, found in CI). Also a data race: the helper wrote
- *          the buffer without the lock while the caller wrote it
- *          (ThreadSanitizer, tests/adapt/eye_test.c), and a request's
- *          message after FAILED stayed in place of the reason. Now the
- *          helper writes conn_err, the reader keeps the reason in why
- *          under the lock, and a wait's look and message are one hold of
- *          the lock: FAILED gives YEYE_ERR_STATE, also when the deadline
- *          passed first. While FAILED, yeye_error() gives the reason (it
- *          takes the lock), and yeye_close() copies it into the caller's
- *          text; a later call's own message does not show. A TIMEOUT
- *          message adds the last failed try's reason, a webcam worker's
- *          error too. yeye_tracker grows 512 bytes to 396,520 (GCC 12,
- *          x86-64): a minor version.
- *   v0.11.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
- *          text's number and the record's index in it (YEYE_TEXT_NO,
- *          YEYE_TEXT_PIECE), the layout of ysp/device.h v0.9.0's TEXT, so
- *          a reader sees a record that a full ring refused and a text lost
- *          whole (a skipped number). A record holds 36 minus the what's
- *          length characters of text (v0.10.0: 38 minus, at most 34), and
- *          a full record continues the text: one whose length is a
- *          multiple of that gets an empty last record (v0.10.0 wrote
- *          none, and a lost last record read as a whole text). A text
- *          past 256 records is cut to end in its 256th. The number
- *          is a fetch-add on yeye_tracker.text_no, in a padding hole:
- *          yeye_tracker stays 396,008 bytes (GCC 12, x86-64).
- *   v0.10.0 - EyeLink's time probe reads the reply once more after its 5 ms
- *           spin. A reader preempted between a read that found no reply and
- *           its clock read passed the spin's end while the reply came, and
- *           the probe counted a timeout: no BRACKET request for a second.
- *           test_eye beside 8 busy threads on 4 CPUs, the fake answering
- *           every request in 0.45 ms: such timeouts in 5 of 8 test_run
- *           calls, up to 5 in one (6 s at 1 kHz); with the read, none in
- *           16. The late pair is at least 5 ms wide: the fit refuses it
- *           under the 2 ms default max_width_ns and takes it, honestly
- *           bracketed, under a desc.max_width_ns of 5 ms or more. 20
- *           EyeLink replies in a row wider than desc.max_width_ns pause the
- *           requests for 1 s, as a timeout does; yeye_stats.probe_backoffs
- *           counts the pauses (in padding: yeye_stats stays 336 bytes on
- *           x86-64), and one "probe" TEXT record a connection gives the
- *           limit, the narrowest reply and the remedy, a larger
- *           desc.max_width_ns. The fake, i5-14500, Linux, load average
- *           under 1.3, 10 s each, no pause against 20: replies in 4 ms,
- *           14.6 % of a core and 342 requests, then 5.8 % and 123; reads
- *           stalled 6 ms, the reader's steps 19.4 % of the time, then 7.6
- *           %; usable pairs a second with 50, 80 and 90 % of replies in 4
- *           ms, 16.9, 6.0 and 3.2, then 17.4, 6.3 and 1.9 (a pause after 5:
- *           10.0, 1.9 and 0.6). Neon's Time Echo takes a reply that came
- *           between its socket read and its deadline check, not a timeout.
- *           A request, yeye_wait_running() and the connect's command wait
- *           read their clocks before they look for the answer: a caller
- *           stalled between the look and the clock read reported TIMEOUT
- *           for an answer that came (a request read the clock in the lock,
- *           so the stall also held the reader off). No other API change.
- *   v0.9.0 - yeye_open() refuses a desc field that the backend does not
- *          read (as ysp/parallel.h v0.5.0 does). desc.dummy on any backend
- *          but EyeLink: Neon and Core connected to the real device, so a
- *          caller who asked for a simulation got a real connect; the
- *          message names tests/eye's mock for each. A nonzero desc.port on
- *          EyeLink, the mouse or the webcam, which read none. A desc that
- *          opened before can now fail. The mouse and the webcam log no
- *          "address" TEXT record (the mouse logged "(emulation)", the
- *          webcam EyeLink's default 100.1.1.1, which it never used), and
- *          their address (yeye_tracker.addr_buf, the bindings' address)
- *          is "". No layout change.
- *   v0.8.1 - Texts for a tracker (a command, a read's name, Core's
- *          notification topic, a restore's "name = value") are joined
- *          with memcpy and refused when they do not fit, not cut with
- *          snprintf; replies and saved values for the caller are cut
- *          the same way. GCC 15 and 16 (CI) failed the build with
- *          -Werror=format-truncation in yeye__restore() and
- *          yeye__el_var(). Not a behavior bug: the callers already
- *          refused what would not fit (the save refuses a "name = value"
- *          past 240 characters), which the compiler could not see. The
- *          save and the close now use one check (yeye__restore_cmd()).
- *          From the review of v0.7.0: the connect's reads and commands
- *          (desc.eyelink_restore, EyeLink's screen_pixel_coords,
- *          desc.commands) run after the real-time fix-up, not before
- *          (16 x 500 ms each could leave the library's thread at
- *          SCHED_RR 99, or Windows' priority class changed); a
- *          yeye_close() during a connect ends them between two steps,
- *          logs the SAVE and CONNECT records, and writes back what was
- *          read; a reconnect the close ended no longer also logs "link
- *          down: not written"; the restore stops a recording the tracker
- *          reports, not only eye.h's; a saved value that is empty, only
- *          spaces, or has a control byte is YEYE_ERR_ARG (a line end at
- *          its end is left out of the command written back only).
- *          yeye__join() with no room returns -1 without a write. Docs: Core's connect commands take up to 2 s each, not
- *          500 ms; argument checks come before YEYE_ERR_NA. No layout
- *          change.
- *   v0.8.0 - The calls, fields and limits of v0.7.0 that work on one
- *          backend have the backend in their name, as yeye_mouse_feed()
- *          and yeye_cam_feed() do: yeye_eyelink_read(),
- *          yeye_eyelink_saved(), yeye_pupil_core_notify(),
- *          yeye_desc.eyelink_restore, yeye_stats.eyelink_mode,
- *          YEYE_EYELINK_RESTORE_MAX, YEYE_EYELINK_VAR_NAME_MAX,
- *          YEYE_EYELINK_VALUE_MAX, YEYE_PUPIL_CORE_SUBJECT_MAX and
- *          YEYE_PUPIL_CORE_NOTIFY_MAX. The v0.7.0 names are gone (no
- *          alias; v0.7.0 had no release). The open's error messages name
- *          desc.eyelink_restore. No layout or behavior change; the record
- *          values (YEYE_CMD_*) and texts are unchanged.
- *   v0.7.0 - yeye_read(e, name, reply, cap, timeout_ns): an EyeLink
- *          variable's value (eyelink_read_request(), eyelink_read_reply()),
- *          on the request slot as yeye_command(); a COMMAND record each,
- *          u32[1] YEYE_CMD_READ with TEXT "read". yeye_eyelink_fns grew the
- *          two functions, which the loader now needs (35). The reply
- *          buffer is 1024 bytes: the library has no size and writes at
- *          most 200 (disassembled). A read before the request takes a
- *          reply that came late. yeye_stats.tracker_mode: EyeLink's
- *          eyelink_current_mode() every 50 ms (YEYE_EL_MODE_*), -1 elsewhere.
- *          yeye_stats grew 8 bytes.
- *          desc.restore and yeye_saved() (SAVE AND RESTORE): up to 16
- *          EyeLink variables read at the first connect, before any
- *          command, and written back at yeye_close() after the recording
- *          stopped; COMMAND records SAVE and RESTORE.
- *          desc.commands: up to 16 commands sent at each connect after
- *          eye.h's own (EyeLink, Core; MOUSE logs them); a refusal is
- *          logged (COMMAND record CONNECT) and counted
- *          (yeye_stats.commands_failed), and the connect goes on. Both
- *          fields are one string, a line each: yeye_desc grew 16 bytes.
- *          yeye_notify(e, subject, payload, n, timeout_ns): a Pupil Core
- *          notification through Pupil Remote, topic "notify.<subject>",
- *          the subject merged into the caller's msgpack map (at most 1024
- *          bytes); COMMAND record NOTIFY.
- *          The instance is about 396 KB (384,512 to 396,008 bytes, gcc 12
- *          x86-64: the saved values, the connect commands and the request
- *          slot's notification payload).
- *   v0.6.5 - The BRACKET fit gets the backend's reply quantum
- *          (yrt_fit_desc.quantum_ns: 1 ms for EyeLink and Pupil Neon), so
- *          ysp/rt.h 0.12.0 fits the slope from the range between the
- *          bracket ends and starts instead of the hull edge, which with
- *          whole-ms replies could be tens of ppm off and run early past
- *          the newest point. Needs ysp/rt.h 0.12.0. The instance is about
- *          385 KB (two fits, 16 KB more each). docs/rt.md, "Quantized
- *          replies", has the numbers.
- *   v0.6.4 - The internal sleep (yeye__nap) calls ysp/rt.h 0.11.0's
- *          yrt_real_sleep_until(), not rt.h's internal wait, which only
- *          the same translation unit could reach. The same wait on either
- *          clock; needs ysp/rt.h 0.11.0. No API or struct change.
- *   v0.6.3 - The header's threads sleep on the real counter. On ysp/rt.h's
- *          virtual clock the reader, the connect helper and the webcam's
- *          workers slept until the driver moved the clock, so a
- *          yeye_close() on the driver while one slept waited forever
- *          (threaded, and manual without desc.now: 3 of 3 runs on the
- *          fake EyeLink), and a wait without desc.now moved the clock in
- *          its naps and ran its time out at once. Every internal sleep
- *          (yeye__nap) is now rt.h's OS wait on the real counter, which
- *          is the call it made on the real clock; every wait also gives up
- *          after its time on yrt_real_ns() without desc.now, as does
- *          EyeLink's time probe, which spun forever on the virtual clock.
- *          Costs read yrt_real_ns(): yeye_stats.busy_ns and the webcam's
- *          stage times, its fit time and the workers' pacing (0 on the
- *          virtual clock before). A frame fed without a capture time
- *          takes desc.now, else yrt_now_ns(), as before. Threaded mode on
- *          the virtual clock runs but does not repeat (THREADS). Manual
- *          mode with desc.now is unchanged: trial_fixation_check --sim
- *          writes the same bytes. No API or struct change.
- *   v0.6.2 - Waits end on ysp/rt.h's virtual clock. With desc.now set,
- *          yeye_wait_running(), a request's wait (yeye_command() and the
- *          other calls with a timeout) and EyeLink's command wait and time
- *          probe gave up after their time on yrt_now_ns(), which on the
- *          virtual clock stands still while its driver waits there: on a
- *          tracker that did not connect or answer they spun forever. They
- *          now read yrt_real_ns(), as do yeye_newest()'s 50 us and the
- *          Pupil backends' socket deadlines (a send to a full buffer
- *          retried forever). The real clock: the same counter, no change.
- *          No API change.
- *   v0.6.1 - A request that returns shows its state at once. The reader
- *          let a waiting caller return, then published the state at the end
- *          of its step, so a yeye_record_state() right after a
- *          yeye_record_start() that returned YEYE_OK could give
- *          YEYE_RECORD_STARTING (CI, Linux), and yeye_stats_get() the
- *          last_result and record from before the request. The reader now
- *          publishes in the lock that ends the request. No API change.
- *   v0.6.0 - yeye_cal_shown(e, target_seq, onset_ns): the caller gives the
- *          flip onset of the first frame that drew a target. The webcam
- *          starts that target's capture settle_ns after the onset, not
- *          after the reader's step that put it up (one to two frames
- *          earlier, more after a dropped frame), while its window has taken
- *          no frame; EyeLink and MOUSE record it; Core and Neon:
- *          YEYE_ERR_NA. Without the call nothing changes.
- *          YEYE_REC_CAL_TARGET (41): one record per target shown (the
- *          onset, the capture window, the position, target_seq, the frames
- *          taken, YEYE_TGT_* flags and the procedure), so the ring shows
- *          every target, not only the result. The webcam's drift check
- *          (YEYE_CAL_DRIFT; YEYE_ERR_NA before): one target at the given
- *          point, an offset after the ridge map when kept, cleared by a
- *          kept calibration. The backend table gains cal_shown and
- *          cal_target; yeye_tracker grows (a minor bump).
- *          docs/eye_targets_design.md, section 3.
- *   v0.5.1 - The SDL3 camera glue includes SDL3/SDL_timer.h for
- *          SDL_GetTicksNS(). SDL_events.h brings SDL_camera.h, which turns
- *          the glue on, but not SDL_timer.h, so a file that included only
- *          SDL_events.h failed to compile (an implicit declaration).
- *   v0.5.0 - The webcam backend reads the models from one bundle file:
- *          desc.cam.model_dir (or $YSP_EYE_CAM_MODELS) may name a ZIP
- *          archive of stored members whose manifest.json gives each
- *          file's bytes and SHA-256 and the three models' roles
- *          (tools/vendor_eye_cam.py --bundle; docs/eye.md, "The model
- *          bundle"). Every file the manifest names is hashed and compared
- *          before a model reaches the runtime; a mismatch fails the
- *          connect with the file's name. A folder works as before. No
- *          struct changes. yeye_info.model names the float16-storage
- *          embedding (float16 weights, float32 compute;
- *          tools/eye_cam_fp16.py --storage), the vendor script's new
- *          default: "eye-embedding@1.0.0+fp16w". Its embeddings differ from
- *          the published file's by 0.0013 at most on 815 strips, gaze by
- *          0.1 px median (docs/eye_cam_models.md). The converted face
- *          models keep MediaPipe's float16 weights (bit-exact outputs,
- *          half the bytes); that is the vendor script's change, not the
- *          header's.
- *   v0.4.3 - With desc.now set, yeye_wait_running() and a request's wait
- *          (yeye_command() and the other calls with a timeout) give up on
- *          a clock that does not move after their time on the real clock,
- *          not at two equal reads, as v0.3.1 did for EyeLink's commands
- *          and probes. Windows' clock steps 100 ns: the open's wait in
- *          test_eye's cal race failed at once on MinGW and MSVC, and the
- *          race's first start, taken before RUNNING, showed IDLE. A
- *          calibration started before RUNNING now ends FAILED (result -1,
- *          a CAL record), not IDLE.
- *   v0.4.2 - The webcam backend takes a stall's GAP record from the feed:
- *          a gap longer than desc.silent_ns between two capture times
- *          fed. Before, the reader took it from the results' capture
- *          times, so a worker starved of CPU (frames dropped while the
- *          feed ran) or results the reader lost wrote GAP records and
- *          counted stalls: one test_eye_cam api run beside 60 busy
- *          threads wrote 14 GAP records for 4 gaps in its feed (4 "stall"
- *          texts). Two gaps between two reader steps count 2 (the newest
- *          has the record).
- *   v0.4.1 - The webcam backend names the float16 eye embedding that
- *          examples/web serves to WebGPU (tools/eye_cam_fp16.py, from the
- *          published file): yeye_info.model "eye-embedding@1.0.0+fp16".
- *          The TEXT records keep each model's full SHA-256.
- *   v0.4.0 -The webcam backend runs two workers: the face stages (the
- *          detector, the landmarks, the strip) on one, the eye embedding
- *          on the other, handed over one frame at a time, so a frame's
- *          embedding overlaps the next frame's face stages. Gaze samples
- *          stay in capture order. The face worker takes a new frame when
- *          its strip would be ready as the embedder frees (their running
- *          means), so a frame waits little between them. Offline on an
- *          i5-14500: 51.3 against 35.9 frames a second at 2 threads a
- *          model, 28.1 against 21.7 at 1 (docs/eye.md). yeye_cam_desc.workers:
- *          1 runs every stage on one worker as before. A seventh stage in
- *          yeye_cam_stats, YEYE_CAM_QUEUE (the strip's wait for the
- *          embedder; YEYE_CAM_STAGES 7, YEYE_CAM_TOTAL keeps its index).
- *          yeye_cam_desc and yeye_cam_stats grow (a minor bump). The stage
- *          histograms reach 562.2 ms (1 ms buckets past 51.2 ms; 102.4 ms
- *          before, which put a browser's 88 ms embedding's p99 below its
- *          mean); p50 and p99 never exceed max_ms.
- *   v0.3.1 - EyeLink with desc.now: a command's wait and a BRACKET probe
- *          give up on a clock that does not move after their time on the
- *          real clock, not at two equal reads. Windows' clock steps 100 ns,
- *          so two quick reads of a moving clock could match: the connect
- *          failed its commands and probes (test_eye's cal race on Windows).
- *   v0.3.0 - yeye_cam_desc.ort_api_base: an OrtApiBase* to use in place of
- *          loading ONNX Runtime (a runtime linked in, or a forwarding
- *          table such as examples/web/ort_web.h for onnxruntime-web).
- *          NULL loads the runtime as before. A base without GetApi is
- *          refused at the connect, as is a runtime older than 1.16.
- *          yeye_cam_desc grows (a minor bump).
- *          The runtime's environment and sessions are released when the
- *          table was taken, not when a library was loaded. Includes
- *          v0.2.1, made on main beside this change.
- *   v0.2.1 - Two casts in the Neon event decoder: MSVC's C++ build (/W4
- *          /WX) refused an enum stored in a uint8_t (C4244). No change in
- *          behavior.
- *   v0.2.0 - yeye_info.serial: the unit's serial where the device reports
- *          one (Neon's module serial; EyeLink's SDK and Pupil Remote have
- *          none, so ""), and a TEXT record "serial" at each connect that
- *          has one. desc.serial: the unit to accept (Neon only; EyeLink
- *          and Core refuse one at open), checked after every connect,
- *          reconnects too, before any sample; another unit, or a serial
- *          longer than 63 characters (dropped, not cut), is FAILED, and
- *          yeye_info then names that unit. yeye_info and yeye_desc grow (a minor bump). ysp/rigfile.h
- *          v0.7.0 fills desc.serial from a Neon key.
- *          YEYE_BACKEND_MOUSE (MOUSE): an emulated tracker fed by the
- *          caller (yeye_mouse_feed(), YEYE_FEED_BLINK, YEYE_FEED_LOST),
- *          with knobs in desc.mouse (yeye_mouse_desc; a new field of
- *          yeye_desc): rate, eyes, noise, offset, dropout, latency, a
- *          device clock with offset and drift, the I-VT detector's
- *          threshold and window, a seed. Its calibration has nine targets
- *          and an offset correction; its source is tier SIM. yeye_tracker
- *          gains feed_claim and feed_gate after bmem: a feeder checks them
- *          before it touches the backend's state, and a close waits for a
- *          feed in progress.
- *          The webcam backend (YEYE_BACKEND_WEBCAM, 5): saccade.js's
- *          pipeline natively (MediaPipe's FaceLandmarker in VIDEO mode,
- *          crop.ts's eye strip bit-exact, the eye-embedding model, the
- *          frames-mode ridge) on ONNX Runtime loaded at run time;
- *          yeye_desc.cam, yeye_cam_feed(), yeye_cam_stats_get(), the SDL3
- *          camera glue, YEYE_REC_CAM, 13-point calibration and 9-point
- *          validation through the yeye_cal API. yeye_desc grew a field.
- *          Review fixes: a stalled feed is a GAP, not LOST (no reload, the
- *          recording and a calibration kept); the worker and the runtime's
- *          pools off a pinned opener's CPU (Linux); the ridge fit on the
- *          worker, max_rows at most 8192; onnxruntime.dll only from the
- *          program's folder (Windows); the feed gate (feed_claim,
- *          feed_gate after bmem, the mouse backend's rules) against a feed
- *          racing a close; a NaN detector box, a NaN embedding row and a
- *          NaN weight handled; the library closed on a failed load; the
- *          three models' hashes and the worker's CPUs in TEXT records; the
- *          filter's rate from the first frame pair (the reset value -1).
- *          Re-check fixes: the CPUs of the process's threads, never
- *          outside the process's set, or desc.cam.cpus (yeye_cam_desc grew
- *          a field); a stall seen while it lasts (stalled_since, a "stall"
- *          TEXT record); yeye_cam_lost() and the glue's
- *          yeye_sdl_camera_event() for a camera that is gone, the glue
- *          feeds no zombie frames (yeye_sdl_camera_sync() takes the
- *          camera); feed gate 3 for WEBCAM, set by the core after the
- *          locks, the locks freed after the unload; a NULL handle is
- *          YEYE_ERR_STATE; Windows paths UTF-8 through the W functions.
- *   v0.1.0 - first version: the backend dispatch, the EyeLink backend
- *          (run-time loading, kept loaded; lifecycle with reconnect, each
- *          connect on a helper thread under a seccomp filter that refuses
- *          real-time, every failed open closed, retries timed from a try's
- *          end with a back-off; BRACKET and LATE SDK clock fits, samples
- *          into a stream ring and a sequence-locked newest slot, events
- *          through a sink, marks with a ysp_rt time, raw commands,
- *          recording, the EDF file, a non-blocking calibration whose
- *          result the caller keeps or discards), the
- *          Pupil Labs Neon backend (HTTP, RTSP over UDP or TCP, RTP and
- *          RTCP, Time Echo) and the Pupil Labs Core backend (ZMTP 3.0,
- *          Pupil Remote, the backbone, annotations, Capture's
- *          calibration), per-backend BRACKET width limits, device times
- *          biased for the fits, YEYE_EV_ONLINE, yeye_info.scene_w and
- *          scene_h.
- *          Pupil review fixes: a Pupil Remote reply longer than its
- *          buffer refused (was a stack over-read); device times bounded
- *          to +-2^62 ns; an SDP without an rtpmap refused; a new SSRC
- *          drops the old sender report; Content-Length: 0 on body-less
- *          POSTs and one kept-alive HTTP connection; UDP warm-up,
- *          server_port and receiver reports as aiortsp; a failed
- *          eye-event stream leaves gaze running; a close during a connect
- *          waits for one step only; WSAStartup paired on failed opens.
- *
- *   STATUS: v0.6.4, 2026-12-16: test_virtual_clock and the eye tests
- *   pass; trial_fixation_check --sim: the same CSV bytes.
- *   STATUS: v0.6.3, 2026-12-15: test_virtual_clock in tests/adapt/
- *   eye_test.c, threaded and manual without desc.now on the virtual clock,
- *   and test_eye_cam unit's faked runtime there: with v0.6.2 each part hung
- *   until its 20 s watchdog; after, each ends in bounded real time and the
- *   costs are above 0. trial_fixation_check --sim: the same CSV bytes.
- *   STATUS: v0.6.2, 2026-12-15: test_virtual_clock in tests/adapt/
- *   eye_test.c and unit_virtual_send in eye_pupil_test.c, each under a
- *   20 s real-time watchdog: before the fix both hung, after it each wait
- *   ends after its time on the real clock.
- *   STATUS: v0.6.1, 2026-12-15: test_publish_race in tests/adapt/eye_test.c
- *   (the reader's clock 1 ms a read; record start and stop, commands and
- *   file requests): 56 of 56 reads stale before the fix, 0 after.
- *   STATUS: v0.6.0, 2026-12-15: yeye_cal_shown() and the CAL_TARGET
- *   records against tests/adapt/eye_mouse_test.c (the whole core on a test
- *   clock) and eye_test.c (the fake libeyelink_core); the webcam's windows
- *   from the onset and its drift check against tests/adapt/eye_cam_test.c
- *   (unit, the reader on a fake clock; api with ONNX Runtime 1.32.0 and the
- *   face clip). No camera, no tracker.
- *   STATUS: v0.5.1, 2026-12-15: tests/compile/eye_sdl_camera.c with
- *   SDL3/SDL_events.h alone (it failed before the include).
- *   STATUS: v0.5.0, 2026-12-14: the bundle reader against
- *   tests/adapt/eye_cam_test.c (unit: archives and manifests made in the
- *   test, every cut and every single-byte flip, a faked runtime through
- *   the public API; ort: the vendor script's bundle against its folder,
- *   ONNX Runtime 1.32.0) and tests/fuzz/eye_cam_fuzz.c (target 6). No
- *   camera.
- *   STATUS: v0.4.3, 2026-12-14: test_eye with desc.now stepping 100 ns
- *   passes on Linux (it failed as on Windows before); Windows is CI's.
- *   STATUS: v0.4.2, 2026-12-14: the feed's gaps against
- *   tests/adapt/eye_cam_test.c (unit; api with ONNX Runtime 1.32.0, alone
- *   and beside 20 to 80 busy threads and up to 3 other runs). No camera.
- *   STATUS: v0.4.1, 2026-12-14: the float16 embedding's name against
- *   tests/adapt/eye_cam_test.c (unit; ort with ONNX Runtime 1.32.0 and
- *   the copy tools/vendor_eye_cam.py --test-data writes) and in headless
- *   Chrome 159 on WebGPU (docs/web.md). No camera.
- *   STATUS: v0.4.0, 2026-12-14: the two webcam workers against
- *   tests/adapt/eye_cam_test.c (unit and api, ONNX Runtime 1.32.0) and in
- *   headless Chrome 159 and Firefox 128 through examples/web/ort_web.h
- *   (docs/web.md). No camera.
- *   STATUS: v0.3.1, 2026-12-14: as v0.3.0; test_eye's cal race (a
- *   desc.now) passes on Linux; Windows is CI's.
- *   v0.3.0, 2026-12-14: desc.cam.ort_api_base against a faked
- *   table (tests/adapt/eye_cam_test.c unit) and ONNX Runtime 1.32.0 handed
- *   in by dlsym (api), and in headless Firefox 128 through
- *   examples/web/ort_web.h and onnxruntime-web 1.31.1 on a clip of a face
- *   (docs/web.md). No camera.
- *   STATUS: v0.2.1, 2026-12-14: as v0.2.0 (casts only).
- *   STATUS: v0.2.0, 2026-12-14: yeye_info.serial against tests/eye's
- *   Neon mock (MOCK-MODULE-1) and Capture mock (""), and the fake
- *   libeyelink_core (""); desc.serial against the Neon mock (another unit
- *   at the first connect and after a reconnect, a 70-character serial).
- *   No device.
- *   STATUS: v0.2.0, 2026-12-14. The webcam backend: tests/adapt/
- *   eye_cam_test.c against Node's crop.ts, MediaPipe 0.10.21 and Python's
- *   ONNX Runtime on stills; no camera was attached (docs/eye.md).
- *   STATUS: v0.1.0 and the v0.2.0 mouse emulation, 2026-12-13. Linux desktop (i5-14500, gcc 12, Debian 12):
- *   tests/adapt/eye_test.c against a fake libeyelink_core (a shared
- *   library the test builds, and in-process), tests/adapt/eye_sdk_test.c
- *   against the installed libeyelink_core 2.0 in its simulation mode. On
- *   the fake at 2 kHz: the reader 2.2 % of a core (500 us poll),
- *   yeye_newest() 6 to 8 ns, the BRACKET map 5 to 33 us late on average
- *   after 10 s (p99 41 to 44 us). The Pupil backends against tests/eye's
- *   mocks on loopback (every gaze value equal to what the mock sent,
- *   Neon times within one RTP tick, Core's to the ns; LOST 22 to 33 ms
- *   after a mock dies, 0.52 to 0.53 s after it freezes with silent_ns
- *   500 ms). No tracker was attached: docs/eye.md has the numbers and what
- *   they leave open. MOUSE: tests/adapt/eye_mouse_test.c (samples, events,
- *   the clock fit under drift, calibration, marks, close, threads) and
- *   tests/fuzz/eye_mouse_fuzz.c.
+ *   - No tracker and no camera has been attached. EyeLink ran against a
+ *     fake libeyelink_core and the SDK's simulation; Neon and Core against
+ *     tests/eye's mocks. Clock rates, BRACKET widths on Wi-Fi (Neon's
+ *     20 ms limit is a guess), mark latency and gaze accuracy are open
+ *     (docs/eye.md, "What a device run must verify"). yeye_source() is
+ *     tier UNKNOWN, except MOUSE's (SIM).
+ *   - Windows and macOS ran CI's tests only: whether the EyeLink open
+ *     changes Windows' priority class, and the webcam's time stamps
+ *     there, are not measured. The no-real-time filter did not run under
+ *     an rtprio 99 grant or as root.
+ *   - yeye_close() during a connect waits for the library's time-out (up
+ *     to 3.0 s). Neon: an IPv6 address gives a malformed request.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -1333,15 +893,15 @@ extern "C" {
 #define YEYE_REC_COMMAND  38u
 #define YEYE_REC_FILE     39u
 #define YEYE_REC_CAM      40u
-#define YEYE_REC_CAL_TARGET 41u  /* v0.6.0: one per calibration target    */
+#define YEYE_REC_CAL_TARGET 41u  /* one per calibration target            */
 
-/* A TEXT record's text number and index in its text (v0.11.0): bytes of
+/* A TEXT record's text number and index in its text: bytes of
  * u.bytes after the string's NUL, as ysp/device.h's YDEV_TEXT_NO and
  * YDEV_TEXT_PIECE. */
 #define YEYE_TEXT_NO     38
 #define YEYE_TEXT_PIECE  39
 
-/* YEYE_REC_COMMAND's u32[1] (v0.7.0): what the request was */
+/* YEYE_REC_COMMAND's u32[1]: what the request was */
 #define YEYE_CMD_COMMAND  0u   /* yeye_command(): TEXT "cmd" the text      */
 #define YEYE_CMD_READ     1u   /* yeye_eyelink_read(): TEXT "read" the
                                 * name                                   */
@@ -1354,7 +914,7 @@ extern "C" {
 #define YEYE_CMD_CONNECT  5u   /* desc.commands at a connect: TEXT "cmd"
                                 * the command                            */
 
-/* yeye_stats.eyelink_mode (v0.7.0): EyeLink's eyelink_current_mode() bits,
+/* yeye_stats.eyelink_mode: EyeLink's eyelink_current_mode() bits,
  * named as SR Research's eyelink.h names them (IN_IDLE_MODE ...) */
 #define YEYE_EL_MODE_IDLE       0x0001
 #define YEYE_EL_MODE_SETUP      0x0002
@@ -1452,18 +1012,18 @@ extern "C" {
 #define YEYE_ROLE_MAX   32
 #define YEYE_ADDR_MAX   64
 #define YEYE_PATH_MAX   260
-/* desc.eyelink_restore (v0.7.0): names, and each name's and value's size
+/* desc.eyelink_restore: names, and each name's and value's size
  * with the NUL. A value is at most 199 characters: libeyelink_core's reply buffer
  * holds 200 bytes (docs/eye.md, "Reading a variable") */
 #define YEYE_EYELINK_RESTORE_MAX   16
 #define YEYE_EYELINK_VAR_NAME_MAX  64
 #define YEYE_EYELINK_VALUE_MAX     200
-/* yeye_pupil_core_notify() (v0.7.0): a subject's size with the NUL, and
+/* yeye_pupil_core_notify(): a subject's size with the NUL, and
  * the most bytes of the caller's msgpack map. Not Capture's limits:
  * docs/eye.md, "Notifications (Pupil Core)" */
 #define YEYE_PUPIL_CORE_SUBJECT_MAX   128
 #define YEYE_PUPIL_CORE_NOTIFY_MAX    1024
-/* desc.commands (v0.7.0): commands of 1 to YEYE_TEXT_MAX - 1 characters */
+/* desc.commands: commands of 1 to YEYE_TEXT_MAX - 1 characters */
 #define YEYE_COMMANDS_MAX  16
 /* Marks the queue holds before yeye_mark() returns YEYE_ERR_FULL */
 #define YEYE_QUEUE      32
@@ -1559,7 +1119,7 @@ typedef struct yeye_eyelink_fns {
     int16_t  (YEYE_ELCALL *eyelink_send_keybutton)(uint16_t code, uint16_t mods, int16_t state);
     int16_t  (YEYE_ELCALL *eyelink_driftcorr_start)(int16_t x, int16_t y);
     int16_t  (YEYE_ELCALL *eyelink_apply_driftcorr)(void);
-    /* v0.7.0: yeye_eyelink_read() */
+    /* yeye_eyelink_read() */
     int16_t  (YEYE_ELCALL *eyelink_read_request)(char* text);
     int16_t  (YEYE_ELCALL *eyelink_read_reply)(char* buf);
 } yeye_eyelink_fns;
@@ -1606,7 +1166,7 @@ typedef struct yeye_desc {
                                       * < YEYE_ADDR_MAX characters             */
     int            port;             /* Neon: 0 = 8080; Core: Pupil Remote's
                                       * port, 0 = 50020; the others: 0, else
-                                      * the open fails (v0.9.0)               */
+                                      * the open fails                        */
     const char*    role;             /* logged; copied, < YEYE_ROLE_MAX; NULL =
                                       * "eye"                                   */
     uint32_t       device;           /* the role's index: events' device and
@@ -1640,20 +1200,20 @@ typedef struct yeye_desc {
     int64_t      (*now)(void* ctx);  /* the clock; NULL = yrt_now_ns()          */
     void*          now_ctx;
     const yeye_eyelink_fns* eyelink_fns; /* a filled table instead of loading   */
-    const char*    serial;           /* v0.2.0: the unit to accept; NULL or "" =
+    const char*    serial;           /* the unit to accept; NULL or "" =
                                       * any. Neon only (its module serial);
                                       * checked after every connect, before a
                                       * sample: another unit is FAILED. Copied,
                                       * < 64 characters                         */
     const yeye_mouse_desc* mouse;    /* MOUSE: the knobs; NULL = defaults      */
     const struct yeye_cam_desc* cam; /* YEYE_BACKEND_WEBCAM: NULL = the defaults */
-    /* v0.7.0 (SAVE AND RESTORE): EyeLink variables read at the first
+    /* SAVE AND RESTORE: EyeLink variables read at the first
      * connect, before any command, and written back at yeye_close(). One
      * name a line ('\n'; empty lines skipped), up to
      * YEYE_EYELINK_RESTORE_MAX of 1 to 63 letters, digits and underscores; copied. NULL: none. EyeLink
      * and MOUSE (which saves nothing) only */
     const char*    eyelink_restore;
-    /* v0.7.0: commands sent at each connect, after eye.h's own and before
+    /* commands sent at each connect, after eye.h's own and before
      * RUNNING (EyeLink: after screen_pixel_coords; Core: Pupil Remote
      * requests). One a line ('\n'; empty lines skipped), up to
      * YEYE_COMMANDS_MAX of 1 to 240 characters, no other control byte;
@@ -1682,7 +1242,7 @@ typedef struct yeye_info {
     char     serial[64];       /* the unit's serial as the device reports
                                 * it: Neon's module serial (GET /api/status,
                                 * Hardware); "" for EyeLink and Pupil Core,
-                                * which report none (v0.2.0)                */
+                                * which report none                         */
 } yeye_info;
 
 typedef struct yeye_cal {
@@ -1711,20 +1271,20 @@ typedef struct yeye_stats {
     int64_t      latency_ns;       /* the newest sample: arrival minus t       */
     int64_t      latency_max_ns;   /* the largest since open                   */
     int64_t      busy_ns;          /* time the reader spent in its steps, on
-                                    * yrt_real_ns() (v0.6.3)                  */
+                                    * yrt_real_ns()                           */
     int64_t      bracket_minus_sdk_ns; /* the newest CLOCKS record's i64[0]    */
     double       measured_hz;      /* samples in the last whole second         */
     int          last_result;      /* the last request's result (YEYE_OK or <0) */
-    uint32_t     probe_backoffs;   /* v0.10.0: EyeLink's 1 s pauses in its time
+    uint32_t     probe_backoffs;   /* EyeLink's 1 s pauses in its time
                                     * requests after 20 replies in a row wider
                                     * than desc.max_width_ns (in padding:
                                     * sizeof unchanged on 64-bit targets)    */
     yrt_fit_info bracket, sdk;
-    int          eyelink_mode;     /* v0.7.0: EyeLink's eyelink_current_mode()
+    int          eyelink_mode;     /* EyeLink's eyelink_current_mode()
                                     * (YEYE_EL_MODE_* bits) at the reader's
                                     * check every 50 ms while RUNNING; -1 when
                                     * not RUNNING and for other backends     */
-    int          commands_failed;  /* v0.7.0: desc.commands the last connect
+    int          commands_failed;  /* desc.commands the last connect
                                     * sent that the tracker refused or did not
                                     * answer in 500 ms                       */
 } yeye_stats;
@@ -1749,8 +1309,7 @@ typedef struct yeye__req {
     uint8_t  blob[YEYE_PUPIL_CORE_NOTIFY_MAX + 160];
 } yeye__req;
 
-/* A calibration target until its YEYE_REC_CAL_TARGET record is written
- * (v0.6.0) */
+/* A calibration target until its YEYE_REC_CAL_TARGET record is written */
 typedef struct yeye__tgt {
     int64_t  t_on;                   /* the reader's time when it appeared    */
     int64_t  onset, w0, w1;          /* yeye_cal_shown()'s; the window        */
@@ -1792,14 +1351,14 @@ typedef struct yeye_tracker {
     yeye_info        info, info_snap;
     yeye_cal         cal, cal_snap;
     int              cal_pending;    /* the backend's own procedure state      */
-    /* the targets' records (v0.6.0): the reader's */
+    /* the targets' records: the reader's */
     yeye__tgt        tgt;            /* the target yeye_cal shows; seq stays
                                       * after it ended                        */
     int              tgt_on;
     uint32_t         tgt_ph, tgt_pn;
     yeye__tgt        tgt_pend[YEYE__TGT_PEND];
     int              file_open;
-    volatile uint32_t text_no;       /* the next TEXT's number (v0.11.0): a
+    volatile uint32_t text_no;       /* the next TEXT's number: a
                                       * fetch-add, as the reader, the connect
                                       * helper, the open and the close write
                                       * texts; in a hole before q            */
@@ -1813,21 +1372,21 @@ typedef struct yeye_tracker {
     char             addr_buf[YEYE_ADDR_MAX];
     char             path_buf[YEYE_PATH_MAX];
     char             serial_buf[64];
-    /* desc.eyelink_restore (v0.7.0): the names, and what the first connect read
+    /* desc.eyelink_restore: the names, and what the first connect read
      * (written by the connect helper before its done flag; read by others
      * once rs_saved is set, under the lock; never written after) */
     char             rs_name[YEYE_EYELINK_RESTORE_MAX][YEYE_EYELINK_VAR_NAME_MAX];
     char             rs_val[YEYE_EYELINK_RESTORE_MAX][YEYE_EYELINK_VALUE_MAX];
     int              rs_rc[YEYE_EYELINK_RESTORE_MAX];
     int              rs_n, rs_saved, conn_saved;
-    /* desc.commands (v0.7.0): the copies, and each one's answer at the last
+    /* desc.commands: the copies, and each one's answer at the last
      * connect (written by the connect helper, read by the reader after the
      * helper's done flag; cc_ran: how many to log) */
     char             cc_text[YEYE_COMMANDS_MAX][YEYE_TEXT_MAX];
     char             cc_reply[YEYE_COMMANDS_MAX][128];
     int              cc_rc[YEYE_COMMANDS_MAX];
     int              cc_n, cc_ran;
-    /* The caller's calls write err, no other thread (v0.12.0). The
+    /* The caller's calls write err, no other thread. The
      * connect helper writes its reason into conn_err, which the reader
      * takes after the join, as conn_rc. The reader keeps the last failed
      * try's reason in why, under the lock, and never writes it once FAILED
@@ -1879,7 +1438,7 @@ YEYE_API void yeye_info_get(yeye_tracker* e, yeye_info* out);
 YEYE_API yin_source yeye_source(const yeye_tracker* e);
 /* The last message of a call on e, or, while e is FAILED, why the connect
  * failed (LIFECYCLE). Only calls write the message, never the reader or a
- * helper thread (v0.12.0), so read it on the thread that made the calls.
+ * helper thread, so read it on the thread that made the calls.
  * It takes the instance's lock. */
 YEYE_API const char* yeye_error(const yeye_tracker* e);
 
@@ -1894,18 +1453,18 @@ YEYE_API int64_t yeye_map_time(yeye_tracker* e, int64_t dev_ns);
  * (>= 1) or YEYE_ERR_ARG, _STATE (closed), _FULL; never writes yeye_error(). */
 YEYE_API int  yeye_mark(yeye_tracker* e, const char* text, int64_t t_ns);
 YEYE_API int  yeye_command(yeye_tracker* e, const char* text, char* reply, size_t cap, int64_t timeout_ns);
-/* v0.7.0: the tracker's value of a variable, as text in reply (EyeLink:
+/* the tracker's value of a variable, as text in reply (EyeLink:
  * eyelink_read_request(), "sample_rate"). The request slot and the
  * timeout of yeye_command(). YEYE_ERR_NA on every backend but EyeLink, and
  * on EyeLink's simulation (desc.dummy). */
 YEYE_API int  yeye_eyelink_read(yeye_tracker* e, const char* name, char* reply, size_t cap, int64_t timeout_ns);
-/* v0.7.0: what the first connect read for desc.eyelink_restore[k]: YEYE_OK
+/* what the first connect read for desc.eyelink_restore[k]: YEYE_OK
  * with the value in value; the read's error (YEYE_ERR_TRACKER with the tracker's
  * text, _TIMEOUT, _NA, or _ARG: too long to write back), which skips the
  * name at the close; YEYE_ERR_STATE before the first connect read them;
  * YEYE_ERR_ARG for k out of range. Any thread. */
 YEYE_API int  yeye_eyelink_saved(yeye_tracker* e, int k, char* value, size_t cap);
-/* v0.7.0, Pupil Core: a notification through Pupil Remote, topic
+/* Pupil Core: a notification through Pupil Remote, topic
  * "notify.<subject>", payload {"subject": subject} and the pairs of the
  * caller's msgpack map (payload, n bytes; NULL for none). YEYE_OK when
  * Capture forwarded it; the request slot and the timeout of
@@ -1931,7 +1490,7 @@ YEYE_API int  yeye_cal_poll(yeye_tracker* e, yeye_cal* out);
 YEYE_API int  yeye_cal_accept(yeye_tracker* e);
 YEYE_API int  yeye_cal_key(yeye_tracker* e, int key);
 YEYE_API int  yeye_cal_stop(yeye_tracker* e);
-/* v0.6.0: the onset of the first frame that drew target target_seq (its
+/* the onset of the first frame that drew target target_seq (its
  * flip record's onset, ysp_rt ns). Queues and returns, as yeye_cal_accept;
  * any thread. YEYE_ERR_STATE when yeye_cal_poll() would not show that
  * target now; YEYE_ERR_NA on a backend whose targets the caller does not
@@ -1963,7 +1522,7 @@ YEYE_API int  yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, u
 #define YEYE_CAM_TOTAL     5   /* the worker's start to its result (with two
                                 * workers, the face worker's start to the
                                 * embedder's result)                         */
-#define YEYE_CAM_QUEUE     6   /* v0.4.0: the strip's wait for the embedder
+#define YEYE_CAM_QUEUE     6   /* the strip's wait for the embedder
                                 * (two workers; no samples with one)         */
 #define YEYE_CAM_STAGES    7
 
@@ -1971,7 +1530,7 @@ YEYE_API int  yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, u
 typedef struct yeye_cam_desc {
     const char* model_dir;     /* a folder with face_detector.onnx,
                                 * face_landmarks.onnx, eye_embedding.onnx,
-                                * or (v0.5.0) a bundle file of them
+                                * or a bundle file of them
                                 * (tools/vendor_eye_cam.py --bundle);
                                 * NULL: $YSP_EYE_CAM_MODELS              */
     int         max_w, max_h;  /* the largest frame fed: 0 = 1280 x 720 */
@@ -1994,7 +1553,7 @@ typedef struct yeye_cam_desc {
                                 * process's threads without the opener's
                                 * (docs/eye.md, "CPU affinity"). Ignored
                                 * elsewhere                                */
-    const void* ort_api_base;  /* v0.3.0: an OrtApiBase* (what OrtGetApiBase()
+    const void* ort_api_base;  /* an OrtApiBase* (what OrtGetApiBase()
                                 * returns) to use in place of loading the
                                 * runtime: ONNX Runtime linked statically, or
                                 * a table of one's own (examples/web/ forwards
@@ -2002,7 +1561,7 @@ typedef struct yeye_cam_desc {
                                 * $YSP_ONNXRUNTIME_PATH are then not read.
                                 * Must stay valid until yeye_close().
                                 * NULL: load the runtime                   */
-    int         workers;       /* v0.4.0: 0 = 2 (the face stages and the
+    int         workers;       /* 0 = 2 (the face stages and the
                                 * embedding on their own threads, one
                                 * frame's embedding beside the next frame's
                                 * face stages); 1: one thread runs all     */
@@ -2020,8 +1579,7 @@ typedef struct yeye_cam_stage {
     uint64_t n;
     double   mean_ms, p50_ms, p99_ms, max_ms;   /* p50 and p99: upper bounds,
                                                  * to 0.1 ms below 51.2 ms and
-                                                 * to 1 ms below 562.2 ms (v0.4.0;
-                                                 * before, 102.4 ms at most);
+                                                 * to 1 ms below 562.2 ms;
                                                  * never above max_ms */
 } yeye_cam_stage;
 
@@ -2288,7 +1846,7 @@ typedef char yeye__sample_is_64[sizeof(yeye_sample) == 64 ? 1 : -1];
 static yeye__mutex* yeye__mx(yeye_tracker* e)  { return (yeye__mutex*)(void*)e->lock_mem.b; }
 
 /* The reader's: the last failed try's reason, which a wait and
- * yeye_error() read under the lock (v0.12.0). Never after FAILED is
+ * yeye_error() read under the lock. Never after FAILED is
  * published */
 static void yeye__why(yeye_tracker* e, const char* why) {
     yeye__lock(yeye__mx(e));
@@ -2304,10 +1862,11 @@ static int64_t yeye__after(int64_t t, int64_t d) { return d > 0 && t > INT64_MAX
 
 /* A sleep with no spin: yrt_sleep_ns() spins its last 200 us, which at a
  * 500 us poll kept 40 % of a core busy (docs/eye.md, "Results"). On the
- * real counter, never ysp/rt.h's virtual clock (v0.6.3): there a sleep
+ * real counter, never ysp/rt.h's virtual clock: there a sleep
  * off the driver waits for the driver to move the clock, so a yeye_close()
- * on the driver joined a reader that never woke, and a sleep on the driver
- * jumped the clock, so a wait's naps ran its time out at once. On the real
+ * on the driver would join a reader that never wakes, and a sleep on the
+ * driver jumps the clock, so a wait's naps would run its time out at once.
+ * On the real
  * clock this is the wait yrt_sleep_until() makes. Saturated, as
  * desc.poll_ns has no upper bound. */
 static void yeye__nap(int64_t ns) { (void)yrt_real_sleep_until(yeye__after(yrt_real_ns(), ns), 0); }
@@ -2436,8 +1995,8 @@ YEYE_API bool yeye_newest(yeye_tracker* e, yeye_sample* out) {
         /* the clock only on the slow path, every 64 tries; the real
          * counter, as the virtual clock stands still while this spins.
          * Before the look, which decides: a caller stalled between a look
-         * at a write in progress and a clock read after it gave up on a
-         * write that ended in the stall (v0.12.1) */
+         * at a write in progress and a clock read after it would give up
+         * on a write that ended in the stall */
         if ((tries & 63u) == 0) {
             int64_t t;
             YEYE__NEWEST_STALL();
@@ -2474,7 +2033,7 @@ static void yeye__rec(yeye_tracker* e, uint16_t kind, int64_t t, const yrt_paylo
 
 /* A text for a tracker (a command, a read's name, a topic): a, b and c
  * joined, or -1 and out empty when they do not fit cap. Cut short, it
- * would be another command, so the callers refuse it (v0.8.1). memcpy,
+ * would be another command, so the callers refuse it. memcpy,
  * not snprintf: GCC 15 and 16 warn (-Wformat-truncation) where they
  * cannot see the callers' length checks. */
 static int yeye__join(char* out, size_t cap, const char* a, const char* b, const char* c) {
@@ -2501,8 +2060,8 @@ static void yeye__cut(char* out, size_t cap, const char* s) {
     out[n] = '\0';
 }
 
-/* TEXT records "<what> <text>", as many as the text needs (v0.11.0: as
- * ysp/device.h v0.9.0 writes them), 36 minus the what's length characters
+/* TEXT records "<what> <text>", as many as the text needs (as
+ * ysp/device.h writes them), 36 minus the what's length characters
  * of text in each. The last two bytes number the text and the record in
  * it: a full ring refuses records, and without the numbers a reader cannot
  * tell a text with a refused record from a whole one. A full record
@@ -2597,25 +2156,25 @@ typedef struct yeye__backend {
     int  (*file)(yeye_tracker* e, int op, const char* a, const char* b, int64_t* bytes);
     int  (*cal)(yeye_tracker* e, int op, int arg, float x, float y);
     int  (*cal_poll)(yeye_tracker* e, yeye_cal* c);
-    /* v0.6.0. cal_shown: the current target seq appeared at onset; the
+    /* cal_shown: the current target seq appeared at onset; the
      * YEYE_TGT_* bits it adds (MOVED, KEPT), 0 for a record only. NULL:
      * yeye_cal_shown() is YEYE_ERR_NA. cal_target: the capture window and
      * the frames of target seq, which ended; YEYE__PENDING while frames
      * may still come. NULL: no window */
     uint32_t (*cal_shown)(yeye_tracker* e, uint32_t seq, int64_t onset);
     int  (*cal_target)(yeye_tracker* e, uint32_t seq, int64_t* w0, int64_t* w1, uint32_t* frames);
-    /* v0.7.0. var starts a read of a variable, var_poll takes its answer
+    /* var starts a read of a variable, var_poll takes its answer
      * (YEYE__PENDING until it came); NULL: yeye_eyelink_read() is
      * YEYE_ERR_NA. mode: the tracker's mode bits for
      * yeye_stats.eyelink_mode; NULL: -1 */
     int  (*var)(yeye_tracker* e, const char* name);
     int  (*var_poll)(yeye_tracker* e, char* reply, size_t cap);
     int  (*mode)(yeye_tracker* e);
-    /* v0.7.0. notify sends a notification (payload: a msgpack map that
+    /* notify sends a notification (payload: a msgpack map that
      * holds the subject); command_poll takes its answer. NULL:
      * yeye_pupil_core_notify() is YEYE_ERR_NA */
     int  (*notify)(yeye_tracker* e, const char* subject, const uint8_t* payload, size_t n);
-    /* v0.8.1. setup: the backend's own commands after a connect, after the
+    /* setup: the backend's own commands after a connect, after the
      * real-time fix-up and desc.eyelink_restore's reads; NULL: none */
     void (*setup)(yeye_tracker* e);
 } yeye__backend;
@@ -2630,8 +2189,8 @@ static int yeye__wait_poll(yeye_tracker* e, int read, char* reply, size_t cap, i
     int64_t end = yeye__after(yeye__now(e), wait_ns), real_end = yeye__after(yrt_real_ns(), wait_ns);
     for (;;) {
         /* the clocks before the poll: a caller stalled between the poll
-         * and a clock read after it gave up on an answer that came in the
-         * stall (v0.10.0) */
+         * and a clock read after it would give up on an answer that came
+         * in the stall */
         int late = yeye__now(e) >= end || yrt_real_ns() >= real_end;
         int rc = read ? be->var_poll(e, reply, cap) : be->command_poll(e, reply, cap);
         if (rc != YEYE__PENDING) return rc;
@@ -2639,8 +2198,8 @@ static int yeye__wait_poll(yeye_tracker* e, int read, char* reply, size_t cap, i
          * two equal reads: Windows' clock steps 100 ns, so a moving clock
          * read twice in a row can match. yrt_real_ns(), not yrt_now_ns():
          * on ysp/rt.h's virtual clock that stands still too while its
-         * driver waits here (v0.6.2), also without desc.now, as the nap
-         * no longer moves it (v0.6.3) */
+         * driver waits here, also without desc.now, as the nap does not
+         * move it */
         if (late) return YEYE_ERR_TIMEOUT;
         if (!e->d.now) yeye__nap(200000);
     }
@@ -2692,7 +2251,7 @@ static void yeye__restore_value(char* v) {
  * yeye_command(); the library trims past 243). A value cut to fit would
  * set the tracker to another value. A line end at the value's end is
  * left out of the command (a command is one line); a value that is empty
- * or only spaces, or one with a control byte in it, is -1 too (v0.8.1):
+ * or only spaces, or one with a control byte in it, is -1 too:
  * "name = " is not the setting that was read, and desc.commands refuses
  * control bytes for the same reason. */
 static int yeye__restore_cmd(const char* name, const char* value, char* text) {
@@ -3160,7 +2719,7 @@ static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t
         c = yeye__now(e);
         /* a desc.now that does not move; the real counter, as the virtual
          * clock does not move here either, with desc.now or without: a
-         * reader spinning here never saw its stop (v0.6.3) */
+         * reader spinning here would never see its stop */
         if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;
     }
     /* a reader preempted between the read and the clock passed the end
@@ -3168,7 +2727,7 @@ static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t
      * not taken for a silent one (a second without BRACKET probes). The
      * pair is at least 5 ms wide: refused under the 2 ms default of
      * max_width_ns, taken, honestly bracketed, under a desc.max_width_ns
-     * of 5 ms or more (v0.10.0) */
+     * of 5 ms or more */
     if (r == 0) {
         r = b->f.eyelink_read_time();
         c = yeye__now(e);
@@ -3185,7 +2744,7 @@ static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t
          * SCHED_FIFO. So the second's back-off of a timeout. Not after 5:
          * on a link with some narrow replies, runs of 5 wide ones are
          * common, and the back-offs cost most of the narrow pairs
-         * (docs/eye.md, "Unanswered time requests") (v0.10.0) */
+         * (docs/eye.md, "Unanswered time requests") */
         if (c - a > e->d.max_width_ns) {
             if (b->wide_run == 0 || c - a < b->wide_min) b->wide_min = c - a;
             if (++b->wide_run >= YEYE__EL_WIDE_MAX) {
@@ -5574,7 +5133,7 @@ typedef struct pollfd yeye__pl_pollfd;
 #define YEYE__PL_POLL_OS(pf, n, ms) poll((pf), (nfds_t)(n), (ms))
 #endif
 /* Test-only seam, not API: eye_pupil_test.c puts macOS's poll() rules
- * here on every platform (v0.12.2). */
+ * here on every platform. */
 #ifndef YEYE__PL_POLL
 #define YEYE__PL_POLL(pf, n, ms) YEYE__PL_POLL_OS(pf, n, ms)
 #endif
@@ -5583,11 +5142,11 @@ typedef struct pollfd yeye__pl_pollfd;
  * number ready with ready[i] set, 0 on timeout, or E_IO. The socket calls'
  * deadlines read yrt_real_ns(), the clock these OS waits run on: on
  * ysp/rt.h's virtual clock yrt_now_ns() stands still while the driver
- * waits on a socket, and a send to a full buffer retried forever (v0.6.2).
+ * waits on a socket, and a send to a full buffer would retry forever.
  * A socket named twice in fds gets one entry, and each of its slots the
  * same result: macOS's poll() runs on kqueue, which keeps one registration
  * per socket and reports only the last entry, so Neon over TCP, its
- * connection in three slots, read none of its packets (v0.12.2). */
+ * connection in three slots, would read none of its packets. */
 static int yeye__pl_wait(const yeye__pl_fd* fds, int n, int events, int64_t timeout_ns, int* ready) {
     int ms = timeout_ns <= 0 ? 0 : (int)((timeout_ns + 999999) / 1000000);
     int i, j, k = 0, rc;
@@ -5664,8 +5223,8 @@ static int yeye__pl_send_all(yeye__pl_fd fd, const void* buf, size_t n, int64_t 
             int64_t left = end - YEYE__PL_REAL();
             int rc;
             /* past the end: one more send decides. A sender stalled
-             * between a full buffer and this clock read gave up on a
-             * buffer that drained in the stall (v0.12.1) */
+             * between a full buffer and this clock read would give up on
+             * a buffer that drained in the stall */
             if (left <= 0) {
                 if (late) return YEYE__PL_E_TIMEOUT;
                 late = 1;
@@ -5856,8 +5415,8 @@ static int yeye__pl_zconn_open(yeye__pl_zconn* c, const char* host, int port, co
         int ev;
         if (c->in_i >= c->in_n) {
             /* bytes in hand first; past the end, one more read decides
-             * (v0.12.1: the clock came before the bytes in hand, and a
-             * reader stalled after a read gave up on a READY it had) */
+             * (with the clock first, a reader stalled after a read would
+             * give up on a READY it had) */
             int64_t left = end - YEYE__PL_REAL();
             int got;
             if (left <= 0) {
@@ -6147,8 +5706,8 @@ YEYE__PL_FN int yeye__pl_core_poll(yeye__pl_core* c, int64_t timeout_ns, yeye__p
         if (rc == YEYE__PL_E_TIMEOUT) {
             if (c->silence_ns <= 0 || YEYE__PL_NOW() - c->last_rx_ns <= c->silence_ns) return 0;
             /* SILENT from a look after the clock read: a reader stalled
-             * between an empty read and its clock read called a sending
-             * Capture silent (v0.12.1) */
+             * between an empty read and its clock read would call a
+             * sending Capture silent */
             rc = yeye__pl_zconn_next(&c->sub, 0, "XPUB|PUB", NULL);
             if (rc == YEYE__PL_E_TIMEOUT) return YEYE__PL_E_SILENT;
         }
@@ -6233,7 +5792,7 @@ YEYE__PL_FN int yeye__pl_http_call(const char* host, int port, yeye__pl_fd* keep
     while (rc == 0 && !done) {
         int64_t left = end - YEYE__PL_REAL();
         int got;
-        /* past the end, one more read decides (v0.12.1) */
+        /* past the end, one more read decides */
         if (left <= 0) {
             if (late) { rc = YEYE__PL_E_TIMEOUT; break; }
             late = 1;
@@ -6358,7 +5917,7 @@ static int yeye__pl_rtsp_ask(yeye__pl_rtsp* r, const char* method, const char* u
         {
             int64_t left = end - YEYE__PL_REAL();
             int got;
-            /* past the end, one more read decides (v0.12.1) */
+            /* past the end, one more read decides */
             if (left <= 0) {
                 if (late) return YEYE__PL_E_TIMEOUT;
                 late = 1;
@@ -6851,8 +6410,8 @@ YEYE__PL_FN int yeye__pl_neon_poll(yeye__pl_neon* n, int64_t timeout_ns, yeye__p
         }
         /* SILENT from a look after the clock read: no gaze came in the
          * look since. A reader stalled between a look and its clock read
-         * called a sending phone silent (v0.12.1). The clock is read only
-         * when a look brought no sample, as before */
+         * would call a sending phone silent. The clock is read only
+         * when a look brought no sample */
         if (quiet && n->gaze.last_rx_ns == quiet_rx) return YEYE__PL_E_SILENT;
         quiet = 0;
         if (n->silence_ns > 0 && YEYE__PL_NOW() - n->gaze.last_rx_ns > n->silence_ns) {
@@ -7119,7 +6678,7 @@ static int yeye__plb_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_
         if (!b->te_have && b->te_wait) {
             if (yeye__now(e) - b->te_t0 <= e->d.max_width_ns) return 0;
             /* the clock was read after the take: a reply that came between
-             * the two is not a timeout (v0.10.0) */
+             * the two is not a timeout */
             yeye__plb_te_take(e);
             if (!b->te_have) {
                 b->te_wait = 0;
@@ -8965,7 +8524,7 @@ YEYE__CAM_FN int yeye__ort_session(yeye__ort* o, const char* file, int threads, 
     return rc;
 }
 
-/* --- the model bundle (v0.5.0; docs/eye.md, "The model bundle") ------------------------
+/* --- the model bundle (docs/eye.md, "The model bundle") ------------------
  * One file in place of the model folder: a ZIP archive whose members are
  * stored (ZIP's method 0, so no inflater here), with a manifest.json that
  * names each file with its bytes and SHA-256. The archive and the manifest
@@ -9455,7 +9014,7 @@ typedef struct yeye__cam_out {
 } yeye__cam_out;
 
 /* Creates the three sessions and their tensors; models: the folder, or a
- * bundle file (v0.5.0). */
+ * bundle file. */
 YEYE__CAM_FN int yeye__cam_net_open(yeye__cam_net* nt, const char* models, int threads, char* err, size_t n) {
     static const char* const files[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
     static const int64_t s_det_in[4] = { 1, 3, 128, 128 }, s_det_box[3] = { 1, 896, 16 }, s_det_sc[3] = { 1, 896, 1 };
@@ -9579,7 +9138,7 @@ YEYE__CAM_FN int yeye__cam_embed(yeye__cam_net* nt, const uint8_t* strip, float*
 YEYE__CAM_FN int yeye__cam_front(yeye__cam_net* nt, yeye__cam_track* tr, const yeye__cam_img* im, int64_t t_ns, int stream,
                                  uint8_t* gray, yeye__cam_clahe_mem* cm, yeye__cam_out* out, char* err, size_t n) {
     /* the stage times are costs: the real counter, as ysp/rt.h's virtual
-     * clock stands still between the driver's waits and read 0 (v0.6.3) */
+     * clock stands still between the driver's waits and read 0 */
     int64_t t0 = yrt_real_ns(), t1;
     float raw[3 * YEYE__CAM_NLM];
     int k, rc;
@@ -9635,7 +9194,7 @@ YEYE__CAM_FN int yeye__cam_frame(yeye__cam_net* nt, yeye__cam_track* tr, const y
 /* --- the backend (YEYE_BACKEND_WEBCAM) --------------------------------------------- */
 
 #define YEYE__CAM_RING    32     /* results from the worker to the reader    */
-/* the stage histograms (v0.4.0): 512 buckets of 0.1 ms to 51.2 ms, then 511
+/* the stage histograms: 512 buckets of 0.1 ms to 51.2 ms, then 511
  * of 1 ms to 562.2 ms, then one for the rest. 4 KB a stage, as the one
  * range of 0.1 ms buckets to 102.4 ms before, which a browser's 88 ms
  * embedding overran: its p99 read 102.4 ms, below the mean */
@@ -9670,7 +9229,7 @@ typedef struct yeye__cam_res {
     float    emb[128];
 } yeye__cam_res;
 
-/* A frame from the face worker to the embedder (two workers, v0.4.0). */
+/* A frame from the face worker to the embedder (two workers). */
 typedef struct yeye__cam_job {
     int64_t  t_ns, fed_ns, taken_ns, ready_ns;
     int64_t  t_stage[YEYE__CAM_T_N];
@@ -9741,7 +9300,7 @@ typedef struct yeye__camb_t {
     volatile uint32_t fed, refused, dropped;
     volatile uint32_t gone;        /* yeye_cam_lost(): the camera will not come back */
     char           gone_why[128];  /* written under the claim before gone      */
-    /* a gap in the feed (v0.4.2): the feeder's, under the claim; the
+    /* a gap in the feed: the feeder's, under the claim; the
      * reader copies gap_w between two equal even gap_seq */
     int64_t        feed_last_t;    /* the newest capture time fed               */
     volatile uint32_t gap_seq;
@@ -9759,7 +9318,7 @@ typedef struct yeye__camb_t {
     /* the embedder (two workers): the face worker fills job and raises
      * job_full; the embedder copies it to bjob and lowers it. The times for
      * the face worker's start: microseconds of yrt_real_ns() since t_base,
-     * compared as int32 differences (the real counter: pacing, v0.6.3) */
+     * compared as int32 differences (the real counter: pacing) */
     unsigned char  pad4_[64];
     volatile uint32_t job_full;
     volatile uint32_t emb_free_us;    /* when the embedder is expected free  */
@@ -9914,7 +9473,7 @@ static void yeye__cam_work(yeye_tracker* e) {
         b->front = yeye__xchg(&b->mid, b->front) & 3;
         s = &b->slot[b->front];
         /* taken_ns, ready_ns, done_ns and fed_ns time the stages (a cost
-         * and the pacing): the real counter, v0.6.3 */
+         * and the pacing): the real counter */
         taken = yrt_real_ns();
         im.p = s->px;
         im.w = s->w;
@@ -10174,7 +9733,7 @@ static void yeye__cam_hex(const uint8_t* d, int n, char* out) {
 
 /* yeye_info.model from the embedding's SHA-256: a name for the files we
  * know (the published one; the float16 copy tools/eye_cam_fp16.py writes
- * from it for examples/web; from v0.5.0 its float16-storage copy, the
+ * from it for examples/web; its float16-storage copy, the
  * rigs' default from tools/vendor_eye_cam.py), else "sha256:" and 12 hex
  * digits. */
 YEYE__CAM_FN void yeye__cam_model_name(const uint8_t sha[32], char* out, size_t n) {
@@ -10445,9 +10004,8 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
     int n = 0, changed = 0, fed_moved = fed != b->seen_fed, tries;
     /* a stall from a look at fed after the clock read, and a feed it sees
      * timed by a clock read after it: a reader stalled between its look
-     * and its clock read counted a stall while the caller fed frames
-     * (v0.12.1). Only when the clock says stalled, so no read on the fast
-     * path */
+     * and its clock read would count a stall while the caller fed frames.
+     * Only when the clock says stalled, so no read on the fast path */
     if (!fed_moved && !b->stalled_since && b->stall_ns > 0 && now - b->seen_fed_t > b->stall_ns) {
         fed = yeye__ld(&b->fed);
         if (fed != b->seen_fed) {
@@ -10472,8 +10030,8 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
     }
     /* a stall that ended: the feeder's gap, by capture time. Not a hole in
      * the results: a worker starved of CPU, or results this thread lost,
-     * leave holes while frames are fed, and before v0.4.2 counted as
-     * stalls. The feed that ends a gap writes it before it counts itself
+     * leave holes while frames are fed, and must not count as stalls.
+     * The feed that ends a gap writes it before it counts itself
      * in fed, so a moved fed shows its gap here */
     for (tries = 0; tries < 4; tries++) {
         uint32_t s1 = yeye__ld(&b->gap_seq), ng;
@@ -10721,7 +10279,7 @@ static void yeye__cam_fit_run(yeye_tracker* e) {
     int64_t t0;
     int i, k;
     if (req == b->fit_done) return;
-    t0 = yrt_real_ns();   /* a cost (v0.6.3) */
+    t0 = yrt_real_ns();   /* a cost */
     for (k = 0; k < YEYE__CAM_PTS; k++) f->sx[k] = f->sy[k] = 0.0;
     for (i = 0; i < f->rows; i++) {
         b->row_tx[i] = f->grid[2 * b->row_pt[i]];
@@ -10848,8 +10406,8 @@ static int yeye__cam_cal_poll(yeye_tracker* e, yeye_cal* c) {
         } else if (now >= p->wait_until) {
             /* past the end, one more look: results in the ring came before
              * the clock read, and the next step's read takes them first. A
-             * reader stalled between its read and this clock read ended
-             * the wait without the last target's frames (v0.12.3) */
+             * reader stalled between its read and this clock read would
+             * end the wait without the last target's frames */
             if (!p->late && yeye__ld(&b->r_head) != b->r_tail) p->late = 1;
             else yeye__cam_finish(e);
         }
@@ -10974,7 +10532,7 @@ YEYE_API int yeye_cam_feed(yeye_tracker* e, const yeye_frame* f) {
     s->format = f->format;
     /* fed_ns times the wait for the worker (YEYE_CAM_WAIT, a cost): the
      * real counter; a frame without a capture time takes the caller's
-     * clock, as samples do (v0.6.3) */
+     * clock, as samples do */
     s->fed_ns = yrt_real_ns();
     s->t_ns = f->t_ns > 0 ? f->t_ns : yeye__now(e);
     /* before fed counts this frame: the reader that sees fed move sees the gap */
@@ -11082,7 +10640,7 @@ static void yeye__fits_open(yeye_tracker* e) {
     fd.clock_id = e->d.device;
     fd.max_width_ns = e->d.max_width_ns;
     fd.ring = e->d.ring;
-    /* a reply in whole ms: the slope's range needs it (ysp/rt.h v0.12.0) */
+    /* a reply in whole ms: ysp/rt.h's range of slopes needs it */
     fd.quantum_ns = e->be ? yeye__be(e)->quantum_ns : 0;
     (void)yrt_fit_open(&e->bracket, &fd);
     /* the SDK's estimate "will never decrease, but may jump forwards
@@ -11459,7 +11017,7 @@ static int yeye__demote_new(const int32_t* before, int nb) {
 #endif
 
 /* After a connect that opened the link, and after the real-time fix-up
- * (v0.8.1: the reads and commands take up to 16 x 500 ms each, and a
+ * (the reads and commands take up to 16 x 500 ms each, and a
  * library thread left at SCHED_RR 99 or a changed priority class must not
  * wait for them): desc.eyelink_restore's reads, the backend's own
  * commands (EyeLink's screen_pixel_coords), then desc.commands, after
@@ -11572,8 +11130,8 @@ static void yeye__conn_join(yeye_tracker* e) {
 #define YEYE__OP_FILE_RECEIVE 6
 #define YEYE__OP_CAL_START    7
 #define YEYE__OP_CAL_STOP     8
-#define YEYE__OP_READ         9   /* v0.7.0 */
-#define YEYE__OP_NOTIFY      10   /* v0.7.0 */
+#define YEYE__OP_READ         9
+#define YEYE__OP_NOTIFY      10
 
 /* --- the lifecycle ------------------------------------------------------------------ */
 
@@ -11610,7 +11168,7 @@ static int yeye__cal_active(const yeye_tracker* e) {
            e->cal.state == YEYE_CAL_RESULT;
 }
 
-/* --- the targets' records (v0.6.0) --- */
+/* --- the targets' records --- */
 
 /* g's record, with the backend's window and frames; 0 while those frames
  * may still come, unless forced (then PARTIAL). */
@@ -11733,7 +11291,7 @@ static int64_t yeye__retry_at(yeye_tracker* e) {
 /* The connect's setup in the log: a SAVE record for each name read (the
  * first connect only), a CONNECT record for each desc.commands sent. From
  * yeye__connected(), and from yeye_close() for a connect the reader never
- * took (v0.8.1: its reads and commands went unlogged). */
+ * took (else its reads and commands would go unlogged). */
 static void yeye__conn_records(yeye_tracker* e, int64_t t) {
     yrt_payload u;
     int k;
@@ -11782,8 +11340,8 @@ static void yeye__connected(yeye_tracker* e) {
 #endif
     }
     if (rc == YEYE__FATAL) {
-        /* this try's reason, never an earlier text: v0.11.0 kept whatever
-         * the caller's buffer held, a wait's TIMEOUT message too */
+        /* this try's reason, never an earlier text: the caller's buffer
+         * may hold anything, a wait's TIMEOUT message too */
         yeye__why(e, e->conn_err[0] ? e->conn_err : "ysp_eye: the tracker was refused");
         yeye__text(e, yeye__now(e), "failed", e->why);
         yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
@@ -11976,9 +11534,9 @@ static void yeye__finish(yeye_tracker* e, int rc) {
     e->req.state = e->req.waiter ? YEYE__REQ_DONE : YEYE__REQ_FREE;
     e->st.last_result = rc;
     /* in the lock that lets the caller return: published later, a
-     * yeye_record_state() or yeye_stats_get() right after the return read
-     * the state from before the request (STARTING after a start that
-     * returned YEYE_OK; v0.6.1) */
+     * yeye_record_state() or yeye_stats_get() right after the return would
+     * read the state from before the request (STARTING after a start that
+     * returned YEYE_OK) */
     yeye__publish_locked(e);
     yeye__unlock(yeye__mx(e));
 }
@@ -12180,9 +11738,9 @@ static int yeye__request_blob(yeye_tracker* e, int op, const char* a, const char
     real_end = yeye__after(yrt_real_ns(), timeout_ns);
     for (;;) {
         /* the clocks before the look at the slot, outside the lock: read
-         * after it, in the lock, a caller stalled there held the reader off
-         * the slot and reported a request the tracker did as a TIMEOUT
-         * (v0.10.0) */
+         * after it, in the lock, a caller stalled there would hold the
+         * reader off the slot and report a request the tracker did as a
+         * TIMEOUT */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;
         if (e->d.manual) (void)yeye_poll(e);
@@ -12200,7 +11758,7 @@ static int yeye__request_blob(yeye_tracker* e, int op, const char* a, const char
         /* a desc.now that does not move: the real clock ends the wait. Not
          * two equal reads: Windows' clock steps 100 ns. The real counter:
          * ysp/rt.h's virtual clock stands still while its driver spins or
-         * naps here, with desc.now or without (v0.6.3) */
+         * naps here, with desc.now or without */
         if (late) {
             e->req.waiter = 0;   /* the reader frees the slot when it finishes */
             yeye__unlock(yeye__mx(e));
@@ -12240,8 +11798,8 @@ static void yeye__running(yeye_tracker* e) {
             yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_TRACKER);
     }
     /* silent for silent_ns before the clock read that came before the
-     * read: a reader stalled after an empty read took the clock after the
-     * stall and made a sending tracker LOST (v0.12.1). A sample the read
+     * read: a reader stalled after an empty read would take the clock
+     * after the stall and make a sending tracker LOST. A sample the read
      * took has a later last_rx_ns. LOST comes up to one step later */
     if (e->record == YEYE_RECORD_ON && e->d.silent_ns > 0 && !e->d.dummy) {
         int64_t since = e->st.last_rx_ns > e->record_since ? e->st.last_rx_ns : e->record_since;
@@ -12268,7 +11826,7 @@ static void yeye__running(yeye_tracker* e) {
 
 static void yeye__step(yeye_tracker* e) {
     /* a cost: the real counter, as a desc.now or the virtual clock stands
-     * still within a step and read 0 (v0.6.3) */
+     * still within a step and read 0 */
     int64_t t0 = yrt_real_ns();
     if (e->state == YEYE_OPENING || e->state == YEYE_LOST) {
         yeye__try_connect(e);
@@ -12330,7 +11888,7 @@ YEYE_API const char* yeye_error(const yeye_tracker* e) {
     if (!e->started) return e->err;
     /* why, not a copy into err: no thread but the caller's writes err, so
      * a state read on another thread cannot race the caller's reads. why
-     * stays as it is once FAILED is published (v0.12.0) */
+     * stays as it is once FAILED is published */
     yeye__lock(yeye__mx(m));
     r = e->snap.state == YEYE_FAILED && e->why[0] ? e->why : e->err;
     yeye__unlock(yeye__mx(m));
@@ -12372,7 +11930,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     if (desc->screen_w < 0 || desc->screen_h < 0 || desc->screen_w > 32767 || desc->screen_h > 32767)
         YEYE__FAIL("desc.screen_w, screen_h: 0 to 32767");
     if (desc->port < 0 || desc->port > 65535) YEYE__FAIL("desc.port: 0 to 65535");
-    /* v0.9.0: a field the backend does not read is refused, not dropped.
+    /* a field the backend does not read is refused, not dropped.
      * dummy on Neon or Core connected to the real device the caller meant
      * to keep out of the test; a port elsewhere named a service that is
      * not there. */
@@ -12606,8 +12164,8 @@ YEYE_API void yeye_close(yeye_tracker* e) {
         yeye__text(e, yeye__now(e), "restore", "link down: not written");
     }
     /* yeye_error() gives why only while open; a program that saw FAILED
-     * in yeye_state(), closed and then logged the error gets the reason,
-     * as before v0.12.0. The reader has ended, so why needs no lock */
+     * in yeye_state(), closed and then logged the error gets the reason.
+     * The reader has ended, so why needs no lock */
     if (e->state == YEYE_FAILED && e->why[0]) snprintf(e->err, sizeof e->err, "%s", e->why);
     e->st.eyelink_mode = -1;
     yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);
@@ -12644,7 +12202,7 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
     end = yeye__after(yeye__now(e), timeout_ns > 0 ? timeout_ns : 0);
     real_end = yeye__after(yrt_real_ns(), timeout_ns > 0 ? timeout_ns : 0);
     for (;;) {
-        /* the clocks before the state, as in yeye__request() (v0.10.0) */
+        /* the clocks before the state, as in yeye__request() */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;
         int s, rc = 0;
@@ -12652,8 +12210,8 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
         /* the look and the message in one hold of the lock, so the state
          * the wait returns is the state its message names; the reason is
          * the reader's why, which no message of the caller's overwrites
-         * (v0.12.0: a wait that looked before FAILED and wrote after it put
-         * its TIMEOUT message over the reason, and the next wait kept it) */
+         * (a wait that looked before FAILED and wrote after it would put
+         * its TIMEOUT message over the reason, and the next wait keep it) */
         yeye__lock(yeye__mx(e));
         s = e->snap.state;
         if (s == YEYE_RUNNING) {
@@ -12667,7 +12225,7 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
         } else if (late) {
             /* as in yeye__request(): the real counter ends a wait on a
              * desc.now that does not move, also on the virtual clock, where
-             * the nap below does not move yrt_now_ns() either (v0.6.3).
+             * the nap below does not move yrt_now_ns() either.
              * The last failed try's reason, if it gave one */
             const char* why = strncmp(e->why, "ysp_eye: ", 9) == 0 ? e->why + 9 : e->why;
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)%s%.180s", e->d.role,
