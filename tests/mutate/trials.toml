@@ -2,7 +2,8 @@
 # groups, units, balance, Latin squares, rules text, snapshot, jitter, the
 # data writer, variables, walks. Id prefixes name the group; v07-, v071-,
 # v08- and v081- are the column query and sidecar lines, meta_kv, the walk,
-# and the walk's later fixes. docs/trials.md has the design.
+# and the walk's overflow, snapshot, message and deg checks. docs/trials.md
+# has the design.
 header = "ysp/trials.h"
 
 [test.trials]

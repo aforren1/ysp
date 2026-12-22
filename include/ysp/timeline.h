@@ -1177,8 +1177,9 @@
  *   tweens exactly only back to the base's horizon (ytl_horizon).
  *   No snapshot format: the storage is the record. One timeline serves one
  *   display's flip grid. Not run on a big-endian machine.
- *   Rare slow frames in examples/timeline/bench.c (up to 1.4 ms at 500 Hz)
- *   are the machine's: two identical timelines timed in lockstep are slow
+ *   Rare slow frames in examples/timeline/bench.c (the slowest movie frame
+ *   0.85 ms at 500 Hz with gcc; MSVC's at 500 Hz not recorded) are the
+ *   machine's: two identical timelines timed in lockstep are slow
  *   on different frames (docs/timeline.md, "Slow single frames").
  *   One thread at a time on a handle.
  *
@@ -2246,7 +2247,8 @@ static int32_t ytl__tw_nc(const ytl_tween_desc* d) {
  * the keys, read only with curves NULL. The first seven eases keep their own
  * cases (the same expressions as ytl__shape, so the same bits): sending
  * every ease through ytl__shape's switch measured 6% (gcc) and 8% (MSVC)
- * slower on 256 LINEAR keyed channels (docs/timeline.md, "Targets"). */
+ * slower on 256 LINEAR keyed channels (docs/timeline.md,
+ * "Ease dispatch"). */
 static double ytl__ease(const ytl_key* a, const ytl_curve* curves, const ytl_key* cslots,
                           double v0, double v1, double u) {
     ytl_curve c;

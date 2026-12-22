@@ -658,16 +658,18 @@ gives what ysp/video.h does at a rate other than 1.
 
 ### The base record
 
-The base record is 88 bytes. Every field that an evaluate of a rate-1
-base reads or writes is in the first 64 bytes, including a `scaled` flag.
-num, den and the quotient bounds follow and are read only on a scaled
-base. The rate fields add 24 bytes to the record and 192 bytes to the
-handle. The bases array starts at offset 48 in the handle, which the
-caller allocates with 8-byte alignment, so even a 64-byte record can
-cross a cache line. The field order is what the header controls. It did
-not measure as a factor: a build with the rate fields first was within
-the spread of the hot-first build
-([Base-rate conversions](#base-rate-conversions)).
+The base record is 104 bytes (`sizeof`, gcc 12.2, x86-64, the Linux
+desktop, 2026-12-22). Every field that an evaluate of a rate-1 base
+reads or writes is in the first 64 bytes, including a `scaled` flag at
+offset 58. num, den and the quotient bounds follow at offset 64 and are
+read only on a scaled base; the prune horizon (offset 88) and its
+`pruned` flag (offset 96) close the record. The rate fields add 24 bytes
+to the record and 192 bytes to the handle. The bases array starts at
+offset 48 in the handle, which the caller allocates with 8-byte
+alignment, so even a 64-byte record can cross a cache line. The field
+order is what the header controls. It did not measure as a factor: a
+build with the rate fields first was within the spread of the hot-first
+build ([Base-rate conversions](#base-rate-conversions)).
 
 ## Sequences
 
@@ -1474,7 +1476,7 @@ without a measurement.
 | A cubic table's end: the end sample repeated, or a sample extrapolated in a line | Computed, set B at 120 samples/s, first and last segment: 5.55e-5 of the peak repeated, 1.73e-5 extrapolated; interior 7.3e-6 | Extrapolated (v_-1 = 2 v_0 - v_1). See "The ends of a cubic table" |
 | The table to recommend: LINEAR or CUBIC, and its rate | Computed, two 10-minute sums of seven sines, 60 to 1000 samples/s: CUBIC at 120/s within 1.0e-6 and 7.4e-6 of the peak; LINEAR needs about 8 times the rate for the same error ([Sampled tracks](#sampled-tracks)) | CUBIC at 120 samples/s or more. See "How fine a table must be" |
 | A tween that replaces the track at the call, or one that waits and takes over | Simulated, a dot retargeted from 10 to 15 units/s at 500 Hz: replace at the call 1 repeated position and a 15.0 /s velocity step; takeover 0 and 5.0 /s; with `keep_velocity` 0 and 0.10 /s ([The takeover's velocity step](#the-takeovers-velocity-step)) | The takeover, with `keep_velocity` as an option. See "The takeover" |
-| A yoyo's return leg: the reverse ease, or private ease codes that read the forward leg at the mirrored time | Computed, every non-STEP ease at 1 ms steps over two cycles: the reverse ease is within 1 float ulp of the mirror (on BEZIER). Laptop, 1000 target fields: 7.95 against 7.94 ns per field (gcc), 10.71 against 10.73 ns (MSVC) with the reverse ease and with the ease applied again, inside the 2 ns spread between runs ([Yoyo cost](#yoyo-cost)) | The reverse ease; the private codes would add a compare to every keyed channel on every frame. See "Yoyo plays the forward leg backward" |
+| A yoyo's return leg: the reverse ease, or private ease codes that read the forward leg at the mirrored time | Computed, every non-STEP ease at 1 ms steps over two cycles: the reverse ease is within 1 float ulp of the mirror (on BEZIER). Laptop, 2026-10-12, 1000 yoyo target fields: 7.95 against 7.94 ns per field (gcc), 10.71 against 10.73 ns (MSVC), the current build against an older one that also had no set records, no prune of overridden tweens and one curve per channel; inside the 2 ns spread between runs ([Yoyo cost](#yoyo-cost)) | The reverse ease; the private codes would add a compare to every keyed channel on every frame. See "Yoyo plays the forward leg backward" |
 
 ### Decisions: base rates
 
@@ -1521,7 +1523,7 @@ subsection says what that build did differently.
 ### Sampled tracks
 
 Computed with the header's lookup against the analytic signal, in runs
-before 2026-10-08 (the commit that first holds them).
+no later than 2026-10-05 (git dates them).
 
 Sample placement, on the 5 Hz sum of sines below, CUBIC at 120 samples/s,
 worst error away from the ends, as a fraction of the peak:
@@ -1548,9 +1550,9 @@ signal. The error is the worst absolute error as a fraction of the peak
 
 ### STEP reads
 
-Simulated frame grids, in runs before 2026-10-08 (the commit that first
-holds them). A frame-locked 7.5 Hz square wave changes every 4 frames at
-60 Hz. Each run is 10 minutes and counts the frames whose state disagrees
+Simulated frame grids, in runs no later than 2026-10-05 (git dates
+them). A frame-locked 7.5 Hz square wave changes every 4 frames at 60
+Hz. Each run is 10 minutes and counts the frames whose state disagrees
 with the frame count.
 
 Edges at exact rational times, onsets rounded to ns, no noise:
@@ -1579,9 +1581,9 @@ the edges:
 
 ### The takeover's velocity step
 
-Simulated, in a run before 2026-10-08 (the commit that first holds it).
-A dot moves at 10 units/s on a 500 Hz display. A script retargets it in
-mid-flight to a speed of 15 units/s:
+Simulated, in a run no later than 2026-10-05 (git dates it). A dot moves
+at 10 units/s on a 500 Hz display. A script retargets it in mid-flight
+to a speed of 15 units/s:
 
 | Tween | Repeated positions | Largest step in frame-to-frame velocity |
 |---|---|---|
@@ -1591,13 +1593,13 @@ mid-flight to a speed of 15 units/s:
 
 ### Frame cost
 
-`examples/timeline/bench.c` on the laptop: gcc 11.4 at -O2 under WSL2 and
-MSVC 19.44 at /O2 on Windows 11. Runs before 2026-10-08 (the commit that
-first holds them), on a build with events, tracks and rewinds, and
-without skip, peek, base rates, sequences and targets. The time for one
-frame includes one clock read. The display is 60 Hz. Each cell is the
-range over three runs, because the values changed by up to 1.6 times from
-one run to the next.
+`examples/timeline/bench.c` on the laptop: gcc 11.4 at -O2 under WSL2
+and MSVC 19.44 at /O2 on Windows 11. Runs no later than 2026-10-05 (git
+dates them), on a build with events, tracks and rewinds, and without
+skip, peek, base rates, sequences and targets. The time for one frame
+includes one clock read. The display is 60 Hz. Each cell is the range
+over three runs, because the values changed by up to 1.6 times from one
+run to the next.
 
 | Workload | gcc mean | gcc p99 | MSVC mean | MSVC p99 |
 |---|---|---|---|---|
@@ -1610,10 +1612,11 @@ multiples of 100 ns. The worst single frame was 648 us (gcc, movie),
 about 4% of a 16.7 ms frame ("Slow single frames").
 
 One run on a later build with skip and peek, before base rates (60 Hz,
-gcc 11.4, WSL2): trial 51 ns, movie 322 ns mean and 599 ns p99, script
-60 ns, tracks 246 ns, inside the ranges above. The build with base
-rates measured its `rate` workload (the movie at 1001/1000) the same as
-`movie` within the spread ([Base-rate conversions](#base-rate-conversions)).
+gcc 11.4, WSL2; no later than 2026-10-06, a git date): trial 51 ns,
+movie 322 ns mean and 599 ns p99, script 60 ns, tracks 246 ns, inside
+the ranges above. The build with base rates measured its `rate` workload
+(the movie at 1001/1000) the same as `movie` within the spread
+([Base-rate conversions](#base-rate-conversions)).
 
 ### Refresh rate
 
@@ -1663,20 +1666,20 @@ The same build, machine and compilers as "Frame cost".
 ### Track workload
 
 The `tracks` workload of `timeline_bench` on the laptop, gcc 11.4 under
-WSL2, in runs before 2026-10-08 (the commit that first holds them), on a
-build before targets. It runs four kinds of track for 10 minutes: a
-sampled CUBIC path at 120/s, the same length as 600,001 keys, a repeating
-flicker, and four Bezier channels. It costs 310 ns mean and 521 ns p99 at
-60 Hz, and 241 ns mean and 311 ns p99 at 500 Hz. The p99 is 0.016% of a
-2 ms frame.
+WSL2, in runs no later than 2026-10-05 (git dates them), on a build
+before targets. It runs four kinds of track for 10 minutes: a sampled
+CUBIC path at 120/s, the same length as 600,001 keys, a repeating
+flicker, and four Bezier channels. It costs 310 ns mean and 521 ns p99
+at 60 Hz, and 241 ns mean and 311 ns p99 at 500 Hz. The p99 is 0.016% of
+a 2 ms frame.
 
 ### Base-rate conversions
 
-The laptop, in runs before 2026-10-08 (the commit that first holds
-them). Four builds were run with interleaved runs (A B C D, A B C D, and
-so on): the build before base rates (A), the build with base rates (B), B
-without the rate-1 fast path (C), and B with the rate fields first in the
-base record (D).
+The laptop, in runs no later than 2026-10-06 (git dates them). Four
+builds were run with interleaved runs (A B C D, A B C D, and so on): the
+build before base rates (A), the build with base rates (B), B without
+the rate-1 fast path (C), and B with the rate fields first in the base
+record (D).
 
 In the full workloads of `timeline_bench`, the run-to-run spread was up
 to 2 times (for example MSVC movie at 60 Hz: 594 to 1017 ns mean for A
@@ -1720,9 +1723,9 @@ channels to sample, so the conversions are lost in it.
 
 ### Sequence sampling
 
-The laptop, through the lock, in runs before 2026-10-08 (the commit that
-first holds them). A program times 10^6 evaluates of 32 keyed channels of
-256 keys (no events, one base at rate 1). Interleaved runs, minimum of 7
+The laptop, through the lock, in runs no later than 2026-10-06 (git
+dates them). A program times 10^6 evaluates of 32 keyed channels of 256
+keys (no events, one base at rate 1). Interleaved runs, minimum of 7
 rounds, in ns per evaluate:
 
 | Variant | MSVC 19.44 | MinGW gcc 16.1 | gcc 11.4, WSL2 |
@@ -1812,9 +1815,12 @@ sessions, so only the rows of one session compare.
 ### Yoyo cost
 
 The laptop, through the lock, 2026-10-12. MinGW-w64 gcc 16.1 -O2 and MSVC
-cl /O2 (Visual Studio 18). Two builds, interleaved: the ease applied
-again on the return leg ("again"), and the reverse ease ("reverse"). The
-per-field cost of the evaluate, with `examples/timeline/bench_targets.c`
+cl /O2 (Visual Studio 18). Two builds, interleaved. The "older" build
+applied the ease again on a yoyo's return leg, had no set records, did
+not prune overridden tweens, and had a 248-byte channel record with one
+curve. The "current" build has the reverse ease, set records, the prune
+of overridden tweens and the 264-byte channel record with a second curve.
+So a row compares the builds, not the yoyo rule alone. The per-field cost of the evaluate, with `examples/timeline/bench_targets.c`
 (1000 fields, CUBIC_OUT, ns per field per frame above the empty frame),
 and with a scratch copy of it whose tweens are yoyos with 1 s legs, so
 that half of the frames read a return leg. Each value is from one run of
@@ -1822,20 +1828,20 @@ the bench (the minimum of 5 interleaved rounds' medians); the cells give
 the median and the range of 5 runs in two sessions (the second at 8%
 load):
 
-| Workload | again, gcc | reverse, gcc | again, MSVC | reverse, MSVC |
+| Workload | older, gcc | current, gcc | older, MSVC | current, MSVC |
 |---|---|---|---|---|
 | targets | 6.75 (5.73 to 7.80) | 6.98 (6.57 to 7.93) | 9.70 (8.51 to 10.40) | 8.30 (8.01 to 9.69) |
 | yoyo targets | 7.94 (7.01 to 8.24) | 7.95 (6.76 to 8.96) | 10.73 (10.56 to 11.78) | 10.71 (9.36 to 11.61) |
 
-One MSVC yoyo run of the reverse build measured 25.4 ns, with every
+One MSVC yoyo run of the current build measured 25.4 ns, with every
 other row of the same run 2 to 3 times slower too; it is left out as a
 disturbed run. The keyed path, 256 LINEAR channels (the program of "Ease
 dispatch"), the smallest of 8 runs' minimum per evaluate: gcc 1238 ns
-(again) against 1219 ns (reverse), MSVC 1566 ns against 1578 ns.
+(older) against 1219 ns (current), MSVC 1566 ns against 1578 ns.
 
 So no change is larger than the spread of one build between runs (about
-2 ns per field), and the yoyo's reverse ease (a switch on the return leg)
-does not show.
+2 ns per field): the four changes together, the yoyo's reverse ease (a
+switch on the return leg) among them, do not show.
 
 ### Periodic segments cost
 
@@ -1901,6 +1907,13 @@ What the tables show:
 - Octave's MEX call costs about 11 us, and an output struct (the events,
   even with none) about 12 us more. In Octave, ask for the events output
   only on the frames that need it, or use `'events'` after the trial.
+
+### Platform runs
+
+Pass or fail, no timing, on 2026-10-06 on a build without targets: emcc
+6.0.10 under node (the compile check and the test), gcc 13.3 under WSL2
+(the test at -O2 and under ASan and UBSan), and gcc 13.3 and clang 18.1
+in an Ubuntu 24.04 container (the CI jobs). All passed.
 
 ## Limits and open items
 

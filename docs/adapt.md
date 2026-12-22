@@ -12,8 +12,11 @@ The numbers come from these machines:
 
 - **The laptop**: an Intel i7-1360P, Windows 11. The compilers are MSVC
   19.44, MinGW-w64 gcc 16.1, and gcc under WSL2; MATLAB R2023a runs the
-  MEX comparisons. Most timings are one core of the laptop under WSL2,
-  gcc -O2.
+  MEX comparisons. The ysp/quest.h timings and the frame-budget timings
+  of ysp/aep.h are one core of the laptop under WSL2, gcc 11.4 -O2.
+- **Unnamed x86-64 machines**: ysp/aep.h gives its other timings on "one
+  x86-64 desktop core under WSL2" or "an idle x86-64 core", gcc -O2,
+  with no CPU named. The rows that use them say so.
 - **The Linux desktop**: an Intel i5-14500 with Debian 12 and gcc 12.2.
 
 A row or section that does not name its machine has none recorded. The
@@ -536,7 +539,8 @@ those is a source of bugs the header cannot see. So every bench prints its
 times against the 16 ms line, the manuals say which configurations fit on
 the bench machine, and where a configuration does not fit the header
 offers a knob rather than a shrug. The measured column quotes the header
-manuals: one core of the laptop under WSL2, gcc -O2 (date not recorded).
+manuals: one core of the laptop under WSL2, gcc 11.4 -O2 (date not
+recorded).
 
 | Header | What costs | Measured `next` + `update` | Knobs that bring it under the line |
 |---|---|---|---|
@@ -923,11 +927,11 @@ or never taken. The sections above give the reasoning.
 | ysp/quest.h: the table as `L[s][k][theta]`, nuisance axes slowest | Part of the same change: every sweep is a contiguous dot product ([section](#no-per-cell-logarithm-and-no-intrinsics)); machine not recorded | Kept. The public index order does not change |
 | ysp/quest.h: SIMD intrinsics | A sweep of the same bytes with no arithmetic runs at the same speed; `-mavx2 -mfma` changes nothing (the laptop) | No intrinsics |
 | ysp/quest.h: a float posterior and float accumulators | 1.06 to 1.17x faster at `-O2`, 1.34 to 1.48x at `-O3`, 0.87 to 0.89x under `no_table` (the laptop, one core, Psi-marginal grid); no selection changed in 90 simulated trials | Removed: double. The header's PRECISION section has the numbers |
-| ysp/quest.h: an IEEE half (binary16) table | Arena 4.89 MB to 2.73 MB, and 2 to 8x slower (a selection 1.3 ms to 11 to 14 ms); with F16C about 2.2x slower; machine not recorded | Removed: the float table stays |
+| ysp/quest.h: an IEEE half (binary16) table | Arena 4.89 MB to 2.73 MB, and 2 to 8x slower (a selection 1.3 ms to 11 to 14 ms); with F16C about 2.2x slower; the laptop under WSL2, gcc 11.4 -O2, as quest.h gives its costs | Removed: the float table stays |
 | ysp/quest.h: a float table, double everything else | Posteriors within 4.3e-7 of mQUESTPlus and 6.8e-8 of questplus on the paper's examples ([section](#float-table-double-everything-else)); machine not recorded | Kept |
 | ysp/quest.h: a batch model callback, `pf_batch`, beside the per-cell `pf_fn` | `examples/quest/qcsf.c`: 140 calls instead of 156,800; the two tables are equal bit for bit ([section](#custom-models-a-batch-callback-in-quest-none-in-the-gp-header)); machine not recorded | Both. A binding uses `pf_batch` |
 | ysp/quest.h: ties go to the lowest index within `desc.tie_tolerance`. mQUESTPlus takes the strict argmin | Against mQUESTPlus, 32 of 424 selections tie within 6.9e-10 bits, and the two pick the same stimulus in all 32 ([section](#ties-are-a-desc-field)); machine not recorded | Lowest index is the default |
-| ysp/quest.h: a snapshot holds the posterior, not the table | Psi-marginal grid after 100 trials: 149 KB. A resume rebuilds the table, 24 to 38 ms, as an open does; machine not recorded | The posterior. Under `no_table` a load takes about 1 ms |
+| ysp/quest.h: a snapshot holds the posterior, not the table | Psi-marginal grid after 100 trials: 149 KB. A resume rebuilds the table, 24 to 38 ms, as an open does; the laptop under WSL2, gcc 11.4 -O2, as quest.h gives its costs | The posterior. Under `no_table` a load takes about 1 ms |
 | ysp/aep.h: weak priors on the hyperparameters (a MAP fit), not type-II maximum likelihood | Metabolic phenotype, beta 2, LSE: threshold error 3.14 against 1.98 dB, output scale at its bound in 20 of 20 runs against 0 ([section](#a-posterior-for-the-hyperparameters-not-a-likelihood), [numbers](#the-weak-priors)); machine not recorded | Priors on. `desc.no_hyper_prior` turns them off |
 | ysp/aep.h: a prior on the GP model's mean, sd 0.7 | sd none, 2, 1, 0.7, 0.5 on novel discrimination, EAVC, 100 replications: 21.9, 19.7, 5.9, 2.7, 2.9 columns of 30 with no crossing ([numbers](#the-weak-priors)); machine not recorded | sd 0.7 on the discrete likelihoods |
 | ysp/aep.h: a normal prior on the psychometric model's mean log-slope, sd 1 | Without it `mean_g` runs to its ceiling at trial 5; sd 1.5 still runs away in 2 LSE runs of 5; sd 1 and 0.5 in none ([numbers](#the-weak-priors)); machine not recorded | Required in practice; sd 1 |
@@ -938,11 +942,11 @@ or never taken. The sections above give the reasoning.
 | ysp/aep.h: the psychometric model's hyperparameter gradient, analytic (one CG adjoint solve) or central differences | Fits cost 2.7 to 5.7 ms a trial against 16 to 20 (audiometric benchmark, fits every 20 trials); machine not recorded | Analytic; differences only when the adjoint solve breaks down |
 | ysp/aep.h: inexact Newton in `fit_pcg` (solve to 1e-3 of the last step) | A third fewer CG iterations, but on ten audiogram sessions the psychometric fits stopped 0.38 nats lower ([section](#conjugate-gradients-in-a-fit)); machine not recorded | Dropped |
 | ysp/aep.h: an estimate of log\|B\| (stochastic Lanczos, Hutchinson) in place of a factorization | 54% (GP) and 70% (psychometric) of the line-search decisions are within 1e-3 nats ([section](#conjugate-gradients-in-a-fit)); machine not recorded | Not taken: one factorization ends every evaluation |
-| ysp/aep.h: `fit_pcg` on by default | GP fit 6.9 against 3.4 s, psychometric fit 168 against 43 s (6-D data, 500 trials), but a psychometric fit can end at another point of its lengthscale ridge (log marginal -68.503 against -68.500); machine not recorded | Off by default |
-| ysp/aep.h: the explicit B^-1 of the gradient walks rows, not columns | 44 against 118 ms at N = 500, the same bits ([section](#conjugate-gradients-in-a-fit)); machine not recorded | Rows |
-| ysp/aep.h: conjugate-gradient Newton steps in an update (`pcg_threshold`) | 15, 130 and 1170 ms at N = 512, 1024 and 2048 against 34, 340 and 3860 factored; the crossover is near N = 100 ([section](#the-linear-algebra-in-yspaeph)); machine not recorded | On above 512 trials, so never at the default `YAEP_MAX_TRIALS` |
-| ysp/aep.h: EAVC's normal cdf as a rational approximation, and a sum over the change in volume | Scoring loop at M = 256: 3.5 to 3.9 ms against 6 to 16 ms with erfc; a whole EAVC `yaep_next()` 9 against 15 ms at N = 100 ([section](#the-linear-algebra-in-yspaeph)); machine not recorded | Kept. Predictions and thresholds still use erfc |
-| ysp/aep.h: a float build (`YAEP_REAL`) as the default | Halves the matrices; 6000 updates 41.0 s against 42.3 s in double ([section](#the-linear-algebra-in-yspaeph)); machine not recorded | Double stays the default |
+| ysp/aep.h: `fit_pcg` on by default | GP fit 6.9 against 3.4 s, psychometric fit 168 against 43 s (6-D data, 500 trials), but a psychometric fit can end at another point of its lengthscale ridge (log marginal -68.503 against -68.500); thread CPU time on an idle x86-64 core, gcc -O2, fold 0, the shorter of two runs | Off by default |
+| ysp/aep.h: the explicit B^-1 of the gradient walks rows, not columns | 44 against 118 ms at N = 500, the same bits ([section](#conjugate-gradients-in-a-fit)); thread CPU time on an idle x86-64 core, gcc -O2, as the section's fit table | Rows |
+| ysp/aep.h: conjugate-gradient Newton steps in an update (`pcg_threshold`) | 15, 130 and 1170 ms at N = 512, 1024 and 2048 against 34, 340 and 3860 factored; the crossover is near N = 100 ([section](#the-linear-algebra-in-yspaeph)); one x86-64 desktop core under WSL2, gcc -O2, CPU not named | On above 512 trials, so never at the default `YAEP_MAX_TRIALS` |
+| ysp/aep.h: EAVC's normal cdf as a rational approximation, and a sum over the change in volume | Scoring loop at M = 256: 3.5 to 3.9 ms against 6 to 16 ms with erfc; a whole EAVC `yaep_next()` 9 against 15 ms at N = 100 ([section](#the-linear-algebra-in-yspaeph)); CPU time on one x86-64 desktop core under WSL2, CPU not named | Kept. Predictions and thresholds still use erfc |
+| ysp/aep.h: a float build (`YAEP_REAL`) as the default | Halves the matrices; 6000 updates 41.0 s against 42.3 s in double ([section](#the-linear-algebra-in-yspaeph)); CPU time at M = 256, -O2; aep.h names no machine | Double stays the default |
 | ysp/aep.h: EAVC's volume as the expected count of candidates above the level, not the count of candidates whose mean is above it | The count is integer-valued and pins the acquisition to one stimulus as soon as no candidate can flip; machine not recorded | The expected count |
 | ysp/aep.h: a Halton fallback when the scores are flat or one candidate wins 3 trials running | SEMIP with LSE: without it the threshold error froze at 23.4 dB, identical across 20 seeds; with it and the priors, 8.1 dB ([section](#the-semiparametric-kernel-has-a-domain)); machine not recorded | Kept |
 | ysp/aep.h: a fallback to the best candidate not yet visited | SEMIP with LSE 13.9 to 9.8 dB, but SEMIP with BALV 2.7 to 5.3 and RBF with LSE 1.7 to 2.3 ([section](#the-acquisition-guards)); machine not recorded | Not taken |

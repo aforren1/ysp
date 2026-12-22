@@ -339,18 +339,18 @@ marked "Not measured" is a choice made from the format and the headers.
 | The levels of `$outcome` | Not measured | `"correct"` and `"wrong"` with a `key_answer`, `"responded"` without one (the player's value: a press is neither correct nor wrong), and `"timeout"` when the response can time out. The loader asks for no key that a template cannot reach: no `"correct"` and `"wrong"` without a `key_answer` |
 | A lookup by `$response` with no `choices` | Not measured | Refused: any key can be pressed, so the map cannot name them |
 | `$level` on a leaf with both `tracks` and a table | Not measured | Refused in a number key: empty on a condition trial. Valid where only a track trial reaches it: `method_value`, and an entry of a lookup by `$method` for a method's name, also through `vars` |
-| A template's step table sized for the longest list | Linux desktop, gcc 12.2, 2026-11-09: about 41 KB a template (1024 templates: 42 MB); sized from the template's own steps, about 530 bytes (1024 templates in a 22,620-byte file: 587,854 bytes) | Reversed: each template's table is sized from its own steps ([Arena use](#arena-use)) |
-| A response whose `minimum_valid_rt_s` is at or past its `duration_s`, accepted | Linux desktop, 2026-11-12: both players loaded such a file, and a silent participant ran to the session's budget in version 1 and version 2, since the collector refused the window and kept the one it had (the reference model's probe10: `duration_s` 0.003, `minimum_valid_rt_s` 0.063). Of 2,530 definitions, the rule refuses none that loaded before it | Reversed: refused at load, by name (experiment_format.md 2.6; [Definitions a new refusal affects](#definitions-a-new-refusal-affects)) |
-| A cycle of states with no wait (F26) found by a three-level walk | Linux desktop, 2026-11-12: the walk missed a cycle when two cycles needed different variables, and a `stay_s` from a lookup (each case is a refusal file in the tests). Of 1,108 definitions, the SCC pass refuses 37 that the walk loaded, all test cases written to be refused | Reversed: SURE and MAYBE waits with an SCC pass ([F26](#readings-of-part-3), [Definitions a new refusal affects](#definitions-a-new-refusal-affects)) |
+| A template's step table sized for the longest list | Linux desktop, gcc 12.2 ([Arena use](#arena-use)): about 41 KB a template (1024 templates: 42 MB); sized from the template's own steps, about 530 bytes (1024 templates in a 22,620-byte file: 587,854 bytes) | Reversed: each template's table is sized from its own steps ([Arena use](#arena-use)) |
+| A response whose `minimum_valid_rt_s` is at or past its `duration_s`, accepted | Linux desktop, 2026-11-12: both players loaded such a file, and a silent participant ran to the session's budget in version 1 and version 2, since the collector refused the window and kept the one it had (the reference model's probe10: `duration_s` 0.003, `minimum_valid_rt_s` 0.063). Of 2,530 definitions, the rule refuses none that loaded before it | Reversed: refused at load, by name (experiment_format.md 2.6; [Definitions a new refusal affects](#definitions-each-refusal-affects)) |
+| A cycle of states with no wait (F26) found by a three-level walk | Linux desktop, 2026-11-12: the walk missed a cycle when two cycles needed different variables, and a `stay_s` from a lookup (each case is a refusal file in the tests). Of 1,108 definitions, the SCC pass refuses 37 that the walk loaded, all test cases written to be refused | Reversed: SURE and MAYBE waits with an SCC pass ([F26](#readings-of-part-3), [Definitions a new refusal affects](#definitions-each-refusal-affects)) |
 | A walk2d's `step` against half the box's diagonal by squares | Computed in IEEE double (any machine): the squares underflowed for a box of 1e-200 (every step refused) and overflowed for one of 1e200 (every step accepted) | Reversed: `2 step < hypot(dx, dy)`, as ysp/trials.h |
-| Large version 2 charts: quadratic work in the closure, the shared exits and `requeue_outcomes` | Linux desktop (i5-14500, gcc 12.2 `-O2`, best of 5), 2026-11-11: 4,096 `requeue_outcomes` against 4,000 exits 2,031.2 ms quadratic, 146.5 ms linear | Reversed: linear; see the row "Linear work on large charts" and [Large charts](#large-charts) |
+| Large version 2 charts: quadratic work in the closure, the shared exits and `requeue_outcomes` | Linux desktop (i5-14500, gcc 12.2 `-O2`, best of 5; [Large charts](#large-charts)): 4,096 `requeue_outcomes` against 4,000 exits 2,031.2 ms quadratic, 146.5 ms linear | Reversed: linear; see the row "Linear work on large charts" and [Large charts](#large-charts) |
 
 ### Decisions: format version 2
 
 | Option | Measured | Decision |
 |---|---|---|
 | One table or two | Not measured | Two arrays that share their large blocks through macros: `yexp_defaults(1)` returns exactly version 1's rows, so a version 1 file keeps its meaning; version 2's array is version 1's with part 3's changes and the new sections. The loader picks the array by the file's `version` |
-| A version 1 file's bytes and ID | Linux desktop, 2026-11-11: every version 1 file's ID, golden dump and pack the same under the loader that reads version 2 ([Version 1 identity](#version-1-identity)) | Unchanged: it loads with the version 1 table and writes `"version": 1`. 3.2's migrated bytes come from `yexp_migrated()`, so the stored ID (D12) stays the version 1 bytes' and the migrated one is new |
+| A version 1 file's bytes and ID | Linux desktop: every version 1 file's ID, golden dump and pack the same under the loader that reads version 2 ([Version 1 identity](#version-1-identity)) | Unchanged: it loads with the version 1 table and writes `"version": 1`. 3.2's migrated bytes come from `yexp_migrated()`, so the stored ID (D12) stays the version 1 bytes' and the migrated one is new |
 | Where names resolve | Not measured | In the first pass: a template's names (states, flags, controls) are collected before its keys are read, so a key can name what comes later in the file. A name resolves to what it is (`yexp_ref`); each key then says what it takes (3.9's table), and the message says both |
 | A top-level control's names | Not measured | Only what every template has: signal roles, stimuli, other top-level controls (finding F1). Resolved once, not per template |
 | What a template's graph holds | Not measured | Its controls and the top-level controls it names, directly or through another control (`uses_top`). The second pass checks a top-level control's variables in the leaves of those templates only, as only they build its nodes (3.6) |
@@ -375,9 +375,12 @@ marked "Not measured" is a choice made from the format and the headers.
 
 ### Arena use
 
-The Linux desktop, gcc 12.2, the smallest fixed arena that loads each
-file, no host. A definition is read once per session: a load is not on
-the frame path, and no timing claim is made for it.
+The Linux desktop, gcc 12.2, 2026-11-11, the smallest fixed arena that
+loads each file, no host, with the first loader that read version 2. The
+loaders after it add the walk's `hypot()` test, the F26 SCC pass, the
+F37 refusals and the response-window check, and were not measured again.
+A definition is read once per session: a load is not on the frame path,
+and no timing claim is made for it.
 
 | File | Source bytes | Arena bytes |
 |---|---|---|
@@ -435,11 +438,11 @@ against the loader that read version 1 only, on the corpus in
 - 484 keys of `yexp_defaults(2)` written at their default give the ID of
   the key left out (version 1: 462).
 
-### Definitions a new refusal affects
+### Definitions each refusal affects
 
-The Linux desktop, gcc 12.2. Each new refusal was run over every
-definition at hand (the repository's, the fuzz seeds, every
-`player_test.py` definition) with the loader before and after it.
+The Linux desktop, gcc 12.2. Each refusal was run over every definition
+at hand (the repository's, the fuzz seeds, every `player_test.py`
+definition) with a loader without it and a loader with it.
 
 | Refusal | Date | Definitions | Newly refused |
 |---|---|---|---|

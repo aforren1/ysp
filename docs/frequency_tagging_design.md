@@ -28,7 +28,7 @@ that this document now states: the time a frame-locked track is read at
 
 Step 2 exists (2026-12-15): ysp/timeline.h 0.9.0 has `ytl_value_at()`
 and `YTL_OP_PERIODIC` (`ytl_periodic()`), with the Python and MEX
-bindings ([timeline.md](timeline.md), v0.9.0). Two points differ from
+bindings ([timeline.md](timeline.md), "Periodic segments"). Two points differ from
 B3 as first written: the keys live in the sequence's block in the
 arena, not in the channel record, and a frame-locked segment folds
 base time by slots x slot length as a double, so it counts slots on
@@ -606,7 +606,7 @@ by parts per thousand.
    parameter-table rows and `ytl_check_ops()` for it; tests against
    `ytl_sample()` and against the evaluate at n = 1; the STEP rule at a
    0.69 ms slot; mutants. Minor bump. Built 2026-12-15 as 0.9.0
-   ([timeline.md](timeline.md), v0.9.0).
+   ([timeline.md](timeline.md), "Periodic segments").
 3. **Format and player**: the `tag` and `untag` steps, the load check,
    the tag rows in the data. At frame rate only. `player_test` at 60,
    144 and 500 Hz.

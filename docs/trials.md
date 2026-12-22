@@ -346,7 +346,7 @@ how every analysis pipeline already works.
 handle at compile time. The handle is 253,992 bytes at the defaults on
 x86-64 ([Memory](#memory)): 19 bytes per trial for the schedule and
 history, 8 bytes per trial per jitter slot (`YTR_MAX_JITTERS`, 4), the
-variables (8 KB) and the table's level pointers (1.5 KB). A session of
+variables (8 KB) and the table's level pointers (2 KB). A session of
 more than 4096 trials is two handles.
 The caller's per-trial record is the one variable-size
 thing and lives in a buffer the caller provides, sized by
@@ -1068,7 +1068,7 @@ Options measured and kept or reversed. Each row links to its reasons.
 |---|---|---|
 | Jitter maps through libm (`log1p`, `expm1`) | Over 1,000,000 draws the doubles' bits differed between glibc 2.35, mingw-w64 and the UCRT (the laptop) | Reversed: integer arithmetic on the variate's 53 bits, a Q58 logarithm within 0.71 x 2^-58 of mpmath ([jitter](#jitter-in-the-trial-handler)) |
 | A floating-point test of a frame inside [lo, hi] | Computed in IEEE double (any machine): 0.07 x 100 is 7.000000000000001 and 0.29 x 100 is 28.999999999999996, so the frames at 0.07 s and 0.29 s fall out; it needed a tolerance of 1e-9 frames | Reversed: a frame is inside when its time rounded to the nanosecond is, in integers ([jitter](#jitter-in-the-trial-handler)) |
-| 128-bit arithmetic from 32-bit pieces everywhere | The laptop, under the lock, 2026-10-07: with the divisions as a bit-by-bit loop the snapped draws took 580 to 680 ns (gcc); MSVC's product from pieces made the exponential 88 ns; with the compilers' types the draws take 12 to 109 ns | The compilers' `unsigned __int128` and MSVC's `_umul128` / `_udiv128` where they exist, the pieces elsewhere ([Jitter draws](#jitter-draws)) |
+| 128-bit arithmetic from 32-bit pieces everywhere | The laptop, under the lock ([Jitter draws](#jitter-draws)): with the divisions as a bit-by-bit loop the snapped draws took 580 to 680 ns (gcc); MSVC's product from pieces made the exponential 88 ns; with the compilers' types the draws take 12 to 109 ns | The compilers' `unsigned __int128` and MSVC's `_umul128` / `_udiv128` where they exist, the pieces elsewhere ([Jitter draws](#jitter-draws)) |
 | Jitters' cost to a session without them | open() medians within 0.01 ms, the trials bench, two interleaved runs under the lock (the laptop) | Kept: jitter slots in the handle ([Jitter draws](#jitter-draws)) |
 
 ### Decisions: variables and walks
@@ -1084,7 +1084,7 @@ Options measured and kept or reversed. Each row links to its reasons.
 |---|---|---|
 | A buffered data file that writes at session end | It would save about 11 us a row: 15 us a row with the write to the OS, 4 us to format (gcc, the laptop, under the lock, 2026-10-10) | Not added: one OS write per row ([data writer](#the-data-writer)) |
 | `YTR_FLUSH_SYNC` as the default | 1.5 to 1.7 ms a row (median), up to 8 ms in the first probe (the laptop, under the lock, 2026-10-10): more than half a 60 Hz frame | Opt-in; `YTR_FLUSH_ROW` is the default ([data writer](#the-data-writer), [Data writer cost](#data-writer-cost)) |
-| `fsync()` for `YTR_FLUSH_SYNC` on macOS | 26 to 29 us a row, because it does not reach the drive's cache; `F_FULLFSYNC` 2.99 ms median (the Mac mini, APFS, 2026-11-05) | Reversed: `fcntl(F_FULLFSYNC)`, `fsync()` only on a volume that refuses it ([F_FULLFSYNC](#f_fullfsync-on-macos)) |
+| `fsync()` for `YTR_FLUSH_SYNC` on macOS | 26 to 29 us a row, because it does not reach the drive's cache; `F_FULLFSYNC` 2.99 ms median (the Mac mini, APFS; [Synced rows on macOS](#synced-rows-on-macos)) | Reversed: `fcntl(F_FULLFSYNC)`, `fsync()` only on a volume that refuses it ([F_FULLFSYNC](#f_fullfsync-on-macos)) |
 | 64 data columns, names in the per-column struct | A row's pass read 112 bytes a column (x64 sizeof); a row at 256 columns costs per column what one at 64 does (the laptop, under the lock, 2026-10-21) | 256 columns; a row reads 40 bytes a column ([256 columns](#256-columns)) |
 
 ## Measurements
@@ -1289,10 +1289,11 @@ The laptop, AC, under the lock, 2026-10-21.
 integers, four table texts, four jitters), then the caller's columns,
 cycling int, bool, time, shortest double, fixed double, string; 4000
 rows of a FULL_RANDOM session. The same program was built against the
-64-column writer, with the names in the per-column struct (commit
-f2fb5f3), and against the 256-column writer. CPU load was 0 % when the
-first round was taken (59 % at the end of the second round, from other
-builds); the table gives the first round. Per row, median (p99):
+64-column writer, with the names in the per-column struct (the header as
+git has it on 2026-10-21), and against the 256-column writer. CPU load
+was 0 % when the first round was taken (59 % at the end of the second
+round, from other builds); the table gives the first round. Per row,
+median (p99):
 
 | Columns | Path | gcc 16.1 -O2, 64-column writer | gcc, 256-column writer | MSVC 19.44 /O2, 64-column writer | MSVC, 256-column writer |
 |---|---|---|---|---|---|
@@ -1329,7 +1330,8 @@ The Linux desktop, gcc 12.2.0, x86-64, `sizeof` at the default bounds,
 
 `ytr_data` holds 104 bytes per column of the bound, of which a row's pass
 reads 40; the names, 64 bytes each, live apart. Of `ytr_trials`, the
-variables take 8 KB and the table's level pointers 1.5 KB. The
+variables take 8 KB and the table's level pointers 2 KB (256
+columns of 8 bytes). The
 2026-10-21 build, which had no walks, measured `ytr_trials` at 253,376
 bytes on x64 and 251,960 under emcc.
 
