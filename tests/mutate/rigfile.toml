@@ -1,6 +1,6 @@
 # ysp/rigfile.h mutants: the format's checks, the file checks at load, the
-# tier, binding and the canonical form. docs/device.md ("The rig profile")
-# lists the results.
+# tier, binding and the canonical form. docs/device.md ("The rig profile
+# file") explains the design.
 header = "ysp/rigfile.h"
 
 [test.rig]
@@ -215,7 +215,7 @@ find = '''    if (!kind) {'''
 replace = '''    if (!kind) { kind = want ? want : YRIG_FILE_OUT_LATENCY; have |= 1; }
     if (0) {'''
 
-# v0.2.0: lsl roles.
+# lsl roles.
 
 [[mutant]]
 id = "rig-25"
@@ -261,7 +261,7 @@ why = "yrig_open_device() has no err buffer: a role the profile refuses must sti
 find = '''    if (yrig_desc(p, role, &d, dev->err, sizeof dev->err) != YRIG_OK) return false;'''
 replace = '''    if (yrig_desc(p, role, &d, NULL, 0) != YRIG_OK) return false;'''
 
-# v0.4.0: the bounds and display onset files, display.latency.
+# The bounds and display onset files, display.latency.
 
 [[mutant]]
 id = "rig-30"
@@ -327,7 +327,7 @@ why = "out_latency's --store would take a bounds file's numbers as an output's l
 find = '''            if (want && k != want)'''
 replace = '''            if (0)'''
 
-# v0.5.0: the viewing geometry (check_view).
+# The viewing geometry (check_view).
 
 [[mutant]]
 id = "rig-38"
@@ -394,7 +394,7 @@ find = '''    w->width_px = (int32_t)px;
     w->set = true;'''
 replace = '''    w->width_px = (int32_t)px;'''
 
-# v0.5.1: held files (docs/device.md, "A held profile").
+# Held files (docs/device.md, "Saving the profile").
 
 [[mutant]]
 id = "rig-46"
@@ -454,7 +454,7 @@ replace = '''    if (rc != YRIG_OK) return yrig__err(err, cap, rc, "%s: cannot w
 
 YRIG_API int yrig_save('''
 
-# v0.5.2: F_FULLFSYNC on macOS (docs/device.md, "F_FULLFSYNC on macOS").
+# F_FULLFSYNC on macOS (docs/device.md, "Saving the profile").
 # The code exists on macOS only, so these run there.
 
 [[mutant]]
@@ -491,7 +491,7 @@ why = "A power cut after yrig_save() returned can bring the old profile back. Th
 find = '''        yrig__sync_dir(path);'''
 replace = ''
 
-# v0.6.0: the signals block (SIGNALS).
+# The signals block (SIGNALS).
 
 [[mutant]]
 id = "rig-55"
@@ -775,7 +775,7 @@ why = "display_cm to display_cm with no view would be refused, and with one woul
 find = '''    if (from == to) return 1.0;'''
 replace = ''''''
 
-# v0.7.0: the eye tracker and VPixx families (OTHER HEADERS' FAMILIES, GLUE).
+# The eye tracker and VPixx families (OTHER HEADERS' FAMILIES, GLUE).
 
 [[mutant]]
 id = "rig-88"
@@ -1105,7 +1105,7 @@ why = "The PROPixx would stay front-projected."
 find = '''            dst[1] = &ro->dpx.rear;'''
 replace = '''            dst[1] = &ro->dpx.ceiling;'''
 
-# v0.7.0 review: what the backends can use (dpx pulse widths, the EyeLink
+# What the backends can use (dpx pulse widths, the EyeLink
 # address, IPv6 per backend), off written, the key read again in the glue.
 
 [[mutant]]
@@ -1269,7 +1269,7 @@ replace = '''    if (!yrig_eye_key(fam, r->key, host, &port, serial)) {
         port = r->eye.port;
     }'''
 
-# v0.7.0: a Neon key's serial (into yeye_desc.serial, ysp/eye.h v0.2.0).
+# A Neon key's serial (into yeye_desc.serial).
 
 [[mutant]]
 id = "rig-146"
@@ -1410,7 +1410,7 @@ why = "The bindings raise Missing (ysp_rigfile:missing) for a role that is not t
 find = '''    if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_MISSING,'''
 replace = '''    if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_ARG,'''
 
-# v0.7.0 review 2: yrig_set_option() refuses a name the family lacks (a
+# yrig_set_option() refuses a name the family lacks (a
 # null too) and a value too large, as format errors naming the field.
 
 [[mutant]]
@@ -1456,7 +1456,7 @@ why = "The CLI and the bindings report YRIG_ERR_IO as an I/O failure; the value 
 find = '''#define YRIG__SO_BIG() yrig__err(err, cap, YRIG_ERR_FORMAT,'''
 replace = '''#define YRIG__SO_BIG() yrig__err(err, cap, YRIG_ERR_IO,'''
 
-# v0.8.0: the mouse and the webcam
+# The mouse and the webcam
 
 [[mutant]]
 id = "rig-167"
@@ -1758,7 +1758,7 @@ find = '''            if (yjs_bool(v, &on) != YJS_OK) return yrig__bad(r, v, f, 
 replace = '''            on = yjs_bool(v, &on) == YJS_OK ? on : true;
             ro->eye.edf_off = !on;'''
 
-# v0.10.0: an lsl key follows ysp/net.h 0.4.0's rule on decoded fields.
+# An lsl key follows ysp/net.h's rule on decoded fields.
 
 [[mutant]]
 id = "rig-203"
@@ -1806,7 +1806,7 @@ find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (famil
 replace = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || strchr(key, '\'') != NULL)'''
 note = "The anchor moved with the UTF-8 and control byte checks."
 
-# v0.10.1: yrig_bind() takes the keys the load takes, by family.
+# yrig_bind() takes the keys the load takes, by family.
 
 [[mutant]]
 id = "rig-208"
