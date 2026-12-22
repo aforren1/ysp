@@ -952,7 +952,7 @@ Checked on 2026-10-11 with MSVC 19.44 (`msvc-full`) and MinGW-w64 gcc
 
 Not checked: `yrsp_feed_screen()` outside the examples (no test has SDL
 input; the key path of `ygfx_show_until_key()` was checked with pushed
-SDL events, docs/gfx.md "v0.15"), a
+SDL events, docs/gfx.md, "Calls for a trial"), a
 key pressed by hand, Linux and macOS (CI runs the tests and the
 `--sim` runs there; without DejaVu Sans or Liberation Sans the
 instruction screen of `trial_keyboard` is blank and says so).

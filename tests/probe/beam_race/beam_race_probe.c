@@ -1735,7 +1735,7 @@ static void section_cost(void) {
         (g_cal1.gpu_ns - g_cal0.gpu_ns) * 1e-9, g_gpu_freq);
 }
 
-/* The late frame start (docs/gfx.md, Next 12) at the same refresh: input
+/* The late frame start (docs/gfx.md, "Open items" 8) at the same refresh: input
  * at the vblank minus a budget, one full-screen frame, flipped at the
  * vblank; a row shows when the raster reaches it. Beam racing at N slices
  * with the same frame cost, as a model: input read one budget before the

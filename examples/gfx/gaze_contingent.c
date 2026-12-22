@@ -28,7 +28,7 @@
  * pointer with SendInput() about 1000 times a second along a line, and also
  * gives onset minus the SendInput() call of the sample shown.
  * The frame starts right after the previous flip, so a sample waits for the
- * next begin() and then a whole frame: docs/gfx.md Next, item 12 (late frame
+ * next begin() and then a whole frame: docs/gfx.md "Open items", item 8 (late frame
  * start: poll input at the planned vblank minus a measured budget) is the
  * improvement, about 10 to 12 ms at 60 Hz, not built here.
  *

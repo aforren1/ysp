@@ -578,7 +578,7 @@ outlines are refused (ysp/outline.h reads the outlines; docs/layout.md).
 Twemoji Mozilla, OpenMoji, Noto Color Emoji COLRv1) draws emoji in
 color: its emoji, VS16 and ZWJ sequences take it before the text fonts,
 and each color glyph is drawn as its layers, solids and gradients in
-linear light (docs/layout.md, Color glyphs; docs/gfx.md, PAINT RECORDS).
+linear light (docs/layout.md, Color glyphs; docs/gfx.md, "Paint records").
 `g.font([r"C:\Windows\Fonts\segoeui.ttf", "Twemoji.Mozilla.ttf"])` is
 enough; `tools/fetch_twemoji.py` fetches that font and checks its hash.
 An emoji no font has is counted in `missing`. A color glyph the layers

@@ -1,14 +1,21 @@
 
-# ysp/gfx.h mutants: the v0.4 list (docs/gfx.md, "v0.4 mutations"), then
-# later lists by prefix (pr-: v0.11 prime; os-: v0.11.1 open start; cv-:
-# v0.12.0 messages; cp-: v0.13.0 capture; ft-: v0.15.0 first trial; tp-:
-# v0.17.1 text paths; tb-: v0.17.2 text batches; mo-: v0.17.3 the origin
-# on ysp/screen.h's METAL backend; pa-: v0.18.0 paths and the simulated
-# display's size, run on the Linux desktop with Mesa llvmpipe).
-# The v0.3 list (mutate03.py) was lost; docs/gfx.md keeps its table.
+# ysp/gfx.h mutants, grouped by id prefix. v04-: the program cache,
+# video, instances, the draw order, straight alpha, dots and the CRC;
+# v06-: curve runs, blur, a video constant, the rays program, the scene's
+# row order and ELLIPSE's perimeter; v07-: kind-specialized programs and
+# GAUSSIAN noise; v08-: setup passes and the automatic rays; v09-: the
+# noise hash; v10-: SIMPLEX, the cache folder, the describe line, the
+# shader contract, user shader textures, and a pack's gray and RG8
+# textures; pr-: the prime; os-: the open started in the screen's hook;
+# cv-: the error messages; cp-: capture; ft-: the calls for a trial; en-:
+# the enum table; pv-: the desc table; tp-: text font paths; tb-: batched
+# text runs; mo-: the origin on ysp/screen.h's METAL backend; pa-: paths
+# and the simulated display's size; tr-: the explicit trim; cm-:
+# centimeters; rs-: rows bottom first and shared textures; pt-: paint
+# records; sf-: sub-frames and the output stage.
 # YGFX_TEST_PARTS limits a run to the parts that can see the fault, and
-# "none" runs the CPU half alone. YGFX_TEST_DEVICES=hardware is the GPU
-# the v0.4 run used (an Intel Iris Xe through ANGLE on D3D11). With a part
+# "none" runs the CPU half alone. YGFX_TEST_DEVICES=hardware is the
+# laptop's Intel Iris Xe through ANGLE on D3D11. With a part
 # filter, six summary checks of parts that did not run fail (S2.alpha_control,
 # S2.epoch_control_bad, S2.lost_ok, S3.vtx_blur, S5.t3_connect, S5.t4_fd);
 # the baseline has the same failures, so the runner ignores them.
@@ -362,7 +369,8 @@ why = "A refused element array must draw nothing, not the template alone. Caught
 find = ' || (s->inst && s->n_inst == 0)) {'
 replace = ') {'
 
-# The v0.6 list (docs/gfx.md, "v0.6 mutations"). The text part computes
+# Curve runs, blur and one video constant (docs/gfx.md, "Pixel accuracy:
+# curve runs" and "Pixel accuracy: blur"). The text part computes
 # its exact references once per run (about 4 min on the Iris Xe); the blur
 # part takes seconds; "none" runs the CPU half alone.
 
@@ -631,7 +639,8 @@ why = "The CPU winding must follow the shader's rule, or a hit test disagrees wi
 find = '        if (fall && rise) return 0;'
 replace = ''
 
-# v0.6.1 (docs/gfx.md, "v0.7 mutations")
+# The rays program, the scene's row order and ELLIPSE's perimeter
+# (docs/gfx.md, "The rays alone, on a program of their own").
 
 [[mutant]]
 id = "v06-29"
@@ -660,8 +669,8 @@ why = "Dashes, trim and snap on an ELLIPSE use its quarter perimeter; the GPU an
 find = '        sum += p2 * c * c;'
 replace = '        sum += 0.5 * p2 * c * c;'
 
-# The kind-specialized vector programs (the kinds worker's five, run on the
-# Iris Xe here; docs/gfx.md, "v0.7: kind-specialized vector programs").
+# The kind-specialized vector programs, run on the Iris Xe
+# (docs/gfx.md, "Kind-specialized vector programs").
 
 [[mutant]]
 id = "v07-00"
@@ -708,7 +717,7 @@ why = "PLAIN and ALONG have no effects: a primitive with fx must stay generic."
 find = 'if (fl & YGFX__VF_FX) return pipe;'
 replace = ''
 
-# NOISE GAUSSIAN (v0.7)
+# NOISE GAUSSIAN (docs/gfx.md, "Gaussian noise").
 
 [[mutant]]
 id = "v07-05"
@@ -737,7 +746,7 @@ why = "The GPU must draw the distribution the stimulus names."
 find = 'if (ysp_misc.z > 1.5) return texelFetch'
 replace = 'if (ysp_misc.z > 2.5) return texelFetch'
 
-# v0.8: setup passes and the automatic rays program
+# Setup passes and the automatic rays program.
 
 [[mutant]]
 id = "v08-00"
@@ -786,7 +795,7 @@ why = "Items in a buffer are on the GPU only: their turns cannot be checked, so 
 find = '        turned = (f & YGFX_I_ORI) ? (s->items != NULL) : (t > 0.01 && t < 89.99);'
 replace = '        turned = (f & YGFX_I_ORI) ? 1 : (t > 0.01 && t < 89.99);'
 
-# v0.9: the noise hash (docs/gfx.md, "v0.9: the noise hash")
+# The noise hash (docs/gfx.md, "The noise hash").
 
 [[mutant]]
 id = "v09-00"
@@ -816,7 +825,10 @@ why = "triple32 as published: a weaker mix changes every pattern and the avalanc
 find = '    x ^= x >> 15; x *= 0x31848babu;'
 replace = '    x ^= x >> 15;'
 
-# v0.10: NOISE SIMPLEX
+# NOISE SIMPLEX (docs/gfx.md, "Gradient noise (SIMPLEX)"), the default
+# cache folder, the describe line, the shader contract version, a user
+# shader's texture, and a pack's gray and RG8 textures ("Encoded textures
+# from a pack").
 
 [[mutant]]
 id = "v10-00"
@@ -988,7 +1000,7 @@ why = "The instanced programs had the largest first draws (14 to 27 ms with no p
 find = '    for (i = 0; i < YGFX__N_BUILTIN + 5; i++) if (g->inst_pipe[i]) { inst[n] = 1; ids[n++] = g->inst_pipe[i]; }'
 replace = ''
 
-# v0.11.1 (os-): ygfx_open_start() (OPEN START). The CPU half (fake backend
+# os-: ygfx_open_start() (OPEN START). The CPU half (fake backend
 # with and without parallel compile) and the GL part "v0.11.1 start".
 
 [[mutant]]
@@ -1222,7 +1234,7 @@ why = "Each line of a PPM comment needs its '#'; a reader takes the second line 
 find = """            if (*c == '\\n') { ygfx__img_put(&s, "\\n# ", 3); continue; }"""
 replace = """            if (*c == '\\n') { ygfx__img_put(&s, "\\n", 1); continue; }"""
 
-# v0.15.0 the first trial's calls (ft-). ygfx_show_until_key()'s key test
+# ft-: the calls for a trial. ygfx_show_until_key()'s key test
 # needs SDL input, which the headless test has not: no mutant.
 
 [[mutant]]
@@ -1270,7 +1282,7 @@ why = "Each line is centered in the block, as an instruction screen's lines are.
 find = '        float pen = 0.5f * (block_w - line_w[k]);'
 replace = '        float pen = 0;'
 
-# --- en-: v0.16.0 the enum table (CPU half only) ------------------------------
+# --- en-: the enum table (CPU half only) --------------------------------------
 
 [[mutant]]
 id = "en-01"
@@ -1344,7 +1356,7 @@ why = "Each bool row writes its own flag."
 find = '    YGFX_STIM_MODULATION, YGFX_STIM_LINEAR, YGFX_STIM_ADD,'
 replace = '    YGFX_STIM_LINEAR, YGFX_STIM_MODULATION, YGFX_STIM_ADD,'
 
-# v0.17.0: the desc table's values and defaults (test_desc_params, CPU only).
+# pv-: the desc table's values and defaults (test_desc_params, CPU only).
 
 [[mutant]]
 id = "pv-01"
@@ -1364,7 +1376,7 @@ why = "A zero max_draws is 1024 draws a frame; a designer writing 512 would refu
 find = '{ "max_draws", "i32", 0, 65536, 1024, "",'
 replace = '{ "max_draws", "i32", 0, 65536, 512, "",'
 
-# v0.17.1: text_make()'s font paths (test_v17_text_paths_cpu, CPU only).
+# tp-: text_make()'s font paths (test_v17_text_paths_cpu, CPU only).
 
 [[mutant]]
 id = "tp-01"
@@ -1466,8 +1478,8 @@ why = "The stim range holds 16 blocks and the vertex stage searches 16 runs; max
 find = 'int more = ygfx__text_batch(g, i, sg->end, g->max_batch, &n_text);'
 replace = 'int more = ygfx__text_batch(g, i, sg->end, 64, &n_text);'
 
-# v0.17.3 (mo-: the origin on ysp/screen.h's METAL backend), run by
-# tests/adapt/screen_metal_test.c on this Mac with ANGLE.
+# mo-: the origin on ysp/screen.h's METAL backend, run by
+# tests/adapt/screen_metal_test.c on the M2 Mac mini with ANGLE.
 [test.metal]
 source = "tests/adapt/screen_metal_test.c"
 compiler = "gcc"
@@ -1485,8 +1497,8 @@ find = '''        g->origin_top = sc.backend == YSCR_BACKEND_DXGI_FLIP || sc.bac
                         sc.backend == YSCR_BACKEND_METAL;'''
 replace = '''        g->origin_top = sc.backend == YSCR_BACKEND_DXGI_FLIP || sc.backend == YSCR_BACKEND_COMPOSITION;'''
 
-# v0.18.0 (pa-: a path's quad on its box, repeated points, the simulated
-# display's size from the window), run by tests/adapt/gfx_test.c with gcc
+# pa-: a path's quad on its box, repeated points, the simulated
+# display's size from the window, run by tests/adapt/gfx_test.c with gcc
 # on the Linux desktop: YGFX_TEST_DEVICES=mesa is Mesa llvmpipe, "none"
 # the CPU half alone. YSP_SDL3 is an SDL3 prefix (3.4.18 or later).
 [test.gfx_linux]
@@ -1603,7 +1615,7 @@ why = "desc.width and height, when set, are the simulated display's size."
 find = "    if (c.d.width <= 0 && d.window_w > 0) c.d.width = d.window_w;"
 replace = "    if (d.window_w > 0) c.d.width = d.window_w;"
 
-# v0.19.0 (tr-: an explicit trim, F17), the same test.
+# tr-: an explicit trim (docs/examples_findings.md F17), the same test.
 [[mutant]]
 id = "tr-01"
 name = "desc.trim_set not passed on"
@@ -1631,7 +1643,7 @@ why = "Bindings set the flag by the row's name; the row must reach YGFX_STIM_TRI
 find = "    YGFX_STIM_ALIASED, YGFX_STIM_RAYS, YGFX_STIM_TRIM\n"
 replace = "    YGFX_STIM_ALIASED, YGFX_STIM_RAYS, YGFX_STIM_RAYS\n"
 
-# v0.20.0 (cm-: centimeters as units, gap G14), the CPU half alone on the
+# cm-: centimeters as units (docs/experiment_format.md G14), the CPU half alone on the
 # Linux desktop: test_coordinates opens a gfx in YGFX_CM.
 
 [[mutant]]
@@ -1679,8 +1691,8 @@ why = "A designer's panel and a binding read the units' names from the row."
 find = '"factor from view.width_mm)", "px=0,deg=1,cm=2" },'
 replace = '"factor from view.width_mm)", "px=0,deg=1" },'
 
-# v0.21.0 (rs-: an import's or a shared texture's rows bottom first, and
-# the shared textures; docs/filly_probe.md findings 8 and 9), run by
+# rs-: an import's or a shared texture's rows bottom first, and the
+# shared textures (docs/filly_probe.md findings 8 and 9), run by
 # tests/adapt/gfx_test.c with gcc on the Linux desktop (Mesa llvmpipe;
 # "none" is the CPU half alone).
 [[mutant]]
@@ -1916,7 +1928,7 @@ why = "The vertex shader passes block float 36, the height, to the fragments."
 find = '''    "    ysp_rh = int(ysp_v[i * 16 + 9].x);\n"'''
 replace = '''    "    ysp_rh = int(ysp_v[i * 16 + 8].w);\n"'''
 
-# pt-: v0.22.0 paint records (color glyphs), run on the Linux desktop with
+# pt-: paint records (color glyphs), run on the Linux desktop with
 # Mesa llvmpipe.
 
 [[mutant]]
@@ -2020,8 +2032,8 @@ why = "COLR's pad extend repeats the first stop's color before it; nothing there
 find = '"    if (!(t > olo)) return lo;\n"'
 replace = '"    if (!(t > olo)) return vec4(0.0);\n"'
 
-# sf-: v0.23.0 sub-frames, the output stage's M16, C48, grey CLUT and
-# per-channel noise (docs/gfx.md, "v0.23.0"). Mesa llvmpipe, the Linux
+# sf-: sub-frames, the output stage's M16, C48, grey CLUT and
+# per-channel noise (docs/gfx.md, "Sub-frames"). Mesa llvmpipe, the Linux
 # desktop.
 
 [[mutant]]
@@ -2305,8 +2317,8 @@ why = "Half floats hold 11 bits near 1: 64 consecutive codes from 0.9 collapse t
 find = "    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F\n                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);\n"
 replace = "    g->scene_format = ygfx__test_scene32 ? YGFX_RGBA32F : YGFX_RGBA16F;\n"
 
-# v0.23.1 (docs/gfx.md, "v0.23.1: the cost of the 32-bit scene"): sf-31 took
-# the new scene choice as its anchor.
+# The scene format for M16 and C48 (docs/gfx.md, "The cost of the 32-bit
+# scene").
 [[mutant]]
 id = "sf-32"
 name = "M16 on an RGBA32F scene"
@@ -2334,7 +2346,7 @@ why = "A blur's targets take a target's format 0: an RGBA16F layer would give 11
 find = "    f = d->format ? d->format : ygfx__deep_format(g);\n"
 replace = "    f = d->format ? d->format : YGFX_RGBA16F;\n"
 
-# After the review of v0.23.1: sf-35 to sf-38.
+# C48 targets, 32-bit float targets and their filter, and M16 on R16F.
 [[mutant]]
 id = "sf-35"
 name = "a C48 target of format 0 is RGBA16F"

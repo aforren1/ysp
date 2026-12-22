@@ -1573,7 +1573,7 @@ static void bench_v03(void) {
     ygfx_texture_free(&gfx, at);
 }
 
-/* --- v0.23: sub-frames (docs/gfx.md, "v0.23.0: sub-frames") -------------------
+/* --- v0.23: sub-frames (docs/gfx.md, "Sub-frames") ----------------------------
  *
  * One input frame of n sub-frames, n = 1 (no layout), 4 (QUAD4X) and 12
  * (QUAD12X), each sub-frame the same content at half the size (the device
