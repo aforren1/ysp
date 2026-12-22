@@ -281,7 +281,7 @@
  *   custom op runs again in a run again: one with
  *   effects outside its state repeats them. The cost of such an arm is
  *   the calls since that checkpoint, run again; the window adds a copy of
- *   the state at each frame (docs/sig.md, "An arm in the past"). No frame
+ *   the state at each frame (docs/sig.md, "The window of checkpoints"). No frame
  *   is run twice outside the window; the journal holds the arm at its
  *   call, and a replay runs the same window again.
  *   Entry now (2) with no hold: a test true at the arm is a hit at the
@@ -335,7 +335,7 @@
  *   collector sees kind USER, so its result's stamp_lo_ns and stamp_hi_ns
  *   are 0; take them from the hand's source entry.
  *   ysp/input.h has no flag for a derived event: tell it by kind and
- *   device (docs/sig.md, "Derived events"). Queued (64) until
+ *   device (docs/sig.md, "Why the header has these parts"). Queued (64) until
  *   ysig_derived().
  *
  *   ---------------------------------------------------------------------
@@ -3504,7 +3504,7 @@ static void ysig__settle(ysig_graph* g, int from, int64_t t);
  * the caller's order; a feed at a time carries the input that
  * the others at that time read (L3, T7) */
 #define YSIG__OC(cls) ((cls) > 0)
-/* Build rule 8 (docs/sig.md, "Rulings while building"; ruling 2
+/* Build rule 8 (docs/sig.md, "Rulings", ruling 8; ruling 2
  * extended): a call whose time is before
  * the last barrier takes the barrier's time as its key time; call order
  * decides among them. It holds for the key, the cancel by key and the

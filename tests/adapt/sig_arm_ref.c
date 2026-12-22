@@ -2215,7 +2215,7 @@ static int okey_lt(okey a, okey b) {
 /* (H1, bdb8ff1) A raw mouse's count stamped before the last barrier is not
  * in R, but the header adds it to each counts integrator of its source
  * (the adapter's, g_integ), with no run again, unless that integrator was
- * reset or recentered after the count's stamp (sig.md, "Per device (T6)",
+ * reset or recentered after the count's stamp (sig.md, "Per device",
  * as rewritten in 2fbd646). B is the header with no window, so B is given
  * the count at a place in R where B's integrator decides as A's did, and
  * only when the oracle's own model of the rule says it is taken:
