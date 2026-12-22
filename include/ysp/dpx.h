@@ -274,66 +274,21 @@
  *   ysp/net.h's ynet_role().
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.2.1 - Documentation only: the instance is about 61 KB with ysp/rt.h
- *          0.12.0, whose yrt_fit keeps the BRACKET lower bounds (16 KB
- *          more). No code change.
- *   v0.2.0 - A failed trigger output is no longer lost: ydpx_trigger_fn()
- *          drops ydpx_out_flip()'s result, and a call refused before it
- *          reached libdpx (not RUNNING, a bad code or width) left no
- *          record and no count. Every output call on an open instance is
- *          now one OUT record (FAILED when it failed) and counted in
- *          outs and outs_failed. New ydpx_stats fields flips,
- *          flips_failed (the trigger channel's calls), out_err and
- *          out_err_seq (the last failure's code and number); the stats
- *          and the instance change layout. ydpx_open() refuses a
- *          desc.trigger_width_ns outside 0 and 100 ns to 4.29 s, which
- *          failed every flip.
- *   v0.1.3 - libdpx is loaded with RTLD_DEEPBIND on glibc (not under
- *          AddressSanitizer or ThreadSanitizer, which refuse it). libdpx
- *          exports its own copies of 39 libusb functions but not
- *          libusb_init; in a host that already has the system libusb-1.0
- *          in its global scope (Octave 7.3 loads it), its calls bound to
- *          the host's copy, and DPxOpen ended the process in
- *          libusb_get_device_list.
- *   v0.1.2 - Pixel Mode calls only the variants the device has:
- *          libdpx's DPx*DoutPixelModeB select a DATAPixx3 themselves
- *          and fail with -1012 without one, so off, every mode and its
- *          read back failed on a VIEWPixx, DATAPixx, DATAPixx2 or PROPixx
- *          controller. ydpx_cap(YDPX_FEAT_PIXEL_B) is NO off the
- *          DATAPixx3 (was TRY); RGB and GB are not called where
- *          ydpx_cap() gives NO.
- *   v0.1.1 - ydpx_m16_encode() writes four pixels as three words: GCC 12
- *          -O3 vectorized the byte loop through the stack, 13.9 ms a
- *          1920 x 1080 frame on an i5-14500 E-core, now 0.87 ms; the
- *          output is the same. ydpx_subframes_get() refuses a period
- *          over INT64_MAX / 13, where k * period overflowed.
- *   v0.1.0 - first version: the run-time loader, the instance with its
- *          lifecycle and reader thread, the BRACKET clock fit, the DIN log
- *          as events, DOUT set, pulse and vsync outputs with marker
- *          times, Pixel Mode, pixel sync, video modes and CLUT, the
- *          PROPixx sequencer and orientation, the capability table, the
- *          sub-frame layouts and the M16 and C48 encoders; the
- *          ysp/screen.h trigger channel and sink, the ysp/device.h role.
- *
- *   STATUS: v0.2.0, 2026-12-14: tests/adapt/dpx_test.c checks a trigger
- *   channel's failures (LOST, a code too wide for a pulse, a libdpx
- *   error) in the stats and the records, against the fake libdpx.
- *   v0.1.3, 2026-12-14: the real libdpx with the system
- *   libusb-1.0 loaded first (RTLD_GLOBAL), as in Octave 7.3: a segfault
- *   in libusb_get_device_list before, "no VPixx device" after (3 of 3);
- *   tests/adapt/dpx_test.c checks the binding with a host library that
- *   defines a symbol of the fake libdpx.
- *   v0.1.2, 2026-12-13. Built with gcc 12.2 on Debian 12 (C99,
- *   C11, C++17, -Werror). tests/adapt/dpx_test.c runs every path against
- *   a fake libdpx (tests/adapt/dpx_fake.h): a device clock with offset,
- *   drift and round-trip jitter, the DIN log, the DOUT schedule, Pixel
- *   Mode, pixel sync, video and sequencer registers, unplug and replug,
- *   and the loader against the fake built as a shared library, with and
- *   without a required function; and against the real libdpx with no
- *   device attached (the open fails with the reason). No VPixx device was
- *   attached: docs/dpx.md has the numbers and what that leaves open.
+ *   No VPixx device has been attached: every path is tested against a
+ *   fake libdpx (tests/adapt/dpx_fake.h), and the real libdpx only to the
+ *   failed open with no device. ydpx_source() is tier UNKNOWN until a
+ *   loopback. Not known: where the device samples its clock inside
+ *   DPxUpdateRegCache() (a fixed bias of the map), whether a vsync write
+ *   blocks the next round trip, and whether the ceiling and rear flips
+ *   change the quadrant order. Pixel Mode RGB and GB on the DATAPixx2,
+ *   DATAPixx3 and PROPixx controller are TRY. Not built: analog input,
+ *   outputs after pixel sync, the L48 encoder, the GREY3X and GREY720
+ *   layouts, a DOUT edge at sub-frame k, an expected model in ydpx_desc.
+ *   Not run on a big-endian host: the M16 word order there comes from a
+ *   run-time test.
+ *   Not run with a real libdpx on Windows or macOS (docs/dpx.md).
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -936,9 +891,9 @@ static inline uint32_t ydpx_role(ydev_roles* r, const char* name) {
 
 /* libdpx binds to its own symbols first (glibc's RTLD_DEEPBIND): it carries
  * its own libusb functions, and a host's libusb-1.0 in the global scope
- * took its calls (the v0.1.3 changelog). The value is glibc's ABI, for a
- * build without _GNU_SOURCE. The sanitizer runtimes refuse the flag, so a
- * sanitized build goes without it, as before. 0: not used. */
+ * took its calls, and DPxOpen() ended the process. The value is glibc's
+ * ABI, for a build without _GNU_SOURCE. The sanitizer runtimes refuse the
+ * flag, so a sanitized build goes without it. 0: not used. */
 #if defined(__GLIBC__) && !defined(YDPX_NO_DEEPBIND)
 #  if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #    define YDPX__DEEPBIND 0

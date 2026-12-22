@@ -229,72 +229,24 @@
  *   header otherwise touches no file.
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   Not taken: missing-value tokens such as n/a (BIDS writes n/a; neither
+ *   this header nor the pack tool converts them: write empty cells with
+ *   desc.allow_empty), decimal commas, inf and nan (CSV DIALECT).
+ *   A big-endian host refuses to parse or view (THE BLOCK).
+ *   The hash finds corruption, not forgery: a block from an untrusted
+ *   source is checked for memory safety, not authenticity.
+ *   The number parser is compared bit for bit with the strtod() of
+ *   mingw-w64, the UCRT and glibc. The tests run on x86-64 (Linux,
+ *   Windows, CI's macOS), on an M2 Mac mini (arm64) and under
+ *   Emscripten; the costs come from x86-64 only (docs/table.md, "Cost").
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Nothing to link but the math library. Define YTB_API to override the
  *   default `extern` linkage.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.3.1 - Documentation only (MEMORY AND COST): the arena's fixed 4232
- *          bytes per table, measured, and the per-cell, per-row and input
- *          terms, which replace "about 24 bytes per cell plus three times
- *          the input".
- *   v0.3.0 - YTB_MAX_COLUMNS is 256 (was 64): a trial row with many
- *          recorded stimuli is wider than 64 columns (docs/
- *          experiment_format.md, gap G10), and ysp/trials.h's writer keeps
- *          to this bound so its files read back. The block format, the
- *          parser and the hash are v0.2.0's; a block of up to 64 columns is
- *          the same bytes. ytb_csv_desc (types[]) grew from 1 KB to 4 KB
- *          and the parse's stack by 3 KB.
- *   v0.2.0 - the repository conventions (README.md, Conventions). Breaks
- *          the API: ytb_csv() is ytb_open_csv(), ytb_csv_file() is
- *          ytb_open_csv_file(), ytb_view() is ytb_open_view(), and
- *          ytb_close() is new (it zeroes the handle; the block is the
- *          caller's). The YTB_NUM_* reasons are negative (-1, -2, -3), so
- *          every call that can fail returns 0 or a negative code. The USAGE
- *          block zeroes the desc and sets fields, so it builds as C99 and
- *          C++17. The parser and the block format are v0.1.0's.
- *   v0.1.0 - first version, split out of the ysp/trials.h v0.2 design so
- *          the pack tool and ysp/timeline.h can read the same tables: the
- *          CSV parser, the block format (1), the view and its checks, the
- *          number parser, the lookups, the opt-in file loader.
- *
- *   STATUS: v0.3.0 on 2026-10-21: 256 columns parse, view and read back
- *   by name, 257 are refused (tests/adapt/table_test.c); mutants b-01 and
- *   b-02 at the bound. The pinned block hash is unchanged.
- *   STATUS: v0.2.0 on 2026-10-10: built and tested with MSVC 19.44 /W4 /WX
- *   (C and C++17) and MinGW-w64 gcc -Werror; the test adds ytb_close() on a
- *   zeroed handle, after a failed open and twice. The rest is v0.1.0's:
- *   v0.1.0, 2026-10-07. Built and run on Windows 11 with MinGW-w64
- *   gcc 16.1 as C11, C99 and C++17 under -Wall -Wextra -Wpedantic -Wshadow
- *   -Werror and with MSVC 19.44 under /W4 /WX, in its default C dialect
- *   and as /std:c++17; on Linux (WSL2) with gcc 11.4 as C11 and C++17
- *   under -fsanitize=address,undefined -fno-sanitize-recover=all with no
- *   diagnostic. tests/adapt/table_test.c checks ytb_parse_number()
- *   against strtod() in the C locale bit for bit: 10,000,084 strings
- *   (exact halfway points and their neighbors, round trips of random
- *   doubles and subnormals, the range ends, the 19-digit limit) with 0
- *   disagreements on gcc (mingw-w64 strtod) and on MSVC (UCRT), 200,084 on
- *   Linux (glibc); again after switching to a decimal-comma locale
- *   (Windows). Every dialect rule and bound of CSV with its line, row and
- *   column; the block's hash pinned across compilers; every single-bit
- *   flip and truncation of a block refused; structural faults behind a
- *   valid hash refused by name. The Python binding of ysp/trials.h
- *   compares the parser with Python's csv module (40 random files) and
- *   float() (5000 values): all equal. Fuzzed (tests/fuzz/table_fuzz.c)
- *   under MSVC libFuzzer with ASan: 5,906,077 inputs in 1351 s, no crash;
- *   the 958 corpus files replayed on Linux under ASan and UBSan with no
- *   report. Mutations: 25 in tests/mutate/table.toml, 24 killed, 1
- *   equivalent. Costs measured (Iris Xe laptop, AC, measurement lock,
- *   examples/trials/bench.c, 21 rounds, medians, gcc 16.1 -O2 / MSVC 19.44
- *   /O2) on 10,000 rows x 8 columns: parse 181 / 188 MB/s for words,
- *   170 / 97 MB/s for %.17g numbers, 200 / 218 MB/s with 30 % quoted
- *   fields; ytb_view() of the 2 to 3 MB blocks 0.26 to 0.38 / 0.21 to
- *   0.31 ms. docs/table.md has the tables.
- *   What is NOT done: no run on macOS or a big-endian host (parse and view
- *   refuse there); the hash detects corruption, not forgery.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -319,7 +271,7 @@ extern "C" {
 #define YTB_API extern
 #endif
 
-#define YTB_MAX_COLUMNS 256     /* v0.3.0: was 64 (a trial row is wider) */
+#define YTB_MAX_COLUMNS 256     /* a wide trial row passes 64 */
 #define YTB_MAX_ROWS    32767   /* row and level numbers are 16-bit       */
 #define YTB_MAX_FIELD   4096    /* bytes in one field after unquoting     */
 #define YTB_MAX_NAME    63      /* bytes in a column name                 */

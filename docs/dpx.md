@@ -123,6 +123,14 @@ maximum time, so `dpx_info` shows the real cost on a rig.
 
 ## Decisions
 
+| Option | Measured | Decision |
+|---|---|---|
+| Load libdpx without `RTLD_DEEPBIND` on glibc | With the system libusb-1.0 loaded first (as Octave 7.3 does), `DPxOpen()` ended the process in `libusb_get_device_list`; with the flag the open failed cleanly with "no VPixx device", 3 of 3 (Linux desktop, i5-14500, Debian 12, VPixx Software Tools 2024-10-23, no device) | `RTLD_DEEPBIND`, except under the sanitizers or `YDPX_NO_DEEPBIND` ([Other decisions](#other-decisions)) |
+| Disable and read back all three Pixel Mode variants before each mode | The B functions select a DATAPixx3 themselves (disassembled): without one, off, RGB and GB failed with -1012 on a VIEWPixx, DATAPixx, DATAPixx2 or PROPixx controller. RGB and GB refuse a DATAPixx (devsel 10) | Call only the variants whose `ydpx_cap()` is not NO; B is NO off the DATAPixx3, RGB and GB are NO on a DATAPixx ([Other decisions](#other-decisions)) |
+| The M16 encoder as a byte loop | GCC 12 -O3 vectorized it through the stack: 13.9 ms a 1920 x 1080 frame on an i5-14500 E-core, 2.27 ms on a P-core. Four pixels as three 32-bit words: 0.87 and 0.55 ms. No-tree-vectorize (0.90 to 1.17 ms, GCC only), `restrict` (no change) and a 12-byte local (27 ms) measured worse | Three words for four pixels ([Costs](#costs)) |
+| A refusal while LOST under the libdpx lock | A reconnect holds the lock through `DPxOpen()`. Under the state lock only, a refusal took at most 0.3 us on the fake with a 40 ms `DPxOpen()` | The state lock only ([Other decisions](#other-decisions)) |
+| Restore the device selection after each entry point | A mutant without the restore survived: every entry point selects first, so the restore was dead code | Removed ([One instance per library](#one-instance-per-library)) |
+
 ### A standalone header, like ysp/net.h
 
 `ysp/device.h` is built for byte streams: a transport, a decoder in
@@ -733,8 +741,8 @@ Options that measured worse and were not kept: the byte loop with
 out (27 ms on the E-core at -O3). The output is byte for byte the same
 (`dpx_test.c` checks every length from 0 to 13, with and without an
 overlay, and the Python tests check against the Psychtoolbox reference).
-No big-endian machine or clang was available; the word order there is
-from a run-time test, untested. The binding adds about 0.13 ms (P-core)
+No big-endian machine was available; the word order there is from a
+run-time test, untested. CI's Linux clang job runs the same checks. The binding adds about 0.13 ms (P-core)
 and 0.2 ms (E-core) to an M16 frame. A new buffer costs C48
 2.1 ms (the first touch of 6 MB); `out=` avoids it. 3000 iterations of
 every allocating call grew the RSS by 0 KB.
@@ -825,6 +833,10 @@ with its server running, no VPixx device.
 ## Not built
 
 - Analog input (the ADC): a stub.
+- PsychDataPixx's marker method for the clock pairs. It needs two round
+  trips a pair, against none extra for the poll's pairs; measure it
+  against the continuous pairs on a device before adding it
+  ([The clock](#the-clock-continuous-pairs)).
 - `DPxWriteRegCacheAfterPixelSync` outputs.
 - The L48 encoder.
 - The GREY3X and GREY720 layouts.

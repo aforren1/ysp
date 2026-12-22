@@ -3,7 +3,7 @@
 condition lists and check the properties each order promises, on both.
 
 Not part of CI: PsychoPy is a heavy install. This is the comparison that
-docs/trials.md and the ysp/trials.h STATUS block report.
+docs/trials.md reports.
 
     uv pip install ./bindings/python/ysp_trials numpy psychopy
     python tests/compare/compare_trials_psychopy.py

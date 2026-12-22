@@ -5,8 +5,8 @@ Status: **implemented and compared.** ysp/stair.h 0.1.2, ysp/quest.h
 layers use. Each header has a Python package under `bindings/python/` and a
 MEX function under `bindings/mex/`. All are registered in `CMakeLists.txt`,
 with self-checking tests under `tests/adapt/` that ctest runs, and CI runs
-them under sanitizers. Each header's STATUS block says what was measured and
-what was not. The comparisons with PsychoPy, questplus, AEPsych, mQUESTPlus,
+them under sanitizers. Each header's LIMITS section says what is not
+done or not verified. The comparisons with PsychoPy, questplus, AEPsych, mQUESTPlus,
 Palamedes and Watson's own QUEST+ notebook are done, and
 [Verification](#verification) records them. This page records why the APIs
 look the way they do, what each header takes from the existing toolboxes,
@@ -103,6 +103,50 @@ AEPsych is the reference for the GP methods; its `tests/` directory has the
 synthetic observers and the expected accuracy curves.
 
 ## Decisions
+
+The table lists the options that a measurement decided: kept, reversed
+or never taken. The sections after it give the reasoning.
+
+| Option | Measured | Decision |
+|---|---|---|
+| ysp/stair.h: reset the opposite-direction counter on every response. Palamedes' `PAL_AMUD` keeps it across a response that causes no step | Replay against `PAL_AMUD` (MATLAB R2023a, fixed 80-trial sequences): identical tracks whenever `n_up` or `n_down` is 1 ([Results](#results)) | Reset on every response. The manual states the difference |
+| ysp/stair.h: the trial that causes a reversal steps by the new size (PsychoPy's order). Palamedes applies a step that the caller changes one trial later | Replay against PsychoPy's `StairHandler`, seven configurations: no proposal differs ([Results](#results)) | The new size, as in PsychoPy |
+| ysp/quest.h: one logarithm per table cell (the expected entropy as written) | 8 ns per cell, against about 1 ns for the decomposition with a tabulated cell-entropy row; a Psi-marginal selection 6.3 ms against 0.95 ms (i7-1360P, WSL2, gcc -O2; [section](#no-per-cell-logarithm-and-no-intrinsics)) | The decomposition. The row costs S x P floats, 50% more table at K = 2 |
+| ysp/quest.h: the table as `L[s][k][theta]`, nuisance axes slowest | Part of the same change: every sweep is a contiguous dot product ([section](#no-per-cell-logarithm-and-no-intrinsics)) | Kept. The public index order does not change |
+| ysp/quest.h: SIMD intrinsics | A sweep of the same bytes with no arithmetic runs at the same speed; `-mavx2 -mfma` changes nothing (same laptop) | No intrinsics |
+| ysp/quest.h: a float posterior and float accumulators | 1.06 to 1.17x faster at `-O2`, 1.34 to 1.48x at `-O3`, 0.87 to 0.89x under `no_table` (same laptop, one core, Psi-marginal grid); no selection changed in 90 simulated trials | Removed: double. The header's PRECISION section has the numbers |
+| ysp/quest.h: an IEEE half (binary16) table | Arena 4.89 MB to 2.73 MB, and 2 to 8x slower (a selection 1.3 ms to 11 to 14 ms); with F16C about 2.2x slower | Removed: the float table stays |
+| ysp/quest.h: a float table, double everything else | Posteriors within 4.3e-7 of mQUESTPlus and 6.8e-8 of questplus on the paper's examples ([section](#float-table-double-everything-else)) | Kept |
+| ysp/quest.h: a batch model callback, `pf_batch`, beside the per-cell `pf_fn` | `examples/quest/qcsf.c`: 140 calls instead of 156,800; the two tables are equal bit for bit ([section](#custom-models-a-batch-callback-in-quest-none-in-the-gp-header)) | Both. A binding uses `pf_batch` |
+| ysp/quest.h: ties go to the lowest index within `desc.tie_tolerance`. mQUESTPlus takes the strict argmin | Against mQUESTPlus, 32 of 424 selections tie within 6.9e-10 bits, and the two pick the same stimulus in all 32 ([section](#ties-are-a-desc-field)) | Lowest index is the default |
+| ysp/quest.h: a snapshot holds the posterior, not the table | Psi-marginal grid after 100 trials: 149 KB. A resume rebuilds the table, 24 to 38 ms, as an open does | The posterior. Under `no_table` a load takes about 1 ms |
+| ysp/aep.h: weak priors on the hyperparameters (a MAP fit), not type-II maximum likelihood | Metabolic phenotype, beta 2, LSE: threshold error 3.14 against 1.98 dB, output scale at its bound in 20 of 20 runs against 0 ([section](#a-posterior-for-the-hyperparameters-not-a-likelihood), [numbers](#the-weak-priors)) | Priors on. `desc.no_hyper_prior` turns them off |
+| ysp/aep.h: a prior on the GP model's mean, sd 0.7 | sd none, 2, 1, 0.7, 0.5 on novel discrimination, EAVC, 100 replications: 21.9, 19.7, 5.9, 2.7, 2.9 columns of 30 with no crossing ([numbers](#the-weak-priors)) | sd 0.7 on the discrete likelihoods |
+| ysp/aep.h: a normal prior on the psychometric model's mean log-slope, sd 1 | Without it `mean_g` runs to its ceiling at trial 5; sd 1.5 still runs away in 2 LSE runs of 5; sd 1 and 0.5 in none ([numbers](#the-weak-priors)) | Required in practice; sd 1 |
+| ysp/aep.h: the log-slope output-scale prior's center, 1, 0.5 or 0.3 | Sensory, beta 2, BALV: worst replication 11.6, 26.4 and 2.6 dB ([numbers](#the-weak-priors)) | 0.3 |
+| ysp/aep.h: a looser `mean_g` prior, to recover the true slope | Every setting that lifts the fitted slope above 0.6 of the truth reopens the LSE tail (worst replications 7 to 18 dB); the band error does not move ([numbers](#the-weak-priors)) | The prior stays; the fitted slope is about half the true one |
+| ysp/aep.h: the output-scale prior's center, 1, 3 or AEPsych's box on [1, 4] | 3 and the box cut the trial-25 field error by a third; 3 ends on the ceiling in 39 of 40 runs, and the box is worse late on the audiogram (0.088 against 0.077, LSE) ([numbers](#the-weak-priors)) | Centered at 1. Fix the scale at 4 for a better early field |
+| ysp/aep.h: exact Newton steps in the psychometric model's mode search | Half the steps, but about 10 preconditioned CG iterations each; the session 1.7 times slower at N of 50 to 150 ([section](#gauss-newton-not-exact-newton-in-the-psychometric-model)) | Reverted: Gauss-Newton |
+| ysp/aep.h: the psychometric model's hyperparameter gradient, analytic (one CG adjoint solve) or central differences | Fits cost 2.7 to 5.7 ms a trial against 16 to 20 (audiometric benchmark, fits every 20 trials) | Analytic; differences only when the adjoint solve breaks down |
+| ysp/aep.h: inexact Newton in `fit_pcg` (solve to 1e-3 of the last step) | A third fewer CG iterations, but on ten audiogram sessions the psychometric fits stopped 0.38 nats lower ([section](#conjugate-gradients-in-a-fit)) | Dropped |
+| ysp/aep.h: an estimate of log\|B\| (stochastic Lanczos, Hutchinson) in place of a factorization | 54% (GP) and 70% (psychometric) of the line-search decisions are within 1e-3 nats ([section](#conjugate-gradients-in-a-fit)) | Not taken: one factorization ends every evaluation |
+| ysp/aep.h: `fit_pcg` on by default | GP fit 6.9 against 3.4 s, psychometric fit 168 against 43 s (6-D data, 500 trials), but a psychometric fit can end at another point of its lengthscale ridge (log marginal -68.503 against -68.500) | Off by default |
+| ysp/aep.h: the explicit B^-1 of the gradient walks rows, not columns | 44 against 118 ms at N = 500, the same bits ([section](#conjugate-gradients-in-a-fit)) | Rows |
+| ysp/aep.h: conjugate-gradient Newton steps in an update (`pcg_threshold`) | 15, 130 and 1170 ms at N = 512, 1024 and 2048 against 34, 340 and 3860 factored; the crossover is near N = 100 ([section](#the-linear-algebra-in-yspaeph)) | On above 512 trials, so never at the default `YAEP_MAX_TRIALS` |
+| ysp/aep.h: EAVC's normal cdf as a rational approximation, and a sum over the change in volume | Scoring loop at M = 256: 3.5 to 3.9 ms against 6 to 16 ms with erfc; a whole EAVC `yaep_next()` 9 against 15 ms at N = 100 ([section](#the-linear-algebra-in-yspaeph)) | Kept. Predictions and thresholds still use erfc |
+| ysp/aep.h: a float build (`YAEP_REAL`) as the default | Halves the matrices; 6000 updates 41.0 s against 42.3 s in double ([section](#the-linear-algebra-in-yspaeph)) | Double stays the default |
+| ysp/aep.h: EAVC's volume as the expected count of candidates above the level, not the count of candidates whose mean is above it | The count is integer-valued and pins the acquisition to one stimulus as soon as no candidate can flip | The expected count |
+| ysp/aep.h: a Halton fallback when the scores are flat or one candidate wins 3 trials running | SEMIP with LSE: without it the threshold error froze at 23.4 dB, identical across 20 seeds; with it and the priors, 8.1 dB ([section](#the-semiparametric-kernel-has-a-domain)) | Kept |
+| ysp/aep.h: a fallback to the best candidate not yet visited | SEMIP with LSE 13.9 to 9.8 dB, but SEMIP with BALV 2.7 to 5.3 and RBF with LSE 1.7 to 2.3 ([section](#the-acquisition-guards)) | Not taken |
+| ysp/aep.h: EAVC falls back to the LSE straddle when its expected level set is empty or full | Novel discrimination: columns with no crossing 21.9 to 12.2 of 30 | Kept |
+| ysp/aep.h: undo a scheduled fit that reclassifies more than 5% of the candidates after one that reclassified under 2% | 1440 scheduled fits: undoes 8 of the 9 fits that cost more than 3 dB, and none that gained more than 1 dB ([section](#the-acquisition-guards)) | Kept, for the GP model |
+| ysp/aep.h: the same guard for the psychometric model | At the fit behind one of its tails, 4.8% of the candidates flip, under the 5% trigger ([section](#the-acquisition-guards)) | Not extended |
+| ysp/aep.h: a coarser candidate set as a regularizer | With the priors the finer set wins: 1.46 dB on 15 x 25 against 1.98 dB on 11 x 21 ([section](#a-posterior-for-the-hyperparameters-not-a-likelihood)) | The candidate count is a cost knob only |
+| ysp/aep.h: `refine_steps` on by default | 2 rounds take the threshold error down by a quarter to a third and the field error up by about as much ([Results](#results)) | Off (0) by default; set 2 for a threshold |
+| ysp/aep.h: the monotonic projection on by default | Helps LSE by 13%, but on the 2-D CSF it makes MAE(p) 0.086 to 0.092 and five replications worse ([section](#monotonic-projection)) | Opt-in |
+| ysp/aep.h: integer and categorical dimension kinds | Threshold RMSE 0.024 against 0.047 for CONTINUOUS coding at 80 trials ([section](#dimension-kinds)) | Kept |
+| ysp/aep.h: a steep observer through the SEMIP kernel | 6.1 to 9.0 dB against 1.98 dB for the RBF kernel on the audiogram ([section](#the-semiparametric-kernel-has-a-domain)) | SEMIP does not change; `YAEP_MODEL_PSYCHOMETRIC` is the model for it ([section](#the-transition-band-needs-keeleys-model-not-a-kernel-trick)) |
+| ysp/aep.h: Laplace, not variational inference | Fitted to the same trials as AEPsych, the fields differ by 0.016 and the threshold curves by 0.14 dB ([section](#laplace-not-variational-in-yspaeph)) | Laplace |
 
 ### Three headers, not one
 
@@ -523,6 +567,464 @@ likelihood is the exception; see the multi-outcome decision above.
 | Gamma priors on lengthscales, autodiff ELBO | replaced | weak log-normal priors, set at run time through `desc.priors`, and analytic marginal-likelihood gradients with bounds; a bound hit is reported |
 | Sobol init | replaced | Halton |
 
+## Measurements behind the ysp/aep.h defaults
+
+The header manual states each default and what it costs. This section has
+the studies that chose them. Unless a paragraph says otherwise, the
+observer is the audiometric one of `examples/aep/audiometric.c` (Owen et
+al. 2021, four phenotypes; see [Results](#results)), with 20 replications
+of 150 trials on the same seeds. "The 1-D observer" is a simulated probit
+observer with slope 8 and its 50% point at 0.40 on the box [0, 1].
+
+### The audiometric benchmark
+
+Pooled over the four phenotypes at trial 150, threshold error in dB at
+beta 2, then at beta 0.5:
+
+| Configuration | beta 2 | beta 0.5 |
+|---|---|---|
+| LOCALMI | 1.74 | 1.75 |
+| LSE | 2.04 | 2.28 |
+| EAVC | 2.14 | 2.03 |
+| BALV | 3.76 | 3.40 |
+| BALD | 5.66 | 5.28 |
+| RANDOM | 5.42 | 5.45 |
+| SEMIP with BALV | 3.41 | 3.46 |
+| SEMIP with LSE | 8.05 | 8.14 |
+| Eight interleaved staircases, given the frequencies and the psychometric width | 2.72 | 2.07 |
+
+Field error MAE(p): BALV 0.0558 / 0.0621, the best of the nine in all
+eight phenotype-by-beta cells, then EAVC 0.0668, BALD 0.0672, LOCALMI
+0.0733, RANDOM 0.0763, LSE 0.0824. The staircase reads 0.0186, with beta
+known for free. So the level-set acquisitions win the threshold and the
+variance-based ones win the field, which is the paper's own finding. A
+classical staircase that knows the frequencies and the width is still
+competitive on both. Over all 1600 runs, `YAEP_ERR_NUMERIC` occurred 0
+times and a multi-crossing threshold 0 times.
+
+`YAEP_MODEL_PSYCHOMETRIC` ("semip2" in the example) against the RBF GP
+and the staircase. Each cell is field MAE(p), band MAE(p), threshold
+error in dB, the worst replication's threshold error, and ms a trial with
+fits every 20 trials:
+
+```
+                 metabolic, beta 2              metabolic, beta 0.5
+RBF LSE       .077 .213 1.98 +- .32 3.9  3   .083 .298 2.49 +- .32 4.9  3
+RBF EAVC      .058 .204 1.98 +- .16 2.9  7   .056 .285 2.28 +- .15 2.7  7
+semip2-lse    .013 .160 1.41 +- .12 2.0  9   .013 .302 1.54 +- .05 1.8  9
+semip2-balv   .011 .153 1.28 +- .16 2.2 10   .011 .316 1.41 +- .08 1.9  8
+semip2-bald   .008 .129 1.08 +- .09 1.7 11   .011 .316 1.42 +- .09 2.0 10
+semip2-eavc   .011 .140 1.18 +- .11 2.0 24   .011 .264 1.25 +- .23 3.1 29
+semip2-lmi    .011 .152 1.25 +- .07 1.6 11   .012 .321 1.44 +- .07 1.8 10
+staircase     .017 .267 2.60 +- .22 3.5      .014 .322 2.06 +- .17 3.0
+
+                 sensory, beta 2                sensory, beta 0.5
+RBF LSE       .092 .249 1.77 +- .19 3.1  3   .092 .276 2.82 +- .21 3.2  3
+RBF EAVC      .069 .216 2.14 +- .16 2.9  7   .078 .200 2.33 +- .20 3.2  7
+semip2-lse    .016 .193 1.89 +- .20 2.8 11   .033 .230 2.89 +- .33 3.6  9
+semip2-balv   .009 .156 1.16 +- .22 2.1  8   .030 .287 3.23 +- .82 5.9  7
+semip2-bald   .007 .126 0.93 +- .14 1.6 11   .026 .295 3.18 +- .80 5.5 10
+semip2-eavc   .009 .149 1.18 +- .22 2.6 25   .022 .204 1.98 +- .50 4.3 26
+semip2-lmi    .013 .168 1.44 +- .20 2.2 12   .021 .240 2.05 +- .31 3.3 11
+staircase     .018 .277 2.49 +- .31 3.5      .014 .539 1.90 +- .09 2.4
+```
+
+On three of the four cells every psychometric-model method beats the RBF
+GP and the staircase (which is given the psychometric width) on
+threshold: BALD 0.93 to 1.42 dB, EAVC 1.18 to 1.25, against 2.06 to 2.60
+for the staircase and 1.77 to 2.49 for the RBF GP. The worst replication
+there is 3.1 dB or less, and 5.9 dB over all four cells. Sensory at beta
+0.5, a 27 dB climb in two octaves with a 2.6 dB rise, is the hard cell:
+there EAVC (1.98 dB) and LOCALMI (2.05) match the staircase (1.90) and
+beat both RBF methods, and the per-point acquisitions do not (2.9 to
+3.2). The field error is 3 to 10 times smaller than the RBF GP's
+everywhere, and 0.04 to 0.12 at trial 25 against 0.22 to 0.28. The band
+error is under the RBF GP's at beta 2 (0.13 to 0.19 against 0.20 to
+0.25). At beta 0.5 the band is about one grid point per column and
+measures the threshold's location, not the model's shape; the staircase
+given the true width scores 0.32 and 0.54 there. The cost is 8 to 11 ms a
+trial for the per-point acquisitions and about 25 for EAVC, against 3 and
+7 for the RBF GP. BALD is the best per-point acquisition on this model,
+and EAVC the most robust overall.
+
+### Gauss-Newton, not exact Newton, in the psychometric model
+
+The Gauss-Newton mode search converges linearly: about 10 steps from a
+warm start, where the GP model takes 2 to 4. Exact Newton steps near the
+mode were measured, solved by conjugate gradients with the Gauss-Newton
+posterior as the preconditioner. They halve the steps and the
+factorizations, but the dropped term is large enough that the
+preconditioned solve takes about 10 iterations. At N of 50 to 150 that
+costs what the saved factorizations did, and the whole session was 1.7
+times slower. Gauss-Newton stays.
+
+### Dimension kinds
+
+The field of `test_mixed` in `tests/adapt/aep_test.c`: a 3-level context
+whose middle level is the far one, an integer context 0 to 4, LSE on a
+21 x 3 x 5 grid with `refine_steps` 2, 20 streams. Threshold RMSE over
+the 15 cells:
+
+| Trials | 45 | 80 | 120 |
+|---|---|---|---|
+| GP, kinds | 0.041 | 0.024 | 0.024 |
+| GP, both contexts CONTINUOUS | 0.066 | 0.047 | 0.035 |
+| Psychometric model, kinds | 0.046 | 0.025 | 0.022 |
+
+### Monotonic projection
+
+Intensity masked, every phenotype at beta 2. Pooled threshold error in dB
+at trials 25 / 50 / 100 / 150, and MAE(p) at trial 150:
+
+| Acquisition | Threshold error, dB | MAE(p) |
+|---|---|---|
+| lse | 9.43 / 4.24 / 2.47 / 2.05 | 0.0764 |
+| lse-mono | 7.81 / 3.90 / 2.20 / 1.79 | 0.0731 |
+| eavc | 10.53 / 5.12 / 2.81 / 2.07 | 0.0617 |
+| eavc-mono | 10.72 / 4.98 / 2.50 / 1.96 | 0.0596 |
+| bald | 19.69 / 11.93 / 7.29 / 5.88 | 0.0660 |
+| bald-mono | the same thresholds | 0.0636 |
+
+The projection helps LSE most (13% less threshold error at trial 150,
+17% at trial 25), because its straddle reads the mean directly, and a
+dip in the mean is a false level-set crossing that it samples. EAVC gains
+3 to 11% from trial 50 on and nothing before. BALD's proposals do not
+read the mean, so its thresholds do not change, and only the reported
+field improves, by up to 4%. The price is a few more fits at the
+output-scale ceiling (2 and 5 runs of 80 for lse-mono and eavc-mono,
+against 0 and 1) and, under EAVC, about 8% more time a trial.
+
+The projection is opt-in. On the 2-D CSF problem of
+`tests/compare/methods_compare.py` (GP model, EAVC, 20 replications) it
+takes the mean threshold error from 1.65 to 1.58 dB and the worst from
+6.99 to 2.51 dB, but MAE(p) from 0.086 to 0.092, and five replications
+get worse (three by 1 to 1.5 dB).
+
+### The weak priors
+
+**What they buy.** On the metabolic phenotype at beta 2 with the
+level-set acquisition (priors off, then on): the threshold error at trial
+150 falls from 3.14 +- 0.30 dB to 1.98 +- 0.32 dB and the surface error
+from 0.115 to 0.077. The output scale sits on its upper bound in 20 runs
+of 20 without the priors and in none with them. The Laplace log marginal
+likelihood goes from -20.6 to -58.7 nats, where 150 binary trials at a
+75% level cannot honestly beat about -84. The early surface error is the
+one thing that is worse with the priors (0.256 with them against 0.153
+without at trial 25):
+a conservative fit starts further from the truth and ends closer. Pooled
+over the four phenotypes, LSE is 3.20 / 3.07 dB (beta 2 / 0.5) without
+them and BALD 8.48 / 8.91, against 2.04 / 2.28 and 5.66 / 5.28 with them,
+and the output scale sits at a bound in 1580 of 1600 runs without them
+and in 130 with them (all in the BALV, LOCALMI or beta 0.5 cells, where
+the latent really is steep). On the 1-D observer the priors cut the mean
+absolute threshold error of LSE from 0.050 to 0.011 and of BALD from
+0.043 to 0.037 over eight streams, and without them two of the eight
+streams collapse onto a diffuse fit whose threshold is 0.14 out.
+
+**The mean prior's sd.** A run whose responses are mostly one way sends
+the GP model's mean to its bound of 5 when nothing stops it. On AEPsych's
+novel discrimination function (p has a floor of 0.5 at the bottom edge
+and rises steeply, so most responses are yes), the model then calls the
+whole box above the 0.75 level and most columns lose their crossing.
+Measured with 100 replications of 150 EAVC trials. The columns are the
+prior's sd, then the columns of 30 with no crossing, the runs with more
+than half missing, the threshold error and the fitted mean:
+
+| sd | No-crossing columns | Runs over half missing | Threshold error | Fitted mean |
+|---|---|---|---|---|
+| none | 21.9 | 81 | 0.081 | 3.33 |
+| 2 | 19.7 | 70 | 0.083 | 2.51 |
+| 1 | 5.9 | 17 | 0.062 | 1.20 |
+| 0.7 | 2.7 | 7 | 0.054 | 0.63 |
+| 0.5 | 2.9 | 5 | 0.052 | 0.33 |
+
+Under LSE the same five give 3.0, 1.4 and 0.3 to 0.7 columns. 0.7 is the
+default. On `tests/compare/methods_compare.py`'s eleven 2-D problems (the
+eight audiograms, novel detection and discrimination, the CSF), 20
+replications each, it changes no GP threshold error by more than the
+spread between replications, except novel discrimination under EAVC
+(21.9 columns without a crossing to 1.2) and the CSF (1.5 to 1.9 such
+columns to 0.1 to 0.9). The prior also holds a floor that swallows the
+mean: with guess 0.5, a first fit on data at the floor rate (5 yes of 10
+on the 6-D contrast sensitivity problem, csf6 replication 4) has its
+likelihood maximum at p = 0.5 everywhere and the mean at its lower bound,
+where the gradient in the mean vanishes. Without the prior the model
+stays there for 300 trials, log marginal 300 ln 0.5. With it the mean is
+-0.52 at trial 10 and p spans 0.65 to 0.69. The test replays those
+trials with and without the prior.
+
+**The mean log-slope prior's sd.** Without the prior, on a 2-D observer
+with a 7 dB rise over a 100 dB axis, `mean_g` runs to its ceiling at
+trial 5 and the log marginal likelihood to 0.00. With an sd of 1.5, two
+LSE runs in five still run away (threshold error 3.3 dB on average). With
+1.0 or 0.5 none does (0.9 and 1.1 dB under LSE, 1.5 and 0.8 under BALV,
+five streams each), and 1.0 leaves the data more room to move the slope.
+
+**The log-slope output-scale prior's center.** Threshold error in dB at
+trial 150 (the worst replication in parentheses) and band MAE(p), for the
+center at 1, 0.5 and 0.3:
+
+```
+                     1                  0.5                0.3
+sensory 2   lse   3.10 (7.7) .244   1.87 (3.8) .198   1.83 (2.8) .189
+            balv  2.05 (11.6) .174  2.81 (26.4) .186  1.11 (2.6) .152
+sensory .5  lse   3.39 (3.6) .323   3.11 (3.9) .230   2.76 (3.4) .289
+            balv  2.03 (2.7) .260   2.15 (3.0) .250   3.26 (5.6) .292
+metabolic 2 lse   1.40 (2.1) .159   1.55 (2.9) .172   1.42 (2.0) .160
+            balv  1.58 (3.1) .180   1.29 (1.9) .148   1.31 (2.1) .154
+metabolic .5 lse  1.88 (3.1) .300   1.51 (1.8) .292   1.55 (1.8) .302
+            balv  1.39 (1.7) .316   1.36 (1.7) .326   1.42 (2.0) .318
+```
+
+The threshold GP's lengthscale ends over 3 octaves in 0 to 5 runs of 20
+on sensory at every center, and in 17 to 20 of 20 on metabolic. So 0.3
+removes the sensory tail (worst replication 5.6 dB, against 11.6 at a
+center of 1) and costs metabolic nothing outside its interval. It is also
+better on the 2-D observer of the test (LSE 0.98 to 0.72 dB, BALV 1.07 to
+0.75, 20 streams) and within noise on the 1-D observers. The cost is
+sensory at beta 0.5 under BALV, 2.03 to 3.26 dB. 0.5 is worse than
+either: its one bad replication is 26 dB. The lengthscale count shows
+that a long threshold lengthscale is not the mechanism: it is the rule on
+metabolic, whose threshold really is smooth, and rare on sensory at every
+center.
+
+**The fitted mean slope is low, and its prior stays.** `exp(mean_g)`
+comes out at about half the true slope (0.24 to 0.30 per dB against 0.5
+at beta 2), and the `mean_g` prior puts it there, not the Laplace
+approximation. Measured on one metabolic beta 2 replication, with every
+other hyperparameter at its fitted value: the Laplace log marginal
+likelihood alone peaks at a slope of 0.51 per dB, the truth, and so does
+the same marginal with the true Hessian in place of the Gauss-Newton one
+(they differ by 0.1 nats at the peak and at most 1.1 on the shallow
+side). The prior costs 1.9 nats between 0.24 and 0.51 per dB, which moves
+the objective's maximum to 0.24, the fitted value, where the analytic
+gradient is -2e-3. Tightening the mode to 1e-13 moves the fitted `mean_g`
+by 4e-4.
+
+A looser prior was measured, and it is the wrong fix. 20 replications on
+each of metabolic and sensory at beta 2 and 0.5, trial 150, pooled over
+the four cells. The slope ratio is `exp(mean_g)` over the true slope, the
+band is MAE(p) where the true p is in [0.05, 0.95] on a 30 x 300 grid,
+and each threshold is the mean error in dB (worst replication). The
+center is the rise the prior expects, as a fraction of the intensity
+axis; 1/4 is the default:
+
+```
+center  sd   slope ratio     LSE          BALV         EAVC      band
+             lse balv eavc
+1/4     1    .44 .54 .47   1.94 (3.6)   1.77 (5.9)   1.40 (4.3)   .22
+1/4     1.5  .66 .79 .73   3.78 (10.3)  1.91 (6.4)   2.43 (7.3)   .23
+1/4     2    .81 .92 .83   6.75 (9.7)   1.90 (5.4)   2.22 (8.2)   .23
+1/10    1    .61 .70 .64   2.11 (7.0)   1.67 (3.9)   2.00 (6.5)   .23
+1/10    1.5  .94 .86 .86   5.23 (10.3)  1.97 (4.5)   1.93 (5.1)   .23
+1/10    2    .89 .88 .98   3.88 (11.4)  2.02 (6.1)   2.45 (6.3)   .23
+1/20    1    .88 .82 .75   4.42 (11.0)  1.95 (4.6)   1.95 (5.4)   .23
+1/20    1.5  .98 .90 .81   4.70 (13.6)  2.26 (4.8)   2.08 (5.9)   .24
+1/20    2   1.01 .93 .97   5.82 (17.7)  1.71 (4.3)   2.60 (9.7)   .24
+```
+
+Every setting that lifts the slope ratio above 0.6 reopens the tail under
+LSE, with worst replications of 7 to 18 dB. BALV does not care about the
+prior, and the band error does not move at all. The 2-D observer of the
+test agrees: at 1/4, sd 1 it gets 0.72, 0.75 and 0.60 dB under LSE, BALV
+and EAVC with a band of 0.07 to 0.09, and every looser setting makes LSE
+1.9 to 3.0 dB with a band of 0.14 to 0.20, while the slope under LSE and
+EAVC overshoots the truth (0.5 to 1.0 per dB against 0.37). The mechanism
+is the one the prior exists for: a level-set acquisition puts its trials
+at the threshold, where the slope is poorly identified, and a fit with
+room to steepen does so, into the flat tail where trials stop informing
+the threshold. BALV, which spreads its trials, recovers the slope at any
+setting (0.33 to 0.43 per dB on the 2-D observer against 0.37). The early
+runaway stays rare everywhere: at most 5 runs of 20 have `mean_g` at its
+ceiling or the log marginal above -2 by trial 25, and then only at 1/20
+with sd 2.
+
+Nor is the slope what holds the band error. A model with the exact slope
+and a threshold off by the 1.1 to 1.3 dB this one is off by would score a
+band MAE of 0.15 to 0.17 at beta 2, which is what it scores. At beta 0.5
+an exact slope with a 1.4 dB threshold error would score 0.48, and this
+model scores 0.26 to 0.31, because the posterior mean of p averages over
+the threshold's uncertainty and is correctly shallower than any one
+psychometric function. Per replication the band error tracks the
+threshold error (correlation 0.46 to 0.93). At these widths the band is
+a threshold-location metric, and the way to lower it is a better
+threshold.
+
+**The output-scale prior's center.** A same-data comparison with AEPsych
+showed its model ahead early (field MAE(p) 0.144 against 0.233 at trial
+25) and level late, and AEPsych puts a smoothed box on [1, 4] on the
+output scale. Three priors ran on the same seeds: the log-normal centered
+at 1 (the header's), the same centered at 3, and a smoothed box on
+[1, 4] (flat inside, Gaussian tails of sd 0.05 in the logarithm). First
+the metabolic phenotype at beta 2; each cell is field MAE(p), threshold
+error in dB and the mean fitted output scale:
+
+```
+trial              25              50             100             150
+LSE  center 1  .256 6.8 1.3  .163 3.7 2.1  .120 2.2 3.1  .077 2.0 6.4
+     center 3  .165 8.6 3.8  .122 3.4 5.7  .078 2.3 9.8  .070 2.4 10.
+     box 1-4   .177 5.7 4.0  .144 3.1 4.0  .111 1.9 4.0  .088 1.7 4.0
+EAVC center 1  .222 7.4 1.6  .138 4.9 2.5  .081 2.6 4.4  .058 2.0 7.0
+     center 3  .170 7.7 4.5  .109 4.1 6.5  .075 2.9 9.2  .065 2.6 10.
+     box 1-4   .175 9.5 4.0  .121 4.3 4.0  .084 2.7 4.0  .069 2.0 4.0
+```
+
+Then the 1-D observer, 20 streams of 150 trials, field MAE(p), threshold
+error and output scale:
+
+```
+trial                  25                  150
+LSE  center 1   .120 .035 1.4    .058 .014 1.9
+     center 3   .086 .040 3.7    .055 .016 4.2
+     box 1-4    .087 .035 3.8    .043 .014 4.0
+EAVC center 1   .117 .033 1.4    .069 .010 1.9
+     center 3   .088 .028 3.6    .050 .013 4.1
+     box 1-4    .086 .023 3.7    .049 .013 4.0
+```
+
+Early, the lead is real: at trial 25 either alternative cuts the field
+error by about a third on both observers. Late, the three split. Centered
+at 3, the prior lets the output scale run to its upper bound of 10 (39 of
+40 audiometric runs end on it, against 1 of 40 centered at 1), and the
+late threshold is the worst of the three: that is the runaway the prior
+exists to stop. The box is not really a prior on these data: every fit on
+both observers ends at 4.00 to 4.06, its upper edge, so it acts as an
+output scale fixed at 4. Fixing it at 4 outright
+(`desc.hyperparams.outputscale = 4`) gives the box's field errors to
+within 0.01 at every trial count on the audiometric observer, but not its
+late LSE threshold (2.00 against the box's 1.66 dB, both intervals about
++- 0.3), which says that this one number is seed noise. What the box
+reliably does is trade a better early field (and a better late field on
+the steep 1-D observer) for a worse late field on the audiometric one
+(0.088 against 0.077 for LSE, 0.069 against 0.058 for EAVC), where the
+data want an output scale of 6 to 7 by trial 150 and the box does not let
+them. Late accuracy is the tie-breaker, and it splits between the two
+observers, so it does not justify a change: the default stays centered at
+1.
+
+### The acquisition guards
+
+**The level-set guard's thresholds** (5% of the candidates reclassified
+after a fit that reclassified fewer than 2%) come from 1440 scheduled
+fits (LSE, EAVC and BALV; metabolic and sensory at beta 2 and 0.5). After
+the first two fits the median fit reclassifies under 2% of the
+candidates. 9 fits worsened the threshold by more than 3 dB,
+reclassifying 3 to 25%. The rule undoes 19 fits: 8 of those 9, none of
+the fits that improved the threshold by more than 1 dB, and 113 dB of
+added error in all. On the cross-method comparison's own seeds, an
+independent check, it leaves every GP cell within its spread and takes
+the metabolic beta 0.5 LSE cell to 1.89 dB (worst 3.74), against 4.09
+(worst 37.8) without it. Neither a stronger prior nor a floor on the
+lengthscale stops the jump itself: the mean prior holds the damage to
+3.2 dB on the same trials, and a floor of one candidate spacing to 4.6.
+The guard does not run for the psychometric model: extended to it as a
+trial, it saw 4.8% of the candidates flip at the trial-125 fit of the
+second psychometric-model tail in [Known tails](#known-tails), under its
+5% trigger, so catching it would take retuning to one run.
+
+**What the repeat guard does not do.** Instrumented, SEMIP with LSE
+trips the repeat rule on every fourth trial for the whole session (145
+trials, 35 fallbacks, and the flat test never fires), the acquisition
+returns to the same candidate at once, and the candidate scores are
+bit-identical between two runs with different seeds. So the guard is a
+rate limiter there, worth 15 dB, and the run is still driven by the
+design rather than by the observer: the fit puts the intercept output
+scale at its ceiling, the latent variance swamps the responses, and the
+level-set score becomes a function of the candidate set alone. 8 dB of
+threshold error across 20 seeds takes only three distinct values for
+that reason. A fallback that proposes the best candidate not yet visited,
+instead of a Halton point, was measured and is not the answer: on one
+phenotype at beta 2 it takes SEMIP with LSE from 13.9 to 9.8 dB, but
+SEMIP with BALV from 2.7 to 5.3 dB and RBF with LSE from 1.7 to 2.3,
+because a fallback that never repeats a candidate spends trials away
+from the threshold in the runs that were working. The repair for the
+SEMIP cell is in the model: `YAEP_MODEL_PSYCHOMETRIC`.
+
+### Conjugate gradients in a fit
+
+What a fit evaluation factors, measured with gprof on fold 0 of the 6-D
+contrast sensitivity data (500 trials, the protocol of
+`tests/compare/compare_gp_csfdata.py`: stepped fits until a whole one
+moves the log marginal by less than 1e-3 nats):
+
+- GP model: 189 evaluations for 40 gradients, 136 fit steps. Every
+  evaluation is a warm-started Newton search, 3.4 steps on average, each
+  a Cholesky of B (635 in all, 58% of the time). A gradient adds B^-1
+  explicitly for the trace terms (27%). A third of the evaluations are
+  not search at all: without `fit_pcg`, a rejected line-search point is
+  undone by refitting the old point from the rejected point's mode, and
+  the gradient step after an accepted point refits the point it is
+  already at.
+- Psychometric model: the Gauss-Newton mode search converges linearly,
+  about 27 steps a search, each a Cholesky of I + U' K U: 16514
+  factorizations for 552 searches (500 updates and 52 evaluations), 90%
+  of the time.
+
+Every solve can reuse a factor. The hyperparameters move a little per
+line-search point and the Gauss-Newton U a little per step, so the factor
+that the last evaluation or step left is a close preconditioner, and a
+conjugate-gradient solve with it takes about 7 iterations of two matrix
+products and two triangular solves (a quarter of a factorization at
+N = 500, less below). The log determinant cannot be reused: the
+objective is log p(y | f) - 1/2 a'h - log|B|, and a line search accepts
+or rejects on it. On the same fits, 54% (GP) and 70% (psychometric) of
+the accept-or-reject decisions were within 1e-3 nats, so an estimate of
+log|B| (stochastic Lanczos, Hutchinson) would have to be good to well
+under 1e-3 nats to leave them alone. That takes far more probe vectors
+than a factorization costs (not measured), and it gives up
+reproducibility. A factor reused for k evaluations gives no log|B| at the
+new point at all. So every evaluation still ends in one factorization,
+and `fit_pcg` removes the others.
+
+An inexact Newton variant (solve only to 1e-3 of the last step's size)
+cut the conjugate-gradient iterations by a third and was dropped: the
+modes it left were less accurate, and so was the analytic gradient with
+them. On ten audiogram sessions its psychometric fits stopped 0.38 nats
+lower on average.
+
+Thread CPU time on an idle x86-64 core, gcc -O2, fold 0, the shorter of
+two runs. The fits reach the same point to the printed digits (136 and
+779 steps both ways) and the same held-out log loss. The factorizations
+fall from 635 to 101 (GP) and from 16514 to 555 (psychometric):
+
+| | Column-walk B^-1 | Row-walk B^-1 (default) | Row-walk, `fit_pcg` |
+|---|---|---|---|
+| GP model, fit | 8.7 s | 6.9 s | 3.4 s |
+| Psychometric model, updates | 32 s | 32 s | 14 s |
+| Psychometric model, fit | 181 s | 168 s | 43 s |
+
+The explicit B^-1 of the gradient walks rows: 44 ms at N = 500 against
+118 ms for a column walk, with the same bits.
+
+### Known tails
+
+The cross-method comparison (`tests/compare/methods_compare.py`, streams
+seeded [20170310, problem, replication]) has no collapsed run, and three
+single replications that are poor for a reason the header does not fix:
+
+- csf6 (6-D), GP model, LSE, replication 5: MAE(p) 0.125 and 82 contexts
+  of 118 with no crossing at trial 300 (0.077 and 57 at trial 500). No
+  hyperparameter is at a bound (contrast lengthscale 1.35 in 0.075 to 3,
+  output scale 0.61, mean 0.05). The cause is the problem's numbers: with
+  guess 0.5 and no lapse, p at the prior mean is 0.75, the target, so in
+  every context that the data have not reached, the column crosses or not
+  on the sign of a mean near 0, and LSE in 6-D leaves most contexts
+  unreached. Replication 4 of the same method has 25.
+- The psychometric model with LSE: metabolic+sensory beta 2 replication
+  14 (9.5 dB) and older-normal beta 0.5 replication 10 (7.6 dB). The
+  log-slope output scale is not at its ceiling (0.33 and 0.49 of 10). In
+  both, a fit shortens the threshold GP's frequency lengthscale (3.2 to
+  0.55 at trial 65; 9.1 to 1.35 at trial 125, after the model sat at
+  1.15 dB for 40 trials), which is the GP model's short-lengthscale jump,
+  and LSE then puts 59 and 49 of its 150 trials in one frequency column.
+  EAVC on the same streams ends at 0.85 and 0.93 dB.
+- The 2-D CSF, GP model, EAVC, replication 12: 7.0 dB. The error is all
+  in the highest-frequency columns, whose threshold (-5 dB) is at the top
+  of the box: the posterior mean falls and rises again along intensity
+  there, and the first crossing is at -42 dB. `desc.monotone_dims` on the
+  intensity removes it (1.9 dB); see
+  [Monotonic projection](#monotonic-projection).
+
 ## Frame budget
 
 The number that matters to experiment code is not flops per trial but
@@ -554,7 +1056,7 @@ resumable one step at a time (`yaep_fit_step`) so it can be spread across
 intervals, or run in a block break.
 
 None of this is a timing claim about a rig. The benches measure one
-machine; the STATUS blocks report what they measured; a rig runs the bench
+machine; the manuals report what they measured; a rig runs the bench
 before it trusts the number.
 
 ## Inference on a thread
@@ -620,7 +1122,8 @@ operation counts are counts, not times. `examples/quest/bench.c` and
 
 ## Verification
 
-The STATUS block of each header has its own results, with the numbers.
+The results are below, and the ysp/aep.h benchmark tables are in
+[Measurements behind the ysp/aep.h defaults](#measurements-behind-the-yspaeph-defaults).
 The comparison scripts are in `tests/compare/`. They are
 not CI, because AEPsych pulls PyTorch, PsychoPy is a heavy install, and
 MATLAB needs a license, but they are the acceptance tests.
@@ -687,8 +1190,8 @@ MATLAB needs a license, but they are the acceptance tests.
   left out, at 20 replications, and writes the per-trial curves to a CSV.
   The paper reports curves, not numbers, so the C run is compared by eye
   with its Figure 7 and its qualitative findings (LSE best for threshold,
-  BALV for the surface), which it reproduces. ysp/aep.h's STATUS block has
-  the tables.
+  BALV for the surface), which it reproduces.
+  [The audiometric benchmark](#the-audiometric-benchmark) has the tables.
 - **ysp/aep.h beside AEPsych, in one process.** `compare_gp_aepsych.py`
   runs `ysp.aep` and AEPsych 0.8.0 (variational GP classifier, its own LSE,
   EAVC and BALV acquisitions optimized continuously) on the metabolic

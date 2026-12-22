@@ -48,6 +48,7 @@ on-disk forms (audio is widened to float at load).
 | Manifest | JSON, first entry, keys sorted, integers only, reals as decimal strings, no compiler named | People, Python and the browser read it without ysp code. The reader header does not parse it. One fixed form makes the bytes deterministic. |
 | What the reader needs | A 32-byte private extra field (0x7379) in each central directory record: kind, flags, data offset, XXH64, chunk index | The reader gets everything from the central directory, which a browser fetches in one or two requests. |
 | Format version | In the zip comment and in the manifest; they must agree | The reader finds it without JSON. |
+| When the reader hashes | Structure checks at open; an entry hashed at its first use, a streamed entry chunk by chunk as a cursor reads it | Unbuffered read plus XXH64 runs at 3.22 GB/s (9.1), so a 7 GB film hashed at open costs about 2 s cold. SHA-256 in portable C runs at 0.31 to 0.38 GB/s, so the reader checks the manifest's SHA-256 only (9.7). |
 | Reader header | `include/ysp/pack.h`, prefix `ypak_`, in the `ysp::core` group | It needs no SDL and no GL; file mapping is the OS's. |
 | Tool | Library `pack/ysp/pack_tool.h` (prefix `ypt_`), CLI `ypak` | |
 | Source description | JSON. The manifest is the source description plus the results | `ypak rebuild` uses the manifest as its input. |

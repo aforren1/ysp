@@ -102,7 +102,7 @@ Why:
 
 | Question | Decision | Why |
 |---|---|---|
-| Output | The caller's arrays of events and pairs; the decoder stops when one is full, and after one LINE `O` report or `I` identity line (v0.3.1), and returns the bytes it used | No allocation, and a bounded output per call. A byte finishes at most one frame (a broken frame shows by its ninth byte at the latest, and the eight bytes fed again hold at most one frame of 6 bytes or more), so arrays of one entry suffice; mutant `box-11` writes one past them and the test catches it |
+| Output | The caller's arrays of events and pairs; the decoder stops when one is full, and after one LINE `O` report or `I` identity line, and returns the bytes it used | No allocation, and a bounded output per call. A byte finishes at most one frame (a broken frame shows by its ninth byte at the latest, and the eight bytes fed again hold at most one frame of 6 bytes or more), so arrays of one entry suffice; mutant `box-11` writes one past them and the test catches it |
 | A broken frame | Drop its first byte and feed the rest again | A frame that starts inside a broken one is still found. XID frames with port bits 2 or 3 set are broken, as pyxid2 says |
 | Garbage | Counted per call and in total, never an event | A misaligned stream must not give a press. The device layer logs the total at most once a second |
 | Event time | The read time given; `ticks` the device time with `YIN_DEVTICKS` | The decoder reads no clock; the device layer maps `ticks` through the fit |
@@ -110,6 +110,7 @@ Why:
 | A text line | At most 94 characters; printable ASCII only; an overlong line or a control byte drops the whole line | The rest of an overlong line must not read as a line of its own |
 | Encoders | One function, `ybox_encode()`, with an op; capabilities in `ybox_caps()` | The device layer asks what a family can do (who ends a pulse, lines or bytes) instead of naming families |
 | Output-only families | `ybox_init()` takes them; every byte is garbage | One decoder path for every instance; a TriggerBox that reports its inputs cannot be mistaken for frames |
+| The output reserve | One entry of each array, not two | With a reserve of 2, mutant `box-11` (one entry less) passed every check (MSVC 19.44 and MinGW gcc 16.1): the second entry was never needed. With 1, the mutant writes past the array and the test catches it. See "Verification" |
 
 ## Init and widths in nanoseconds (v0.3.0)
 
@@ -210,6 +211,9 @@ Not checked:
   come from open-source drivers, not from Neurospec's manual.
 - The firmware on a board: not flashed, not run.
 - XID1 devices, which have no timer query and use `ah` for outputs.
+- A fuzz target: none. `box_test.c` decodes 200,000 random bytes per
+  family against a counting model instead (see "One identity line per
+  call (v0.3.1)").
 
 ## Bindings
 

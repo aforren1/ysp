@@ -229,6 +229,11 @@ a step's verb, the signal response's keys "as 2.6", `over`'s `outcome`).
 | The levels of `$outcome` | `"correct"` and `"wrong"` with a `key_answer`, `"responded"` without one (the player's value: a press is neither correct nor wrong), and `"timeout"` when the response can time out (v0.1.3). Before v0.1.3 the loader asked for `"correct"` and `"wrong"` keys that a template with no `key_answer` never reaches, and none for `"responded"` |
 | A lookup by `$response` with no `choices` | Refused (v0.1.1): any key can be pressed, so the map cannot name them |
 | `$level` on a leaf with both `tracks` and a table | Refused in a number key (v0.1.1): empty on a condition trial. Valid where only a track trial reaches it (v0.1.2): `method_value`, and an entry of a lookup by `$method` for a method's name, also through `vars` |
+| A template's step table: sized for the longest list, or from its own steps | From its own steps. Measured: a table for the longest list cost about 41 KB a template (1024 templates: 42 MB); sized from the template's steps, about 530 bytes (1024 templates in a 22,620-byte file: 587,854 bytes). See [v0.1.0 to v0.2.0](#v010-to-v020) |
+| A response whose `minimum_valid_rt_s` is at or past its `duration_s` | Refused at load, by name. Measured on the Linux desktop: both players loaded such a file, and a silent participant ran to the session's budget, since the collector refused the window. See [the window with no time](#v051-a-window-with-no-time-2026-11-12) |
+| A cycle of states with no wait (F26): a three-level walk, or SURE and MAYBE waits with an SCC pass | The SCC pass. The walk missed a cycle when two cycles needed different variables, and a `stay_s` from a lookup (each case is a refusal file in the tests). See [F26 by SURE and MAYBE](#v050-f26-by-sure-and-maybe-f37s-variable-duration-2026-11-12) |
+| A walk2d's `step` against half the box's diagonal: squares or `hypot()` | `hypot()`, as ysp/trials.h. The squares underflowed for a box of 1e-200 (every step refused) and overflowed for one of 1e200 (every step accepted). See [a walk's box by hypot()](#v031-a-walks-box-by-hypot-2026-11-11) |
+| Large version 2 charts: work in the closure, the shared exits and `requeue_outcomes` | Linear. Measured on the Linux desktop (i5-14500, gcc 12.2 `-O2`, best of 5): 4,096 `requeue_outcomes` against 4,000 exits 2,031.2 ms quadratic, 146.5 ms linear; see the row "Linear work on large charts" below and [format version 2](#v030-format-version-2-2026-11-11) |
 
 ### Version 2 (v0.3.0)
 
@@ -520,7 +525,10 @@ another job was using the machine during the run.
   list because it reads files; the compile check is.
 - Version 2 is lowered and run on `--sim` by the player 0.3.0
   ([player.md](player.md), "Format version 2"); its readings are F19 to
-  F33 above. A real run with a signal role waits for G18.
-- No host has `sigrole()`: the rig profile has no adapter block (G18).
+  F33 above. A real run with a signal role needs the device's adapter in
+  the rig profile's `signals`: raw mice and eye trackers have one; an
+  absolute device's map (a pen) is not built (G18).
+- The player's host supplies `sigrole()` from the rig profile's
+  `signals`; on `--sim` it checks only the roles a profile has.
 - G14 to G17 are closed (ysp/gfx.h 0.20.0, ysp/trials.h 0.8.1, ysp/sig.h
   0.4.1); G18 to G20 are open.

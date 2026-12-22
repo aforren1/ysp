@@ -443,6 +443,19 @@ jsPsych option to ysp field:
 
 ## Decisions
 
+The options that a measurement or a run chose between. The sections
+after the table give the other decisions and the details.
+
+| Option | Measured | Decision |
+|---|---|---|
+| Drop a second report of one key in the collector | SDL 3.4 reports a virtual-key tap two times, -0.1 to 34.2 ms apart (518 taps, Windows 11, Iris Xe laptop). In the collector, a program that read the same events (`trial_adjustment`) stepped two times. The filter costs 9.6 ns per key event at p50 (MinGW-w64 gcc 16.1 `-O2`) | The filter is in `ysp/screen.h`'s input bridge, for every reader of the events. See [The double report](#the-double-report) and [The trim](#the-trim-of-v020) |
+| Merge two reports of one key from any device | Injected input (SendInput) has device 0 on both SDL paths; a physical keyboard's raw report has its own handle | Merge only when the devices are equal or one is 0. See [The double report](#the-double-report) |
+| `yrsp_format_header()`, `yrsp_format_row()`, `desc.settle` | No example of the seven used them | Removed. `wait_for_key_release`, `allow_held_key`, KEYCODE matching and RISING and FALLING crossings are 2 to 20 lines each, and stay. See [The trim](#the-trim-of-v020) |
+| A float position sum in `yrsp_cursor` | Drifted 0.033 px off the count grid in 160 reaches at gain 0.1 | An `int64_t` count sum per axis. See [The task examples](#the-task-examples-v080) |
+| Two collectors for two deadlines | A key released while the other collector was fed stayed down there; its next press was HELD, and the trial hung | One collector, `yrsp_set_window()` per arm; down state stays per collector. See [The task examples](#the-task-examples-v080) |
+| The frame-loop helpers in place of the loop written out | `trial_keyboard`, 4 runs each way: no late, early or skipped frame; frame thread p50 0.113 to 0.144 ms written out, 0.119 to 0.131 ms with the helpers (Windows 11, Iris Xe laptop, 60 Hz, MSVC 19.44 `/O2`) | Kept. See [Measured: no flip moved](#measured-no-flip-moved) |
+| End the window at a press that is valid against the plan | With no deadline, a landing one frame late made the press EARLY: ENDED_EARLY and no response (`tests/adapt/response_test.c`, the player's 60 Hz probe) | `yrsp_set_wait_final()`, opt-in; the window ends at the record, one or two frames after the onset on GLX_OML. See [Waiting for the final onset](#waiting-for-the-final-onset-v090) |
+
 ### RT starts at the flip onset
 
 jsPsych measures `rt` from the call that registers the key listener

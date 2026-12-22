@@ -940,7 +940,7 @@ learn").
   each report, then drains the graph's hits and arms, then feeds the
   derived events to the collector (trial_visuomotor.c:299-305), so the
   collector's DISTANCE origin is the cursor before the arming report
-  (response.h:1972-1976). Two mice's reports can drain out of time
+  (response.h:1817-1821). Two mice's reports can drain out of time
   order.
 - Proposal: (b), (d), (f) for every region named by an exit, and (h);
   3.11 pins the per-event order and feeds each poll's events in time

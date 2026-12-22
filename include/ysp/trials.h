@@ -8,19 +8,19 @@
  *   QUEST+, GP handles owned by the caller), blocks, practice trials, catch
  *   trials, re-queued trials, per-condition tallies, and a history that
  *   replays. PsychoPy's TrialHandler and MultiStairHandler, as one C
- *   header with no heap. From v0.2: conditions files and trial lists as
- *   tables (CSV or a pack), order lists, draws with replacement, subsets,
- *   blocked and alternating groups in Latin-square order, units that run
- *   back to back ("b always follows a"), first-order transition balance,
- *   and a rules text that sets all of it by column and level names.
- *   From v0.4: a data writer, one CSV row per trial with the session's
- *   columns and the caller's (PsychoPy's addData without a heap).
+ *   header with no heap. Also: conditions files and trial lists as tables
+ *   (CSV or a pack), order lists, draws with replacement, subsets, blocked
+ *   and alternating groups in Latin-square order, units that run back to
+ *   back ("b always follows a"), first-order transition balance, and a
+ *   rules text that sets all of it by column and level names. A data
+ *   writer gives one CSV row per trial with the session's columns and the
+ *   caller's (PsychoPy's addData without a heap).
  *
  *   Written in the single-header style of the stb / sokol libraries. Pure
  *   computation: no threads, no heap, and no I/O but the data writer's
  *   (DATA FILE), which opens, writes and closes its file with the C
  *   library, or hands its bytes to a function of the caller's. REQUIRES
- *   ysp/table.h beside it (v0.2; its implementation is compiled with this
+ *   ysp/table.h beside it (its implementation is compiled with this
  *   one's, as ysp/gfx.h does ysp/color.h's), and otherwise only the C
  *   standard library (snprintf for the format functions; stdio, and
  *   _commit(), fsync() or on macOS fcntl(F_FULLFSYNC) for YTR_FLUSH_SYNC,
@@ -60,7 +60,7 @@
  *       d.n_constraints  = 1;
  *       d.rng = ytr_splitmix; d.rng_ctx = &seed;
  *
- *       static ytr_trials t;                      // 108 KB; not the stack
+ *       static ytr_trials t;                      // 254 KB; not the stack
  *       if (!ytr_open(&t, &d)) { fputs(ytr_error(&t), stderr); return 1; }
  *
  *       ytr_trial_info ti;
@@ -200,11 +200,12 @@
  *                              possible.
  *     YTR_ORDER_CONSTRAINED  FULL_RANDOM followed by repair until every
  *                              constraint holds; see CONSTRAINTS (and
- *                              STRUCTURE and BALANCE for v0.2 rules).
- *     YTR_ORDER_LIST         desc.order_list as given (v0.2).
+ *                              STRUCTURE and BALANCE).
+ *     YTR_ORDER_LIST         desc.order_list as given.
  *     YTR_ORDER_WITH_REPLACEMENT  desc.draws independent draws by
- *                              desc.weights (v0.2).
- *     ORDER LISTS, DRAWS, SUBSETS and GROUPS give the v0.2 orders.
+ *                              desc.weights.
+ *     ORDER LISTS, DRAWS, SUBSETS and GROUPS describe the last two orders
+ *     and the orders of groups.
  *     The shuffle is Fisher-Yates on the caller's generator (RANDOMNESS
  *     gives the draws). Two sessions with the same desc and the same seed
  *     get the same order, and the order is fixed at open, so
@@ -285,11 +286,11 @@
  *     the only way a session breaks a rule, and it happens only when the
  *     tracks end before the schedule does, or after a re-queue the rest of
  *     the schedule cannot absorb.
- *     v0.2 adds structural rules (STRUCTURE: UNITS) and transition balance
- *     (BALANCE), with Latin squares for counterbalancing across sessions
- *     and participants (LATIN SQUARES).
+ *     Structural rules (STRUCTURE: UNITS) and transition balance (BALANCE)
+ *     shape the order further; Latin squares (LATIN SQUARES) counterbalance
+ *     across sessions and participants.
  *
- *   TABLES (desc.table; v0.2)
+ *   TABLES (desc.table)
  *     A ysp/table.h table (a conditions file or a trial list, parsed from
  *     CSV or viewed from a pack) gives the conditions: its rows are the
  *     rows, its columns the factors, a factor's levels the column's
@@ -305,7 +306,7 @@
  *     in file order is a table with SEQUENTIAL order and reps 1; nothing
  *     more is needed.
  *
- *   ORDER LISTS, DRAWS, SUBSETS (v0.2)
+ *   ORDER LISTS, DRAWS, SUBSETS
  *     YTR_ORDER_LIST plays desc.order_list (n_order_list rows, repeats
  *     allowed) as given: jsPsych's `custom` sample, a Latin-square row, a
  *     list chosen by participant. reps, cond_reps, subset, groups and
@@ -324,7 +325,7 @@
  *     chosen once at open, not again per repetition. Refused with
  *     structural rules.
  *
- *   GROUPS (desc.groups; v0.2)
+ *   GROUPS (desc.groups)
  *     The levels of one factor (groups.factor) as an outer order, the
  *     trials of each group ordered by desc.order inside it. A group with
  *     no trials is skipped. Group order: SEQUENTIAL (level order), RANDOM
@@ -351,7 +352,7 @@
  *     time (loop and conditional functions) belong to an experiment
  *     definition above this header.
  *
- *   STRUCTURE: UNITS (v0.2; CONSTRAINED only)
+ *   STRUCTURE: UNITS (CONSTRAINED only)
  *     Three rules shape the order instead of being repaired:
  *       ytr_followed_by(f, a, b)  every trial with level a of f is
  *                                   directly followed by one with level b
@@ -386,7 +387,7 @@
  *     Units are allowed with tracks and with BLOCKED groups (a unit's rows
  *     must then share the group).
  *
- *   BALANCE (v0.2; CONSTRAINED only)
+ *   BALANCE (CONSTRAINED only)
  *     ytr_balance(f): in the main sequence every ordered pair of levels of
  *     f (that have trials) is adjacent equally often, lambda times, a level
  *     followed by itself included; ytr_balance_no_repeat(f) leaves the
@@ -415,7 +416,7 @@
  *     transitions; the realized order is then not exactly balanced, and the
  *     history shows the re-queued trial.
  *
- *   LATIN SQUARES (ytr_latin; v0.2)
+ *   LATIN SQUARES (ytr_latin)
  *     ytr_latin(n, row, balanced, out) fills out[n] with row `row` of an
  *     n x n square and returns the number of rows of the design. Cyclic:
  *     out[j] = (row + j) mod n, n rows, every item once in every position
@@ -429,7 +430,7 @@
  *     BALANCED_LATIN) for counterbalanced blocks; session k of participant p
  *     runs item out[k] of row p.
  *
- *   GRAMMAR (ytr_rules; v0.2)
+ *   GRAMMAR (ytr_rules)
  *     Rules text sets the order and constraint fields of a desc, a
  *     statement per line, one statement per C call or desc field, columns
  *     and levels by name. ytr_format_rules() writes a session's settings
@@ -456,12 +457,12 @@
  *       reps N                           desc.reps
  *       cond_reps N N ...                desc.cond_reps (one per row), each
  *                                        row's whole count: refused beside
- *                                        reps, which it would hide (v0.6)
+ *                                        reps, which it would hide
  *       weight COLUMN                    desc.cond_reps from an integer
  *                                        column: each row's count per
  *                                        repetition (OpenSesame's weight),
  *                                        times reps (the text's or the
- *                                        desc's) from v0.6
+ *                                        desc's)
  *       where SELECTOR                   rows that do not match get no
  *                                        trials (repeatable, all must hold)
  *       subset K                         desc.subset
@@ -486,13 +487,13 @@
  *                                        min_gap D - 1 (mindist counts
  *                                        rows: 2 is no immediate repeat)
  *       shuffle                          OpenSesame: order full_random
- *       jitter NAME uniform LO HI [rate=NUM[/DEN]]          desc.jitters[]
- *       jitter NAME choice V V ... [rate=NUM[/DEN]]         (v0.2.1); LO, HI
- *       jitter NAME exponential LO HI SCALE [rate=NUM[/DEN]] and SCALE are
+ *       jitter NAME uniform LO HI [rate=NUM[/DEN]]          desc.jitters[];
+ *       jitter NAME choice V V ... [rate=NUM[/DEN]]         LO, HI and
+ *       jitter NAME exponential LO HI SCALE [rate=NUM[/DEN]] SCALE are
  *                                        seconds or a numeric column;
- *                                        rate=display (v0.6) is
+ *                                        rate=display is
  *                                        YTR_RATE_DISPLAY (JITTER)
- *       var NAME choice V V ...          desc.vars[] (v0.6; VARIABLES); a
+ *       var NAME choice V V ...          desc.vars[] (VARIABLES); a
  *                                        value with a blank, '#' or '=' is
  *                                        quoted ("a b"; "" is a quote)
  *     A statement that sets one field may come once (a second names the
@@ -516,7 +517,7 @@
  *     arena is an error naming the bytes needed). open() and
  *     load() copy or read them, so the arena may go away after open().
  *
- *   JITTER (desc.jitters[], desc.n_jitters; v0.2.1)
+ *   JITTER (desc.jitters[], desc.n_jitters)
  *     A jitter is a duration drawn for every trial: a foreperiod, an
  *     inter-trial interval, an SOA. The header draws and logs it; the
  *     caller waits it. The drawn duration is a whole number of
@@ -537,7 +538,7 @@
  *                                            num/den Hz (ysp/timeline.h's
  *                                            rates; den 0 means 1)
  *       ytr_frames(j, YTR_RATE_DISPLAY, 0) j snapped to the display's
- *                                            frames (v0.6): open() takes the
+ *                                            frames: open() takes the
  *                                            rate from desc.display_rate_num
  *                                            / display_rate_den (den 0 means
  *                                            1), and refuses the session,
@@ -569,11 +570,11 @@
  *     1 - q, the chance an exponential of mean s ends within one frame,
  *     until the truncation term 1 / (1 - q^(frames left)) takes over as
  *     above. As a rate per second it is (1 - q) num/den, slightly below
- *     1/s: 2.4486/s against 2.5/s at 60 Hz with s = 0.4 (2.1 % low). The
- *     test measures it (STATUS). When no whole frame lies in [lo, hi],
- *     open() and ytr_jitter_check() refuse and name the rate and the
- *     interval.
- *     THE DISPLAY'S RATE (v0.6). The rules text cannot know the rig's
+ *     1/s: 2.4486/s against 2.5/s at 60 Hz with s = 0.4 (2.1 % low);
+ *     docs/trials.md has the measured hazard. When no whole frame lies in
+ *     [lo, hi], open() and ytr_jitter_check() refuse and name the rate
+ *     and the interval.
+ *     THE DISPLAY'S RATE. The rules text cannot know the rig's
  *     refresh, so `rate=display` leaves it to the caller (the player sets
  *     desc.display_rate_num and display_rate_den from the screen after
  *     ytr_rules(), before open()). From open() on the jitter is one at that
@@ -616,7 +617,7 @@
  *     (1.184516667); ytr_format_meta() and ytr_format_rules() write
  *     the jitters' settings. Name a jitter for its column of seconds,
  *     with _s at the end (iti_s, soa_s): the data writer (DATA FILE)
- *     refuses a session with any other jitter name (v0.5).
+ *     refuses a session with any other jitter name.
  *     CALL LEVEL. ytr_jitter_draw(&j, rng, ctx) calls rng once and maps
  *     the variate; ytr_jitter_map(&j, u) maps a variate the caller has;
  *     ytr_jitter_check() returns YTR_ERR_ARG and says why a desc is
@@ -625,7 +626,7 @@
  *     restore() would not repeat it. Use desc.jitters (replayed and
  *     logged), or a generator of the caller's own that the caller logs.
  *
- *   VARIABLES (desc.vars[], desc.n_vars, desc.seed; v0.6)
+ *   VARIABLES (desc.vars[], desc.n_vars, desc.seed)
  *     A variable is a categorical value drawn for every trial (the side of
  *     a 2AFC target, a cue's validity): ytr_var_choice(name, values, n),
  *     one of n texts (1 to YTR_MAX_VAR_VALUES, 32; each 1 to 63 bytes of
@@ -664,7 +665,7 @@
  *     caller's to log, as the generator's seed is (ytr_format_meta()
  *     writes it); the player gives each node its own (the experiment
  *     definition's D8).
- *     A WALK (v0.8; ytr_var_walk2d(name, step, lo_x, hi_x, lo_y, hi_y, x0,
+ *     A WALK (ytr_var_walk2d(name, step, lo_x, hi_x, lo_y, hi_y, x0,
  *     y0); rules `var NAME walk2d STEP LO_X HI_X LO_Y HI_Y X0 Y0`) is a
  *     point that moves `step` from the previous trial's point, inside the
  *     closed box [lo_x, hi_x] x [lo_y, hi_y]; trial 0 moves from (x0, y0).
@@ -680,9 +681,10 @@
  *     and a snapshot (format 6) stores it, so open_saved() continues from
  *     it, after it checks the from point (the start at trial 0, else in
  *     the box) and that the point is a step from it within 8 epsilons of
- *     the magnitudes (v0.8.1). cos, sin and atan2 are the C library's: the last bit can differ
- *     between libraries. The box must hold (x0, y0) and step must be
- *     above 0 and below half the box's diagonal. The data line has five
+ *     the magnitudes. cos, sin and atan2 are the C library's: the last
+ *     bit can differ between libraries. The box must hold (x0, y0) and
+ *     step must be above 0 and below half the box's diagonal. The data
+ *     line has five
  *     columns in its place, NAME_x, NAME_y, NAME_from_x, NAME_from_y and
  *     NAME_deg (atan2(-(y - from_y), x - from_x) in degrees, in
  *     (-180, 180]), in the fewest digits that read back as the double;
@@ -802,7 +804,7 @@
  *       ytr_save / ytr_open_saved                  a versioned byte snapshot
  *                                                of the whole state, for
  *                                                resuming after a crash
- *     The data writer (DATA FILE, v0.4) puts the first two in a file with
+ *     The data writer (DATA FILE) puts the first two in a file with
  *     the caller's columns.
  *     ytr_save() writes ytr_save_size(t) bytes; ytr_open_saved() rebuilds a
  *     handle from them plus a desc that re-supplies what a snapshot cannot
@@ -838,36 +840,38 @@
  *       tallies   n_conditions x i32 valid, then n_conditions x i32
  *                 outcome-1 count
  *       records   n_run x record_size bytes, when record_size > 0
- *     SNAPSHOT LAYOUT, format 2 (v0.2), for a desc with any v0.2 field:
- *     format 1 with, at the end of the desc section, u64 table hash (0
- *     without a table), i32 conditions, i32 factors, i32 n_order_list, i32
+ *     SNAPSHOT LAYOUT, format 2, for a desc with any FORMAT 2 FIELD (a
+ *     table, ORDER_LIST, WITH_REPLACEMENT, an order list, draws, weights,
+ *     a subset, groups, or a structural or balance rule): format 1 with,
+ *     at the end of the desc section, u64 table hash (0 without a table),
+ *     i32 conditions, i32 factors, i32 n_order_list, i32
  *     draws, i32 subset, i32 groups.mode, groups.factor, groups.order,
  *     groups.participant, groups.n_list, u64 hash of the order list,
  *     weights and group list (which the handle does not keep), and at the
  *     end of the state section i32 blk, i32 blk_next, u8 units, u8
  *     has_leadin. schedule_flags then also carry the unit, block-start and
  *     lead-in marks of each slot.
- *     SNAPSHOT LAYOUT, format 5 (v0.6), for a desc with variables or a
+ *     SNAPSHOT LAYOUT, format 5, for a desc with variables or a
  *     nonzero seed: format 4 (with n_jitters 0 when it has none) with, at
  *     the end of the desc section, u64 seed, i32 n_vars and per variable u8
  *     name length and the name's bytes, i32 n_values, and per value u8
  *     length and its bytes. No draw is stored: each is a function of the
  *     seed and the trial index (VARIABLES).
- *     SNAPSHOT LAYOUT, format 6 (v0.8), for a desc with a walk: format 5
+ *     SNAPSHOT LAYOUT, format 6, for a desc with a walk: format 5
  *     with, per variable after its name, u8 kind (0 choice, 1 walk2d); a
  *     walk then has f64 step, lo_x, hi_x, lo_y, hi_y, x0, y0 in place of
  *     n_values and its values; and after the jitter draws, per walk in
  *     variable order, i32 the trial of its last point (-1 for none) and
  *     f64 x, y, from_x, from_y.
- *     SNAPSHOT LAYOUT, format 4 (v0.3.0), for a desc with jitters: format
- *     2 (its desc and state sections whether or not a v0.2 field is used)
+ *     SNAPSHOT LAYOUT, format 4, for a desc with jitters: format 2 (its
+ *     desc and state sections whether or not a format 2 field is used)
  *     with, at the end of the desc section, i32 n_jitters and per jitter u8
  *     name length and the name's bytes, i32 dist, i64 lo, hi, scale (ns),
  *     i32 n_values and i64 per value (ns), i32 rate_num, rate_den, i32 lo,
  *     hi and scale column (-1 for none); and after the records, n_run x
  *     n_jitters i64 draws in trial order (nanoseconds, or the frame count
- *     of a snapped jitter). Format 3 (v0.2.1) was the same with f64
- *     seconds; this header refuses it by its format number.
+ *     of a snapped jitter). Format 3, the same with f64 seconds, is
+ *     refused by its format number.
  *     ytr_open_saved() compares the desc section with the desc it is given and
  *     names the first field that differs, then range-checks every number
  *     it reads, so a wrong, truncated or corrupt snapshot fails the load
@@ -895,7 +899,7 @@
  *     reference to it if one is needed. The sequencer's table stays narrow
  *     and joins on trial index.
  *
- *   DATA FILE (v0.4)
+ *   DATA FILE
  *     ytr_data writes one CSV row per trial: the session's columns
  *     (desc.trials; the columns of ytr_format_row()) and then the
  *     caller's (desc.cols). Without a session it writes the caller's
@@ -903,7 +907,7 @@
  *     COLUMNS. Declared once, at open; open() copies them, so the array may
  *     go away. A name is [A-Za-z_][A-Za-z0-9_]*, at most 63 bytes, unique
  *     among all the file's columns (a session's included), and the file
- *     has at most YTR_DATA_MAX_COLS (256 from v0.6, ysp/table.h's
+ *     has at most YTR_DATA_MAX_COLS (256, ysp/table.h's
  *     YTB_MAX_COLUMNS; define it lower to save 104 bytes a column):
  *     ysp/table.h's header rules, so the file reads back. The header line
  *     goes out in pieces, so its length is not bounded by YTR_DATA_BUF;
@@ -915,7 +919,7 @@
  *     A TIME_NS column whose name ends in "_ns" is written with "_s"
  *     (field rt_ns, column rt_s), because the file holds seconds and a
  *     column's name says its unit; ytr_data_col() finds it by either name.
- *     Every column of seconds ends in "_s" (v0.5): jsPsych writes rt in
+ *     Every column of seconds ends in "_s": jsPsych writes rt in
  *     ms and PsychoPy in s, and a file read with the wrong habit is off
  *     by 1000 with nothing to flag it. open() refuses, by name, a
  *     TIME_NS column whose name ends in neither "_s" nor "_ns" (rt, soa),
@@ -985,11 +989,10 @@
  *     Windows, fcntl(F_FULLFSYNC) on macOS, where fsync() leaves the bytes
  *     in the drive's write cache, and fsync() elsewhere), so a power cut
  *     keeps them too. A macOS volume that refuses F_FULLFSYNC gets fsync().
- *     Write
- *     between trials: a row costs microseconds with YTR_FLUSH_ROW and
- *     milliseconds with YTR_FLUSH_SYNC (STATUS has the numbers). With a
- *     write function (desc.write instead of desc.path) each row is one
- *     call, and the function decides when bytes are safe.
+ *     Write between trials: a row costs microseconds with YTR_FLUSH_ROW
+ *     and milliseconds with YTR_FLUSH_SYNC (docs/trials.md has the
+ *     numbers). With a write function (desc.write instead of desc.path)
+ *     each row is one call, and the function decides when bytes are safe.
  *     THE FILE. desc.path is UTF-8 (on Windows converted for _wfsopen),
  *     created or truncated. On Windows other programs may read it while it
  *     is open (a monitor), not write it. A failed write sets ytr_data_error(),
@@ -1002,9 +1005,9 @@
  *     "ysp_trials=<version> data=<path>", the caller's desc.meta text
  *     as given (participant, rig, seed, the rig profile's hash), and
  *     ytr_format_meta()'s line when there is a session. ytr_data_meta()
- *     appends the caller's lines while the writer is open (v0.7: a
- *     device's counters at the end), ytr_data_meta_kv() one key=value
- *     line (v0.7.1). finish() appends "rows=N closed=1";
+ *     appends the caller's lines while the writer is open (a device's
+ *     counters at the end), ytr_data_meta_kv() one key=value line.
+ *     finish() appends "rows=N closed=1";
  *     a sidecar without it belongs to a session that did not finish. A sidecar, not comment lines in the CSV, because
  *     ysp/table.h, pandas' defaults and R's read.csv take no comments.
  *
@@ -1049,8 +1052,9 @@
  *     In ytr_requeue() with requeue_gap > 0:
  *       7. one index draw for the slot, even when fewer than requeue_gap
  *          slots are left and the copy goes at the end.
- *     v0.2. A desc with none of the v0.2 fields draws exactly as above. In
- *     open(), after step 1 and in place of steps 2 and 3:
+ *     FORMAT 2 FIELDS. A desc with none of them (SNAPSHOT LAYOUT, format
+ *     2) draws exactly as above. Otherwise, in open(), after step 1 and in
+ *     place of steps 2 and 3:
  *       subset: an index draw below m - i for i = 0..k-1, a partial
  *          Fisher-Yates over the m rows that have trials, in row order.
  *       groups RANDOM: one shuffle of the group levels that have trials,
@@ -1078,13 +1082,13 @@
  *     groups or a lead-in and requeue_gap > 0: one index draw among the
  *     unit boundaries from the gap (and the unit's end) to the end of the
  *     schedule, or of the BLOCKED group's block.
- *     v0.2.1. A desc with no jitters draws exactly as above. With jitters,
+ *     JITTERS. A desc with no jitters draws exactly as above. With jitters,
  *     every new trial that next() hands out (practice, warmup, main,
  *     track, a re-queued copy, a lead-in) takes, after all of the draws
  *     above for it, one raw draw per jitter in jitter order. open() draws
  *     none, so the schedule is the one without jitters; next() returning
  *     the pending trial again draws none.
- *     v0.6. Variables draw nothing from desc.rng (VARIABLES), so a desc with
+ *     VARIABLES. They draw nothing from desc.rng (VARIABLES), so a desc with
  *     variables draws exactly as the same desc without them.
  *     Nothing else draws: not update(), mark_break(), load(), done(), the
  *     format functions or the tallies.
@@ -1114,7 +1118,7 @@
  *     YTR_ERR_FULL    next() with YTR_MAX_TRIALS trials in the history
  *                       and something left to run; a re-queue that will not
  *                       fit (refused, the outcome recorded as YTR_INVALID)
- *     YTR_ERR_IO      (v0.4) a data file write failed, now or before
+ *     YTR_ERR_IO      a data file write failed, now or before
  *
  *   The data writer: ytr_data_open() returns bool, clears
  *   ytr_data_error() on entry and fills it on failure. The setters, write
@@ -1143,46 +1147,58 @@
  *   ---------------------------------------------------------------------
  *   MEMORY AND THREADS
  *   ---------------------------------------------------------------------
- *   The handle holds the condition table, the schedule and the history
- *   inline: 19 bytes per trial at YTR_MAX_TRIALS (4096) plus 12 per
- *   condition at YTR_MAX_CONDITIONS (1024) plus the desc, 91480
- *   bytes on a 64-bit ABI in v0.1; v0.2 adds scratch for open() and the
- *   unit moves (2 x 2 bytes per trial), the group order (2 bytes per
- *   condition) and the table's level pointers: 110528 bytes; v0.2.1 adds
- *   8 bytes per trial per YTR_MAX_JITTERS (4) for the draws and 1.7 KB
- *   for the jitters' settings: 243344 bytes (YTR_MAX_JITTERS 1: 143744);
- *   v0.6 adds 2 KB per YTR_MAX_VARS (4) and the table's level pointers for
- *   256 columns: 253376 bytes. A variable costs nothing per trial.
+ *   The handle holds everything inline: the condition table, the
+ *   schedule and the history (19 bytes per trial at YTR_MAX_TRIALS, 4096,
+ *   plus 12 per condition at YTR_MAX_CONDITIONS, 1024), scratch for open()
+ *   and the unit moves (2 x 2 bytes per trial), the group order (2 bytes
+ *   per condition), the table's level pointers for 256 columns, 8 bytes
+ *   per trial per YTR_MAX_JITTERS (4) for the draws, 1.7 KB for the
+ *   jitters' settings and 2 KB per YTR_MAX_VARS (4): 253,992 bytes at the
+ *   defaults (x86-64, gcc), 154,368 with YTR_MAX_JITTERS 1. A variable
+ *   costs nothing per trial.
  *   Nothing allocates. The caller's per-trial
  *   records live in desc.records, a buffer of at least record_size x
  *   YTR_MAX_TRIALS bytes the caller provides. Define YTR_MAX_TRIALS or
  *   YTR_MAX_CONDITIONS before the include to resize; both must stay
  *   below 32768, since trial and condition numbers are stored in 16 bits.
  *   A handle is not thread-safe; one thread runs one session.
- *   The data writer's handle (v0.4) holds the column list, the CONST
- *   texts and the row buffer: 18,856 bytes on a 64-bit ABI at the
- *   defaults (YTR_DATA_BUF 8192) in v0.4; 38,224 in v0.6 (256 columns
- *   of 104 bytes: a 64-byte name, kept apart, and 40 bytes that a row
- *   reads). ytr_data_write() allocates nothing and
- *   makes one write call per row; the C library allocates the FILE at
- *   open, and the file has no stdio buffer to allocate. One thread writes
- *   one file.
+ *   The data writer's handle holds the column list, the CONST texts and
+ *   the row buffer: 38,224 bytes on a 64-bit ABI at the defaults
+ *   (YTR_DATA_BUF 8192; 256 columns of 104 bytes: a 64-byte name, kept
+ *   apart, and 40 bytes that a row reads). ytr_data_write() allocates
+ *   nothing and makes one write call per row; the C library allocates
+ *   the FILE at open, and the file has no stdio buffer to allocate. One
+ *   thread writes one file.
  *   Costs: open() is O(trials) plus, per repair swap, up to 128 slot
  *   checks for the partner and a rescan from the lower slot, each check
  *   O(constraints x rule span), so an impossible
  *   design spends the whole swap budget (tests/adapt/trials_test.c
  *   prints what that costs: 60 ms for a 4000-trial impossible design at
- *   the default budget, gcc -O2 on a desktop x64). v0.2: a table, an order
+ *   the default budget, gcc -O2 on a desktop x64). A table, an order
  *   list, a subset and draws are O(trials) at open (draws O(trials x log
  *   rows)); units shuffle in O(units) and repair by moves of O(slots)
  *   each; balance is O(levels^2 x lambda) for the circuit plus a shuffle;
- *   groups repair inside each group. STATUS has measured times. next()
- *   is O(tracks + constraints x rule span), plus O(slots left x
+ *   groups repair inside each group. docs/trials.md has measured times.
+ *   next() is O(tracks + constraints x rule span), plus O(slots left x
  *   constraints x rule span) when a scheduled trial has to be moved
  *   forward. update() is O(1) plus the record copy;
  *   requeue() is O(slots left); count() for an outcome other than 1 is
  *   O(trials). "Rule span" is n for max_run, w for max_in_window, g for
  *   min_gap and 1 for the rest.
+ *
+ *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   The constraint repair is not uniform over the orders that meet the
+ *   rules, and the unit repair is biased under extra rules (docs/
+ *   trials.md). The repair's success rate is measured only on the test's
+ *   designs; a tight design can need a larger desc.max_swaps. Balance is first
+ *   order only and refuses tracks, groups, units and rules on its own
+ *   factor. Groups are the only nesting. Not run on big-endian hardware,
+ *   so the snapshot's portability is by construction, and no test loads a
+ *   snapshot written by another compiler. A walk's last bit can differ
+ *   between C libraries (cos, sin, atan2). No timing measurement of a real
+ *   session. Decisions and measurements: docs/trials.md.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -1195,453 +1211,6 @@
  *
  *       cc -O2 -Iinclude -o trials_mocs examples/trials/mocs.c
  *       cl /O2 /Iinclude examples\trials\mocs.c
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.8.1 - the review of v0.8.0: the box's diagonal by hypot() (a box of
- *          1e200 took any step, one of 1e-200 none); open_saved() checks
- *          a walk's from point (the start at trial 0, else in the box)
- *          and that the point is a step from it; next() and restore()
- *          keep a failed walk's message; NAME_deg is in (-180, 180] with
- *          no -0. No struct changes.
- *   v0.8.0 - a walk (gap G15 of the experiment format, D30): desc.vars[]
- *          of ytr_var_walk2d(), a point `step` from the last trial's
- *          inside a box, from a sub-stream of the trial's stream;
- *          ytr_var_walk(); rules `var NAME walk2d ...`; five data-line
- *          columns per walk; snapshot format 6 keeps the last point.
- *          ytr_var_desc gains kind and the walk's numbers (a layout
- *          change); ytr_var_choice() zeroes them. Sessions without a
- *          walk write and read as before.
- *   v0.7.1 - ytr_data_meta_kv(w, key, value) appends one key=value line
- *          to the sidecar (docs/examples_findings.md, F29): a value known
- *          only at the end, such as ysp/screen.h's describe line, with no
- *          key copied in front of it by hand, and a key or a value that
- *          would break the line refused. No struct changes.
- *   v0.7.0 - The data writer (docs/examples_findings.md, F16 and F18):
- *          ytr_data_col_settable(w, col) says whether a caller column
- *          takes ytr_data_set_*() values (YTR_COL_SET), so another
- *          header's adapter (ysp/response.h's yrsp_data_set()) need not
- *          read the writer's private column record. ytr_data_meta(w,
- *          lines) appends lines to the sidecar before finish()'s closing
- *          line: what is known only at the end, a screen's counters. No
- *          struct changes.
- *   v0.6.1 - YTR_FLUSH_SYNC on macOS: fcntl(F_FULLFSYNC), and fsync() only
- *          when the volume refuses it. fsync() alone left the rows in the
- *          drive's write cache, so a power cut could lose rows that the
- *          writer said were on disk. No API change.
- *   v0.6.0 - three gaps of the experiment definition (docs/
- *          experiment_format.md 1.4) and the column bound:
- *          - G3: variables (VARIABLES): desc.vars[] of ytr_var_choice(), a
- *            categorical value per trial from the trial's own stream of
- *            desc.seed and the trial index, logged in the data line,
- *            replayed by restore() and a snapshot; ytr_var(),
- *            ytr_var_text(), ytr_var_index(), ytr_trial_seed(); the rules
- *            statement `var NAME choice V V ...`. Nothing is drawn from
- *            desc.rng for them, so no other draw moves. The data line ends
- *            with a trial_seed column ("x" and 16 hex digits) whenever
- *            trial seeds are defined.
- *          - G4: `weight COLUMN` is each row's count per repetition, times
- *            reps (the text's or the desc's). BREAKING for rules that gave
- *            both: such a session now has reps times the trials. `cond_reps`
- *            beside `reps` is refused, since reps was ignored there.
- *          - G11: YTR_RATE_DISPLAY and `rate=display`: a jitter snapped to
- *            desc.display_rate_num / display_rate_den, which the caller
- *            sets from the screen after ytr_rules().
- *          - G10: a data file holds YTR_DATA_MAX_COLS (256, was 64)
- *            columns, ysp/table.h 0.3.0's bound; the header line goes out
- *            in pieces, so long names do not hit YTR_DATA_BUF; the writer's
- *            column names live apart from the 40 bytes a row reads.
- *            ytr_data grew from 18,856 to 38,224 bytes.
- *          - Snapshot format 5 for a desc with variables or a seed. Every
- *            other desc gives the same schedule, draws, history, records,
- *            tallies, format lines (but the version token) and snapshot
- *            bytes: the 600 v0.1.1 and 320 v0.2.0 pins still match.
- *          - The handle grew by 10 KB (variables, 256 table columns):
- *            253376 bytes at the defaults.
- *   v0.5.1 - the snapshot magic is "YTRL"; the psy-era "PSTR" is refused
- *          as not a snapshot (no saved data existed). No number changed.
- *   v0.5.0 - every column of seconds ends in _s (user decision,
- *          2026-10-20): jsPsych writes rt in ms and PsychoPy in s, and a
- *          file read with the wrong habit is off by 1000 with nothing to
- *          flag it. ytr_data_open() refuses, with a message that names
- *          the column, a TIME_NS column whose name ends in neither _s nor
- *          _ns, and a session whose jitter's name does not end in _s.
- *          BREAKING for such columns: name them rt_s or rt_ns, and a
- *          jitter iti_s. No other change; the pins still match.
- *   v0.4.1 - fileno() for YTR_FLUSH_SYNC under -std=c11 when the caller
- *          included a system header first: glibc had already fixed its
- *          feature set, so fileno() was undeclared and the build failed;
- *          the header now declares it there. No other change.
- *   v0.4.0 - the data writer (DATA FILE): ytr_data_open() with a column
- *          list declared once (int, int64, double, bool, string, char
- *          array, a time in int64 nanoseconds written as seconds, and
- *          constant text such as the participant), each bound to a field
- *          of the caller's row struct (YTR_COL) or set per row by index
- *          (YTR_COL_SET, ytr_data_set_*()); ytr_data_write() writes the
- *          session's columns (ytr_format_row()'s) and then the caller's,
- *          one CSV row per trial; ytr_data_finish() ends the file and
- *          returns 0 or a code, and ytr_data_close() (void, safe on a
- *          zeroed writer and twice) finishes a writer left open, as the
- *          conventions of v0.3.0 ask. A TIME_NS column named x_ns is
- *          written x_s, since the file holds seconds. RFC 4180 quoting, LF
- *          line endings, an empty field for a missing value, bad UTF-8
- *          replaced by U+FFFD, doubles in the fewest digits that read back
- *          exactly, '.' whatever the locale: a file that ysp/table.h reads
- *          back as written. Each row reaches the OS before write()
- *          returns (YTR_FLUSH_ROW), or the disk (YTR_FLUSH_SYNC). An
- *          optional sidecar of key=value lines (meta_path) with a closing
- *          line. Works without a session. No allocation: the column
- *          list and an 8 KB row buffer live in the handle.
- *          - YTR_ERR_IO; ytr_strerror() names it.
- *          - The session's schedule, draws, history, records, tallies,
- *            format lines (but the version token) and snapshot bytes are
- *            v0.3.0's: the 600 v0.1.1 and 320 v0.2.0 pins still match.
- *   v0.3.0 - the repository conventions (README.md, Conventions). Breaks
- *          the API: jitter durations are int64_t nanoseconds in C.
- *          ytr_jitter_desc's lo, hi, scale and values are lo_ns, hi_ns,
- *          scale_ns and values_ns (const int64_t*), so seconds code fails to
- *          compile instead of truncating; ytr_uniform(), ytr_choice() and
- *          ytr_exponential() take ns; ytr_jitter_value lost .s (.ns and
- *          .frames stay); YTR_JITTER_MAX_S is YTR_JITTER_MAX_NS. The rules
- *          text, the table columns and the bindings keep seconds, converted
- *          at the boundary with v0.2.1's rounding, so every pinned draw is
- *          the same nanosecond. ytr_jitter_check() returns 0 or YTR_ERR_ARG.
- *          ytr_load() is ytr_open_saved(); ytr_close() is new. The loop
- *          calls (next, update, mark_break, requeue, restore) write
- *          ytr_error() when they fail. Snapshot format 4 stores the
- *          jitters in ns; format 3 is refused by its number. BREAKING:
- *          a session saved by v0.2.x cannot be resumed with this header. The YRT_*
- *          unit macros of ysp/rt.h are defined here under the same guard.
- *          The USAGE examples zero the desc and set fields (C99 and C++17).
- *          format_rules() writes a jitter's seconds as the exact decimal of
- *          its nanoseconds.
- *   v0.2.1 - jitter: a random duration per trial (a foreperiod, an ITI,
- *          an SOA), drawn from the session's generator in a fixed order, so
- *          restore() and load() reproduce it, and logged in the data line
- *          (JITTER). Uniform on an interval, uniform over a list
- *          (ytr_choice()), and an exponential truncated to an interval
- *          (a non-aging foreperiod); any of them snapped to whole frames of
- *          a rate num/den. In seconds, also as int64 nanoseconds and frame
- *          counts. Every draw is integer arithmetic on the variate's 53
- *          bits (a fixed-point logarithm for the exponential), so it is the
- *          same nanosecond on every C library, compiler and flag set.
- *          desc.jitters[] with per-condition intervals from table
- *          columns, ytr_jitter() and ytr_jitter_index(); call-level
- *          ytr_jitter_draw(), ytr_jitter_map(), ytr_jitter_check();
- *          the rules statement `jitter`.
- *          - Every v0.2.0 desc gives the same schedule, draws, history,
- *            records, tallies, format lines (but the version token) and
- *            snapshot bytes as v0.2.0: tests/adapt/trials_pins_v02.h
- *            holds the hashes of 320 sessions (16 v0.2 designs x 20 seeds)
- *            made by v0.2.0, beside the 600 of v0.1.1.
- *          - Snapshot format 3 for a desc with jitters (format 2 plus the
- *            jitters and their draws); formats 1 and 2 as before.
- *          - The handle grew by 8 bytes per trial per YTR_MAX_JITTERS (4):
- *            243344 bytes at the defaults on a 64-bit ABI. Define
- *            YTR_MAX_JITTERS lower to save it.
- *   v0.2.0 - tables, sampling, groups, units, balance, Latin squares, rules
- *          text. Every v0.1 desc gives the same schedule, draws, history,
- *          records, tallies, format lines (but the version token) and
- *          snapshot bytes as v0.1.1: tests/adapt/trials_pins.h holds
- *          the hashes of 600 sessions (30 designs x 20 seeds) made by
- *          v0.1.1, and the test checks them.
- *          - REQUIRES ysp/table.h. desc.table: a table's rows are the
- *            conditions and its columns the factors (TABLES).
- *          - YTR_ORDER_LIST and YTR_ORDER_WITH_REPLACEMENT, desc.subset
- *            (ORDER LISTS, DRAWS, SUBSETS); desc.groups (GROUPS).
- *          - Structural rules ytr_followed_by(), ytr_preceded_by(),
- *            ytr_chunk() (STRUCTURE: UNITS); ytr_balance(),
- *            ytr_balance_no_repeat(), ytr_balance_flags() (BALANCE);
- *            ytr_latin() (LATIN SQUARES); ytr_rules() and
- *            ytr_format_rules() (GRAMMAR).
- *          - YTR_FLAG_LEADIN on the lead-in of a balanced order. No
- *            field was added to ytr_trial_info, so a positional
- *            initializer of it stays warning-free (the history flag and
- *            rep -1 tell the lead-in).
- *          - Snapshot format 2 for a desc with any v0.2 field; format 1,
- *            the v0.1.1 bytes, for any other. load() takes the format the
- *            desc implies.
- *          - format_meta() adds the v0.2 keys (the table's hash among them)
- *            after the v0.1 ones, and only for a desc with a v0.2 field;
- *            format_header() and format_row() add a `leadin` column only for
- *            a balanced order with a lead-in.
- *          - The handle grew by 19 KB (scratch for open() and the units'
- *            run-time moves, the table's level pointers): 110528 bytes at the
- *            defaults on a 64-bit ABI.
- *          - A desc that puts an out-of-range value in an enum field is
- *            still refused; in C++ such a value must lie in the enum's bit
- *            range or reading it is undefined (the test now respects that).
- *   v0.1.1 - hardening for newer compilers (gcc 13 and 16, clang 18 at -O3
- *          with warnings as errors), no change to any order, draw or
- *          snapshot byte. Every loop over a fixed-size array is bounded by
- *          the array's size as well as its count, every memmove size is
- *          visibly nonnegative and inside the arrays, and open() copies
- *          desc.cond_reps and desc.warmup_conditions into the handle,
- *          reading each entry once, so neither needs to outlive open().
- *          open() now rejects n_warmup_conditions above
- *          YTR_MAX_CONDITIONS. The handle grew by 4 KB.
- *   v0.1.0 - first implementation. Defining YSP_TRIALS_IMPLEMENTATION now
- *          compiles the library instead of failing. The manual gained what
- *          a specification could leave open and an implementation cannot:
- *          the exact generator draw order (RANDOMNESS), the snapshot byte
- *          layout, how blocks are counted and where practice sits, what a
- *          constraint window does at a block boundary (it is clipped),
- *          what ytr_requeue() does to the schedule and the block count,
- *          and the rest of the descs ytr_open() rejects. Behavior that
- *          differs from the v0.0 text:
- *          - Constraints hold on the MAIN sequence (every trial but
- *            practice and warmup, track trials included as trials with no
- *            level), and next() enforces them at run time as well as at
- *            open: a scheduled trial that would break one gives way to a
- *            track trial, or to a later scheduled trial that fits. Without
- *            that, the second USAGE example (one catch condition and three
- *            tracks) could not be expressed. With tracks, a repair that
- *            runs out of swaps is therefore not an open() failure.
- *          - The repair swaps the offending trial with the first of up to
- *            64 slots, from a random start, that leaves both slots legal,
- *            not with a blind random later slot: the blind swap failed
- *            about 15% of easy designs (3 rows x 10, no immediate repeat)
- *            by getting trapped at the end of the schedule.
- *          - YTR_ANY_LEVEL works for max_in_window and min_gap as well
- *            as max_run. no_transition is clipped at block boundaries like
- *            the others; first_not is about the session's first main
- *            trial only.
- *          - ytr_requeue() records the new outcome YTR_REQUEUE (-2),
- *            and ytr_restore() re-queues on YTR_REQUEUE, not on
- *            YTR_INVALID, so update(YTR_INVALID) and requeue() replay
- *            differently and the history's outcomes feed restore directly.
- *            update() rejects outcomes below YTR_INVALID.
- *          - Practice and warmup trials cannot be re-queued (YTR_ERR_ARG).
- *          - Two history flags: YTR_FLAG_FIRST_IN_BLOCK and
- *            YTR_FLAG_VIOLATION.
- *          - ytr_format_row() and ytr_format_header() add warmup and
- *            after_break columns, and end the line with a newline.
- *          - A record pointer with no records buffer is ignored rather
- *            than an error, and a NULL record zero-fills the trial's slot.
- *          - ytr_condition_at() indexes the practice slots too.
- *   v0.0 - specification. Declarations and the manual, no implementation.
- *
- *   STATUS: v0.8.1, 2026-11-11, the Linux desktop (Debian 12, GCC 12.2):
- *   test_walk_review as C and C++ under ASan and UBSan; mutants v081-01
- *   to v081-07 killed.
- *   STATUS: v0.8.0, 2026-11-11, the Linux desktop (Debian 12, GCC 12.2):
- *   test_walk against a second implementation, as C and C++ under ASan
- *   and UBSan; 5,000,000 fuzz inputs (the self-driven mode); mutants
- *   v08-01 to v08-18 killed (17 of 17).
- *   STATUS: v0.7.1, 2026-11-07, the Linux desktop (Debian 12, GCC 12.2):
- *   ytr_data_meta_kv() in tests/adapt/trials_test_data.h (the lines and
- *   their order in the sidecar, each refusal with its code and message)
- *   and the compile checks (C99, C11, C++17); the test under ASan and
- *   UBSan as C and C++ (C++ with -fno-sanitize=enum: the test stores 7 in
- *   a ytr_flush on purpose, as at v0.7.0); 6 of 6 new mutants caught.
- *   trial_posner writes its screen_end line with it, byte-identical but
- *   the version string. Not run on Windows or macOS.
- *   STATUS: v0.7.0, 2026-11-06, the Linux desktop (Debian 12, GCC 12.2):
- *   tests/adapt/trials_test.c with the two new calls (each column kind,
- *   indexes out of range, the sidecar's order, a closed writer); not run
- *   on Windows or macOS.
- *   STATUS: v0.6.1, 2026-11-04: an Apple M2 Mac mini, macOS 27.0.1, Apple clang 21, APFS; every
- *   test passes, Release, ASan and UBSan. The data-file test counts one
- *   F_FULLFSYNC a YTR_FLUSH_SYNC row and writes every row through fsync()
- *   on a volume that refuses it. A synced row costs 2.99 ms median, 3.1
- *   ms p99 on its SSD (26 us with fsync() alone, which does not reach the
- *   flash; docs/trials.md). No power cut was made.
- *   STATUS: v0.6.0, 2026-10-21. tests/adapt/trials_test_vars.h: every
- *   variable value and trial seed against a second implementation of the
- *   stream, three outputs pinned; a session with variables draws as one
- *   without; 300,000 trials of the stream, values chi-square 4.01 on 2 df,
- *   two variables' pairs 4.77 on 5 df; restore() and save/load (format 5)
- *   give every data line again; refusals by name; the `var` statement and
- *   its round trip; weight x reps against the C product; rate=display
- *   against a fixed rate (the same draws and snapshot bytes). 256 columns
- *   written and read back, 257 refused. The 600 v0.1.1 and 320 v0.2.0
- *   pins, the jitter digests and the v0.2 digest are unchanged. MSVC 19.44
- *   (ctest, 89 of 89), MinGW-w64 gcc 16.1, WSL2 gcc 11.4 under ASan and
- *   UBSan (C11; C++17 without -Wpedantic, which the test's own compound
- *   literals fail), YTR_MAX_TRIALS 256, YTR_MAX_JITTERS 1, C99, emcc.
- *   Mutations: 21 new (x-01 to x-21), 99 of 99 in tests/mutate/
- *   trials.toml killed. Fuzzed (vars and rate=display seeds) under MSVC
- *   libFuzzer with ASan: 3,205,678 inputs in 601 s, no crash; the corpus
- *   replayed on Linux under ASan and UBSan. The writer's cost per row is
- *   unchanged at 26 and 64 columns; 256 columns cost 117 / 55 us to
- *   format (gcc / MSVC, Iris Xe laptop, measurement lock); no allocation
- *   in a write. docs/trials.md has the table.
- *   STATUS: v0.5.0, 2026-10-20. The refusal of a column of seconds
- *   without _s: 6 new refusals in tests/adapt/trials_test_data.h (40 in
- *   all), the compile check refuses a TIME_NS column named rt; d-26 to
- *   d-29 caught, d-24 still caught. MSVC 19.44 and MinGW-w64 gcc 16.1,
- *   Linux (WSL2), emcc; the CI --sim lists pass.
- *   STATUS: v0.4.0, 2026-10-10. The data writer, built and run on Windows
- *   11 with MinGW-w64 gcc 16.1 (C11, C++17, warnings as errors) and MSVC
- *   19.44 (/W4 /WX, C and C++17); not yet run on Linux or macOS (CI's
- *   verdict). The v0.1.1 and v0.2.0 pins still match. tests/adapt/
- *   trials_test_data.h: every type and missing value against fixed text
- *   and read back by ysp/table.h; times at 1 to 9 decimals around the
- *   rounding points; 2000 random doubles read back bit for bit, the
- *   decimal point '.' under a German locale; 400 random strings (commas,
- *   quotes, CR, LF, UTF-8, four kinds of invalid UTF-8) read back with
- *   U+FFFD for each bad byte; a session's rows equal to format_row(),
- *   writes refused before update(); 34 refusals; a write function that
- *   fails once; a UTF-8 file name read after each row while open, and its
- *   sidecar. examples/trials/save_rows.c --sim reads its file back.
- *   Mutations: 25 data-writer mutants in tests/mutate/trials.toml, all
- *   killed (74 of 74 in the file, MinGW gcc 16.1, after the merge onto
- *   v0.3.0). Cost per 26-column row (Iris Xe laptop, AC,
- *   measurement lock, examples/trials/bench.c, median, gcc 16.1 -O2 /
- *   MSVC 19.44 /O2): formatting 4.2 / 1.9 us, with the write to the OS
- *   (YTR_FLUSH_ROW) 15.2 / 14.3 us, with the sync to disk
- *   (YTR_FLUSH_SYNC) 1.67 / 1.71 ms. docs/trials.md has the p99 and
- *   maxima.
- *   v0.2.1 STATUS, kept as written: the jitter release, built and run as
- *   v0.2.0 below (gcc 16.1 C11, C99, C++17; MSVC 19.44 C and C++17; WSL2
- *   gcc 11.4 C11 and C++17 under ASan and UBSan; YTR_MAX_TRIALS 256) and
- *   at YTR_MAX_JITTERS 1. The 600 v0.1.1 pins and 320 new v0.2.0 pins
- *   (tests/adapt/trials_pins_v02.h: 16 v0.2 designs x 20 seeds, made
- *   by v0.2.0) match on every build, so no earlier draw moved.
- *   The jitter draws are integer arithmetic: golden digests of 200000
- *   draws of each of six kinds (tests/adapt/trials_jitter_golden.h)
- *   match under MinGW gcc 16.1 -O0 to -Ofast -march=native
- *   -ffp-contract=fast, MSVC 19.44 /Od to /O2 /arch:AVX2 /fp:fast, WSL gcc
- *   11.4 -O2 to -Ofast -march=native and under ASan and UBSan, each with
- *   and without the compilers' 128-bit types, and in the Python binding;
- *   CI checks them on Linux, macOS arm64, MSVC and MinGW and builds
- *   tests/adapt/trials_jitter_repro.c at -O3 native and -Ofast. The
- *   fixed-point -ln(1 - u) is within 0.71 x 2^-58 of mpmath over 1000000
- *   values (tests/compare/trials_jitter_ref.py). tests/adapt/
- *   trials_test_jitter.h also checks every refusal by name; values
- *   at fixed variates and the frame ends; each distribution against its
- *   CDF (200000 draws each, the snapped exponential 1000000; worst
- *   chi-square at 0.80 of its bound) and the truncated mean; 20000 random
- *   snaps inside their intervals; the draw order against a logged
- *   generator; no draw for the pending trial; restore() and save/load
- *   (format 3) reproducing every draw and data line; per-condition
- *   columns; the rules text round trip. Measured per-frame hazard of the
- *   exponential snapped to 60 Hz, 0.5 to 2.0 s, scale 0.4: within 6.2 % of
- *   flat up to 0.8 s (truncation alone accounts for 5.2 %), within 4.4 %
- *   of the truncated geometric's exact hazard; flat per-frame hazard x 60
- *   = 2.4486/s against 1/s = 2.5/s. Fuzzed (tests/fuzz/trials_fuzz.c,
- *   jitter seeds added) under MSVC libFuzzer with ASan: 9,003,538 inputs
- *   in 1201 s, then 4,221,162 in 601 s on the integer version, no crash;
- *   the 2495 corpus files replayed on Linux under ASan and UBSan, no
- *   report. Mutations: tests/mutate/trials.toml, 47 of 47 killed (18 for
- *   jitter). Python binding 156 tests; MEX test_mex.m in MATLAB R2023a and
- *   Octave 10.1. Costs measured (Iris Xe laptop, AC, measurement lock,
- *   examples/trials/bench.c, medians, gcc 16.1 -O2 / MSVC 19.44 /O2): one
- *   ytr_jitter_draw() 66 / 54 ns uniform snapped, 82 / 109 ns
- *   exponential snapped, 32 / 62 ns exponential, 12 / 16 ns choice;
- *   next() + update() with 4 jitters mean 0.16 / 0.20 us, worst 5.2 / 4.8
- *   us. A design without jitters runs as fast as under v0.2.0 (an
- *   interleaved A/B of open(), docs/trials.md).
- *   v0.2.0 STATUS, kept as written: built and run on Windows 11 with MinGW-w64
- *   gcc 16.1 as C11, C99 and C++17 under -Wall -Wextra -Wpedantic -Wshadow
- *   -Werror and with MSVC 19.44 under /W4 /WX, in its default C dialect and
- *   as /std:c++17; on Linux (WSL2) with gcc 11.4 as C11 and C++17 under
- *   -fsanitize=address,undefined -fno-sanitize-recover=all with no
- *   diagnostic; and at YTR_MAX_TRIALS 256. The extra gcc 11.4 warnings
- *   and the clang 11.1 builds of v0.1.1 (below) were not repeated for
- *   v0.2; CI's compilers give that verdict.
- *   v0.1 behavior: tests/adapt/trials_pins.h holds the hashes of 600
- *   v0.1.1 sessions (30 designs x 20 seeds: schedule, history, tallies,
- *   records, format lines, snapshot bytes); all 600 match on gcc, MSVC and
- *   Linux gcc. Both v0.1 examples print what v0.1.1 printed but the
- *   version token.
- *   v0.2 checks (tests/adapt/trials_test_v02.h): a table as the
- *   conditions, its names and texts in the data line; ORDER_LIST played as
- *   given; WITH_REPLACEMENT counts against three weight sets (worst
- *   chi-square at 0.20 of its 99.9 % bound), pairs independent (1.3 on 8
- *   df), and a variate on a running sum never drawing a zero-weight row;
- *   subsets uniform (2-subsets of 5: 13.8 on 9 df); Latin and Williams
- *   squares for n = 1..64, every row, position and adjacent pair; BLOCKED
- *   groups in Williams order for 8 participants, a RANDOM group order
- *   uniform (3.1 on 5 df), LIST, ALTERNATE cycling exactly under a repair;
- *   units: 200 seeds of followed_by with max_run, re-queues and blocks, 0
- *   broken pairs (at most 69 repair moves), 0 units split by a track, the
- *   order uniform over the 6 valid orders (7.4 on 5 df) and a free
- *   trial's slot uniform; balance: exact pair counts on 1600 orders of 8
- *   designs with and without the lead-in, uniform over all balanced orders
- *   of 3 levels (216 seen of 216, 183.0 on 215 df; without self pairs 18
- *   of 18, 19.7 on 17 df); the rules text giving the same schedule as the
- *   C calls, format_rules() pasting back, OpenSesame's lines, 14 error
- *   messages; snapshot format 2 saved and loaded at every third cut of
- *   units, groups and balance sessions, identical to the uninterrupted run;
- *   a digest of v0.2 sessions, identical on gcc (C11, C99, C++17), MSVC (C,
- *   C++17) and Linux gcc.
- *   Fuzzed: tests/fuzz/trials_fuzz.c (rules text, open, a run with
- *   re-queues, breaks, the format functions, a save and a load) under MSVC
- *   libFuzzer with ASan, 9,734,743 inputs in 1351 s, no crash; the 1383
- *   corpus files replayed on Linux under ASan and UBSan, C11 and C++17,
- *   with no report. Mutations: 29 in tests/mutate/trials.toml, all
- *   killed. Python binding: 152 tests,
- *   including the parser against Python's csv module and float(). MEX:
- *   test_mex.m passes in MATLAB R2023a and Octave 10.1.
- *   Costs measured (Iris Xe laptop, AC, measurement lock, 2026-10-07,
- *   examples/trials/bench.c, 21 rounds, medians, gcc 16.1 -O2 / MSVC
- *   19.44 /O2) for open() of a 10,000-row table: file order 0.02 / 0.02
- *   ms, FULL_RANDOM 0.04 / 0.04, CONSTRAINED max_run 3 1.82 / 1.54, units
- *   with max_run 3 5.02 / 7.03, 10,000 draws with replacement 0.73 / 1.33,
- *   a 5,000-row subset 0.14 / 0.14, balance over 8 levels 0.26 / 0.30,
- *   8 BLOCKED groups in Williams order with max_run 3 1.79 / 1.73; the
- *   worst next() + update() of 54,034 in a units session with re-queues
- *   19.0 / 2.2 us. docs/trials.md has the ranges.
- *   What is NOT done (v0.2): no run on macOS or big-endian hardware; the
- *   unit repair is measured to be biased under extra rules (docs/
- *   trials.md), less than a rule-based repair; balance is first order
- *   only and refuses tracks, groups, units and rules on its own factor.
- *   v0.1.1 STATUS, kept as written: built and run on Linux (WSL2) with
- *   gcc 11.4 as C99, C11 and C++17 under -Wall -Wextra -Wpedantic
- *   -Wshadow -Werror, and under -fsanitize=address,undefined
- *   -fno-sanitize-recover=all with no diagnostic; on Windows 11 with MSVC
- *   19.44 under /W4 /WX, in its default C dialect and as /std:c++17. The
- *   header, its test and both
- *   examples also build at -O2 and -O3 under gcc 11.4 with
- *   -Warray-bounds=2 -Wstringop-overflow=4 -Wmaybe-uninitialized
- *   -Waggressive-loop-optimizations -Wnull-dereference added, and under
- *   clang 11.1 as C11, C99 and C++17, all with -Werror; the newer gcc 13,
- *   gcc 16 and clang 18 of CI were not available locally, so their verdict
- *   is CI's. Both examples print byte for
- *   byte the same on the two compilers, and the test prints the same
- *   apart from its timings.
- *   tests/adapt/trials_test.c runs at YTR_MAX_TRIALS 256 and at the
- *   default 4096 and checks: the factorial index round trip; the orders'
- *   properties over 400 seeds (SEQUENTIAL identical to PsychoPy's order,
- *   RANDOM one of each row per repetition, FULL_RANDOM exact counts and a
- *   first slot near uniform, weighted repetitions) and the Fisher-Yates
- *   draw order against a hand trace; every constraint rule on every
- *   repaired order of eight designs x 200 seeds, by a checker written
- *   separately from the header's, including block-clipped windows and
- *   runs; the failure message on impossible designs; track interleaving
- *   at rates 0.5 and 1 and 0 (rejected with conditions), round robin
- *   against a hand trace, weights, and that a finished track is never
- *   picked or asked again; practice and warmup flags, blocks and tallies;
- *   re-queues with and without a gap, and 760 random re-queues under a
- *   no-repeat rule with no unflagged violation in the realized order;
- *   ytr_mark_break() ending a run; tallies against a hand count;
- *   ytr_restore() reproducing history, schedule, tallies, records and
- *   the generator's position bit for bit, with and without tracks;
- *   ytr_save() at 42 cut points (with and without a pending trial)
- *   then ytr_load() into a garbage-filled handle and finishing,
- *   compared bit for bit with the uninterrupted run, snapshot bytes
- *   included; every load refusal; every rejected desc; YTR_ERR_FULL;
- *   the format functions against fixed strings.
- *   Compared with PsychoPy's psychopy.data.TrialHandler and TrialHandlerExt
- *   through the Python binding (tests/compare/compare_trials_psychopy.py),
- *   on the same condition lists over 100 seeds per design. The two use
- *   different generators, so random orders are compared by the properties
- *   each promises: SEQUENTIAL is identical to PsychoPy's order; under RANDOM
- *   every repetition is one block holding each condition once, on both
- *   sides; FULL_RANDOM and weighted FULL_RANDOM give exact counts per
- *   condition on both sides. The weighted SEQUENTIAL orders differ by
- *   design (PsychoPy runs a row's copies back to back, this header cycles
- *   the rows); the script reports that and does not fail on it.
- *   What is NOT done: no run on macOS or big-endian hardware, so the
- *   snapshot's portability is by construction, not by test; no loading
- *   of a snapshot written by another compiler; the constraint repair's
- *   success rate is measured only on the designs in the test, and a
- *   tight design can still need a larger desc.max_swaps. Nothing here is
- *   a timing measurement of a real session. A -DYTR_API=static build
- *   needs a translation unit that calls every function, or
- *   -Wno-unused-function.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -1701,7 +1270,7 @@ extern "C" {
 #define YTR_MAX_FACTORS      8
 #define YTR_MAX_CONSTRAINTS 16
 #define YTR_MAX_TRACKS      16
-/* Jitters per session (v0.2.1): each costs 8 bytes per trial in the
+/* Jitters per session: each costs 8 bytes per trial in the
  * handle, so a session that needs fewer may define it lower. */
 #ifndef YTR_MAX_JITTERS
 #define YTR_MAX_JITTERS      4
@@ -1709,11 +1278,11 @@ extern "C" {
 #define YTR_MAX_JITTER_VALUES 32   /* values of one CHOICE jitter        */
 #define YTR_MAX_JITTER_NAME   31   /* bytes of a jitter's name           */
 #define YTR_JITTER_MAX_NS ((int64_t)1000000000000000)  /* 1e6 s, the longest duration */
-/* A jitter's rate_num that means "the session's display rate" (v0.6):
+/* A jitter's rate_num that means "the session's display rate":
  * desc.display_rate_num / display_rate_den, which the caller sets from the
  * screen after ytr_rules() (rules text: rate=display). */
 #define YTR_RATE_DISPLAY    (-1)
-/* Variables drawn per trial (v0.6): each costs 2 KB in the handle and
+/* Variables drawn per trial: each costs 2 KB in the handle and
  * nothing per trial, since a draw is a function of the seed and the trial. */
 #define YTR_MAX_VARS          4
 #define YTR_MAX_VAR_VALUES   32    /* values of one variable              */
@@ -1740,7 +1309,7 @@ extern "C" {
 #define YTR_ERR_CLOSED  (-3)
 #define YTR_ERR_ORDER   (-4)
 #define YTR_ERR_FULL    (-5)
-#define YTR_ERR_IO      (-6)  /* the data file could not be written (v0.4) */
+#define YTR_ERR_IO      (-6)  /* the data file could not be written */
 
 #define YTR_INVALID     (-1)  /* an outcome that is no response           */
 #define YTR_REQUEUE     (-2)  /* the outcome ytr_requeue() records, and
@@ -1761,8 +1330,8 @@ typedef enum ytr_order {
     YTR_ORDER_RANDOM,        /* shuffled within each repetition          */
     YTR_ORDER_FULL_RANDOM,   /* one shuffle over everything              */
     YTR_ORDER_CONSTRAINED,   /* FULL_RANDOM repaired to the constraints  */
-    YTR_ORDER_LIST,          /* desc.order_list, as given (v0.2)         */
-    YTR_ORDER_WITH_REPLACEMENT /* desc.draws independent draws (v0.2)    */
+    YTR_ORDER_LIST,          /* desc.order_list, as given                */
+    YTR_ORDER_WITH_REPLACEMENT /* desc.draws independent draws           */
 } ytr_order;
 
 typedef enum ytr_interleave {
@@ -1776,7 +1345,7 @@ typedef enum ytr_rule {
     YTR_RULE_MIN_GAP,
     YTR_RULE_NO_TRANSITION,
     YTR_RULE_FIRST_NOT,
-    /* v0.2. Structural: they shape the order and are never repaired. */
+    /* Structural: they shape the order and are never repaired. */
     YTR_RULE_FOLLOWED_BY,    /* every `level` directly followed by a `level2` */
     YTR_RULE_PRECEDED_BY,    /* every `level` directly preceded by a `level2` */
     YTR_RULE_CHUNK,          /* contiguous rows with one value: one unit      */
@@ -1819,7 +1388,7 @@ YTR_API ytr_constraint  ytr_max_in_window(int factor, int level, int window, int
 YTR_API ytr_constraint  ytr_min_gap(int factor, int level, int gap);
 YTR_API ytr_constraint  ytr_no_transition(int factor, int from_level, int to_level);
 YTR_API ytr_constraint  ytr_first_not(int factor, int level);
-/* v0.2 structural rules; see STRUCTURE. */
+/* Structural rules; see STRUCTURE. */
 YTR_API ytr_constraint  ytr_followed_by(int factor, int level, int next_level);
 YTR_API ytr_constraint  ytr_preceded_by(int factor, int level, int prev_level);
 YTR_API ytr_constraint  ytr_chunk(int factor);
@@ -1827,7 +1396,7 @@ YTR_API ytr_constraint  ytr_balance(int factor);
 YTR_API ytr_constraint  ytr_balance_no_repeat(int factor);
 YTR_API ytr_constraint  ytr_balance_flags(int factor, int flags);
 
-/* Groups (v0.2): the levels of one factor as an outer order; see GROUPS. */
+/* Groups: the levels of one factor as an outer order; see GROUPS. */
 typedef enum ytr_group_mode {
     YTR_GROUPS_NONE = 0,
     YTR_GROUPS_BLOCKED,      /* each group's trials together; a group is a block */
@@ -1858,7 +1427,7 @@ typedef struct ytr_group_desc {
  * or a NULL out. See LATIN SQUARES. */
 YTR_API int ytr_latin(int n, int row, bool balanced, int* out);
 
-/* --- jitter (v0.2.1) --------------------------------------------------- */
+/* --- jitter ------------------------------------------------------------ */
 
 typedef enum ytr_jitter_dist {
     YTR_JITTER_UNIFORM = 0,      /* [lo, hi]                                */
@@ -1907,7 +1476,7 @@ YTR_API ytr_jitter_value ytr_jitter_map(const ytr_jitter_desc* j, double u);
 /* One call of rng(ctx), then ytr_jitter_map(). */
 YTR_API ytr_jitter_value ytr_jitter_draw(const ytr_jitter_desc* j, ytr_rng_fn rng, void* ctx);
 
-/* --- variables (v0.6) --------------------------------------------------- */
+/* --- variables ---------------------------------------------------------- */
 
 /* A categorical value drawn per trial from the trial's own stream
  * (VARIABLES): one of n_values texts, each equally likely; repeat a value to
@@ -1917,7 +1486,7 @@ typedef struct ytr_var_desc {
     const char*        name;      /* data-line column; [A-Za-z_][A-Za-z0-9_]* */
     const char* const* values;    /* 1 to YTR_MAX_VAR_VALUES UTF-8 texts      */
     int                n_values;
-    /* v0.8: a walk (VARIABLES, A WALK); 0 = a choice */
+    /* a walk (VARIABLES, A WALK); 0 = a choice */
     int                kind;      /* ytr_var_kind                             */
     double             step;      /* above 0, below half the box's diagonal   */
     double             lo_x, hi_x, lo_y, hi_y;   /* the closed box             */
@@ -1986,7 +1555,7 @@ typedef struct ytr_desc {
     void*             rng_ctx;
     void*             records;       /* record_size x YTR_MAX_TRIALS     */
     size_t            record_size;   /* 0 = no records                     */
-    /* v0.2. Zero is "not used" for each. */
+    /* FORMAT 2 FIELDS. Zero is "not used" for each. */
     const ytb_table* table;        /* rows = conditions, columns = factors */
     const int*        order_list;    /* ORDER_LIST: rows in run order       */
     int               n_order_list;
@@ -1995,10 +1564,10 @@ typedef struct ytr_desc {
     const double*     weights;       /* WITH_REPLACEMENT: per row; NULL = equal */
     int               subset;        /* k rows without replacement; 0 = all */
     ytr_group_desc  groups;
-    /* v0.2.1: a duration drawn per trial for each (JITTER). */
+    /* a duration drawn per trial for each (JITTER) */
     ytr_jitter_desc jitters[YTR_MAX_JITTERS];
     int               n_jitters;
-    /* v0.6. Zero is "not used" for each. */
+    /* VARIABLES. Zero is "not used" for each. */
     uint64_t          seed;          /* the trial streams' seed (VARIABLES)  */
     ytr_var_desc      vars[YTR_MAX_VARS]; /* a value drawn per trial for each */
     int               n_vars;
@@ -2041,7 +1610,7 @@ typedef struct ytr_trial {
 #define YTR_FLAG_FIRST_IN_BLOCK 32
 #define YTR_FLAG_VIOLATION      64  /* ran against a constraint because
                                        * nothing else could; see CONSTRAINTS */
-#define YTR_FLAG_LEADIN        128  /* the lead-in of a balanced order (v0.2) */
+#define YTR_FLAG_LEADIN        128  /* the lead-in of a balanced order */
 
 /* A jitter as the handle keeps it: name and values copied, columns
  * resolved to indices (-1 for none). Internal. */
@@ -2059,7 +1628,7 @@ typedef struct ytr__var {
     char    name[YTR_MAX_JITTER_NAME + 1];
     int     n_values;
     char    text[YTR_MAX_VAR_VALUES][YTR_MAX_VAR_TEXT + 1];
-    int     kind;                       /* v0.8: ytr_var_kind               */
+    int     kind;                       /* ytr_var_kind                     */
     double  walk[7];                    /* step, lo_x, hi_x, lo_y, hi_y, x0, y0 */
 } ytr__var;
 
@@ -2099,9 +1668,9 @@ typedef struct ytr_trials {
     int32_t     tally_pos[YTR_MAX_CONDITIONS]; /* outcome == 1, the common
                                                   * case, kept O(1)         */
     char        error[256];
-    /* v0.2 */
-    bool        v2;                           /* a v0.2 schedule feature is
-                                               * used: snapshot format 2    */
+    /* FORMAT 2 FIELDS */
+    bool        v2;                           /* a format 2 field is used:
+                                               * snapshot format 2          */
     bool        units;                        /* structural rules made units */
     bool        has_leadin;
     int         n_fac;                        /* factors: table columns or
@@ -2115,17 +1684,17 @@ typedef struct ytr_trials {
     const unsigned char* col_lev[YTB_MAX_COLUMNS]; /* table level bytes   */
     int16_t     aux[YTR_MAX_CONDITIONS];    /* group order at open        */
     int16_t     work[2][YTR_MAX_TRIALS];    /* scratch, never state       */
-    /* v0.2.1: jitters, copied at open (names, values, columns resolved) */
+    /* jitters, copied at open (names, values, columns resolved) */
     int         n_jit;
     ytr__jit  jit[YTR_MAX_JITTERS];
     int64_t     jit_raw[YTR_MAX_TRIALS][YTR_MAX_JITTERS]; /* per trial:
                                                * nanoseconds, or the frame
                                                * count when the jitter snaps */
-    /* v0.6: variables and the trial streams' seed (desc.seed) */
+    /* variables and the trial streams' seed (desc.seed) */
     bool        v6;                           /* vars or a seed: format 5   */
     int         n_var;
     ytr__var    var[YTR_MAX_VARS];
-    /* v0.8: each walk's last point (A WALK) */
+    /* each walk's last point (A WALK) */
     bool        v8;                           /* a walk: format 6           */
     bool        walk_failed;                  /* next()'s error is the walk's */
     int         walk_at[YTR_MAX_VARS];        /* the trial of walk_pt, or -1 */
@@ -2243,7 +1812,7 @@ YTR_API int ytr_format_meta(const ytr_trials* t, char* buf, size_t cap);
  * snprintf semantics. */
 YTR_API int ytr_format_rules(const ytr_trials* t, char* buf, size_t cap);
 
-/* --- rules text (v0.2) ------------------------------------------------- */
+/* --- rules text -------------------------------------------------------- */
 
 typedef struct ytr_rules_desc {
     const char*        text;        /* the rules, UTF-8                      */
@@ -2277,7 +1846,7 @@ YTR_API bool   ytr_open_saved(ytr_trials* t, const ytr_desc* desc, const void* b
  * or YTR_ERR_*; SAVING, REPLAY AND RESUME gives the limits. */
 YTR_API int ytr_restore(ytr_trials* t, const int* outcomes, const void* records, int n);
 
-/* --- jitter values (v0.2.1) ------------------------------------------- */
+/* --- jitter values ---------------------------------------------------- */
 
 /* Jitter j of trial i (ytr_trial_info.index): nanoseconds and, for a
  * jitter that snaps, whole frames. Invalid i or j: ns -1, frames -1. */
@@ -2285,7 +1854,7 @@ YTR_API ytr_jitter_value ytr_jitter(const ytr_trials* t, int i, int j);
 /* The index of the jitter named `name`, or -1. */
 YTR_API int ytr_jitter_index(const ytr_trials* t, const char* name);
 
-/* --- variables and trial streams (v0.6) -------------------------------- */
+/* --- variables and trial streams --------------------------------------- */
 
 /* Variable j of trial i (ytr_trial_info.index): the index of its value in
  * desc.vars[j].values, or YTR_ERR_ARG / YTR_ERR_CLOSED. Defined once next()
@@ -2305,7 +1874,7 @@ YTR_API int ytr_var_index(const ytr_trials* t, const char* name);
  * (VARIABLES). 0 for a closed handle or a trial not handed out. */
 YTR_API uint64_t ytr_trial_seed(const ytr_trials* t, int i);
 
-/* --- data file (v0.4.0) ------------------------------------------------ */
+/* --- data file --------------------------------------------------------- */
 
 /* A column's type: the C type it reads and how it is written (DATA FILE). */
 typedef enum ytr_col_type {
@@ -2377,7 +1946,7 @@ typedef struct ytr_data_desc {
 #ifndef YTR_DATA_BUF
 #define YTR_DATA_BUF 8192         /* the row buffer: rows longer are split  */
 #endif
-/* All columns of a file, the session's included (v0.6: 256, was 64). Each
+/* All columns of a file, the session's included. Each
  * costs 104 bytes in the writer; a build that needs fewer may define it
  * lower. Above ysp/table.h's bound the file would not read back. */
 #ifndef YTR_DATA_MAX_COLS
@@ -2432,18 +2001,18 @@ YTR_API const char* ytr_data_error(const ytr_data* w);
  * TIME_NS column answers to its declared name too (rt_ns for rt_s). */
 YTR_API int ytr_data_col(const ytr_data* w, const char* name);
 /* Whether caller column `col` takes its value from ytr_data_set_*()
- * (YTR_COL_SET), not from the row struct or a fixed text (v0.7). false for
+ * (YTR_COL_SET), not from the row struct or a fixed text. false for
  * an index out of range and a writer that is not open. Another header's
  * adapter (ysp/response.h's yrsp_data_set()) asks it before it sets a
  * column of the caller's file. */
 YTR_API bool ytr_data_col_settable(const ytr_data* w, int col);
 /* Append `lines` (key=value lines) to the sidecar now, before the line
- * finish() writes (v0.7): what is known only at the end, a device's
+ * finish() writes: what is known only at the end, a device's
  * counters. A missing final newline is added. Returns 0, or YTR_ERR_ARG
  * (no sidecar, NULL lines), YTR_ERR_CLOSED or YTR_ERR_IO, with
  * ytr_data_error() set; the CSV is not affected. */
 YTR_API int ytr_data_meta(ytr_data* w, const char* lines);
-/* Append the one line key=value to the sidecar now (v0.7.1), as
+/* Append the one line key=value to the sidecar now, as
  * ytr_data_meta() does: ytr_data_meta_kv(&data, "screen_end", line) for
  * the describe line at the end. YTR_ERR_ARG also for an empty key, a key
  * with '=' or a line break, and a value with a line break: each would make
@@ -2532,15 +2101,15 @@ extern int fileno(FILE* f);
 #endif
 
 #define YTR__DEFAULT_SWAPS 100000
-#define YTR__SNAP_FORMAT   1u   /* a v0.1 desc            */
-#define YTR__SNAP_FORMAT2  2u   /* a desc with v0.2 fields */
-#define YTR__SNAP_FORMAT4  4u   /* a desc with jitters (v0.3.0): format 2
+#define YTR__SNAP_FORMAT   1u   /* a desc with none of the below */
+#define YTR__SNAP_FORMAT2  2u   /* a desc with format 2 fields */
+#define YTR__SNAP_FORMAT4  4u   /* a desc with jitters: format 2
                                    * plus the jitters (ns) and their draws.
-                                   * Format 3 was v0.2.1's, in f64 seconds. */
-#define YTR__SNAP_FORMAT6  6u   /* a desc with a walk (v0.8): format 5
+                                   * Format 3, in f64 seconds, is refused. */
+#define YTR__SNAP_FORMAT6  6u   /* a desc with a walk: format 5
                                     * with each variable's kind and the
                                     * walks' last points */
-#define YTR__SNAP_FORMAT5  5u   /* a desc with variables or a seed (v0.6):
+#define YTR__SNAP_FORMAT5  5u   /* a desc with variables or a seed:
                                    * format 4 plus the seed and the variables */
 
 /* break_pending bits: the flag goes on the next trial of any kind, the
@@ -2690,7 +2259,7 @@ YTR_API ytr_jitter_desc ytr_frames(ytr_jitter_desc j, int rate_num, int rate_den
     return j;
 }
 
-/* --- variables and trial streams (v0.6) ---------------------------------- */
+/* --- variables and trial streams ----------------------------------------- */
 
 YTR_API ytr_var_desc ytr_var_choice(const char* name, const char* const* values, int n) {
     ytr_var_desc v;
@@ -2860,9 +2429,9 @@ static int64_t ytr__s_to_ns(double x) {
     return (int64_t)ytr__shr_round(ytr__mul64(m, 1000000000u), 1075 - e);
 }
 
-/* Seconds from a file, a table cell or a binding to nanoseconds, the way
- * v0.2.1 read every duration, so the draws did not move when the desc went
- * to nanoseconds. -1 (which every check refuses) for a value that is not
+/* Seconds from a file, a table cell or a binding to nanoseconds, to the
+ * nearest, ties up (JITTER); the jitter digests in the test pin this
+ * rounding. -1 (which every check refuses) for a value that is not
  * finite or not in [0, YTR_JITTER_MAX_NS]. */
 static int64_t ytr__s_ns(double x) {
     if (!ytr__finite(x) || x < 0.0 || x > 1.0e6) return -1;
@@ -3435,7 +3004,7 @@ static int ytr__repair(ytr_trials* t, int16_t* seq, int n, int bs, int* at) {
     }
 }
 
-/* --- v0.2: sampling, groups, units, balance ---------------------------- */
+/* --- sampling, groups, units, balance ---------------------------------- */
 
 /* Slot bits of schedule_flags beside YTR_FLAG_REQUEUED; never copied into
  * the history except LEADIN, which becomes YTR_FLAG_LEADIN. */
@@ -3455,7 +3024,7 @@ static bool ytr__structural(ytr_rule r) {
     return r == YTR_RULE_FOLLOWED_BY || r == YTR_RULE_PRECEDED_BY || r == YTR_RULE_CHUNK;
 }
 
-/* Does the desc use anything v0.2 added? Then the snapshot is format 2. */
+/* Does the desc use a format 2 field? Then the snapshot is format 2. */
 static bool ytr__is_v2(const ytr_desc* d) {
     int i;
     if (d->table || d->order == YTR_ORDER_LIST || d->order == YTR_ORDER_WITH_REPLACEMENT ||
@@ -3467,7 +3036,8 @@ static bool ytr__is_v2(const ytr_desc* d) {
     return false;
 }
 
-/* Does open() need the v0.2 builder (anything but the v0.1 orders)? */
+/* Does open() need the extended builder (LIST, WITH_REPLACEMENT, a subset,
+ * groups, a structural or balance rule)? A table alone does not. */
 static bool ytr__needs_build2(const ytr_desc* d) {
     int i;
     if (d->order == YTR_ORDER_LIST || d->order == YTR_ORDER_WITH_REPLACEMENT || d->subset ||
@@ -3478,7 +3048,7 @@ static bool ytr__needs_build2(const ytr_desc* d) {
     return false;
 }
 
-/* Does next() need the v0.2 run-time path (units, groups, a lead-in)? */
+/* Does next() need the extended run-time path (units, groups, a lead-in)? */
 static bool ytr__run2(const ytr_trials* t) {
     return t->units || t->has_leadin || t->desc.groups.mode != YTR_GROUPS_NONE;
 }
@@ -3867,7 +3437,7 @@ static int ytr__repair_units(ytr_trials* t, int16_t* seq, uint8_t* fl, int lo, i
     }
 }
 
-/* The v0.1 swap repair on seq[lo, hi) with one more condition on a
+/* The swap repair (CONSTRAINTS) on seq[lo, hi) with one more condition on a
  * partner: when pf != YTR__ALL, it must have the same level of factor pf
  * (the balanced factor, or the group factor of ALTERNATE groups), so the
  * swap keeps every transition or the group cycle. bs > 0 cuts segments
@@ -3917,7 +3487,7 @@ static int ytr__repair_pred(ytr_trials* t, int16_t* seq, int lo, int hi, int bs,
 #undef YTR__SEG
 }
 
-/* A repair's failure message, as v0.1 words it. */
+/* A repair's failure message, as CONSTRAINTS words it. */
 static bool ytr__repair_fail(ytr_trials* t, int v, int at) {
     ytr__str s;
     char what[96];
@@ -4069,9 +3639,9 @@ static int ytr__balance(ytr_trials* t, const int32_t* cnt, const ytr_constraint*
     return e + p;
 }
 
-/* --- the v0.2 builder ---------------------------------------------------- */
+/* --- the extended builder ------------------------------------------------ */
 
-/* Any rule the repair checks (the v0.1 five)? */
+/* Any rule the repair checks (the five of CONSTRAINTS)? */
 static bool ytr__has_rules(const ytr_trials* t) {
     int ci;
     for (ci = 0; ci < ytr__nci(t); ci++)
@@ -4355,9 +3925,9 @@ static bool ytr__check_constraint(ytr_trials* t, const ytr_desc* d, int ci, int 
     return true;
 }
 
-/* FNV-1a 64 over v0.2 arrays the handle does not keep (weights, the order
- * list, the group list), so a snapshot can check that load() was given the
- * same ones. */
+/* FNV-1a 64 over the format 2 arrays the handle does not keep (weights,
+ * the order list, the group list), so a snapshot can check that load() was
+ * given the same ones. */
 static uint64_t ytr__mix_in(uint64_t h, uint64_t v) {
     int i;
     for (i = 0; i < 8; i++) {
@@ -4972,7 +4542,7 @@ static bool ytr__setup(ytr_trials* t, const ytr_desc* d) {
     t->desc = *d;
     /* The handle holds copies; clearing the pointers makes any later read
      * of the caller's arrays a crash in testing, not a silent dependency.
-     * The v0.2 arrays are read at open and summarized in aux_hash. */
+     * The format 2 arrays are read at open and summarized in aux_hash. */
     t->desc.cond_reps = NULL;
     t->desc.warmup_conditions = NULL;
     t->desc.order_list = NULL;
@@ -5284,7 +4854,7 @@ static int ytr__block_end(const ytr_trials* t, int pos) {
     return n;
 }
 
-/* next() for a session with units, groups or a lead-in. The v0.1 rules,
+/* next() for a session with units, groups or a lead-in. ytr_next()'s rules,
  * plus: inside a unit, the next trial of the unit runs (no track trial, no
  * draw, no forward move, no block start); a block starts at a group's
  * first slot (BLOCKED) or at the first unit start at or after each
@@ -5559,7 +5129,8 @@ static int ytr__mark_break(ytr_trials* t) {
 /* requeue() for a session with units, groups or a lead-in: a copy of the
  * whole unit, inserted at a unit boundary (inside the BLOCKED group's
  * block), at or after requeue_gap and the unit's end. Draws: with a gap,
- * one index draw among those boundaries (as v0.1 draws among slots). */
+ * one index draw among those boundaries (as RANDOMNESS step 7 draws among
+ * slots). */
 static int ytr__requeue2(ytr_trials* t, ytr_trial* h) {
     const ytr_desc* d = &t->desc;
     int np = ytr__clamp(d->n_practice, YTR_MAX_TRIALS), cur, us, ue, len, left, hi, p, lo, m, k, j;
@@ -7276,7 +6847,7 @@ static void ytr__put_desc(ytr__w* w, const ytr_trials* t) {
     ytr__put_i32(w, d->requeue_gap, "requeue_gap");
     ytr__put(w, (uint64_t)d->record_size, 8, "record_size");
     if (ytr__snap_format(t) >= YTR__SNAP_FORMAT2) {
-        /* Format 2: what v0.2 added. The arrays the handle does not keep
+        /* Format 2: the format 2 fields. The arrays the handle does not keep
          * (weights, the order list, the group list) are checked by hash. */
         ytr__put(w, d->table ? ytb_hash(d->table) : 0u, 8, "table");
         ytr__put_i32(w, t->n_cond, "table rows");
@@ -7689,7 +7260,7 @@ YTR_API int ytr_restore(ytr_trials* t, const int* outcomes, const void* records,
     return ytr__note_walk(t, ytr__restore(t, outcomes, records, n), 0, "ytr_restore");
 }
 
-/* --- data file (v0.4.0) ------------------------------------------------ */
+/* --- data file --------------------------------------------------------- */
 
 static bool ytr__dfail(ytr_data* w, const char* fmt, ...) {
     va_list ap;

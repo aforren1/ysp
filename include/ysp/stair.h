@@ -97,10 +97,15 @@
  *       wrong, right, wrong steps up at its third response in PAL_AMUD, which
  *       has counted two wrongs, and here only at the next wrong, because the
  *       right reset the count. The two agree whenever n_up or n_down is 1,
- *       which is every 1-up-N-down and N-up-1-down rule; see STATUS.
+ *       which is every 1-up-N-down and N-up-1-down rule (docs/adapt.md,
+ *       "Verification", has the replay against PAL_AMUD).
  *       1-up-1-down converges on 50%,
  *       1-up-2-down on 70.7%, 1-up-3-down on 79.4%, 1-up-4-down on 84.1%
  *       (Levitt 1971, Table 1; the value is 0.5^(1/n_down) for n_up = 1).
+ *       A finite step puts the track slightly above that value: a simulated
+ *       Weibull observer gives 0.7105 against 0.7071 for 1-up-2-down and
+ *       0.7970 against 0.7937 for 1-up-3-down. A smaller step gives a
+ *       smaller bias.
  *       Weighted up/down (Kaernbach 1991): when step_down_scale != 1 the
  *       down step is step * step_down_scale. With n_up = n_down = 1 the
  *       procedure converges on p = 1 / (1 + step_down_scale), so a
@@ -149,7 +154,7 @@
  *     applyInitialRule (default true there); off by default here, because
  *     it changes which reversals count, and the estimate section says how.
  *
- *   LIMITS (desc.min, desc.max)
+ *   LEVEL LIMITS (desc.min, desc.max)
  *     A proposed level is clamped to [min, max] when both are nonzero (or
  *     when desc.use_limits is set; see the desc). The clamp is on the
  *     rule's own level, so it does not accumulate: a staircase held at max
@@ -341,6 +346,21 @@
  *   observer and prints the track and the estimate against the truth.
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   - No estimator is a fit, and none gives a confidence interval. For a
+ *     fit, replay the history through ysp/quest.h or fit it offline.
+ *   - One handle is one staircase. Interleaving and blocking are the
+ *     caller's loop.
+ *   - No PEST, SIAM, UML, MOBS or running-fit rule (docs/adapt.md,
+ *     "Non-goals").
+ *   - The header measures no time and makes no timing claim.
+ *   - A -DYST_API=static build needs a translation unit that calls every
+ *     function, or -Wno-unused-function.
+ *   - The tests run on x86-64 (Linux, Windows, CI's macOS), on an M2 Mac
+ *     mini (arm64) and under Emscripten.
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Nothing to link but libm (-lm on Linux when not using a C++ driver).
@@ -350,103 +370,6 @@
  *
  *       cc -O2 -Iinclude -o stair_sim examples/stair/sim.c -lm
  *       cl /O2 /Iinclude examples\stair\sim.c
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.3.0 - snapshots: yst_save_size(), yst_save() and yst_open_saved(),
- *          in the form of ysp/quest.h's, so a resumed session no longer
- *          replays its updates (gap G12 of docs/experiment_format.md). And
- *          yst_params(), the table of the desc's fields for a loader's key
- *          check and a designer's panel (gap G6). Adds API; changes none.
- *          No rule changed.
- *   v0.2.0 - the repository conventions (README.md, Conventions). Breaks
- *          the API: yst_close() is new (it zeroes the handle; every open
- *          has a close), and a failed yst_update() now writes yst_error()
- *          as well as returning the code. The USAGE block zeroes the desc
- *          and sets fields, so it builds as C99 and C++17. No rule changed.
- *   v0.1.2 - documentation only. STATUS records the replay against
- *          Palamedes' PAL_AMUD, now done. The rule's counter sentence said
- *          "the counters reset on every step and on every change of
- *          direction", which could be read two ways; it now says what the
- *          code does (the opposite counter resets on every response, both on
- *          every step) and where that differs from PAL_AMUD. No code changed.
- *   v0.1.1 - version macros (YST_VERSION_MAJOR / MINOR / PATCH / STRING)
- *          and yst_version(), so a program can log which header it was
- *          built from. No behavior changed.
- *   v0.1 - first implementation. Defining YSP_STAIR_IMPLEMENTATION now
- *          compiles the library instead of failing. The manual gained the
- *          detail a specification could leave open and an implementation
- *          cannot: which step size the reversal trial itself takes (the new
- *          one, as in PsychoPy), the sign convention of YST_RULE_ASA and
- *          what its m_k counts, which recorded level each estimator
- *          averages, the order the stop criteria are tested in, and the
- *          rest of the descs yst_open() rejects. YST_EVENT_STEP now
- *          means "the rule stepped", not "the value changed", so a step
- *          held by a limit still reports one.
- *   v0.0 - specification. Declarations and the manual, no implementation.
- *
- *   STATUS: v0.3.0. See the end of this section for v0.3.0. Built and run on Linux (WSL2) with gcc 11.4 as C11, C99 and
- *   C++17 under -Wall -Wextra -Wpedantic -Wshadow -Werror, and once under
- *   -fsanitize=address,undefined -fno-sanitize-recover=all with no
- *   diagnostic. Also built and run on Windows 11 with MSVC 14.51 under
- *   /W4 /WX, both in its default (pre-C11) C dialect and as /std:c++17;
- *   every number the test prints is identical on the two compilers.
- *   tests/adapt/stair_test.c, at YST_MAX_TRIALS 128 and
- *   YST_MAX_REVERSALS 32, checks hand-derived tracks for 1-up-1-down,
- *   1-up-2-down, 1-up-3-down and 2-up-1-down (proposals, reversal indices,
- *   reversal levels), the step schedule, the initial rule, LIN / LOG / DB steps, the
- *   limits and every stop reason, the weighted rule, ASA, all four
- *   estimators, YST_ERR_FULL at YST_MAX_TRIALS, and every desc
- *   yst_open() is documented to reject. A simulated Weibull observer over
- *   204000 pooled trials puts the empirical proportion correct within 0.007
- *   of yst_convergence_p for 1-up-2-down (0.7105 against 0.7071),
- *   1-up-3-down (0.7970 against 0.7937) and a weighted 1-up-1-down (0.7565
- *   against 0.7500), against a 0.01 tolerance. All three sit ABOVE the
- *   target, which is the finite-step bias of the rule and not noise; shrink
- *   the step to shrink it.
- *   Replayed against Palamedes' PAL_AMUD through the MEX binding in MATLAB
- *   R2023a (tests/compare/compare_stair_palamedes.m), on fixed 80-trial
- *   response sequences: 1-up-2-down, 1-up-3-down, 2-up-1-down, a reversal
- *   stop, a weighted 1-up-1-down, limits, log10 steps and a caller-driven
- *   step schedule are identical, level for level and reversal for reversal.
- *   PAL_AMUD always applies the initial rule, so those descs set
- *   initial_rule. Two differences are documented rather than papered over.
- *   PAL_AMUD keeps the opposite-direction counter when a response causes no
- *   step, where this header resets it on every response; the two agree
- *   whenever n_up or n_down is 1 (see RULES). And a caller who changes
- *   Palamedes' step after the reversing update gives the reversal trial the
- *   OLD step, where this header, like PsychoPy, gives it the new one.
- *   PsychoPy's StairHandler is replayed too, through the Python binding
- *   (tests/compare/compare_stair_psychopy.py): on seven configurations
- *   (1-up-2-down and 1-up-3-down and 2-up-1-down, step schedules, the
- *   initial rule on and off, limits, linear, dB and log steps) no proposal
- *   differs on any trial, the reversal indices and levels are the same, and
- *   the estimates agree, the log and dB cases to 1e-15 because PsychoPy
- *   multiplies where this header adds in log units.
- *   v0.2.0 on 2026-10-10 (Windows 11, MSVC 19.44 /W4 /WX, C and C++17, and
- *   MinGW-w64 gcc -Werror): the test adds yst_close() on a zeroed handle,
- *   after a failed open and twice, and the messages a failed update leaves.
- *   v0.3.0 on 2026-10-21 (Windows 11, MSVC 19.44 /W4 /WX as C and C++17,
- *   MinGW-w64 gcc 16.1 -Werror, WSL2 gcc 11.4 under
- *   -fsanitize=address,undefined, emcc): the test checks every row of
- *   yst_params() against the desc field it names (by offsetof), each enum's
- *   values against the C enum, and each zero field against def, both as
- *   open() resolves it and as a 40-trial run. Snapshots cut at up to nine
- *   points in four configurations (LOG with a schedule, limits and the
- *   initial rule; weighted dB; ASA; a run past YST_MAX_TRIALS with more
- *   reversals than YST_MAX_REVERSALS) and resumed into a handle filled
- *   with garbage give the uninterrupted run's history, reversals, counters,
- *   estimates and final snapshot, byte for byte. Every truncation, a
- *   trailing byte, a wrong magic or format, crafted counters, history and
- *   reversals are refused with the handle closed; each of the 5,208
- *   single-bit flips of a 651-byte snapshot loads or is refused, none
- *   crashes. 16 of 16 mutants killed (tests/mutate/stair.toml).
- *   tests/fuzz/adapt_fuzz.c: see docs/adapt.md for its run.
- *   What is NOT done here: nothing here is a timing measurement. No
- *   estimator is a fit and none carries a confidence interval. A
- *   -DYST_API=static build needs a translation unit that calls every
- *   function, or -Wno-unused-function.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.

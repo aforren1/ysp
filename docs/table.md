@@ -22,7 +22,7 @@ in place.
 
 | Question | Decision | Why |
 |---|---|---|
-| A header of its own | Yes (coordinator, 2026-10-07) | Two readers (ysp/trials.h now, ysp/timeline.h and the pack tool later). ysp/trials.h requires it, as ysp/gfx.h requires ysp/color.h. |
+| A header of its own | Yes (coordinator) | Two readers (ysp/trials.h now, ysp/timeline.h and the pack tool later). ysp/trials.h requires it, as ysp/gfx.h requires ysp/color.h. |
 | One block for CSV and pack | Yes: position-independent, little-endian, 8-byte aligned sections, offsets not pointers | A pack entry is mapped and viewed with no copy; a parse result can be written to a pack unchanged. |
 | Every column categorical | Yes: levels are the distinct values in order of first appearance; a cell stores a 16-bit level | Constraints, tallies and the rules text name any column; 2 bytes per cell. |
 | Numeric levels | Equal values are one level; the level keeps its first text | "0.5" and "0.50" are one condition; data files show numbers as written. |
@@ -30,6 +30,9 @@ in place.
 | Number parser | Own, correctly rounded, no locale | `strtod` follows LC_NUMERIC. |
 | File I/O | Only with `YTB_STDIO` | Pure computation by default, as the user asked. |
 | Integers | int32 (coordinator) | Onsets in event files are numbers, not integers. |
+| The number parser's two-word path (128-bit product or division for exponents up to 27) | Kept | Without it, every 17-digit number took the big-integer path: 17 MB/s for a pandas-style column. With it, 170 MB/s (gcc 16.1) and 97 MB/s (MSVC 19.44), Iris Xe laptop ([The number parser](#the-number-parser), [Cost](#cost)). |
+| The view's hash and text check | A four-lane multiply-xor hash and one UTF-8 pass over the pool | FNV-1a and a `memchr` per text took 2.5 ms for the 2.1 MB strings block in indicative runs; the kept form takes 0.21 to 0.26 ms ([Cost](#cost)). |
+| The column bound | 256 columns, not unbounded | A trial row with many recorded stimuli passes 64. No bound would move the declared types into the arena and change the desc for every caller; 256 grows the desc by 3 KB and changes no block byte ([256 columns](#256-columns-v030)). |
 
 ## The number parser
 
@@ -254,8 +257,10 @@ table_test.c` pins the first two rows of the table.
 
 - No big-endian host: parse and view refuse with a message. No supported
   platform is big-endian.
-- No run on macOS.
+- No cost measured off x86-64. The tests run on an M2 Mac mini (arm64)
+  and on CI's macOS.
 - The hash finds corruption, not forgery; a pack from an untrusted source
   is checked for memory safety, not authenticity.
-- No `n/a` or other missing-value tokens (BIDS writes `n/a`): the pack
-  tool converts them.
+- No `n/a` or other missing-value tokens (BIDS writes `n/a`). The pack
+  tool does not convert them either (docs/pack.md lists BIDS `n/a` cells
+  as not built): write empty cells and set `allow_empty`.
