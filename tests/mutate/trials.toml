@@ -1,6 +1,8 @@
-# ysp/trials.h mutants: the v0.1 core (which the v0.1 pins must catch) and
-# the v0.2 sampling, groups, units, balance, Latin squares, rules text and
-# snapshot. docs/trials.md lists the results.
+# ysp/trials.h mutants: the core (which the pins must catch), sampling,
+# groups, units, balance, Latin squares, rules text, snapshot, jitter, the
+# data writer, variables, walks. Id prefixes name the group; v07-, v071-,
+# v08- and v081- are the column query and sidecar lines, meta_kv, the walk,
+# and the walk's later fixes. docs/trials.md has the design.
 header = "ysp/trials.h"
 
 [test.trials]
@@ -10,7 +12,7 @@ flags = ["-std=c11", "-O2", "-w"]
 libs = ["-lm"]
 timeout = 300
 
-# --- v0.1 core: the pins (tests/adapt/trials_pins.h) catch these ------
+# --- core: the pins (tests/adapt/trials_pins.h) catch these ------
 
 [[mutant]]
 id = "core-01"
@@ -64,7 +66,7 @@ why = "A format-1 snapshot must keep its v0.1 bytes, and load() would restore a 
 find = 'ytr__put_i32(w, t->n_done, "n_done");'
 replace = 'ytr__put_i32(w, t->n_run, "n_done");'
 
-# --- v0.2 sampling and groups -------------------------------------------------
+# --- sampling and groups -------------------------------------------------
 
 [[mutant]]
 id = "s-01"
@@ -273,7 +275,7 @@ why = "A resumed session with units and block_size would start its blocks on the
 find = 'ytr__put_i32(w, t->blk_next, "blk_next");'
 replace = 'ytr__put_i32(w, 0, "blk_next");'
 
-# --- jitter (v0.2.1) --------------------------------------------------------------
+# --- jitter --------------------------------------------------------------
 
 [[mutant]]
 id = "j-01"
@@ -418,9 +420,9 @@ why = "The exponent counts from 2^53; one ln 2 short shifts every exponential dr
 find = 'acc = ytr__mul64((uint64_t)(53 - e), YTR__LN2_Q63);'
 replace = 'acc = ytr__mul64((uint64_t)(52 - e), YTR__LN2_Q63);'
 
-# --- conventions (v0.3.0) -------------------------------------------------
-# j-18 (seconds by a product with 1e-9) went with ytr_jitter_value.s: the
-# seconds are the bindings' now.
+# --- conventions -------------------------------------------------
+# No j-18 (seconds by a product with 1e-9): ytr_jitter_value has no
+# seconds field; the bindings compute the seconds.
 
 [[mutant]]
 id = "conv-01"
@@ -446,7 +448,7 @@ why = "An EXPONENTIAL of mean 0 ns is no distribution; the scale check moved fro
 find = 'if (p->dist == (int)YTR_JITTER_EXPONENTIAL && (p->scale < 1 || p->scale > mx))'
 replace = 'if (p->dist == (int)YTR_JITTER_EXPONENTIAL && (p->scale < 0 || p->scale > mx))'
 
-# --- data writer (v0.4.0) ------------------------------------------------------
+# --- data writer ------------------------------------------------------
 
 [[mutant]]
 id = "d-01"
@@ -664,7 +666,7 @@ why = "Every call on a handle that fails writes its message (README.md, Conventi
 find = '''ytr__dfail(w, "%s: the writer is not open", what);'''
 replace = '''(void)what;'''
 
-# --- v0.5: every column of seconds ends in _s ---------------------------
+# --- every column of seconds ends in _s ---------------------------
 
 [[mutant]]
 id = "d-26"
@@ -698,7 +700,7 @@ why = "The rule is the suffix; a name that is only the suffix still says seconds
 find = '''return n >= 2u && s[n - 2u] == '_' && s[n - 1u] == 's';'''
 replace = '''return n >= 3u && s[n - 2u] == '_' && s[n - 1u] == 's';'''
 
-# --- v0.6: variables and their stream (G3), weight x reps (G4), the
+# --- variables and their stream (G3), weight x reps (G4), the
 # display's rate (G11), 256 columns (G10) --------------------------------
 
 [[mutant]]
@@ -845,7 +847,7 @@ find = '''    for (i = 0; i < n_names; i++) {
 replace = '''    for (i = 0; i < n_names && i < 100; i++) {
         if (i > 0) ytr__dputc(w, ',');'''
 
-# --- v0.6: the trial seed in the data line --------------------------------
+# --- the trial seed in the data line --------------------------------
 
 [[mutant]]
 id = "x-18"
@@ -879,8 +881,8 @@ why = "The header and the rows would have different column counts."
 find = 'if (k == 0 && t->v6) return "trial_seed";'
 replace = 'if (0) return "trial_seed";'
 
-# v0.6.1: YTR_FLUSH_SYNC on macOS (docs/trials.md, "v0.6.1: F_FULLFSYNC
-# on macOS"). The code exists on macOS only, so these run there; elsewhere the
+# YTR_FLUSH_SYNC on macOS (docs/trials.md, "F_FULLFSYNC on macOS"). The
+# code exists on macOS only, so these run there; elsewhere the
 # anchor matches and the test cannot see the change.
 
 [[mutant]]
@@ -908,7 +910,7 @@ replace = '''    return YTR__FULLFSYNC(fd) == 0;
 #endif
     return fsync(fd) == 0;'''
 
-# v0.7.0: the data writer's public column query and sidecar lines
+# The data writer's public column query and sidecar lines
 # (F16, F18).
 [[mutant]]
 id = "v07-01"
@@ -943,7 +945,7 @@ find = '''    if (ok && lines[n - 1] != '\n') ok = fputc('\n', m) != EOF;'''
 replace = ''
 
 
-# v0.7.1: ytr_data_meta_kv(), one key=value line in the sidecar.
+# ytr_data_meta_kv(), one key=value line in the sidecar.
 
 [[mutant]]
 id = "v071-01"
@@ -995,7 +997,7 @@ find = '''        ytr__dfail(w, "ytr_data_meta_kv: the writer is not open");
 replace = '''        ytr__dfail(w, "ytr_data_meta_kv: the writer is not open");
         return YTR_ERR_ARG;'''
 
-# --- v0.8.0: a walk (G15) -------------------------------------------------
+# --- a walk (G15) -------------------------------------------------
 
 [[mutant]]
 id = "v08-01"
@@ -1135,7 +1137,7 @@ find = '''    if (t->walk_at[j] == i) {
 replace = '''    if (t->walk_at[j] >= 0) {
         memcpy(p, t->walk_pt[j], sizeof(p));'''
 
-# --- v0.8.1: the review of v0.8.0 -----------------------------------------
+# --- the walk: overflow, snapshot checks, messages, deg ------------------
 
 [[mutant]]
 id = "v081-01"
