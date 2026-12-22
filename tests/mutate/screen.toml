@@ -669,7 +669,7 @@ replace = '''            any->down = 0;
 id = "kd-16"
 name = "device-0 key-up takes a held key"
 test = "screen"
-why = "The second report's key-up (device 0) takes another keyboard's held key, so key_double_ups misses it and that keyboard's own key-up passes too."
+why = "With the mutant, the second report's key-up (device 0) takes another keyboard's held key, so key_double_ups misses it and that keyboard's own key-up passes too."
 find = '        if (e->device == 0)'
 replace = '        if (0)'
 
@@ -1738,7 +1738,7 @@ env = { YSCR_WINDOW_TEST_ONLY = "nofree" }
 id = "ds-01"
 name = "a listed id not mapped after SDL's video restarts"
 test = "displays"
-why = "SDL numbers the displays anew at each start of its video, so an id from yscr_displays() without a screen names no display at the next call or open. The check is on the resolver, not only in the window test (Windows only)."
+why = "SDL numbers the displays anew at each start of its video, so with the mutant an id from yscr_displays() without a screen names no display at the next call or open. The displays test checks it through the resolver."
 find = '''    if (at_full >= 0 && !yscr__known_claimer(e, cur, at_full)) return cur[at_full].id;'''
 replace = '''    if (0) return cur[at_full].id;'''
 

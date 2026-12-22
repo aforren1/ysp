@@ -665,7 +665,7 @@ id = "mac-06"
 name = "the caller's wait keeps nanosleep()"
 test = "rt"
 platform = "darwin"
-why = "Every yrt_sleep_until() of an unprivileged thread wakes a quarter to a half of its wait late."
+why = "With nanosleep(), every yrt_sleep_until() of an unprivileged thread wakes a quarter to a half of its wait late."
 find = '''    int kq = yrt__tc_self ? -1 : yrt__thread_kq();'''
 replace = '''    int kq = -1;'''
 

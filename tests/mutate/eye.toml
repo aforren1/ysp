@@ -595,7 +595,7 @@ replace = """    e->st.last_result = rc;
 id = "eye-61"
 name = "yeye_wait_running()'s fallback on yrt_now_ns()"
 test = "eye"
-why = "With desc.now on the virtual clock and a connect that never completes, the open's wait spins forever on its driver thread (test_eye's watchdog ends it after 20 s)."
+why = "With desc.now on the virtual clock and a connect that never completes, the mutant's open wait spins forever on its driver thread (test_eye's watchdog ends it after 20 s)."
 find = '''        /* the clocks before the state, as in yeye__request() */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
@@ -3784,7 +3784,7 @@ replace = '''        if (t - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SI
 id = "cam-166"
 name = "the webcam reader's stall without a look at the feed count after its clock"
 test = "cam_unit"
-why = "A reader stalled between its look at the feed count and its clock read counts a stall, with a stall text, while the caller feeds frames."
+why = "With the mutant, a reader stalled between its look at the feed count and its clock read counts a stall, with a stall text, while the caller feeds frames."
 find = '''        fed = yeye__ld(&b->fed);
         if (fed != b->seen_fed) {
             fed_moved = 1;
@@ -3796,7 +3796,7 @@ replace = '''        (void)0;'''
 id = "cam-167"
 name = "the webcam reader times a moved feed count by a clock read before its look"
 test = "cam_unit"
-why = "The clock, then the look at fed, with the moved count timed by that clock: a reader stalled between the two while frames came puts them at the old time, and the next step counts a stall."
+why = "With the mutant (the clock, then the look at fed, with the moved count timed by that clock), a reader stalled between the two while frames came puts them at the old time, and the next step counts a stall."
 find = '''    uint32_t head = yeye__ld(&b->r_head), fed = yeye__ld(&b->fed);
     int64_t now = yeye__now(e);'''
 replace = '''    uint32_t head = yeye__ld(&b->r_head), fed;

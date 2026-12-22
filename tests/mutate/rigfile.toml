@@ -2000,9 +2000,11 @@ replace = '''    if (r->eye.commands[0]) d->commands = r->eye.commands;'''
 id = "rig-231"
 name = "the lists' ysp/eye.h gate one minor too high"
 test = "rig"
-why = "The glue's ysp/eye.h gate one minor too high refuses every role with commands or restore, although eye.h takes them."
+why = "The glue passes commands and restore lists to an eye.h with YEYE_VERSION_MINOR >= 8 and refuses them below. With the gate at 9, an eye.h of minor 8 would have every role with commands or restore refused, although it takes them."
 find = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 8'''
 replace = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 9'''
+expect = "survived"
+note = "Equivalent with the tree's ysp/eye.h (minor 12): both gates pass, so the build is the same. Only an eye.h of minor 8 tells them apart. Kept as a control."
 
 [[mutant]]
 id = "rig-232"

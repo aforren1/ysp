@@ -2031,7 +2031,7 @@ replace = '''    if (d->catchup_frames < 0 || d->catchup_frames > 80 ||'''
 id = "232"
 name = "the hit matched on its lanes only"
 test = "sig"
-note = "The oracle (sig_ref, seed 20261114: case 1382, a wrong case with no count) counts every wrong case it makes (15 of 15) and the mutant survives it; test_hit_whole_value (from the oracle's case 286, reduced) kills it."
+note = "Every wrong case this mutant makes is counted (the oracle sig_ref at seed 20261114: 15 of 15), and the oracle fails only a wrong case with no count, so it passes the mutant. test_hit_whole_value (from the oracle's case 286, reduced) kills it."
 why = "A hit's value is all of it (test_hit_whole_value: equal lanes and time, another device)."
 find = '''!memcmp(&l->h.value, &h->value, sizeof h->value)) {'''
 replace = '''!memcmp(l->h.value.v, h->value.v, sizeof h->value.v)) {'''
@@ -2040,7 +2040,7 @@ replace = '''!memcmp(l->h.value.v, h->value.v, sizeof h->value.v)) {'''
 id = "233"
 name = "every hit the run again does not give counted as superseded"
 test = "sig"
-why = "One at or before the arm's time is retracted."
+why = "One at or before the arm's time is retracted (test_arm_window, sig_arm_oracle)."
 find = '            else if (cu->tmp[i].h.t > t && ysig__grp_ends(cu, node, hn)) keep.arm_hits_superseded++;'
 replace = '            else if (1) keep.arm_hits_superseded++;'
 
@@ -2048,7 +2048,7 @@ replace = '            else if (1) keep.arm_hits_superseded++;'
 id = "234"
 name = "a superseded hit counted as retracted"
 test = "sig"
-why = "Hits later than the arm's time."
+why = "Hits later than the arm's time (test_arm_window 5)."
 find = '            else if (cu->tmp[i].h.t > t && ysig__grp_ends(cu, node, hn)) keep.arm_hits_superseded++;'
 replace = '            else if (0) keep.arm_hits_superseded++;'
 
@@ -2064,7 +2064,7 @@ replace = '''    (void)ts;'''
 id = "236"
 name = "a past arm's own hits not handed out again"
 test = "sig"
-why = "What the new arm finds is its own, though the earlier arm's equal hit was handed out (the player's s21418)."
+why = "What the new arm finds is its own, though the earlier arm's equal hit was handed out (the player's s21418; test_arm_window 3, sig_arm_oracle)."
 find = '''        if (!(g->cu->arm_live && node == g->cu->arm_node)) {'''
 replace = '''        if (1) {'''
 
@@ -2376,7 +2376,7 @@ replace = '''        (void)ysig__feed_fp(g, e, f, &mask, &all);'''
 id = "277"
 name = "a disarm takes effect at its call"
 test = "sig"
-why = "S1: at the end of its gap."
+why = "S1: at the end of its gap (H5, test_arm_repro)."
 find = '''    if (w->n_dis < YSIG__GAP_DIS) {
         /* it takes effect at the end of its gap (S1) */'''
 replace = '''    if (0) {
@@ -2386,7 +2386,7 @@ replace = '''    if (0) {
 id = "278"
 name = "an arm call lets no waiting arm in"
 test = "sig"
-why = "S2: an arm call is at the smaller of its time and N."
+why = "S2: an arm call is at the smaller of its time and N (H6, test_arm_repro)."
 find = '    if (g->wt->n && t_ns <= nfg) {'
 replace = '    if (0) {'
 
@@ -2660,7 +2660,7 @@ replace = '''                if ((x->kind == YSIG_J_ARM || x->kind == YSIG_J_DIS
 id = "310"
 name = "exactness: the exception's group need not have L(G) as its L"
 test = "sig"
-why = "Condition 2 (b): no input between H and L(G) lets H in."
+why = "Condition 2 (b): no input between H and L(G) lets H in (oracle case 489; test_arm_exact)."
 find = '''        if (ysig__input_t(&c->e, &ti) && ti > th && ysig__fp_entry(g, c, f) == 1 && ysig__fp_meets(g, f, fh)) return 0;'''
 replace = '''        if (0) return 0;'''
 
@@ -2678,7 +2678,7 @@ name = "exactness: 2 (c) only while the group waits"
 test = "sig"
 note = "Equivalent (V2SIG8). ysig__cas_group() sets n_at to tau when the newest input reaching F(G) is at or after tau, so n_at is never above tau and 'n_at != t' is 'n_at < t'. For a cancelled group lg is 0, so when the removed line would count (early or n_at < t), the 2 (a) test right after it counts the same group (!lg). In key order N(G) is never above tau either, and N(G) = tau is exact by 2 in both. No input can tell them apart."
 expect = "survived"
-why = "2 (c) at any N(G) but its time."
+why = "2 (c) at any N(G) but its time (oracle cases 490 and 1821; test_arm_exact)."
 find = '''        if (c->cancelled && ysig__fp_any(g, c->Fa) && (c->early || c->n_at != c->t)) bad = 1;'''
 replace = ''''''
 
@@ -2697,7 +2697,7 @@ id = "314"
 name = "exactness: condition 4 not tested in a cascade"
 test = "sig"
 note = "Killed (V2SIG8) by sig_test test_v2_c1_c4_exact (4): G waits at 12 with N(G) = 12 (its device reports at 12), a disarm in the open gap, then its device at 14 lets G in: 2 does not count G (exact by N), condition 4 in the cascade does (1, with and without a window); mutated 0. The control: no disarm. The oracle cannot reach it: with SIG_ORACLE_PRED_TARGET=1 at seeds 20261115, 20261123, 20261125 (SIG_ORACLE_PAST_GROUPS=1), both modes, no flagged group goes uncounted."
-why = "Condition 4: a disarm in the gap a let-in group's arm closes."
+why = "Condition 4: a disarm in the gap a let-in group's arm closes (oracle case 883; test_arm_exact 4 (a), (c))."
 find = '''                if (w->cc[j].kind == YSIG_J_DISARM) { bad = 1; break; }
             }
             if (j < 0 && w->cas_dis) bad = 1;'''
@@ -2709,7 +2709,7 @@ id = "315"
 name = "exactness: condition 4 not tested at a past group's place"
 test = "sig"
 note = "Killed (V2SIG8) by sig_test test_v2_c4_past: H waits at 12 with N(H) = 12, a past group G at 13 lets H into its block, and a disarm in no group at 12.5 lies in H's gap at the place: condition 4 there counts H (2 does not; ysig__c4() runs for G only): 2 counted, mutated 1. The control: no disarm. V2SIG8 also skips a disarm at the group's own time here, as the text and ysig__c4() do (v 2)."
-why = "Condition 4 in the log."
+why = "Condition 4 in the log (oracle case 404; test_arm_exact 4 (b))."
 find = '''                if (c->e.kind == YSIG_J_DISARM) { bad = c->tr != t; break; }
             }
         }
@@ -2731,7 +2731,7 @@ id = "318"
 name = "exactness: an arm's let-ins not inside its group's block"
 test = "sig"
 note = "Killed (V2SIG8) by sig_test test_v2_c1_c4_exact (1) with no window: G waits at 12 with N(G) = 12; a past group [set y, arm h at 13] lets G in at its arm, inside its block: condition 1 alone counts G (1); mutated 0. With a window the run again counts the past group and G either way. The control: no set."
-why = "Condition 1."
+why = "Condition 1 (oracle case 1137; test_arm_exact 4 (d))."
 find = '''        g->wt->cas_in = g->wt->gap_n > 0;'''
 replace = ''''''
 
@@ -2739,7 +2739,7 @@ replace = ''''''
 id = "319"
 name = "a group's disarm made at its call in a run again"
 test = "sig"
-why = "S1: a disarm takes effect at its gap's end; in the log it goes after the gap's other calls."
+why = "S1: a disarm takes effect at its gap's end; in the log it goes after the gap's other calls (oracle case 2192; test_disarm_at_gap_end)."
 find = '''    if (!cu || cu->replaying || !cu->grp_open || cu->grp_bad || !g->wt->n_dis) return;'''
 replace = '''    if (1) return;'''
 
@@ -2784,7 +2784,7 @@ name = "an input at a past group's time taken as its L"
 test = "sig"
 note = "Equivalent outside counted fallbacks (V2SIG8). In a log in key order every input after a past group's place that meets F(G) is later than tau: an input at tau that meets F(G) keys before G (a feed comes first at one time, R1), so it is before the place. The mutant (ti >= t) differs only on an input at tau after the place, which exists only where a fallback (late_far, late_full, late_off) left a late input out of key order, a case already counted. An input after a past group's place that meets F(G) is later than tau, except a late frame or settle at tau made after G's arm, which keys after G by R1 and is G's L anyway, so the mutant gives the same result."
 expect = "survived"
-why = "L(G) is an input later than tau (2 (a)); an input at tau is in R before G when it meets F(G) (ruling 4), not its L. Was a pending-group mutant; the pending code went in 181093f."
+why = "L(G) is an input later than tau (2 (a)); an input at tau is in R before G when it meets F(G) (ruling 4), not its L."
 find = '                    if (ti > t && ysig__fp_meets(g, f, F)) { li = u; break; }'
 replace = '                    if (ti >= t && ysig__fp_meets(g, f, F)) { li = u; break; }'
 
@@ -2924,7 +2924,7 @@ replace = '''        if (!ysig__input_t(&c->e, &ti) || ti != t) continue;
 id = "354"
 name = "ruling 4: N(G) read to the log's end, not to G's first call"
 test = "sig"
-why = "N(G) is bounded at G (97705c0, 3a4bc3f): an input at tau logged after G is after it in R (a frame or a settle at tau, G's L by R1). Read to the end, 2 (c) at a cancel by key goes uncounted."
+why = "N(G) is bounded at G: an input at tau logged after G is after it in R (a frame or a settle at tau, G's L by R1). Read to the end, 2 (c) at a cancel by key goes uncounted (test_v2_c2_cancel)."
 find = '    for (s = from; s < to && s < cu->c_head; s++) {'
 replace = '    for (s = from; s < cu->c_head; s++) {'
 
@@ -2933,7 +2933,7 @@ id = "355"
 name = "ruling 4, no window: N(G) read over every node"
 test = "sig"
 note = "Killed by test_v2_n_tau_nowin (v 0; v 1 the control)."
-why = "With no window the graph reads N(G) from its nodes' input times; read over every node, an input of another device at tau makes G exact by 2."
+why = "With no window the graph reads N(G) from its nodes' input times; read over every node, an input of another device at tau makes G exact by 2 (test_v2_n_tau with a zeroed window)."
 find = '            if (((F[i >> 6] >> (i & 63)) & 1u) && g->nd[i].nt == t) return 1;'
 replace = '            if (g->nd[i].nt == t) return 1;'
 
@@ -2969,7 +2969,7 @@ replace = '        ysig__unv(g, gid);'
 id = "359"
 name = "late_2b, no window: a late group not counted"
 test = "sig"
-why = "With no window R puts G before the meeting call R holds, a state call between G and L(G): 2 (b) counts G unless N(G) is tau."
+why = "With no window R puts G before the meeting call R holds, a state call between G and L(G): 2 (b) counts G unless N(G) is tau (a graph with no window: late_off alone, arm_unverified 0)."
 find = '                if (!g->cu && !ysig__n_tau(g, NULL, 0, 0, fl, a.t)) ysig__unv(g, a.seq);'
 replace = '                (void)0;'
 
@@ -2977,7 +2977,7 @@ replace = '                (void)0;'
 id = "360"
 name = "L5: 2 (b)'s exception left out of the retest with a late L"
 test = "sig"
-why = "d6a852c: 2 (b) is one condition, at a late L as at G's going-in. Left out, a group H of an arm and disarms that the late input lets in after G counts G with no cause."
+why = "2 (b) is one condition, at a late L as at G's going-in. Left out, a group H of an arm and disarms that the late input lets in after G counts G with no cause."
 find = '''                if (ysig__unv_x_ok(g, s, o->gid, o->t, nx, 0, at, dax)) continue;
                 ok = 0;'''
 replace = '                ok = 0;'
@@ -2996,7 +2996,7 @@ replace = '                (void)0;'
 id = "362"
 name = "2 (c) at a cancel by key: the cancelled group not counted"
 test = "sig"
-why = "40e34a9: a group made in R whose arm a disarm with a smaller key cancels is a cancelled group; with a disarm it is exact only when N(G) is tau."
+why = "A group made in R whose arm a disarm with a smaller key cancels is a cancelled group; with a disarm it is exact only when N(G) is tau (spec case 2c-at-cancel-by-key; test_v2_c2_cancel)."
 find = '                if (dis && !ysig__n_tau(g, cu->n_ck ? &cu->ck[cu->ck0] : NULL, cu->c_tail, first, F, c->tr)) ysig__unv(g, c->gid);'
 replace = '                (void)dis;'
 
@@ -3038,7 +3038,7 @@ replace = '    if (!g->cu) (void)0;'
 id = "367"
 name = "op order: a late L set at each group's own retest only (no l_late pass)"
 test = "sig"
-why = "2dc806c: 2 (b)'s order at L reads the groups whose L the late unit is; the op table is in no call order, so a group K made before G but retested after it keeps its old L and G goes uncounted (test_v2_op_order)."
+why = "2 (b)'s order at L reads the groups whose L the late unit is; the op table is in no call order, so a group K made before G but retested after it keeps its old L and G goes uncounted (test_v2_op_order)."
 find = '''        o->l_late = o->l_seq && ysig__fp_meets(g, F, o->F) && ysig__op_span(g, o, at, n, &zl, &li) && at >= zl && at <= li &&
                     ysig__late_lets(g, o, at, n, t, cls);'''
 replace = '        o->l_late = 0;'
@@ -3125,7 +3125,7 @@ replace = '''if (cu->n_ck && !cu->at_bar && g->t_cover - cu->ck[(cu->ck0 + cu->n
 id = "377"
 name = "condition 4: an arm cancelled by key still bounds a gap"
 test = "sig"
-why = "A cancel by key takes the arm out of R; the next group's gap reaches back past it."
+why = "A cancel by key takes the arm out of R; the next group's gap reaches back past it (oracle case 2107 of seed 20261124; test_v2_c4_cancel)."
 find = '        if (k == YSIG_J_ARM && c->cx) continue;   /* cancelled by key: not in R, bounds no gap */'
 replace = ''
 
@@ -3333,7 +3333,7 @@ id = "400"
 name = "v0.8.0: the band applies when not holding"
 test = "sig"
 expect = "survived"
-note = "Equivalent in ysig__det_eval(): a detect that is not holding becomes ready again only when the value leaves the band, with or without the guard. On a frame-updated input it moves a failing value's t to the known time, which only the detect's sink time sees; no result reads it. The guard keeps the older path for a detect that is not holding."
+note = "Equivalent in ysig__det_eval(): a detect that is not holding becomes ready again only when the value leaves the band, with or without the guard. On a frame-updated input it moves a failing value's t to the known time, which only the detect's sink time sees; no result reads it. The guard leaves a detect that is not holding on the path it takes without the band."
 why = "Gap 2: a value in the band would keep a hold that never started, so a detect could not become ready again (test_hold_hysteresis, the band does not start a hold)."
 find = "    return s->holding && ysig__test(n, v, -n->p[3]);"
 replace = "    return ysig__test(n, v, -n->p[3]);"

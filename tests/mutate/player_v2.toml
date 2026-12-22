@@ -427,7 +427,7 @@ replace = '''    if (how == P_ENTRY) *out = YSIG_ENTRY_ARM;'''
 id = "v2-47"
 name = "version 2 skips F37's run-time check"
 test = "player"
-why = "A session's duration_s of 0 (rv5_f37_sess_v2)."
+why = "Version 2 runs F37's run-time check too: a session's duration_s of 0 is refused by name (rv5_f37_sess_v2)."
 find = '''        if (pl_window_check(p, v->def, dur, minrt) < 0) return -1;'''
 replace = ''''''
 
@@ -944,7 +944,7 @@ id = "v2-110"
 name = "the queues not sized for the held hits and events"
 test = "player"
 expect = "survived"
-note = "Not reached: every test graph's held hits and events fit the window's own log size (catchup_calls from the calls V2_WINDOW_HZ makes per role), so the larger M2 count never binds. A test with six movements of an 8 kHz hand, 200 ms late, and a 16 kHz control lost no event: the derived events held were fewer than the per-sample count the size assumes; not looked into further. Open."
+note = "Not reached: every test graph's held hits and events fit the window's own log size (catchup_calls from the calls V2_WINDOW_HZ makes per role), so the larger count that M2 sizes the queues for never binds. A test with six movements of an 8 kHz hand, 200 ms late, and a 16 kHz control lost no event: the derived events held were fewer than the per-sample count the size assumes; not looked into further. Open."
 why = "M2: catchup_calls holds the hits and derived events max B plus a frame can make."
 find = '''        if (q > c) c = q;
 '''

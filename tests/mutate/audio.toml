@@ -1595,7 +1595,7 @@ replace = "        if (0) {"
 id = "alsa-62"
 name = "ALSA_PCM_DEVICE taken for defaults.pcm.card"
 test = "audio_alsa"
-why = "The stock default PCM never reads it: ALSA_PCM_DEVICE=0 on an HDMI-only default card was refused, where 4b63834f played the card's lowest."
+why = "The stock default PCM never reads it. With the mutant, ALSA_PCM_DEVICE=0 on an HDMI-only default card is refused; the card's lowest device should play."
 find = "    if (c[0] && *dev < 0 && hw_form && env_dev != -1) {   /* ALSA_PCM_DEVICE, as alsa.conf's pcm.hw reads it */"
 replace = "    if (c[0] && *dev < 0 && def_dev && env_dev != -1) {"
 
