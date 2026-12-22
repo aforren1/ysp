@@ -376,7 +376,7 @@ showed the grid moving to the OS's vblank times, and the onsets of the
 flagged records were up to 1 ms late against the OS's times. On Windows
 the header therefore anchors the grid on DWM's vblank after a gap (below).
 
-#### The cause
+#### The cause of the drift after a gap
 
 `gapdiag.c` ([tests/probe/screen_gap/](../tests/probe/screen_gap/); its
 README says how to build and run it and make these tables) wraps a
@@ -863,7 +863,7 @@ After a covered COMPOSITION open the SD of 50 intervals reached 170 to
 interval count is what costs time. So the rule takes 20 intervals (about
 0.33 s at 60 Hz) and limits of 50 us and 10 us.
 
-### The rule
+### The settling rule
 
 | Condition | Value | Why |
 |---|---|---|
@@ -1074,7 +1074,7 @@ When the raise was forced:
 A window of 800 x 600 behaved the same (2 runs per cell): refused from
 the background, settled at 2.5 s, the key to the other program.
 
-### The rule
+### The foreground rule
 
 - AUTO: FORCE fullscreen, HONOR in a window. A fullscreen screen is the
   participant's whole display; a program that started it from a scheduler
@@ -1211,7 +1211,7 @@ wait on a buffer that is on the screen. With the shown buffer left
 bound, `ygfx_prime()` called after `flip()` and before the next
 `begin()` or `wait_flip()` blocked for 18 s to more than 5 minutes.
 
-### The cause
+### The cause of the wait on a shown buffer
 
 On COMPOSITION, `begin()` binds a free presentation buffer as
 framebuffer 0, and `flip()` presents it. A buffer on the screen is
@@ -4376,7 +4376,7 @@ The sections linked give the full runs.
 | The depth rules, and ysp/rt.h's P-core steering, EcoQoS and timer opt-outs, against the prediction | Iris Xe laptop, AC, quiet, fullscreen, DXGI_FLIP, 3600 frames: prediction p99 2.33 us against 2.32 us for a control build without them; on a loaded machine the fullscreen p99 was 75 to 110 us ([Windows: the prediction under load](#windows-the-prediction-under-load)) | Kept: they do not move the prediction. Prediction runs are made on a quiet machine |
 | COMPOSITION's targets and times as interrupt time | Iris Xe laptop: interrupt time ran 20.03 ms behind QPC; targets in it put every frame 1.2 periods early, and displayed times read as it sat 3.4 ms off the vblank ([Clock](#clock)) | QPC time in 100 ns units |
 | No waiter on the vblank event (COMPOSITION) | Iris Xe laptop: the first present after 67 ms or more without one showed a vblank late, 72 of 72 (DXGI_FLIP: 0 of 54). With a thread in `D3DKMTWaitForVerticalBlankEvent`: 0 of 36. Keep-alive frames, a warm frame or a later plan also worked, at a cost to the caller ([The mitigation](#the-mitigation)) | A waiter thread on COMPOSITION (IDLE WAKE) |
-| Settle on 3 clean flips | 120 opens in front on the Iris Xe laptop, simulated: 3 in a row settled 14 of 20 COMPOSITION window opens before a path flap; 6 or more never settled before a bad flip. The interval spread in front: SD at most 13.5 us, mean within 6.7 us. A window moves to an overlay plane at 1.7 to 1.9 s under decode load ([The rule](#the-rule)) | 6 clean flips; SD at most 50 us and mean within 10 us; 2.5 s minimum in a window |
+| Settle on 3 clean flips | 120 opens in front on the Iris Xe laptop, simulated: 3 in a row settled 14 of 20 COMPOSITION window opens before a path flap; 6 or more never settled before a bad flip. The interval spread in front: SD at most 13.5 us, mean within 6.7 us. A window moves to an overlay plane at 1.7 to 1.9 s under decode load ([The settling rule](#the-settling-rule)) | 6 clean flips; SD at most 50 us and mean within 10 us; 2.5 s minimum in a window |
 | Settling as a state in `begin()` (`f.settling`) | Not measured: a sketch. Every loop would have to check the flag, and content drawn while settling changes the load that settling measures ([Settling as a state](#settling-as-a-state-not-built)) | Not built. `yscr_open()` returns settled |
 | The context hook after the warm-up | Iris Xe laptop, battery, cold program cache, 5 opens per configuration: ysp/gfx.h ready about 0.2 s sooner with the hook before the warm-up; all 40 opens settled on one path at depth 1 ([Before or after the warm-up](#before-or-after-the-warm-up)) | The hook runs before the warm-up |
 | Honor the OS's foreground policy fullscreen | Iris Xe laptop, launches from the background: the OS refused 20 of 21, `open()` settled anyway, and the keys went to the other program; a forced raise got the foreground 25 of 25. After close, the program that had it lost it in 9 of 9 forced runs ([The foreground](#the-foreground)) | AUTO forces the raise fullscreen and honors the OS in a window; `close()` gives the foreground back after a forced raise |

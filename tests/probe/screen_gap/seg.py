@@ -1,5 +1,6 @@
 """Least-squares periods of the OS's vblank times over windows of a gapdiag run
-(the wander table of docs/screen.md, "The cause").
+(the wander table of docs/screen.md, "The cause of the drift after a
+gap").
     uv run --no-project python seg.py CSV..."""
 import csv, sys
 from gapan import fit, NOM
