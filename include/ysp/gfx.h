@@ -8,10 +8,10 @@
  *   dithering, 8-bit quantization) into the screen's back buffer. Also the
  *   calibration math (cone fundamentals, cone contrast, DKL), a canonical
  *   calibration file, a user shader contract, timeline bindings and a
- *   parameter table. Vector shapes from closed-form distance functions
- *   (v0.3): rounded and partial shapes, paths of up to 224 points,
+ *   parameter table. Vector shapes from closed-form distance functions:
+ *   rounded and partial shapes, paths of up to 224 points,
  *   compounds, effects, dashes, gradients, blend modes, MSDF atlases and
- *   glyph runs. Text and artwork from glyph outlines (v0.6): curve sets of
+ *   glyph runs. Text and artwork from glyph outlines: curve sets of
  *   quadratic curves and bands (Lengyel's Slug algorithm), drawn as curve
  *   runs with box-filter coverage; a separable Gaussian blur pass. No
  *   compute stage, no SVG: the pack tool's outline builder makes the curve
@@ -82,7 +82,7 @@
  *           yscr_close(&scr);
  *       }
  *
- *   The hook, the open and ygfx_prime() in one call (v0.15, FIRST TRIAL):
+ *   The hook, the open and ygfx_prime() in one call (FIRST TRIAL):
  *
  *       if (!ygfx_open_screen(&gfx, &scr, &sd, &gd)) return fail(ygfx_error(&gfx));
  *
@@ -168,7 +168,7 @@
  *   DRAW ORDER
  *     Call order wherever stimuli overlap; draws that do not overlap may be
  *     reordered, with identical pixels. No depth buffer. visible < 0.5
- *     skips a draw. (v0.4) end() lets a draw join an earlier run of its kind
+ *     skips a draw. end() lets a draw join an earlier run of its kind
  *     when its bounds meet none of the draws it moves past: then no pixel
  *     gets both, and blending reads only its own pixel, so no value can
  *     change, whatever the blend. The bounds are the draw's quad (half size
@@ -234,8 +234,8 @@
  *   SDF on the CPU), ygfx_center() and ygfx_size() the screen's.
  *   SDL's mouse events are in window coordinates. At a pixel density of 1
  *   they are these pixels; at another density, multiply them by
- *   SDL_GetWindowPixelDensity() first (STATUS gives what this machine
- *   reported).
+ *   SDL_GetWindowPixelDensity() first (docs/gfx.md, "Coordinates", gives
+ *   what one machine reported).
  *   The convention lives in one function of the implementation,
  *   ygfx__place() and its helpers; the shaders take what it computes.
  *
@@ -272,14 +272,14 @@
  *   ygfx_target() makes a render target at setup (RGBA16F, RGBA8, R16F,
  *   or RGBA32F where the renderer has EXT_float_blend),
  *   cleared to transparent black. Format 0 is RGBA16F at 8-bit output and
- *   RGBA32F with MONO_PP or COLOR_PP (v0.23.1): RGBA16F holds 11 bits near
+ *   RGBA32F with MONO_PP or COLOR_PP: RGBA16F holds 11 bits near
  *   1, so content in it loses 5 of a 16-bit output's (64 consecutive M16
  *   codes came out as 3). Ask for RGBA16F where 11 bits do: with C48 on
  *   the RX 6600 at held clocks, static content in an RGBA32F target
  *   took 0.14 to 0.17 ms more GPU than in an RGBA16F one at n = 1 (a
  *   full-screen target), 0.04 to 0.10 ms at n = 4 (a quadrant); an
  *   RGBA32F target is 16 bytes a pixel, 33.2 MB at 1920 x 1080
- *   (docs/gfx.md, v0.23.1). With linear true, an RGBA32F target gets
+ *   (docs/gfx.md, "Decisions"). With linear true, an RGBA32F target gets
  *   NEAREST filters where OES_texture_float_linear is missing: LINEAR
  *   would make it incomplete, and every read black; images interpolate
  *   by hand from texelFetch, so only a user shader's texture() sees it.
@@ -307,7 +307,7 @@
  *       frame: call order decides;
  *     at most YGFX_MAX_PASSES (16) target passes per frame, not nested;
  *       nothing is allocated for them in the frame loop.
- *   SETUP PASSES (v0.8): ygfx_begin_setup() .. ygfx_end_setup() fills
+ *   SETUP PASSES: ygfx_begin_setup() .. ygfx_end_setup() fills
  *   targets outside a screen frame, at setup or between trials:
  *       ygfx_begin_setup(&gfx);
  *       ygfx_begin_target(&gfx, page, (const float[4]){ 0, 0, 0, 0 });
@@ -334,7 +334,7 @@
  *            CIRCLE (diameter w), ANNULUS (inner radius shape_p[0]), LINE
  *            (length w, width shape_p[0], round caps), POLYGON (shape_p[0]
  *            vertices, 3 to 16, x, y pairs in p[] from the box center), CROSS
- *            (arm width shape_p[0]). The v0.3 kinds, compounds, offsets,
+ *            (arm width shape_p[0]). The other kinds, compounds, offsets,
  *            dashes, effects, paint and blend modes: VECTOR SHAPES.
  *   GRATING  sine, or square (wave 1), cos(2 pi (sf x + phase)) along the
  *            box's x from its center, in the shape as an aperture.
@@ -346,10 +346,10 @@
  *            in a ygfx_buffer; drawn when the dot's center is in the
  *            field's aperture (RECT, CIRCLE or none). One instanced draw.
  *            The aperture is none unless set with a w (aperture 0 is
- *            YGFX_RECT; before v0.4 that zero default culled every dot).
+ *            YGFX_RECT, so a zeroed desc means none).
  *            first picks the first x, y pair of buf; count 0 draws nothing.
  *   No area  a stimulus whose box, width or ring can cover no pixel is
- *            refused by draw() with a message naming the field (v0.4): it
+ *            refused by draw() with a message naming the field: it
  *            is never drawn as nothing. A POLYGON with no w, h takes its
  *            vertices' extent.
  *   IMAGE    a texture, or its source rectangle src (texels from the
@@ -369,8 +369,8 @@
  *            states a transfer (an 8-bit sRGB photograph: VIDEO).
  *   NOISE    per check of `check` px from the box's top-left corner (its
  *            key ygfx_hash2(cx, cy, seed): independent checks, no row or
- *            frame a copy of another; v0.9):
- *            uniform in (-1, 1), binary +-1, or (v0.7) GAUSSIAN, N(0, 1)
+ *            frame a copy of another):
+ *            uniform in (-1, 1), binary +-1, or GAUSSIAN, N(0, 1)
  *            as one of 65536 equally likely values (the normal quantiles
  *            at the bins' centers, scaled to variance 1, largest 4.33),
  *            from an integer hash of the check and seed, bit for bit what
@@ -378,7 +378,7 @@
  *            values past 1 / contrast leave the gamut, which the per-draw
  *            check counts. GAUSSIAN costs 8 % more than UNIFORM at 1 px
  *            checks (a texelFetch).
- *            SIMPLEX (v0.10): 3D simplex gradient noise, summed over
+ *            SIMPLEX: 3D simplex gradient noise, summed over
  *            octaves (fBm): octave k has lattice cells of scale / lacunarity^k
  *            units and weight gain^k, the weights summing to 1. scale is
  *            the lattice cell (deg or px, as other units); z the third
@@ -403,7 +403,7 @@
  *            octaves outside 1..8, lacunarity outside 1..8, gain outside
  *            (0, 1], a POLYGON aperture (its vertices and the octaves share
  *            the block; MASK_TEX does that shape). Cost per octave about
- *            1.6 ms full screen at 1920 x 1200 (Iris Xe; STATUS): size the
+ *            1.6 ms full screen at 1920 x 1200 (Iris Xe, measured): size the
  *            box, and render a static field once in a setup pass.
  *   USER     a pipeline from ygfx_pipeline() (SHADER CONTRACT).
  *   TEXT     a curve run (CURVE RUNS): glyphs or paths of a curve set at
@@ -434,8 +434,8 @@
  *       the step within 3.75 SD of a right-angled vertex. On a disc of
  *       radius R the blur is about 0.2 SD / R below F(d) at the boundary
  *       (0.041 at R = 5 SD, 0.010 at 20 SD). The same holds for COSINE.
- *     d is the Euclidean distance for every v0.2 shape, with one
- *       exception (the v0.3 kinds and operations: EXACTNESS): MITER's
+ *     d is the Euclidean distance for every shape above, with one
+ *       exception (VECTOR SHAPES has its own: EXACTNESS): MITER's
  *       field (RECT, CROSS, POLYGON) is the largest distance to the
  *       edges' lines, Euclidean inside, but outside a corner a lower bound,
  *       so the outer edge is up to 0.083 of the step too high there (at 1.2
@@ -460,13 +460,13 @@
  *   ygfx_hit() tests the hard band.
  *
  *   ---------------------------------------------------------------------
- *   VECTOR SHAPES (v0.3)
+ *   VECTOR SHAPES
  *   ---------------------------------------------------------------------
  *   One more built-in program, the vector program, draws a SHAPE from
  *   closed-form distance functions with their gradients and arc lengths.
- *   It is always compiled. A SHAPE goes to it when it has a v0.3 kind, a
+ *   It is always compiled. A SHAPE goes to it when it has a kind below, a
  *   POLYGON with fillets, fx, a paint other than SOLID, dashes or trim;
- *   other SHAPEs stay on v0.2's program and draw as before. Sizes are in
+ *   other SHAPEs draw on the shape program. Sizes are in
  *   units unless the text says px.
  *     RRECT     w x h; shape_p = the corner radii top-left, top-right,
  *               bottom-right, bottom-left.
@@ -493,13 +493,12 @@
  *               refused.
  *   A path's quad covers the path's own box, wherever the points lie
  *   from the box center: a stroke chunk far from it costs the GPU what
- *   one at the center does. (Before v0.18.0 the quad was symmetric about
- *   the center: a chunk off to one side cost twice the fragments.) Every
- *   pixel of the quad still tests every segment, so GPU time grows with
- *   the points per chunk times the chunk's box (docs/gfx.md, "v0.18.0").
+ *   one at the center does. Every pixel of the quad tests every segment,
+ *   so GPU time grows with the points per chunk times the chunk's box
+ *   (docs/gfx.md, "Decisions").
  *     POLYGON   shape_p[1] > 0 rounds every corner with a fillet of that
  *               radius, convex or concave.
- *   offset (px, every SHAPE, v0.2 kinds and glyph runs included) moves the
+ *   offset (px, every SHAPE, the basic kinds and glyph runs included) moves the
  *   boundary out (+) or in (-) before the stroke and the edge: a dilated
  *   or eroded shape. The quad grows with it.
  *   The block: a stimulus packs into its 256-byte block and, when its data
@@ -561,7 +560,7 @@
  *   trim[0], trim[1] keep the part from start to end, as fractions of the
  *   length (0, 0 or 0, 1 = all). As (0, 0) is all, a trim[1] animated
  *   up from 0 would show the whole path on its first frame: set the flag
- *   YGFX_STIM_TRIM (desc.trim_set, the enum row trim_set; v0.19) and (0,
+ *   YGFX_STIM_TRIM (desc.trim_set, the enum row trim_set) and (0,
  *   0) is a trim of zero length like any other, so the path grows from
  *   nothing. A trim of zero length (with the flag, (0, 0) too) draws
  *   nothing with cap BUTT, and its two caps with ROUND or SQUARE: a dot or
@@ -596,11 +595,12 @@
  *   (rgb = dst (1 - a + a color), a = coverage x opacity: a filter).
  *   Modulation stimuli add already: blend on them, and on an ADD image, is
  *   refused. A stimulus with another blend does not batch with its
- *   neighbors. The gamut check is v0.2's: per draw, overlaps not counted.
+ *   neighbors. The gamut check is per draw (OUTPUT STAGE): overlaps are not
+ *   counted.
  *
  *   DISTANCE TEXTURES
  *   texture_desc.sdf marks a texture as a distance atlas for MASK_TEX:
- *   DIST (R16F or R32F, distance in texels, as v0.2), MSDF (msdfgen's
+ *   DIST (R16F or R32F, distance in texels, as MASK_TEX), MSDF (msdfgen's
  *   multi-channel field: the median of the bilinear r, g, b; 0.5 on the
  *   edge, above it inside) or MTSDF (MSDF in rgb and the true distance in
  *   alpha, which offsets and round strokes read). MSDF and MTSDF need RGBA8,
@@ -618,8 +618,8 @@
  *   rectangle's aspect ratio: px per texel = box width / rectangle width.
  *
  *   GLYPH RUNS
- *   (The pack no longer makes MSDF atlases: its text is curve sets, CURVE
- *   RUNS. This path stays for atlases made elsewhere.)
+ *   (The pack makes curve sets, not MSDF atlases: CURVE RUNS. This path is
+ *   for atlases made elsewhere.)
  *   ygfx_glyphs() draws count glyphs from one atlas in one instanced
  *   draw. The buffer holds ygfx_glyph records (32 bytes): x, y, the
  *   glyph box's top-left in units from the run's box top-left, and sx, sy,
@@ -655,7 +655,7 @@
  *       fillets, ELLIPSE) against F(brute-force Euclidean d)    4.9e-6
  *     QBEZIER (chords) against the curve                0.0050 px; 1.3e-3
  *     a UNION's reflex 90 degree crease (inside, a bound)     0.082
- *     a MITER corner, outside (a bound; v0.2)                 0.080
+ *     a MITER corner, outside (a bound)                       0.080
  *     SMOOTH_UNION, normalized, settled neck                  0.015
  *     SMOOTH_UNION at the moment two parts connect            0.122
  *     F(d) against the true blur: a 90 degree vertex          0.250
@@ -669,7 +669,7 @@
  *   nothing there.
  *
  *   ---------------------------------------------------------------------
- *   CURVE SETS (v0.6)
+ *   CURVE SETS
  *   ---------------------------------------------------------------------
  *   A curve set is one font or one artwork set as quadratic Bezier curves
  *   and bands, the form of Lengyel's Slug algorithm (JCGT 6(2), 2017),
@@ -695,7 +695,7 @@
  *   the builder should write them.
  *
  *   ---------------------------------------------------------------------
- *   CURVE RUNS (v0.6)
+ *   CURVE RUNS
  *   ---------------------------------------------------------------------
  *   ygfx_crun() makes a TEXT stimulus: n ygfx_citem records, each a
  *   glyph or path of a set at a pen position, drawn in one instanced draw.
@@ -719,13 +719,13 @@
  *   buffers (desc.max_instances a frame); a page of text goes in a
  *   ygfx_buffer once (.buf, .first) and costs no copy. A run takes one of
  *   desc.max_draws' blocks, three with YGFX_I_COLOR (the palette).
- *   Batches (v0.17.2): runs drawn one after another in a pass share one
+ *   Batches: runs drawn one after another in a pass share one
  *   instanced draw, up to 16, when each is one block and they have the
  *   same program, set, blend and aliased flag and their items follow each
  *   other in one buffer (copied items always do; runs from one buffer when
  *   their ranges meet). 500 one-word runs are 32 draws, not 500. On the
  *   Iris Xe 500 draws cost 2.6 ms more CPU and 2.8 ms more GPU a frame
- *   than one run of the same glyphs (docs/gfx.md, "v0.17.2").
+ *   than one run of the same glyphs (docs/gfx.md, "Decisions").
  *   Artwork is the same call, one item per layer at (0, 0) with a palette
  *   color: layers stack in item order, as GL blends one draw in order.
  *   Coverage is the pixel's box filter, in linear light (text looks thinner
@@ -749,14 +749,14 @@
  *               0.005 px apart, measured); on a smooth outline by at most
  *               0.038
  *   The exact area costs 1.4 times the rays on a page of 12 px text and
- *   less than them at 200 px (STATUS). Which to pick: the exact area (the
+ *   less than them at 200 px (measured). Which to pick: the exact area (the
  *   default) wherever text is read or measured; .rays (crun_desc.rays) for
  *   a page whose glyphs are 8 px per em or more and whose frame needs the
  *   2 ms: it costs the rays' error everywhere, a mean of 0.029, 0.019,
  *   0.009 and 0.004 on edge pixels at 8, 12, 24 and 48 px per em and up
  *   to 0.56 at corners, against 1.8e-5. The first .rays run compiles the
  *   rays program (about 150 ms): make it at setup. Turned runs take the
- *   rays program by themselves (v0.8): a run draws on it, with the same
+ *   rays program by themselves: a run draws on it, with the same
  *   bits as on the exact-area program, when no item can take the exact
  *   area there: the run is aliased, or its turn (with a group's) is 0.01
  *   degrees or more from a quarter turn and it has no YGFX_I_ORI, or it
@@ -772,7 +772,7 @@
  *   in px with y down, the same in a target as in the scene). Draw a run
  *   directly only when it moves, turns, scales or animates per letter: a
  *   cached texture drawn off the pixel grid or scaled is interpolated and
- *   no longer the exact coverage. A page rendered in a setup pass equals
+ *   not the exact coverage. A page rendered in a setup pass equals
  *   one rendered in a frame, bit for bit. The fill rule maps each ray's
  *   fractional winding to coverage: exact while a pixel sees one
  *   transition. .aliased gives 0 or 1 from the winding at the pixel center.
@@ -789,7 +789,7 @@
  *   pass.
  *
  *   ---------------------------------------------------------------------
- *   PAINT RECORDS (v0.22)
+ *   PAINT RECORDS
  *   ---------------------------------------------------------------------
  *   Color glyphs (emoji of COLR fonts; pack/layout 0.3.0 flattens them) are
  *   layers: each one an item of a curve run whose glyph is the layer's
@@ -833,10 +833,10 @@
  *   values differ on llvmpipe); records, stops and t are f32. The gradients
  *   against their record evaluated in double: within 4.7e-7 of full scale
  *   on llvmpipe; with the record's own rounding from double parameters,
- *   5.9e-7 (docs/gfx.md, "v0.22.0").
+ *   5.9e-7 (measured).
  *
  *   ---------------------------------------------------------------------
- *   BLUR (v0.6)
+ *   BLUR
  *   ---------------------------------------------------------------------
  *   A separable Gaussian blur of a layer, a target you draw into, into a
  *   result you draw as an image: soft shadows, glow, blurred-letter
@@ -872,7 +872,7 @@
  *       twice the px per unit (fields in px are layer px); the passes take
  *       taps on the 2x grid at each result pixel's center. The error at
  *       sigma 0.5 to 2 falls 4 to 5 times (measured), at a cost given in
- *       STATUS;
+ *       docs/gfx.md, "Blur";
  *     sigma above the box's own SD (0.29 px; POINT: above 0) and at most
  *       32 px of the result. The error is the 1x sampling's: 0.20 at sigma
  *       0.5, 0.031 at 1, 0.0087 at 2, 0.0022 at 4 (RGBA32F, against the
@@ -885,12 +885,12 @@
  *   A blur is of linear light: the physical blur of the displayed pattern.
  *
  *   ---------------------------------------------------------------------
- *   PRIME (v0.11)
+ *   PRIME
  *   ---------------------------------------------------------------------
  *   A cache entry or a compile gives a program; ANGLE still makes its D3D
  *   shader objects at the program's first draw. On the Iris Xe that cost
  *   2.5 to 12.9 ms of CPU in the first ygfx_end() of each kind, from a
- *   warm cache too (docs/gfx.md, "v0.11: priming"). ygfx_prime() draws
+ *   warm cache too (docs/gfx.md, "Decisions"). ygfx_prime() draws
  *   every program made so far once, as zero-size quads, and waits for the
  *   GPU (63 to 73 ms for 20 programs). Call it after making the stimuli,
  *   before the first trial:
@@ -900,7 +900,7 @@
  *   dropped (21 of 22 runs, prime or not): show a few frames before the
  *   first timed trial.
  *
- *   PROGRAM CACHE (v0.4)
+ *   PROGRAM CACHE
  *   ---------------------------------------------------------------------
  *   Each built-in program costs ANGLE 0.15 to 0.75 s to compile at open.
  *   desc.cache keeps the compiled programs: a pair of calls that load and
@@ -910,10 +910,10 @@
  *       char dir[512];
  *       if (ygfx_default_cache_dir(dir, sizeof dir) == YGFX_OK)
  *           desc.cache = ygfx_file_cache_init(&pc, dir);
- *   ygfx_default_cache_dir() gives the per-user cache folder (v0.10.1;
- *   from v0.10.2 it is yrt_user_dir(YRT_DIR_CACHE, "progcache"), ysp/rt.h
- *   PER-USER FOLDERS, with the same rules). It makes no folder; on POSIX it reads the owner and mode of the parts
- *   of the path that exist.
+ *   ygfx_default_cache_dir() gives the per-user cache folder,
+ *   yrt_user_dir(YRT_DIR_CACHE, "progcache") (ysp/rt.h PER-USER FOLDERS,
+ *   with the same rules). It makes no folder; on POSIX it reads the owner
+ *   and mode of the parts of the path that exist.
  *     Windows  %LOCALAPPDATA%\ysp\progcache (read with the wide API, given
  *              as UTF-8)
  *     Linux    $XDG_CACHE_HOME/ysp/progcache when that is an absolute path,
@@ -950,7 +950,7 @@
  *   the instanced programs use the same cache. WebGL has no
  *   binaries: the cache is then unused (YGFX_FEAT_PROGRAM_CACHE clear).
  *
- *   OPEN START (v0.11.1)
+ *   OPEN START
  *   ---------------------------------------------------------------------
  *   With a cold cache the built-in programs take 2.2 to 3.2 s to compile
  *   on the Iris Xe (AC to battery), and ysp/screen.h's open() settles for 0.5 to 0.8 s
@@ -981,14 +981,14 @@
  *   Only a backend with caps.parallel_compile (the GL backend when the
  *   context has GL_KHR_parallel_shader_compile; ANGLE's D3D11 and Mesa's
  *   llvmpipe have it) submits at the start; on another the start makes
- *   nothing and ygfx_open() does the whole open after settling, as
- *   before. The describe line ends with open_start=parallel or
+ *   nothing and ygfx_open() does the whole open after settling. The
+ *   describe line ends with open_start=parallel or
  *   open_start=serial(no GL_KHR_parallel_shader_compile).
  *   ygfx_program_stats().open_ns is the time of the two calls together,
  *   not the settling between them.
- *   Measured on the Iris Xe (docs/gfx.md, "v0.11.1"), ms from the
+ *   Measured on the Iris Xe (docs/gfx.md, "Decisions"), ms from the
  *   yscr_open() call until ygfx_open() returned, median of the two
- *   backends, before (one after the other) and with the start in the hook:
+ *   backends, the opens one after the other -> the start in the hook:
  *     cold cache, window, AC           4787 to 4832 -> 2567
  *     cold cache, fullscreen, AC       2865 to 2908 -> 2459 to 2466
  *     cold cache, window, battery      5374 to 5396 -> 3405 to 3407
@@ -1000,7 +1000,7 @@
  *   the compiles running.
  *
  *   ---------------------------------------------------------------------
- *   FIRST TRIAL (v0.15)
+ *   FIRST TRIAL
  *   ---------------------------------------------------------------------
  *   Three calls for the parts every trial program had written out.
  *   ygfx_open_screen(&gfx, &scr, &sd, &gd) is OPEN START's hook, the
@@ -1025,7 +1025,7 @@
  *   TEXT (with ysp/outline.h first) makes the text of such a screen.
  *
  *   ---------------------------------------------------------------------
- *   TEXT (v0.15)
+ *   TEXT
  *   ---------------------------------------------------------------------
  *   With ysp/outline.h included before this header, in the file that
  *   compiles the implementation too: ygfx_text_make(&gfx, &t, &d) lays out
@@ -1042,7 +1042,7 @@
  *   frame that draws it does not pay the program's first draw (PRIME).
  *   Setup work: it reads the font file and allocates the items (32 bytes
  *   a glyph), freed by ygfx_text_free(). Keep t while t.stim is drawn.
- *   Measured on the Iris Xe in a window (docs/gfx.md, "v0.15"),
+ *   Measured on the Iris Xe in a window (docs/gfx.md, "Decisions"),
  *   trial_keyboard.c's instructions in Segoe UI at 32 px, no program cache:
  *   ygfx_text_make() took 1.5 to 2.2 s, nearly all of it the text
  *   program's compile (17 to 43 ms with the test's warm cache); the first
@@ -1050,7 +1050,7 @@
  *   11.0 ms when the same set and run were made without the prime.
  *
  *   ---------------------------------------------------------------------
- *   VIDEO (v0.4)
+ *   VIDEO
  *   ---------------------------------------------------------------------
  *   YGFX_NV12 and YGFX_I420 textures hold 8-bit 4:2:0 video as planes
  *   (Y w x h; chroma ceil(w / 2) x ceil(h / 2)). ygfx_image() draws them
@@ -1080,8 +1080,8 @@
  *                replicated with chroma_nearest.
  *   R'G'B' is clamped to 0..1 before the transfer. An RGBA8, RGBA16F or
  *   RGBA32F texture may state an encoding too (matrix RGB), to show a frame
- *   sequence or an sRGB image in linear light; all zero keeps the old
- *   meaning (the values are linear). So may an R8 or RG8 texture (v0.10.5):
+ *   sequence or an sRGB image in linear light; all zero means the values
+ *   are linear. So may an R8 or RG8 texture:
  *   gray, its level in r and alpha in g, primaries DEVICE (gray is the
  *   display's white at each level; others refused). An encoded texture
  *   draws as a color image only. A pack's TEXTURE entry stores these bytes
@@ -1101,8 +1101,8 @@
  *   with no GL call, so a movie's stimulus keeps its handle while the
  *   decoder's surfaces rotate. The video program compiles at the first
  *   encoded texture: an open without video costs nothing more.
- *   ROWS (v0.21). import_desc.rows says which texel row is the image's
- *   top: AUTO (0, a zeroed desc) and TOP_DOWN mean row 0, as before;
+ *   ROWS. import_desc.rows says which texel row is the image's
+ *   top: AUTO (0, a zeroed desc) and TOP_DOWN mean row 0;
  *   BOTTOM_UP means the last row, GL's order, which a GL renderer writes
  *   (docs/filly_probe.md, finding 8). It holds for both kinds, for every
  *   format an import takes, and for each plane of an NV12 import (each
@@ -1114,8 +1114,9 @@
  *   with interpolated and replicated chroma). The turn is in its own
  *   programs (image color, modulation, add, video and their instanced
  *   forms), compiled at the first BOTTOM_UP texture (84 to 161 ms there
- *   without a program cache, Mesa iris); every other image runs v0.20's
- *   code at v0.20's cost (measured, docs/gfx.md). A BOTTOM_UP texture
+ *   without a program cache, Mesa iris); every other image runs programs
+ *   without the turn, at their cost (docs/gfx.md, "Decisions"). A BOTTOM_UP
+ *   texture
  *   costs 0.06 ms more a linear 1080p draw, 0.13 ms encoded, under 0.01
  *   ms nearest (Intel UHD 770). A BOTTOM_UP texture draws as
  *   an image (and through rebind) only: as a mask, a glyph atlas or a user
@@ -1124,7 +1125,7 @@
  *   BOTTOM_UP texture its data's row 0 is the image's bottom row.
  *
  *   ---------------------------------------------------------------------
- *   SHARED TEXTURES (v0.21)
+ *   SHARED TEXTURES
  *   ---------------------------------------------------------------------
  *   A renderer extension (rig_spec.md section 12) draws into a texture the
  *   host owns. ygfx_texture_shared() makes that texture: immutable storage
@@ -1148,8 +1149,8 @@
  *   Formats: RGBA8 only, in two storages. GL_RGBA8 (srgb false) holds the
  *   renderer's 8-bit codes as written, and enc says how to decode them;
  *   this is what filly writes (sRGB codes through its own sRGB view), and
- *   ysp_gfx decodes them in float (the transfers within 7.5e-7, v0.4's
- *   measure). GL_SRGB8_ALPHA8 (srgb
+ *   ysp_gfx decodes them in float (the transfers within 7.5e-7,
+ *   measured). GL_SRGB8_ALPHA8 (srgb
  *   true) is for a renderer that writes linear values and wants the GPU to
  *   encode them, the only way on GL ES and WebGL, which have no texture
  *   views; ysp_gfx then reads the GPU's decode, so enc must be all 0. That
@@ -1172,7 +1173,7 @@
  *   free it after the renderer lets it go.
  *
  *   ---------------------------------------------------------------------
- *   INSTANCES (v0.4)
+ *   INSTANCES
  *   ---------------------------------------------------------------------
  *   One template stimulus and an array of ygfx_inst elements draw in one
  *   call (a gabor array, an element field, a search display):
@@ -1215,7 +1216,7 @@
  *   designer builds its panels from one source:
  *     ygfx_params()        the float fields of ygfx_stim, YGFX_P_*: the
  *                          ones ygfx_apply() binds to timeline channels
- *     ygfx_enum_params()   v0.16: the rest, YGFX_E_*: enums (place,
+ *     ygfx_enum_params()   the rest, YGFX_E_*: enums (place,
  *                          anchor, shape, aperture, edge, dist,
  *                          stroke_align, join, cap, blend), bools (square,
  *                          dash_snap, and the desc bools that are flags:
@@ -1225,7 +1226,7 @@
  *     ygfx_paint_params()  the float fields of the other structs
  *     ygfx_desc_params()   the gfx's own desc (yscr_param's shape; its
  *                          enums units, dither, output, stereo and cones
- *                          have values from v0.17)
+ *                          have values)
  *   A row: name, type, inclusive range, the value a zero desc field gives,
  *   unit, a line of doc, the offset in its struct, kinds (bit 1 << kind
  *   for each kind that reads it) and values: for an enum the names and
@@ -1261,11 +1262,11 @@
  *            color stimuli); a draw that may leave 0..1 is counted
  *            (ygfx_clipped) and a frame with one pushes a CLIPPED record.
  *            Overlaps are not counted.
- *   MONO++   desc.output YGFX_OUT_MONO_PP (v0.23): VPixx M16. The red
+ *   MONO++   desc.output YGFX_OUT_MONO_PP: VPixx M16. The red
  *            channel's 16-bit code, high byte in red, low byte in green,
  *            blue 0; the dither runs at 16 bits. The same codes as
  *            ysp/dpx.h's ydpx_m16_encode() (the test checks every pixel).
- *   COLOR++  YGFX_OUT_COLOR_PP (v0.23): VPixx C48, half the horizontal
+ *   COLOR++  YGFX_OUT_COLOR_PP: VPixx C48, half the horizontal
  *            resolution. The scene stays full size (coordinates stay
  *            square); each output column pair is the mean of its two scene
  *            pixels in linear light, then 16 bits per channel: the even
@@ -1274,8 +1275,8 @@
  *            mode 2 also takes the pair's mean before its color transform
  *            (Bits++_Color++_BilinearFormattingShader, before
  *            icmTransformColor). An odd width is refused. Both use a
- *            second output program, made at open; the 8-bit program's
- *            text is v0.22's.
+ *            second output program, made at open, so the 8-bit program
+ *            keeps its text and cost (docs/gfx.md, "Decisions").
  *            M16 takes an R32F scene and C48 an RGBA32F one: an RGBA16F
  *            scene holds 11 bits near 1 (64 consecutive codes from 0.9
  *            came out as 3). open() refuses them, with the reason, where
@@ -1287,18 +1288,18 @@
  *            of 64- or 32-bit ones at every scene size measured (960 x 540
  *            to 1920 x 1080), so C48's RGBA32F
  *            scene costs that on blend-heavy frames; M16's R32F scene
- *            costs what RGBA16F does (docs/gfx.md, v0.23.1). Targets and
+ *            costs what RGBA16F does (docs/gfx.md, "Decisions"). Targets and
  *            blurs of format 0 are RGBA32F with both (TARGETS). 8-bit
  *            output keeps RGBA16F.
- *   GREY LUT ygfx_set_lut_grey() (v0.23): one table for all three channels,
+ *   GREY LUT ygfx_set_lut_grey(): one table for all three channels,
  *            for a device that shows each channel as grey (QUAD12X).
  *   10 BIT, STEREO
- *            declared and refused (STATUS).
+ *            declared and refused (LIMITS).
  *
  *   ---------------------------------------------------------------------
  *   SUB-FRAMES
  *   ---------------------------------------------------------------------
- *   (v0.23; docs/dpx.md, "Sub-frames in ysp/gfx.h"). A projector that shows
+ *   (docs/dpx.md, "Sub-frames in ysp/gfx.h"). A projector that shows
  *   each input frame as n sub-frames, such as the PROPixx's QUAD4X (four
  *   quadrants, 480 Hz from 120 Hz) and QUAD12X (each quadrant's red, green
  *   and blue as grey, 1440 Hz), takes one scene that holds n smaller
@@ -1328,8 +1329,8 @@
  *   channel takes its own pattern (dither code 3, a third program made at
  *   set_subframes): one pattern for three sub-frames would correlate the
  *   noise between them. Frame work: one scissor, one mask and one frame
- *   block per sub-frame; the draws are those of n frames (docs/gfx.md,
- *   v0.23.0, for the measured cost). Frame-counted windows count input
+ *   block per sub-frame; the draws are those of n frames (docs/gfx.md
+ *   has the measured cost). Frame-counted windows count input
  *   frames, n sub-frames each.
  *   Limits a frame: YGFX_MAX_SUBFRAME_CALLS (96, 8 per sub-frame at
  *   QUAD12X) subframe() calls and YGFX_MAX_PASSES (16) target passes,
@@ -1357,7 +1358,7 @@
  *   ---------------------------------------------------------------------
  *   CAPTURE
  *   ---------------------------------------------------------------------
- *   Opt-in (v0.13): the output of chosen frames, to files or to a
+ *   Opt-in: the output of chosen frames, to files or to a
  *   callback, during a trial. ygfx_capture_start() at setup chooses the
  *   frames: every Nth (desc.every, by frame index, frame 0 first), and each
  *   frame that ygfx_capture_mark() marks between begin() and end(). It
@@ -1371,7 +1372,7 @@
  *       ygfx_capture_stop(&gfx, &stats);   // waits, writes the rest
  *   Start and stop begin and end an activity on an open gfx; neither opens
  *   nor closes it, and ygfx_close() stops a capture left running. Every
- *   capture call that fails writes ygfx_error() (README.md, Conventions).
+ *   capture call that fails writes ygfx_error() (docs/conventions.md).
  *   A chosen frame: end() copies the rectangle of the output stage's codes
  *   into a free buffer (glReadPixels into a pixel buffer object) and sets a
  *   fence, before the present. The screen's patch and codes, which flip()
@@ -1388,7 +1389,8 @@
  *            frame thread never waits for a buffer, the GPU or the disk. A
  *            buffer is busy from its copy until the writer is done: about 3
  *            frames plus the file's write.
- *   COST     docs/gfx.md, "v0.13": the frame thread pays the copy's call and,
+ *   COST     docs/gfx.md, "Measured: the cost of a captured frame": the
+ *            frame thread pays the copy's call and,
  *            a frame later, the map (ANGLE copies the pixels there), and the
  *            writer the file. The knobs are desc.every and the rectangle.
  *   ROWS     top first, in the files and for on_frame (fr.stride < 0 when
@@ -1402,13 +1404,13 @@
  *            trial captures.
  *   ygfx_image_write() is the file writer, for any RGBA8 rows: binary PPM
  *   (P6), 8-bit RGB, no allocation. PPM only: a stored PNG measured slower
- *   (docs/gfx.md, "v0.13"), and every tool the files go to opens PPM.
+ *   (docs/gfx.md, "Decisions"), and every tool the files go to opens PPM.
  *
  *   ---------------------------------------------------------------------
  *   CALIBRATION
  *   ---------------------------------------------------------------------
- *   The calibration is ysp/color.h's ycol_cal (the .yspcal file, the same
- *   bytes as v0.4's ygfx_cal): readings, spectra, derive(), the CLUT and
+ *   The calibration is ysp/color.h's ycol_cal (the .yspcal file):
+ *   readings, spectra, derive(), the CLUT and
  *   the matrices into XYZ and cone space; its manual has the recipe.
  *   desc.cal gives it to open(), which checks it (ycol_cal_check()),
  *   uploads its CLUT and makes PAINT's spaces and the video primaries from
@@ -1416,8 +1418,7 @@
  *   contrast and DKL directions (stim.dir), gamut questions and gamut
  *   mapping, use ygfx_color(g): the ysp/color.h context (ycol_ctx)
  *   open() made with desc.background, desc.cones and desc.lum, the one
- *   PAINT uses. v0.4's calls are
- *   ysp/color.h's raw layer under new names, the same bits:
+ *   PAINT uses. ysp/color.h's raw layer has the rest:
  *   ycol_cal_dir_cone(), ycol_cal_dkl_matrix(), ycol_cal_dir_dkl(),
  *   ycol_dkl_from_sph(), ycol_max_contrast(),
  *   ycol_cone_fundamentals(YCOL_CONES_SS2, nm, lms).
@@ -1445,12 +1446,12 @@
  *       ysp_time        onset s since open (float: 0.24 ms steps at 1 h),
  *                       period s, frame index, 0
  *       ysp_seed        uvec4: frame index low, high, desc.seed, vblank
- *       ysp_hash(uint)  the integer hash of NOISE (triple32 from v0.9)
- *       ysp_hash2(uvec2, uint)  NOISE's key of a point under a seed (v0.9)
+ *       ysp_hash(uint)  the integer hash of NOISE (triple32)
+ *       ysp_hash2(uvec2, uint)  NOISE's key of a point under a seed
  *       ysp_tex0..2, ysp_utex0 (unsigned), ysp_PI, ysp_sdf, ysp_sdf_at,
  *       ysp_coverage, ysp_aperture, ysp_bilinear (four texelFetch,
  *       clamped to a rectangle)
- *   stim.tex (v0.10.4) is ysp_tex0, or ysp_utex0 for an R16UI texture:
+ *   stim.tex is ysp_tex0, or ysp_utex0 for an R16UI texture:
  *   an image, or a target (its rows top first, premultiplied, scene-space
  *   values). texelFetch reads it 1:1; ysp_bilinear interpolates. ysp_tex1
  *   is the mask of MASK_TEX. Without stim.tex, ysp_tex0 is unbound: what
@@ -1460,12 +1461,12 @@
  *   The wrapper puts "#line 1" before the body, so the compiler's log
  *   names the body's lines. ygfx_shader_wrap() gives the fragment
  *   shader text without GL: the pack tool validates exactly that.
- *   YGFX_SHADER_CONTRACT (v0.10.3) is the contract's version: it changes
+ *   YGFX_SHADER_CONTRACT is the contract's version: it changes
  *   when what the wrapper does to a body changes (the names above, their
  *   meaning, the blend), not when its text changes otherwise. A pack
- *   stores it with each shader; a player refuses another version. It is 2
- *   from v0.10.5: a body that samples ysp_tex0 (stim.tex, v0.10.4) read
- *   garbage under contract 1.
+ *   stores it with each shader; a player refuses another version. It is 2:
+ *   contract 1 binds no texture to ysp_tex0, so a body that samples it
+ *   (stim.tex) reads garbage there.
  *   A time-dependent pattern takes its phase in ysp_param() from the CPU,
  *   not from ysp_time. A slow shader is its writer's timing problem, and
  *   the flip record's phases are where it shows.
@@ -1478,7 +1479,7 @@
  *   reset, pipeline_finish, pipeline_binary, five capture calls,
  *   texture_native and pass_region): the
  *   gfx backend of the rig's
- *   extensions. Version 3 (v0.4) asks an out-of-tree backend for: the caps
+ *   extensions. Version 3 asks an out-of-tree backend for: the caps
  *   strings vendor, version and glsl and binary_format (0: no binaries);
  *   pipeline_src.binary (try it, compile vs and fs when the driver refuses
  *   it) with pipeline_make returning 1 when the binary was used; a
@@ -1488,23 +1489,23 @@
  *   display's transfer table); bindings.instances_off (the first record);
  *   and caps.features (YGFX_FEAT_IMPORT_*). A backend that copies the
  *   built-in table and changes some calls, as the tests do, needs none of
- *   this. Version 4 (v0.13) adds capture_make, _read, _poll, _unmap and
+ *   this. Version 4 adds capture_make, _read, _poll, _unmap and
  *   _free (CAPTURE), each NULL when the backend has no reads that do not
  *   wait; open() still takes a version 3 table, and capture then returns
- *   YGFX_ERR_NOT_IMPLEMENTED. Version 5 (v0.21) adds texture_src.srgb
+ *   YGFX_ERR_NOT_IMPLEMENTED. Version 5 adds texture_src.srgb
  *   (make RGBA8 as SRGB8_ALPHA8) and texture_native (a texture's GL name
  *   and sized format), for SHARED TEXTURES; NULL, or a table of version 3
  *   or 4, and ygfx_texture_shared() fails. The core reads texture_native
- *   only from a version 5 table. Version 6 (v0.23) adds pass_region (a
+ *   only from a version 5 table. Version 6 adds pass_region (a
  *   scissor box and a color write mask for the draws that follow, the
  *   whole target and all channels at each pass_begin), for SUB-FRAMES;
  *   with a table before version 6, ygfx_set_subframes() fails.
  *   open() starts every built-in program with pipeline_src.deferred set,
  *   then calls pipeline_finish on each: a driver that compiles in parallel
- *   (ANGLE does) then overlaps them. caps.parallel_compile (v0.11.1) says
+ *   (ANGLE does) then overlaps them. caps.parallel_compile says
  *   pipeline_make returns before the compile ends; only then does
  *   ygfx_open_start() submit (OPEN START). A backend that leaves it false
- *   gets today's open. A backend without it sets
+ *   gets the serial open. A backend without it sets
  *   pipeline_finish NULL and completes each pipeline_make. bindings.blend
  *   overrides a pipeline's blend for one draw (BLEND). The built-in one is GL ES 3.0 through
  *   yscr_gl_proc() (or desc.gl_proc, headless); on a screen with no GL
@@ -1512,7 +1513,7 @@
  *   gets and returns rows bottom-up, GL's order.
  *   On DXGI_FLIP and COMPOSITION, ANGLE's client-buffer pbuffer puts GL's
  *   row 0 at the top of the screen (measured), and so does ysp/screen.h's
- *   METAL backend (v0.11.0: ANGLE's pbuffer on the drawable's IOSurface,
+ *   METAL backend (ANGLE's pbuffer on the drawable's IOSurface,
  *   measured on ANGLE's Metal back end); the output stage writes the rows
  *   in that order. desc.rows overrides it for a custom presenter.
  *   GL state is cached and set only where it changes. Another program's GL
@@ -1534,7 +1535,7 @@
  *                        [7] programs from desc.cache, [8] compiled, [9]
  *                        open() in ms
  *     YGFX_EV_LUT      at ygfx_set_lut(): u.u32[0] n, [1] CRC-32 of it,
- *                        [2] 1 from ygfx_set_lut_grey() (v0.23)
+ *                        [2] 1 from ygfx_set_lut_grey()
  *     YGFX_EV_CLIPPED  a frame with clipped draws only: t_ns its onset,
  *                        aux the count, u.i64[0] the frame index
  *     YGFX_EV_COLOR    at open, with a calibration: u.u32[0] the color
@@ -1542,7 +1543,7 @@
  *                        lum record's CRC (0 = the standard luminance),
  *                        [3] cones, [4] the context's YCOL_CAN_* levels
  *     YGFX_EV_CAPTURE_DROP  a chosen frame with no free capture buffer
- *                        (v0.13): t_ns its predicted onset, aux the drops so
+ *                        t_ns its predicted onset, aux the drops so
  *                        far, u.i64[0] the frame index
  *
  *   ---------------------------------------------------------------------
@@ -1552,23 +1553,23 @@
  *   max_draws x 296 bytes plus 4 KB of slack for one stimulus's extension
  *   blocks and 4.25 KB of frame blocks, one per target pass, 304 KB by
  *   default, and the shader text while it compiles); nothing after it
- *   (measured in v0.1: no C runtime heap call in the frame loop).
- *   v0.4: the first ygfx_instances() allocates the element staging
+ *   (measured: no C runtime heap call in the frame loop).
+ *   The first ygfx_instances() allocates the element staging
  *   (desc.max_instances x 32 bytes, 512 KB by default) and three element
  *   buffers of that size on the GPU; the first encoded texture compiles the
  *   video program; a user pipeline keeps a copy of its body for its
- *   instanced program. The frame loop still allocates nothing.
- *   v0.6: ygfx_cset_make() allocates the set's box table (16 bytes a
+ *   instanced program. The frame loop allocates nothing.
+ *   ygfx_cset_make() allocates the set's box table (16 bytes a
  *   glyph) and makes its two textures, and the first one compiles the text
  *   program; ygfx_crun() with items allocates INSTANCES' element staging
  *   when it is not there; ygfx_blur_make() makes three targets (layer,
  *   scratch, result) and the first one compiles the blur program. A frame
  *   with runs and blurs allocates nothing.
- *   v0.7: open makes NOISE GAUSSIAN's table texture (256 x 256 R32F, 256
+ *   open makes NOISE GAUSSIAN's table texture (256 x 256 R32F, 256
  *   KB) from a static table of the same size, built once per process with
  *   256 KB of static scratch; a run made with .rays compiles the rays
  *   program once.
- *   v0.13: ygfx_capture_start() allocates its state (about 10 KB with the
+ *   ygfx_capture_start() allocates its state (about 10 KB with the
  *   writer's pump) and makes desc.slots pixel buffers on the GPU (w x h x
  *   4 bytes each). The capture's frame work allocates nothing in this
  *   header (what the driver does at a map is the driver's); the
@@ -1578,6 +1579,24 @@
  *   calls everything, the thread that owns the screen's context. Textures,
  *   buffers and pipelines are made and updated between frames, never
  *   between begin() and end().
+ *
+ *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   Refused: 10-bit output (ysp/screen.h makes RGBA8 back buffers) and
+ *   stereo. Not provided: a cubic Bezier kind (ysp/outline.h turns cubics
+ *   into the quadratics of curve sets), band-limited noise on the GPU, and
+ *   specialized vector programs past the three of VECTOR SHAPES.
+ *   No number here is a measurement of light: no photometer,
+ *   spectroradiometer, photodiode or Bits# was used. MONO++ and COLOR++
+ *   match ysp/dpx.h's encoders code for code but never ran on a VPixx
+ *   device; SUB-FRAMES never ran on a PROPixx.
+ *   Ran on ANGLE's D3D11 (Iris Xe, WARP), SwiftShader, Mesa llvmpipe, Mesa
+ *   iris (UHD 770, headless) and Mesa radeonsi (RX 6600, GLX_OML). ROWS,
+ *   SHARED TEXTURES, PAINT RECORDS, SUB-FRAMES, MONO++, COLOR++ and
+ *   YGFX_STIM_TRIM ran on Mesa only. macOS (METAL): the row order and
+ *   the bindings' tests, no timing run. WebGL: Chrome only. Wayland:
+ *   ysp/screen.h's stub. Timing tiers per platform: docs/status.md.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -1593,702 +1612,6 @@
  *
  *   LICENSE: public domain / MIT-0, with the MIT-licensed parts named at
  *   the top; all notices are at the end of the file.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.23.1 - THE 32-BIT SCENE'S COST (docs/gfx.md, v0.23.1). MONO_PP
- *          draws into an R32F scene, not RGBA32F: on the RX 6600 blended
- *          draws into 128-bit pixels take 2.3 to 2.9 times the GPU time
- *          of 64- or 32-bit ones at every scene size measured (960 x 540
- *          to 1920 x 1080), so 1000 gabors took 3.42 ms of GPU with
- *          RGBA32F and 1.30 ms with R32F (RGBA16F 1.29 ms) at held
- *          clocks. M16 reads red only; the same 16-bit codes. Targets and
- *          blurs of format 0 are RGBA32F with MONO_PP or COLOR_PP: an
- *          RGBA16F target held 11 bits, so 64 consecutive M16 codes drawn
- *          through one came out as 3. Such a target with linear true gets
- *          NEAREST filters where OES_texture_float_linear is missing (the
- *          built-in programs interpolate by hand). The v0.23.0 costs left
- *          open (static content 1.4 to 3.8 ms p99, M16 up to 1.7 ms above
- *          RGBA32F) were the blend rate and the GPU's state at 60 Hz, its
- *          clocks or its cache state (not separated: held clocks also
- *          keep the cache warm), not the formats' work.
- *   v0.23.0 - SUB-FRAMES (docs/dpx.md; docs/gfx.md, v0.23.0): PROPixx
- *          QUAD4X and QUAD12X. ygfx_set_subframes() takes a
- *          yscr_subframes layout (ysp/screen.h v0.21.0) and gives it to
- *          the screen; ygfx_subframe(k, &f) sends the draws after it to
- *          sub-frame k and gives its onset t_k; ygfx_subframes_quad()
- *          builds the PROPixx layouts from a copy of ysp/dpx.h's table.
- *          ygfx_set_lut_grey(): one table for the three channels; the
- *          LUT ring event carries [2] grey. OUTPUT STAGE: MONO_PP (M16)
- *          and COLOR_PP (C48) open, code for code ydpx_m16_encode() and
- *          ydpx_c48_encode(); OUT_10 is still refused. Backend version 6
- *          adds pass_region; open() takes 3 to 6. The 8-bit output
- *          program's text is v0.22's bytes: with an extended one an empty
- *          frame took p50 0.20 ms GPU against 0.13 to 0.19 ms on the RX
- *          6600 (measured, docs/gfx.md), so M16,
- *          C48 and the per-channel noise get a second program. M16 and
- *          C48 take an RGBA32F scene, refused without GL_EXT_float_blend
- *          (RGBA16F held 11 bits). Limits a frame: 96 subframe() calls
- *          (YGFX_MAX_SUBFRAME_CALLS) and 16 target passes, refused past
- *          them; the pass array holds both. A target pass inside a
- *          sub-frame gets t_k; a blur inside one returns to it. The
- *          queries (resolve, bounds, local, hit, hit_index, inst_resolve)
- *          answer in a sub-frame's px. A layout of one is none, for the
- *          screen too. The handle grows (96 more segments, 12 more frame
- *          blocks, the layout).
- *   v0.22.0 - PAINT RECORDS: color glyphs. YGFX_I_PAINT (crun_desc.fields):
- *          an item's color is the texel index of a paint record in the
- *          run's set (a solid, or a linear or radial gradient with its own
- *          2x3 map, up to 16 premultiplied linear-light stops, pad), drawn
- *          by a third text program made at the first such run and primed
- *          with the others. The monochrome text programs' text is the same
- *          bytes as v0.21.0's. A run's block carries the set's texel count
- *          (vec4 7.x). Refused on a paint run: YGFX_I_COLOR, .rays,
- *          .aliased. The handle grows by 4 bytes (text_paint_pipe).
- *   v0.21.0 - Two gaps the filly renderer probe found (docs/filly_probe.md,
- *          findings 8 and 9, section 5). ROWS: ygfx_import_desc.rows
- *          (appended), a ygfx_rows: BOTTOM_UP says texel row 0 is the
- *          image's bottom (GL's order, what filly writes); AUTO (0) and
- *          TOP_DOWN keep v0.20's top-first meaning. Both import kinds,
- *          every format, each NV12 plane; the image and video programs
- *          turn only the row of each texelFetch, so the image is bit for
- *          bit the top-first one's. Refused as a mask, glyph atlas or
- *          user texture. ygfx_rows moved above ygfx_import_desc (same
- *          values). SHARED TEXTURES: ygfx_texture_shared(),
- *          ygfx_shared_desc and ygfx_native: an RGBA8 texture (GL_RGBA8,
- *          or GL_SRGB8_ALPHA8 with srgb) that a renderer in a sharing
- *          context draws into, its GL name given, no raw GL and no
- *          ygfx_reset_state() for the host. The backend interface is
- *          version 5: texture_src.srgb, texture_native (appended); open()
- *          takes 3 to 5 and refuses a newer table. The turn is in
- *          programs of its own (YSP_ROWS_UP), made at the first BOTTOM_UP
- *          texture: one chosen per fragment in every image program cost
- *          4 % of a linear 1080p image and 10 % of an encoded one. The
- *          image programs' text changed, so program caches compile them
- *          once again. The handle grows by 544 bytes (24,824 on x86-64).
- *   v0.20.1 - GL_MAX_UNIFORM_BLOCK_SIZE is read with glGetInteger64v
- *          and clamped to INT32_MAX. Firefox's WebGL2 reports 2^31;
- *          glGetIntegerv wrapped it to INT32_MIN under Emscripten, so
- *          open() refused every web page in Firefox. Needs
- *          glGetInteger64v (GL ES 3.0 core).
- *   v0.20.0 - Centimeters as units (gap G14 of the experiment format,
- *          D23): YGFX_CM, one scale factor, px per cm = drawable width x
- *          10 / view.width_mm, refused without view.width_mm. Units past
- *          YGFX_CM are refused (they drew as pixels). The desc row units
- *          gains cm=2. No struct changes.
- *   v0.19.0 - An explicit trim (docs/examples_findings.md, F17): the flag
- *          YGFX_STIM_TRIM (desc.trim_set, the enum row trim_set, appended:
- *          YGFX_E_COUNT grows by 1) makes trim (0, 0) a trim of zero
- *          length, so a trim[1] animated up from 0 starts from nothing.
- *          Without the flag (0, 0) is the whole path, as before.
- *          ygfx_shape_desc gains trim_set in the padding after dash_snap
- *          (its size and the other offsets stay on x86-64; a layout change
- *          all the same); ygfx_stim is unchanged. ysp-vis passes a
- *          simulated display's open option size to ygfx_open() (F12b;
- *          OPEN SCREEN's note).
- *   v0.18.0 - Paths (POLYLINE, QBEZIER): a point equal to the one before
- *          it is skipped; the draw failed (a pen at rest repeats its
- *          sample). The quad is centered on the path's box, not on the
- *          stimulus's center: 224-point chunks off to one side cost 5.1
- *          ms of GPU a frame, was 10.6 (Intel UHD 770, headless; docs/
- *          gfx.md "v0.18.0"); the bounds and the draw order's boxes are
- *          the path's. Pixels move by float rounding only (1e-6). An
- *          element template keeps its old quad. The program is unchanged.
- *          ygfx_open_screen() on the simulated display takes the
- *          window's size (sd->window_w, _h) unless gd->width, _height are
- *          set (was 800 x 600): --sim geometry is the window run's. Docs:
- *          trim (0, 0) is the whole path (DASHES AND TRIM).
- *   v0.17.3 - ysp/screen.h's METAL backend (v0.11.0) has GL's row 0 at the
- *          top of the screen, as DXGI_FLIP and COMPOSITION do: the origin
- *          follows it (BACKENDS). Not run on a shown macOS frame.
- *   v0.17.2 - CURVE RUNS: a run without YGFX_I_COLOR takes one of
- *          desc.max_draws' blocks (it took 3, so the default 1024 refused
- *          the 342nd run of a frame), and runs of one block next to each
- *          other share one instanced draw, up to 16 (CURVE RUNS). 500
- *          one-word runs a frame missed 4 % of the frames at 60 Hz on the
- *          Iris Xe: ygfx_end() submitted 500 draws through ANGLE (1 to 5
- *          ms of CPU) ahead of most of the frame's GPU work (about 9 ms);
- *          after, 1 of 3601 (docs/gfx.md, "v0.17.2"). Pixels unchanged
- *          (tested bit for bit). The text program's vertex stage changed,
- *          so a program cache made by an earlier version misses once.
- *   v0.17.1 - Fixed: ygfx_text_make() cut a font path longer than 511
- *          bytes to 511 and opened that, another file; it now does not
- *          open it (YGFX_ERR_IO). The error's list of the paths tried
- *          ends a path it cuts with "..." (it showed a cut path as a
- *          whole one). Found by gcc's -Wformat-truncation at -O1, -Os
- *          and -Og (gcc 11.4 and 16.1), which broke -Werror builds. No
- *          change for a path that fits.
- *   v0.17.0 - PARAMETERS: ygfx_desc_params() fills yscr_param's new last
- *          field, values (ysp/screen.h v0.9.0): units, dither, output,
- *          stereo and cones list their C enum's names and values
- *          ("px=0,deg=1"), every other row NULL. output and stereo list
- *          every value, and their max is the last one (was 0); open()
- *          still takes OUT_8 and MONO only. output's names keep "out_"
- *          ("out_8"), because a name never starts with a digit. The doc
- *          text no longer lists the values. Needs ysp/screen.h v0.9.0.
- *   v0.16.0 - PARAMETERS: ygfx_enum_params(), the stimulus fields that
- *          are not floats (place, anchor, shape, aperture, edge, square,
- *          dist, octaves, stroke_align, join, cap, blend, dash_snap and
- *          the IMAGE and TEXT flags), with their kinds and enum values;
- *          YGFX_E_* indices; ygfx_enum_get() and ygfx_enum_set().
- *          ygfx_param has a last field, values (NULL in the float
- *          tables): code that reads the tables compiles unchanged; one
- *          that initializes a ygfx_param by position gets values NULL.
- *   v0.15.1 - The program cache's open and store times and a text's build
- *          time read yrt_real_ns() (ysp/rt.h v0.9.0): on the virtual clock
- *          yrt_now_ns() stands still between waits, so they read 0. Shader
- *          time stays on yrt_now_ns(). No other change.
- *   v0.15.0 - FIRST TRIAL and TEXT: ygfx_open_screen() (the screen and
- *          the gfx opened with OPEN START's overlap, then primed, in one
- *          call), ygfx_show_until_key() (an instruction or break screen:
- *          a frame loop until a key or a time), and, with ysp/outline.h
- *          included first, ygfx_text_make() and ygfx_text_free() (a
- *          block of text from a font file by advances, wrapped and
- *          centered, its text program primed). Nothing else changed.
- *   v0.14.0 - Capture writes PPM only. Removed: YGFX_IMAGE_PNG,
- *          YGFX_IMAGE_PPM, ygfx_capture_desc.format and the format
- *          argument of ygfx_image_write(), with the stored-PNG writer and
- *          its CRC-32 and Adler-32. The PNG measured slower (14.7 to 18.5
- *          ms a file against PPM's 8.0 to 11.4 ms) and every tool the files
- *          go to opens PPM. A format with one value would be an argument
- *          that every call passes for nothing, so the API drops it.
- *   v0.13.1 - Fixed under WebGL (ysp/screen.h's web backend): a pass into
- *          a render target unbinds that target's texture from every unit,
- *          because WebGL refuses each draw while it is bound to a unit the
- *          program has a sampler on, read or not (133 refused draws on
- *          examples/gfx/gallery.c's first page in Chrome 154; 0 on all 8
- *          pages after). GL ES drew them, so nothing changes natively.
- *   v0.13.0 - CAPTURE: the output of chosen frames (every Nth, or marked
- *          with ygfx_capture_mark()) copied in ygfx_end() into pixel
- *          buffers with a fence, collected a frame or more later without a
- *          wait, tagged with the frame index and its flip record, and
- *          written off the frame thread (ysp/rt.h's pump at below normal
- *          priority) as PPM or stored PNG files, or handed to a callback. A
- *          full ring drops the frame and counts it (YGFX_EV_CAPTURE_DROP).
- *          desc.manual, and YRT_NO_THREADS, leave the maps and the writes
- *          to ygfx_capture_pump() between trials. ygfx_image_write(), the
- *          image writer the examples now share. Backend version 4 (five
- *          capture calls; open() still takes version 3, without capture).
- *          YGFX_ERR_IO. Measured on the Iris Xe at 1920 x 1200 (docs/gfx.md,
- *          "v0.13"): a captured frame costs 0.56 to 0.77 ms of GPU and the
- *          frame thread 2.1 to 2.2 ms of CPU, almost all in ANGLE's map
- *          (2.6 ms mean, 5.1 ms p99); without the map in the frame
- *          (manual) the copy's call costs nothing measurable. A PPM file
- *          takes the writer 8.0 to 11.4 ms, a stored PNG 14.7 to 18.5 ms.
- *          In 600 to 1800-frame runs fullscreen (1920 x 1200) and in a
- *          window, capture of every frame, every 4th, to PPM, to PNG and
- *          manual moved no flip: no late target, no early flip, no onset
- *          interval over 16.69 ms; ygfx_end() p99 3.9 to 4.2 ms with every
- *          frame captured fullscreen, 0.3 to 0.5 ms without.
- *          Fixed: ygfx_strerror() named YGFX_ERR_LOST "unknown error".
- *   v0.12.0 - The ysp conventions (README.md, Conventions). Every call on
- *          a gfx that fails writes ygfx_error() before it returns: the
- *          frame calls (begin, draw, draw_n, end, the target and setup
- *          passes, prime), the uploads and reads, the LUT, the blur and
- *          curve set calls, and the makers of textures, targets, buffers,
- *          pipelines and curve sets (a 0 id). A specific message stays; a
- *          call that wrote none gets "ysp_gfx: <call>: <code's text>".
- *          Before, a draw outside begin..end or a full queue returned its
- *          code with the message of an older failure. The calls on a const
- *          gfx (describe, hit_index, simplex_value) read it and return the
- *          code only. ysp/color.h v0.2's ycol_ctx_open() builds the color
- *          context. No signature and no time field changed: the desc and
- *          the stimuli hold no time (NOTHING READS A CLOCK). USAGE builds
- *          as C99 (C, { 0 }).
- *   v0.11.1 - ygfx_open_start() (OPEN START): the open in two calls, so
- *          the programs compile while ysp/screen.h v0.5.2's open()
- *          settles. Called from desc.on_context, it submits every built-in
- *          program and returns; ygfx_open() then waits for the link
- *          statuses. Without GL_KHR_parallel_shader_compile it submits
- *          nothing and ygfx_open() does the whole open, as before; the
- *          describe line says which (open_start=parallel or
- *          open_start=serial(...)). caps.parallel_compile in the backend
- *          interface (version unchanged). ygfx_close() deletes nothing
- *          when the screen's context is gone. Measured on the Iris Xe
- *          (docs/gfx.md, "v0.11.1"), cold program cache, on AC: gfx
- *          ready 2.57 s after yscr_open() was called in a window, was
- *          4.79 to 4.83 s; 2.46 to 2.47 s fullscreen, was 2.87 to 2.91 s
- *          (on battery 3.41 against 5.37 to 5.40 s, and 3.46 to 3.47
- *          against 3.85 to 3.89 s); a warm cache 24 to 51 ms earlier.
- *   v0.11.0 - ygfx_prime() (PRIME): draws every program made so far once,
- *          as zero-size quads, and waits for the GPU, so a kind's first
- *          trial frame does not pay ANGLE's first draw. Measured on the
- *          Iris Xe (docs/gfx.md, "Priming"): each kind's first frame cost
- *          2.5 to 12.9 ms more CPU in ygfx_end() without it, from a warm
- *          program cache too, and 0.09 to 0.42 ms with it; the prime of 20
- *          programs took 63 to 73 ms. With ysp/screen.h v0.5.0 (open()
- *          settles the display).
- *   v0.10.5 - VIDEO: an R8 or RG8 texture may state an encoding (matrix
- *          RGB, primaries DEVICE: gray is the display's white), drawn as a
- *          color image through the video program with the level in r and
- *          alpha in g. A pack's TEXTURE entry (docs/pack.md 4.9) now goes
- *          into ygfx_texture() as stored: an 8-bit gray PNG is sRGB codes,
- *          which the tool could linearize to 8 bits only by merging the
- *          dark codes. Other primaries on a gray texture are refused. An
- *          encoded texture used as a modulation, add, coverage or shader
- *          texture is refused as before, with a message that says why.
- *          YGFX_SHADER_CONTRACT is 2 (decided 2026-10-09 by the user): a
- *          body that samples ysp_tex0 needs v0.10.4's binding, and a
- *          contract-1 player would run it and read garbage.
- *   v0.10.4 - SHADER CONTRACT: stim.tex (user_desc.tex) is the body's
- *          ysp_tex0, ysp_utex0 for an R16UI texture: an uploaded texture
- *          or a render target. Before, a USER draw bound no texture, so
- *          ysp_tex0 read what the previous draw had left on its unit, and
- *          the feedback check could not see a body that sampled its own
- *          target. A tex that is not this gfx's, or a video texture, is
- *          refused (YGFX_ERR_ARG); a draw into the target it samples is
- *          YGFX_ERR_ORDER, as for an image. Found by
- *          examples/gfx/gratings.c (docs/rig_spec.md 15.6). The contract's
- *          version stays 1: the wrapper's text did not change.
- *   v0.10.3 - YGFX_SHADER_CONTRACT, the shader contract's version (1). A
- *          pack records it with each shader (docs/pack.md, SHADER) and the
- *          player refuses a shader built for another contract. It changes
- *          only when the wrapper's meaning changes; the test pins the
- *          wrapper's text, so a change to the text forces that decision.
- *   v0.10.2 - ygfx_default_cache_dir() is a wrapper of ysp/rt.h v0.7.0's
- *          yrt_user_dir(YRT_DIR_CACHE, "progcache"), which took over its
- *          rules unchanged. Needs ysp/rt.h v0.7.0.
- *   v0.10.1 - PROGRAM CACHE: ygfx_default_cache_dir() gives the per-user
- *          cache folder (it makes no file or folder). The describe line names
- *          the cache folder and gives hits and misses.
- *   v0.10.0 - NOISE: dist YGFX_SIMPLEX, 3D simplex gradient noise as fBm
- *          (noise_desc.scale, z, octaves, lacunarity, gain; stimulus fields
- *          gn_*; parameters YGFX_P_NOISE_SCALE, _Z, _LACUNARITY, _GAIN,
- *          appended), in 32-bit integers on the GPU, so that
- *          ygfx_simplex_value() gives the same bits on the CPU. Not
- *          band-limited (NOISE). Breaking: ygfx_stim grew; the noise
- *          program's cache key changed.
- *   v0.9.0 - NOISE, the noise dither and ygfx_noise_gauss() draw new
- *          patterns. The hash is triple32 (Chris Wellons, hash-prospector,
- *          public domain), not pcg_hash; the key of a point is its index
- *          times an odd key of the seed, XOR a second key, through one hash
- *          (ygfx_hash2(), ysp_hash2()), not three nested hashes. The
- *          nested form, hash(x ^ hash(y ^ hash(seed))), made 29 % of
- *          full-screen frames hold two rows that were copies of each other
- *          (each 2048-value block permuted), whatever the hash; PractRand
- *          failed it at 256 MB. The new form passes 16 GB, frame by frame
- *          and seed by seed (docs/gfx.md, v0.9). The same GPU cost.
- *          Breaking: every noise pattern, the dither pattern, and a user
- *          shader's ysp_hash() values; ygfx_noise_value() and the GPU
- *          still agree bit for bit.
- *   v0.8.0 - SETUP PASSES: ygfx_begin_setup() and ygfx_end_setup()
- *          run target passes outside a screen frame: a page of text, a
- *          blur layer, artwork rendered at setup. CURVE RUNS: a run whose
- *          items are all turned off the quarter turns, or an aliased run,
- *          takes the rays program by itself (the same bits, 0.5 to 0.8 ms
- *          less on a turned page); the rays program is made at
- *          ygfx_crun() for turned, aliased, grouped and YGFX_I_ORI
- *          runs. Breaking: none (a turned run's cache key set gains the
- *          rays program).
- *   v0.7.0 - CURVE RUNS: crun_desc.rays (YGFX_STIM_RAYS, appended) draws
- *          a run by the rays even where the exact area applies, on a second
- *          text program made at the first such run: a 12 px page 5.3 ms
- *          against 7.5. The text program works in px with y down, so a run
- *          drawn once into a target and composited at 1:1 on whole px has
- *          the run's coverage bit for bit. NOISE: dist YGFX_GAUSSIAN, a
- *          table of 65536 normal quantiles (256 KB, made at open), the same
- *          bits on the GPU and from ygfx_noise_value(). VECTOR: three
- *          specialized copies of the vector program for large RRECTs,
- *          dashed CIRCLEs and CIRCLE compounds (14 programs at open; the
- *          kinds worker's design, docs/gfx.md). ELLIPSE's quarter
- *          perimeter by the arithmetic-geometric mean: a pack 0.06 us, was
- *          36 us (1000 ELLIPSEs 0.06 ms of CPU, was 36 ms); the same floats.
- *          Fixed: none. Breaking: ygfx_crun_desc grew (rays); the text and
- *          noise programs' cache keys changed.
- *   v0.6.0 - CURVE SETS: ygfx_cset_make(), ygfx_cset_add(),
- *          ygfx_cset_free(), and with no gfx ygfx_cset_check() and
- *          ygfx_cset_winding(): one font or artwork set as two arrays
- *          (texels, words), the format of docs/gfx.md "Curve sets: the
- *          format" (version 1), uploaded as one RGBA32F and one RGBA32UI
- *          texture. CURVE RUNS: ygfx_crun() and ygfx_crun_desc, items
- *          ygfx_citem (ygfx_inst's layout with glyph in phase's place),
- *          kind YGFX_TEXT (until now not implemented), YGFX_P_SIZE,
- *          YGFX_STIM_ALIASED; ygfx_hit() and ygfx_hit_index() on a
- *          run. BLUR: ygfx_blur, ygfx_blur_desc, ygfx_blur_make(),
- *          ygfx_blur_apply(), ygfx_blur_free(); targets in R16F and
- *          RGBA32F; image_desc.coverage (YGFX_STIM_COVERAGE). The video
- *          program reads its constants as flat inputs: NV12 at 1080p costs
- *          1.10 to 1.16 times an RGBA8 image (was 1.64). Backend: the
- *          format YGFX_RGBA32UI, caps.max_texture (appended; 0 = 2048),
- *          a sampler in the vertex shader; version 3 still. Breaking:
- *          ygfx_stim grew (set, items, size); every program's cache key
- *          changed (the vertex text), so a cache compiles once again.
- *   v0.5.0 - COLOR: the calibration is ysp/color.h's. ygfx_cal and its
- *          calls are ycol_cal and ycol_cal_* (init, add, set_spectra,
- *          derive, check, save, load, nominal, lms, dir_cone, dkl_matrix,
- *          dir_dkl), YGFX_CAL_* and YGFX_GUN_* are YCOL_CAL_* and
- *          YCOL_GUN_*, ygfx_dkl_from_sph and ygfx_max_contrast are
- *          ycol_dkl_from_sph and ycol_max_contrast, and
- *          ygfx_cone_fundamentals(nm, lms) is
- *          ycol_cone_fundamentals(YCOL_CONES_SS2, nm, lms): the same
- *          code, the same bits, the same .yspcal bytes. desc.cal is a
- *          const ycol_cal*. ysp/color.h must be beside ysp/gfx.h.
- *          open() makes a ysp/color.h context (ycol_ctx) from desc.cal,
- *          desc.background and the new desc.cones and desc.lum, and takes
- *          PAINT's matrices and VIDEO's primaries from it;
- *          ygfx_color(g) returns it, so a caller converts colors and
- *          DKL directions with the background and luminance PAINT uses. A
- *          YGFX_EV_COLOR ring record at open logs it. desc.lum (a
- *          participant's luminance from flicker photometry) sets the DKL
- *          luminance axis for DKL_POLAR paint; desc.cones picks the 2 or
- *          10 degree cones. OKLAB paint now works on absolute XYZ, the
- *          display's black included, against the display's white:
- *          ysp/color.h's Oklab. A calibration whose black has no light
- *          gives the same pixels as v0.4 (every calibration in v0.4's
- *          test); one with 0.5 cd/m2 of black under a white of 80 moves
- *          the test's OKLAB gradient by up to 5.2e-3 of full scale. A calibration that
- *          is not sealed (no CRC after the last change) is refused at
- *          open: ycol_cal_derive() and ycol_cal_save() seal it.
- *   v0.4.0 - PROGRAM CACHE: desc.cache (a load and store pair the caller
- *          owns), ygfx_file_cache_init(), ygfx_program_stats(); an
- *          entry is checked by a second hash of its key and a hash of its
- *          binary before the driver sees it. VIDEO: YGFX_NV12 and
- *          YGFX_I420 textures with a stated encoding (matrix, range,
- *          transfer, primaries, siting) converted to linear light in the
- *          image program; encoded RGB textures; texture_update_planes(),
- *          texture_update_plane(), texture_import() (GL names; D3D11 RGBA
- *          and NV12 through ANGLE), texture_rebind(). INSTANCES:
- *          ygfx_instances(), ygfx_inst_grid(), ygfx_hit_index(),
- *          ygfx_inst_resolve(), desc.max_instances. ygfx_screen(),
- *          ygfx_calibrated(), ygfx_features(). Fixed (found by the
- *          gallery): ygfx_cal_derive() seals the CRC (the manual's recipe
- *          failed open with "CRC mismatch" until a save; cal_add() and
- *          cal_set_spectra() unseal it); a straight-alpha image drawn with
- *          linear filtering is filtered as premultiplied texels (clear
- *          texels darkened its edges; image_desc.premultiplied states a
- *          premultiplied texture); the range rule holds on DIST atlases
- *          with texture_desc.sdf_range (glyph runs and src rectangles on
- *          one without it are refused); a glyph run with no buffer read
- *          past the pool. Added: first (a run or dot field from any record
- *          of a shared buffer) on glyph and dot descs; shape_p on the
- *          grating, noise and user descs. Breaking: backend version 3
- *          (BACKENDS says what an out-of-tree backend changes);
- *          ygfx_texture_update() on a planar texture is refused; a
- *          straight-alpha image drawn linear looks different at its
- *          transparent edges (correct now). Also: end() reorders draws
- *          that do not overlap, so runs form across interleaved kinds
- *          (DRAW ORDER; identical pixels); a stimulus that can cover no
- *          pixel is refused with a message (v0.3 drew nothing); a dot
- *          field with no aperture set draws (v0.1 to v0.3 culled every
- *          dot); a POLYGON with no box takes its vertices' own; an empty
- *          dot field or glyph run returns OK; every refusal in draw()
- *          names its reason.
- *   v0.3.0 - the vector program (VECTOR SHAPES): SHAPE kinds RRECT, ARC,
- *          PIE, CAPSULE, NGON, STAR, ELLIPSE, QBEZIER, POLYLINE and
- *          COMPOUND (ygfx_compound(), up to 56 primitives folded by
- *          UNION, INTERSECT, SUBTRACT, XOR and smooth variants, onion);
- *          POLYGON fillets; offset (dilation) on every SHAPE; dashes,
- *          dash_offset, dash_snap, trim and caps; effects in one pass
- *          (drop shadow, glow, inner shadow, two bands, an exact blur for a
- *          sharp RECT's shadow); paint (LINEAR, RADIAL, ANGULAR, VERTEX;
- *          mixed in RGB, OKLAB or DKL_POLAR); blend modes OVER, ADD and
- *          MULTIPLY on color stimuli; ygfx_length(); the parameter tables
- *          ygfx_prim_params(), ygfx_fx_params(), ygfx_paint_params()
- *          and ygfx_bind.field. DISTANCE TEXTURES: MSDF and MTSDF masks
- *          with sdf_range and the range rule; a mask's src rectangle;
- *          ygfx_glyphs(), an instanced glyph run. The edge model's limits
- *          are stated and measured (EDGES, EXACTNESS). Backend version 2:
- *          deferred pipelines and pipeline_finish (ANGLE compiles the
- *          programs in parallel), bindings.blend, YGFX_BLEND_MULTIPLY,
- *          two vec4 instance attributes. Breaking: a backend must set
- *          version 2 and may leave pipeline_finish NULL; max_draws counts
- *          uniform blocks (a vector stimulus with data takes more than
- *          one); a USER stimulus with a MASK_TEX aperture loses p[28..31]
- *          to the mask's rectangle.
- *   v0.2.0 - strokes on every SDF shape and aperture (CENTER, INSIDE or
- *          OUTSIDE, the same edge profile on both sides of the band; ROUND
- *          or MITER joins, MITER on RECT, CROSS and convex POLYGON with a
- *          miter limit and a bevel beyond it); YGFX_MASK_TEX, a shape from
- *          a signed-distance texture, and ygfx_sdf_from_mask(); sprites:
- *          an IMAGE's source rectangle, nearest or linear, with no bleed;
- *          tint; flat groups (ygfx_group: place, anchor, box, x, y, ori,
- *          scale, opacity) with bindings; render targets
- *          (ygfx_target(), ygfx_begin_target(), ygfx_end_target(),
- *          ygfx_read_target()) and YGFX_STIM_ADD images; the YGFX_ADD
- *          shader mode; the GL state cache follows yscr_gl_epoch().
- *          Breaking: ysp_look.w in the shader contract is the stroke band's
- *          center offset, not visible; ygfx_stim and ygfx_bind grew
- *          (zero a ygfx_bind you fill field by field; an initializer list
- *          gets a NULL group for gcc -Wextra); the OVER blend now
- *          accumulates alpha (the scene's output is unchanged); IMAGE's
- *          linear sampling is by hand from four texelFetch, clamped to the
- *          source rectangle, not the sampler's.
- *   v0.1.0 - first release.
- *
- *   STATUS: v0.23.1, 2026-12-13, the Linux desktop (GCC 12.2, Mesa
- *   llvmpipe headless; the RX 6600 through GLX_OML): test_gfx part "v0.23
- *   subframes" adds the scene formats (R32F for M16) and the 64
- *   consecutive M16 codes through a target of format 0 (64 distinct) and
- *   through an RGBA16F one (3, the control), the same through a blur, C48
- *   against its input direct and through targets, M16 on R32F against
- *   RGBA32F for a mix of blends at n = 1 and QUAD4X (0 of 128,000 px
- *   differ), the float_blend refusals, the filters of a linear RGBA32F
- *   target. Mutants sf-32 to sf-38: 8 of 8 killed (sf-32 and sf-37 by
- *   state checks only). The costs on the RX 6600 at 60 Hz and at held
- *   clocks (gfx_bench --reps).
- *   STATUS: v0.23.0, 2026-12-13, the Linux desktop (GCC 12.2, Mesa
- *   llvmpipe headless; the RX 6600 through GLX_OML): test_gfx part "v0.23
- *   subframes" (the QUAD table against ysp/dpx.h, placement bit for bit
- *   against a shifted whole-scene draw, the clip, the channel masks, t_k,
- *   the records, 19 refusals, per-channel noise against a CPU mirror,
- *   the grey CLUT, M16 and C48 against ydpx_m16_encode() and
- *   ydpx_c48_encode() on the default scene, 64 consecutive M16 codes,
- *   the per-frame limits, text in each sub-frame, hit, bounds and
- *   resolve under QUAD4X, layouts of one, a target pass's t_k, the grey
- *   CLUT into the DEVICE transfer); the compile checks; ASan and UBSan
- *   under setarch -R (the CPU checks, the v0.23 part on Mesa,
- *   gfx_subframes --sim).
- *   Mutants sf-01 to sf-31: 30 killed, sf-24 survives as expected (an
- *   unreachable second guard). gfx_subframes on the RX 6600 at 60 Hz in
- *   a window; the RGBA32F scene's cost measured there. Not done: any
- *   PROPixx, any photodiode (tier UNKNOWN); Windows, macOS, the web.
- *   STATUS: v0.21.0, 2026-11-18, the Linux desktop (GCC 12.2, Mesa
- *   llvmpipe headless; the filly probe on radeonsi): test_gfx part "v0.21
- *   rows+shared" draws bottom-first imports (RGBA8 as color, modulation,
- *   ADD and instances, sRGB-encoded RGBA8, R8 coverage, NV12 37 x 23 and
- *   38 x 24) equal bit for bit to the top-first textures in 80 of 80
- *   scenes, and a second EGL context's writes to two shared textures
- *   through one rebound stimulus (RGBA8 exact; SRGB8_ALPHA8 within
- *   1.19e-3 of the formula); the compile checks; ASan and UBSan. Mutants
- *   rs-01 to rs-24 killed (24 of 24). The filly probe built against it
- *   (RX 6600, GLX_OML): the model upright (0 values differ from the CPU
- *   copy), no frame dropped in 3,600. Not built here: Windows (D3D11
- *   imports with rows), macOS, the web.
- *   STATUS: v0.20.1, 2026-11-16, the Linux desktop (GCC 12.2, Mesa
- *   llvmpipe headless): test_gfx and the compile checks; not yet run in
- *   Firefox.
- *   STATUS: v0.20.0, 2026-11-11, the Linux desktop (GCC 12.2, Mesa
- *   llvmpipe headless): test_coordinates checks YGFX_CM's scale and its
- *   refusals; the compile checks; mutants cm-01 to cm-05 killed.
- *   STATUS: v0.19.0, 2026-11-06, the Linux desktop (GCC 12.2, Mesa
- *   llvmpipe headless, no display): tests/adapt/gfx_test.c checks the
- *   explicit trim on the CPU (ygfx_hit(): (0, 0) with the flag nothing
- *   with BUTT, the dot with ROUND, (0, 1) the whole; the enum row) and on
- *   the GPU (a ring trimmed (0, 0) with the flag has no pixel on it, and
- *   without the flag every sampled pixel); the C and C++ compile checks.
- *   Mutants tr-01 to tr-03 killed (3 of 3). Not run on ANGLE, WARP or a
- *   hardware GPU.
- *   STATUS: v0.15.0, 2026-10-11: tests/adapt/gfx_test.c's part "v0.15
- *   first" (ANGLE on the Iris Xe; MSVC 19.44 and MinGW-w64 gcc 16.1): the
- *   one-call open and its refusal of a taken hook, the loop until max_ns
- *   (its last frame the first planned at max_ns or later), the text's
- *   items, lines, wrap, centering and ink inside its bounds only, the
- *   prime of the first text alone; 5 of 5 new mutants caught. The key
- *   path, in a window with SDL key events pushed from a second thread (a
- *   program started from the background got no foreground for OS input):
- *   a J and a space pressed before the first frame were ignored, the
- *   space 1.5 s later ended the loop with its press.
- *   trial_keyboard with the calls moved no flip (docs/response.md, "The
- *   first trial (v0.4.0)").
- *   STATUS: v0.12.0: tests/adapt/gfx_test.c checks the message of each
- *   failing call it makes on a gfx; the rest is as below. v0.10.0
- *   (docs/gfx.md "v0.10"): SIMPLEX on the GPU equals
- *   ygfx_simplex_value() at every pixel of 6 fields (227000 pixels; 1 to
- *   8 octaves, lacunarity 1 to 3, z negative and fractional) on the Iris
- *   Xe, WARP and SwiftShader. The integer form is within 1.4e-3 of the same
- *   noise in double. Full screen on the Iris Xe: 1.83 ms for one octave,
- *   6.56 ms for four, 12.96 ms for eight (UNIFORM 0.40).
- *   v0.9.0 (docs/gfx.md "v0.9" has the hash's evaluation):
- *   NOISE on the GPU equals ygfx_noise_value() at every check, for
- *   UNIFORM, BINARY and GAUSSIAN, on the Iris Xe, WARP and SwiftShader.
- *   v0.8.0 (docs/gfx.md "v0.8"). A page rendered in a setup
- *   pass equals the page rendered in a frame, target and composite, bit for
- *   bit; a blur applied in a setup pass equals one applied in a frame; the
- *   frame after a setup pass equals one with none before it, scene and
- *   output codes (Iris Xe, WARP, SwiftShader). Turned, aliased and
- *   item-turned runs on the rays program equal the exact-area program's
- *   pixels, bit for bit, on all three; a run with one item on a quarter
- *   turn, or with its items in a buffer, stays on the exact-area program.
- *   A 12 px page turned 15 degrees: 5.09 to 5.10 ms, was 5.83 to 6.03; a
- *   16 px CJK page turned: 5.92 to 5.94 ms, was 6.39 to 6.61.
- *   v0.7.0 (docs/gfx.md "v0.7" has the tables). A run with
- *   .rays draws what the program without the exact area draws, bit for bit;
- *   a run cached in an RGBA16F or RGBA32F target and composited at 1:1
- *   equals the run drawn, bit for bit, over black (Iris Xe, WARP,
- *   SwiftShader); over a gray background an RGBA16F target differs by one
- *   f16 step (its alpha was rounded before the blend), an RGBA32F one not
- *   at all. ysp/outline.h's set of the test glyphs, overlaps resolved:
- *   every glyph within 1.15e-5 of the exact coverage. NOISE GAUSSIAN: the
- *   table within 6e-8 (relative) of quantiles found by bisection on erfc,
- *   variance 1, symmetric bit for bit; 10^6 checks pass Kolmogorov-Smirnov
- *   at 1 % (D 0.00095); the GPU equals ygfx_noise_value() at every check
- *   on all three renderers. The specialized vector programs: 117 stimuli
- *   drawn by each and by the generic program, 0 values differ. Cost (Iris
- *   Xe, AC, the shared guard): a 12 px page (ysp/outline.h's set) 7.43 to
- *   7.50 ms exact, 5.28 to 5.31 ms with .rays, 0.50 ms composited from a
- *   target; GAUSSIAN noise full screen 0.41 to 0.42 ms against UNIFORM's
- *   0.37 to 0.39; RRECT fill 0.56 to 0.59 ms (was 0.95), a dashed circle
- *   0.50 to 0.53 (was 0.92 to 0.95), a compound of 8 with every effect 0.94
- *   to 0.98 (was 1.60 to 1.62); ygfx_open() 2.20 to 2.49 s, was 2.04 to
- *   2.12 (three more programs).
- *   v0.6.0 (docs/gfx.md "v0.6" has the tables). Curve runs
- *   against the exact box coverage of each pixel in double (scanlines,
- *   Gauss-Kronrod in y, the fill rule per scanline): on resolved glyphs
- *   not turned, the exact area is within 1.8e-5 of it; elsewhere the rays'
- *   mean error on edge pixels is 0.029, 0.019, 0.009 and 0.004 at 8, 12, 24
- *   and 48 px per em, the same at 0, 15 and 45 degrees (Lengyel's ramp
- *   alone: 0.031 to 0.074 at 8 px, the turned ones worst), and the largest
- *   error 0.56, at corners and self-intersections. Iris Xe, WARP and
- *   SwiftShader agree pixel by pixel within 6.5e-5 but for one SwiftShader
- *   pixel (0.087, where a ray passes a corner). The probe's 0.49
- *   difference between renderers came from interpolated em coordinates:
- *   with them, SwiftShader moved 26156 pixels by more than 1e-3 (up to
- *   0.48) from the Iris Xe; from gl_FragCoord, none. A curve run equals
- *   its items drawn alone and a buffer copied items, bit for bit; a glyph
- *   added at run time draws as one made at open; ygfx_hit() agrees with
- *   aliased coverage at all 64000 pixels. The blur against the exact blur
- *   of a rect (erf products): 0.20, 0.031, 0.0087, 0.0022, 5.4e-4 and
- *   1.5e-4 at sigma 0.5, 1, 2, 4, 8 and 16 (RGBA32F); a 2x source 0.038,
- *   0.0076, 0.0021, 5.4e-4, 1.4e-4 and 3.8e-5; 16-bit targets level off at
- *   about 8e-4. 29 deliberate faults in v0.6, each caught (docs/gfx.md);
- *   two first survived and led to a fix (a curve that turns back before a
- *   ray counted as crossing it).
- *   Cost on the Iris Xe at 1920 x 1200 (AC, the lock held, interleaved; GPU
- *   over an empty frame; backward lists): a 12 px Latin page of 26205
- *   glyphs 7.9 to 8.2 ms with the exact area, 5.5 to 5.8 ms by the rays
- *   alone; a 16 px CJK page of 7140 glyphs 10.0 to 10.2 and 7.2 to 7.7 ms;
- *   1612 glyphs at 48 px 1.7 ms; 45 glyphs at 200 px 1.1 ms (rays 1.6); a
- *   40-glyph line with its items copied each frame 0.09 ms of GPU and 17 us
- *   of CPU. The text program compiles in 430 ms (140 ms without the exact
- *   area) on ANGLE's D3D11; the program cache loads it after. The blur, full
- *   screen R16F: 1.42, 1.96, 3.34 and 5.96 ms at sigma 0.5, 1, 2 and 4;
- *   RGBA32F at sigma 2 3.57 ms; a 400 x 200 layer drawn, blurred and drawn
- *   0.10 to 0.27 ms at sigma 0.5 to 4 (1x), 0.17 to 0.66 ms (2x). Video
- *   1080p: NV12 0.64 to 0.68 ms, RGBA8 0.56 to 0.59 ms (v0.5: NV12 0.96).
- *   ygfx_open() and every v0.3 and v0.4 row: unchanged (interleaved
- *   against v0.5.0).
- *   v0.5.0: the calibration moved to ysp/color.h with the same
- *   bits: every scene and output readback of the test, hashed, is the same
- *   as v0.4's on the Iris Xe, WARP and SwiftShader, and v0.4's calibration
- *   code and ysp/color.h's agreed bit for bit before the move (52
- *   calibrations, 2100 raw calls, PAINT's matrices and the video
- *   primaries; docs/color.md). The new OKLAB black term: within 7.3e-7
- *   of an independent double reference on all three, on a calibration
- *   whose black has 0.5 cd/m2 under a white of 80, where v0.4's black-free
- *   form would have moved the gradient by 5.2e-3. What follows is v0.4's
- *   status, which v0.5 does not change.
- *   v0.4.0: built and run on one Windows 11 laptop (Intel Iris Xe,
- *   a 1920 x 1200 panel at 60 Hz) with the ANGLE in Docker Desktop's
- *   Electron folder (2.1.23876, git fffbc739779a) and with CI's, from
- *   Electron v38.8.6 (2.1.25848, git 85cc0e0b9cc3): the same numbers. No
- *   photometer, spectroradiometer, photodiode or Bits# has been used: no
- *   number here is a measurement of light.
- *   Pixels (tests/adapt/gfx_test.c, offscreen, every stimulus read back
- *   from a float32 scene against a CPU reference in double at pixel
- *   centers, positions through the inverse of the one coordinate transform)
- *   on four GL ES 3.0 renderers: ANGLE on D3D11 (Iris Xe), on D3D11 WARP,
- *   on Vulkan SwiftShader, and Mesa 23.2 llvmpipe (WSL2). Largest errors
- *   (Iris Xe, WARP, llvmpipe / SwiftShader): soft edges 1.7e-5 / 9.5e-5,
- *   grating 1.7e-5 / 1.4e-4, gabor 1.2e-6 / 8.8e-5, dots 1.5e-5 / 9.5e-5,
- *   strokes 1.6e-5 / 9.5e-5, MASK_TEX 1.4e-5 / 9.5e-5, linear sprites
- *   8.4e-7, tint 6.3e-8, group members against the same stimuli placed
- *   alone 6.0e-8 of full scale; images, noise, hard edges and hard bands,
- *   MITER and bevels against their CPU form, sprite borders (no bleed),
- *   shapes through a target against direct drawing, the output stage's
- *   codes (all 256, a CLUT, rounding at 0.005 above each halfway point, a
- *   CLUT through a target), the 8 x 8 ordered dither, the scene with v0.2's
- *   OVER alpha against v0.1's, the anchor's invariance and batched against
- *   single draws: exact. ygfx_hit() agrees with the GPU's coverage >= 0.5
- *   on every pixel not within 1e-3 px of an edge, strokes and groups
- *   included. ygfx_sdf_from_mask() equals a brute-force search. A present
- *   callback that changes GL state leaves the next frame exact (without
- *   the epoch, 901 values differ). docs/gfx.md has the tables and the
- *   tolerances. 14 deliberate faults in v0.1 and 18 in v0.2 were each
- *   caught.
- *   Calibration math against published values: sRGB primaries to XYZ
- *   within 3.9e-5 of IEC 61966-2-1's printed matrix; the CLUT of a display
- *   with sRGB's transfer function within 1.3e-3 (17 levels) and 3.6e-5 (64
- *   levels) of sRGB's encoding; the embedded cone fundamentals equal CVRL's
- *   linss2_10e_1; RGB to LMS, the DKL matrix and its unit axes within 7e-8
- *   (relative) of Psychtoolbox's ComputeDKL_M run in MATLAB R2023a on its
- *   own B_monitor spectra.
- *   Cost on the Iris Xe at 1920 x 1200 (examples/gfx/bench.c, GPU time from
- *   frames between two glFinish calls, AC and battery runs): an empty frame
- *   (scene clear and the output stage) 0.42 to 1.34 ms of GPU; 1000 gabors
- *   of 256 x 256 about 9.3 to 11 ms of GPU and 0.2 to 0.5 ms of CPU
- *   (batched; 2.1 to 5.0 ms one draw each); 100000 dots uploaded each frame
- *   1.5 to 2.0 ms of GPU and 0.65 to 1.3 ms of CPU; a full-frame RGBA8
- *   upload 1.1 to 2.6 ms of CPU. end()'s own CPU time for an empty frame is
- *   56 to 260 us mean, which misses the 10 us planned; the time is in
- *   ANGLE's calls, not broken down further. ygfx_open() 1.96 to 2.14 s
- *   in v0.3 (three runs; eleven programs, the vector program always
- *   included; ANGLE compiles them in parallel when every link starts
- *   before any status is read: a probe of four programs went from 7.3 s
- *   to 3.0 s. v0.2's nine took 1.3 to 1.4 s).
- *   v0.2 (AC, two runs): a stroke costs 1.05 to 1.17 times its fill's GPU
- *   time; a full-screen target drawn as an image 0.43 ms of GPU, so 1000
- *   gabors rendered once and added each frame cost 0.43 ms against 9.1 to
- *   9.2 ms drawn each frame; a target pass 4.7 us of CPU; 1000 sprites
- *   from one atlas 0.49 ms of GPU and 155 us of CPU.
- *   v0.3 pixels (the same method; docs/gfx.md has the tables, Iris Xe
- *   / WARP / SwiftShader / llvmpipe): the new kinds, filled and stroked,
- *   soft, against their CPU form 1.7e-5 / 8.2e-6 / 9.6e-5 / 8.2e-6; with
- *   dashes or trim 4.0e-4 / 4.0e-4 / 2.5e-3 / 5.8e-5 (the arc length's
- *   float error at a dash end); the exact kinds against F(brute-force
- *   Euclidean distance) 4.3e-6 / 4.9e-6 / 4.9e-6 / 4.9e-6; QBEZIER as
- *   chords 0.0050 px from the curve; effects in one pass against the same
- *   layers drawn apart 1.9e-5 / 5.7e-6 / 1.2e-4 / 5.7e-6; EXACT_BLUR
- *   against the erf product 1.5e-7 to 1.7e-7; paint RGB 1.2e-6, OKLAB
- *   against Ottosson's matrices through the calibration 1.8e-6, DKL_POLAR
- *   against ycol_cal_dir_dkl() 1.5e-5 / 6.3e-6 / 1.6e-4 / 1.3e-6,
- *   VERTEX against barycentric 1.1e-7; MSDF against the CPU's bilinear
- *   median 3.5e-6; glyph runs, batching and MULTIPLY: exact or 4.8e-8. The
- *   edge model against a supersampled Gaussian blur: 0.2500 at a right
- *   angle, 0.0406 and 0.0100 on discs of 5 and 20 SD, a union's crease
- *   0.0822 (0.0830 predicted), a MITER corner 0.0800, on all four. 26
- *   deliberate faults in v0.3: 24 caught on llvmpipe, one (the star's
- *   reflection) only on D3D11, one equivalent (EXACTNESS).
- *   v0.3 cost (Iris Xe, AC, GPU over an empty frame, full screen): v0.2
- *   rounded rect 0.40 ms, RRECT 0.93 ms (2.3x, the bar was 1.3x), with RGB
- *   paint 1.38 ms, OKLAB 1.54 ms (1.65x solid, bar 1.1x), STAR 0.86 ms,
- *   ELLIPSE 1.32 ms; an 8 px stroke 0.27 ms, dashed 0.90 ms; a compound of
- *   1, 2, 8 and 32 circles 0.78, 1.22, 3.53 and 12.4 ms (0.163 ms per
- *   primitive per Mpx, bar 0.15); a compound of 8 in a 600 x 400 box 0.62
- *   ms, with every effect 1.62 ms (bar 1.0); 100 compounds of 4, 120 us of
- *   CPU (bar 600); a run of 200 MSDF glyphs 0.12 ms of GPU and 18 us of CPU
- *   (bars 0.2 ms, 20 us).
- *   In an 800 x 600 window on the composition swapchain, 1 minute each
- *   (v0.1): DRAW p99 0.48 to 0.79 ms with up to 100 gabors or 10000 dots, 0
- *   to 2 late targets per minute. No C runtime heap call in 566 frames of
- *   an MSVC debug build (v0.1; a control with one malloc per frame counted
- *   569).
- *   Builds, warnings as errors: MSVC 19.44 (CMake) and 19.51 (C11 and
- *   C++17), MinGW-w64 gcc 16.1 (C99, C11, C++17), gcc 11.4 on WSL2 (C99,
- *   C11, C++17, ASan and UBSan), emcc 6.0.10 (C11 run in node; C++17
- *   compiled); v0.3 again on each. Under ASan the
- *   test leaves GL out unless YGFX_TEST_DEVICES names it: Mesa leaks 112
- *   bytes from a module it unloads.
- *   NOT done: 10-bit output (refused: ysp/screen.h makes RGBA8 back
- *   buffers); Mono++ and Color++ open since v0.23, checked code for code
- *   against ysp/dpx.h's encoders, never on a device; stereo (refused); text layout (a glyph
- *   run draws placed glyphs; there is no atlas tool yet); cubic Beziers;
- *   filtered noise on the GPU; fullscreen runs; specialized vector programs
- *   past the three that met their bars (docs/gfx.md); any other GPU,
- *   macOS, X11 or Wayland (ysp/screen.h's stubs), WebGL; v0.4 on WSL,
- *   llvmpipe and emcc.
- *   v0.4 (docs/gfx.md has the tables; Iris Xe, WARP, SwiftShader):
- *   the program cache: every frame drawn from cached programs equals the
- *   same frame compiled, bit for bit, and a damaged, truncated, colliding
- *   or foreign entry is compiled instead (11 cases); ygfx_open() 11.4 to
- *   35 ms warm against 2.3 to 5.3 s without a cache (AC). Video: NV12 and
- *   I420 through 3 matrices, 2 ranges, 3 sitings and 2 chroma filters
- *   within 3.1e-7 of a double reference; the transfers 7.5e-7; primaries
- *   through a calibration 1.3e-6; the 256 codes through TRC_DEVICE and a
- *   CLUT exact; D3D11 NV12 import (an array slice, an NT handle with a
- *   keyed mutex, a legacy shared handle) 5.2e-7. 1080p: NV12 0.91 ms of
- *   GPU and 0.30 to 0.39 ms to update, RGBA8 0.56 ms and 0.91 to 1.03 ms.
- *   Instances: each element within 9.2e-6 of the same stimulus drawn
- *   alone, the palette's integer entries exact, ygfx_hit_index() equal
- *   to the GPU's coverage; 10000 gabors 177 to 191 us of CPU and 1.26 to
- *   1.33 ms of GPU (5.5 ms one stimulus each). The draw order: 20 frames
- *   reordered equal call order bit for bit; 1000 interleaved stimuli of 4
- *   kinds 1.1 ms of GPU and 0.47 ms of CPU (7.2 and 3.3 in call order).
- *   35 deliberate faults in v0.4, each caught. Fixed: v0.1's dot fields
- *   with no aperture set drew nothing (aperture 0 was a 0 x 0 RECT): the
- *   dot rows measured before v0.4 are void.
- *   Outside this block and docs/gfx.md, a number in this header is a
- *   measurement only where the text says "measured".
  */
 #ifndef YSP_GFX_H_INCLUDED
 #define YSP_GFX_H_INCLUDED
@@ -2336,7 +1659,7 @@ extern "C" {
 #define YGFX_EV_LUT     2u
 #define YGFX_EV_CLIPPED 3u
 #define YGFX_EV_COLOR   4u
-#define YGFX_EV_CAPTURE_DROP 5u   /* v0.13: a chosen frame with no free slot */
+#define YGFX_EV_CAPTURE_DROP 5u   /* a chosen frame with no free slot (CAPTURE) */
 
 /* ygfx_features() */
 #define YGFX_FEAT_PROGRAM_CACHE 0x01u  /* the renderer gives program binaries      */
@@ -2351,7 +1674,7 @@ extern "C" {
 typedef struct ygfx_tex  { uint32_t id; } ygfx_tex;    /* 0 = none          */
 typedef struct ygfx_buf  { uint32_t id; } ygfx_buf;    /* 0 = none          */
 typedef struct ygfx_pipe { uint32_t id; } ygfx_pipe;   /* 0 = none          */
-typedef struct ygfx_cset { uint32_t id; } ygfx_cset;   /* 0 = none (v0.6)   */
+typedef struct ygfx_cset { uint32_t id; } ygfx_cset;   /* 0 = none          */
 
 typedef enum ygfx_format {
     YGFX_FORMAT_NONE = 0,
@@ -2363,11 +1686,11 @@ typedef enum ygfx_format {
     YGFX_R32F,     /* float                                                   */
     YGFX_RGBA32F,
     YGFX_R16UI,    /* uint16_t planes, read as k / 65535 (16-bit images)      */
-    /* v0.4: planar 8-bit 4:2:0 video, chroma ceil(w / 2) x ceil(h / 2)
+    /* planar 8-bit 4:2:0 video, chroma ceil(w / 2) x ceil(h / 2)
      * (VIDEO); one texture, two or three planes */
     YGFX_NV12,     /* Y R8, then CbCr interleaved RG8                         */
     YGFX_I420,     /* Y, Cb, Cr: three R8 planes                              */
-    YGFX_RGBA32UI, /* v0.6: uint32_t x 4 (a curve set's words)                */
+    YGFX_RGBA32UI, /* uint32_t x 4 (a curve set's words)                      */
     YGFX_FORMAT_COUNT
 } ygfx_format;
 
@@ -2415,10 +1738,10 @@ typedef struct ygfx_planes { const void* data[3]; size_t stride[3]; } ygfx_plane
 typedef struct ygfx_target_desc {
     int32_t       w, h;          /* required, pixels                             */
     ygfx_format format;        /* 0: RGBA16F, RGBA32F with MONO_PP or
-                                  * COLOR_PP (v0.23.1); RGBA8, R16F, RGBA32F    */
+                                  * COLOR_PP; RGBA8, R16F, RGBA32F            */
     bool          linear;        /* the GL filter, for a user shader's
                                   * texture(); NEAREST for RGBA32F without
-                                  * OES_texture_float_linear (v0.23.1).
+                                  * OES_texture_float_linear.
                                   * Images interpolate by hand either way      */
 } ygfx_target_desc;
 
@@ -2438,24 +1761,22 @@ typedef struct ygfx_texture_desc {
     bool          linear;        /* linear filtering; default nearest (1:1)      */
     const void*   data;          /* NULL = zeros; row 0 is the top row           */
     size_t        stride;        /* bytes per row; 0 = tight                     */
-    /* v0.3 */
     ygfx_sdf_kind sdf;         /* MSDF, MTSDF: RGBA8, RGBA16F or RGBA32F       */
     float         sdf_range;     /* MSDF, MTSDF: the atlas's distance range, the
                                   * full width in texels (msdf-atlas-gen's
                                   * pxrange); required for them.
-                                  * DIST (v0.4): twice its padding; rectangles
+                                  * DIST: twice its padding; rectangles
                                   * and glyph runs on a DIST atlas need it      */
-    /* v0.4 */
-    ygfx_encoding enc;         /* VIDEO: required for NV12 and I420; R8, RG8
-                                  * (v0.10.5), RGBA8, RGBA16F, RGBA32F: all 0 =
+    ygfx_encoding enc;         /* VIDEO: required for NV12 and I420; R8, RG8,
+                                  * RGBA8, RGBA16F, RGBA32F: all 0 =
                                   * values are linear                           */
     const ygfx_planes* planes; /* NV12, I420: the first frame; NULL = black   */
 } ygfx_texture_desc;
 
 /* A row order. In ygfx_desc.rows, the order of framebuffer 0, which the
  * output stage writes (not the coordinate convention: that is COORDINATES
- * in the manual). In ygfx_import_desc.rows and ygfx_shared_desc.rows
- * (v0.21), the order of a texture's texel rows, where AUTO is TOP_DOWN. */
+ * in the manual). In ygfx_import_desc.rows and ygfx_shared_desc.rows,
+ * the order of a texture's texel rows, where AUTO is TOP_DOWN. */
 typedef enum ygfx_rows {
     YGFX_ROWS_AUTO = 0,        /* from the screen's backend; a texture: TOP_DOWN */
     YGFX_ROWS_BOTTOM_UP,       /* row 0 is the bottom (GL's own)               */
@@ -2476,18 +1797,17 @@ typedef struct ygfx_import_desc {
     void*         d3d11_tex;     /* D3D11: an ID3D11Texture2D* with
                                   * D3D11_BIND_SHADER_RESOURCE                   */
     uint32_t      d3d11_slice;   /* D3D11: the array slice (a decoder's output) */
-    /* v0.21 */
     ygfx_rows     rows;          /* texel row 0 is the image's top (AUTO,
                                   * TOP_DOWN) or its bottom (BOTTOM_UP: what a GL
                                   * renderer writes); every plane alike         */
 } ygfx_import_desc;
 
-/* v0.21: a texture another renderer draws into (SHARED TEXTURES): ysp_gfx
+/* A texture another renderer draws into (SHARED TEXTURES): ysp_gfx
  * makes and owns it, with immutable storage; the renderer writes it through
  * its GL name in a context that shares this gfx's. */
 typedef struct ygfx_shared_desc {
     int32_t       w, h;          /* required                                     */
-    ygfx_format   format;        /* 0 = RGBA8, the only format in v0.21          */
+    ygfx_format   format;        /* 0 = RGBA8, the only format                    */
     bool          srgb;          /* storage SRGB8_ALPHA8: the renderer writes
                                   * linear values, the GPU stores sRGB codes and
                                   * decodes them when ysp_gfx reads (enc all 0).
@@ -2518,8 +1838,8 @@ typedef enum ygfx_stereo {
 typedef enum ygfx_output {
     YGFX_OUT_8 = 0,            /* 8 bits per channel                           */
     YGFX_OUT_10,               /* refused                                      */
-    YGFX_OUT_MONO_PP,          /* Mono++ / VPixx M16 (v0.23, OUTPUT STAGE)     */
-    YGFX_OUT_COLOR_PP          /* Color++ / VPixx C48 (v0.23)                  */
+    YGFX_OUT_MONO_PP,          /* Mono++ / VPixx M16 (OUTPUT STAGE)            */
+    YGFX_OUT_COLOR_PP          /* Color++ / VPixx C48                          */
 } ygfx_output;
 /* Nine points of a box: of the screen for `place`, of the stimulus's own box
  * for `anchor`. CENTER is the zero default for both. */
@@ -2567,8 +1887,8 @@ typedef struct ygfx_desc {
     const ycol_cal* cal;          /* NULL = identity: scene value = device value */
     ygfx_dither   dither;         /* 0 = NONE                                 */
     uint32_t        seed;           /* NOISE dither                             */
-    ygfx_output   output;         /* OUT_8, MONO_PP, COLOR_PP (v0.23)         */
-    ygfx_stereo   stereo;         /* only MONO opens in v0.1                  */
+    ygfx_output   output;         /* OUT_8, MONO_PP, COLOR_PP                 */
+    ygfx_stereo   stereo;         /* only MONO opens                          */
     ygfx_rows     rows;           /* 0 = AUTO                                 */
     int32_t         max_draws;      /* per frame; 0 = 1024                      */
     yrt_ring*     ring;           /* YRT_SRC_GFX records; NULL = none       */
@@ -2576,11 +1896,10 @@ typedef struct ygfx_desc {
                                      * backend, or the null backend on a screen
                                      * without GL                               */
     void*           backend_ctx;
-    /* v0.4 */
     const ygfx_cache* cache;      /* compiled programs; NULL = compile each
                                      * open. Keep it alive while the gfx is open */
     int32_t         max_instances;  /* elements per frame (INSTANCES); 0 = 16384 */
-    /* v0.5 (COLOR) */
+    /* COLOR */
     int32_t         cones;          /* ycol_cones for DKL_POLAR and
                                      * ygfx_color(); 0 = the 2 degree cones   */
     const ycol_lum* lum;          /* a participant's luminance; NULL = the
@@ -2608,7 +1927,7 @@ typedef enum ygfx_kind {
     YGFX_DOTS,         /* SDF dots at positions from a buffer                 */
     YGFX_IMAGE,        /* a texture, color or modulation                      */
     YGFX_NOISE,        /* hash noise per check, modulation                    */
-    YGFX_TEXT,         /* v0.6: a run of glyphs or paths from a curve set     */
+    YGFX_TEXT,         /* a run of glyphs or paths from a curve set           */
     YGFX_USER,         /* a pipeline from ygfx_pipeline()                   */
     YGFX_KIND_COUNT
 } ygfx_kind;
@@ -2622,7 +1941,7 @@ typedef enum ygfx_shape_kind {
     YGFX_CROSS,        /* arms w and h long; shape_p[0] = arm width           */
     YGFX_NO_APERTURE,  /* the quad itself (gabor default)                     */
     YGFX_MASK_TEX,     /* the signed-distance texture `mask`, fitted to the box */
-    /* v0.3, SHAPE only (the vector program; SHAPES in the manual) */
+    /* SHAPE only (the vector program; VECTOR SHAPES in the manual) */
     YGFX_RRECT,        /* w x h; shape_p = corner radii TL, TR, BR, BL        */
     YGFX_ARC,          /* outer diameter w; [0] sweep deg, [1] thickness,
                           * [2] start deg (clockwise from +x); round ends       */
@@ -2754,7 +2073,7 @@ typedef struct ygfx_glyph {
     float reserved[2];
 } ygfx_glyph;
 
-/* v0.6: one glyph or path placed in a run (RUNS): ygfx_inst's layout with
+/* One glyph or path placed in a run (RUNS): ygfx_inst's layout with
  * glyph in phase's place, all float, so ygfx_bind.field binds any of them.
  * x, y and glyph are always read; the rest when its bit is in the run's
  * fields. */
@@ -2793,7 +2112,7 @@ typedef struct ygfx_inst {
 #define YGFX_I_SCALE    0x10u
 #define YGFX_I_GATE     0x20u
 #define YGFX_I_COLOR    0x40u
-#define YGFX_I_PAINT    0x80u   /* v0.22, curve runs: color is a paint record's
+#define YGFX_I_PAINT    0x80u   /* curve runs: color is a paint record's
                                  * texel index in the run's set (PAINT RECORDS) */
 #define YGFX_MAX_PALETTE 16
 
@@ -2806,7 +2125,7 @@ typedef enum ygfx_edge {
 } ygfx_edge;
 
 typedef enum ygfx_noise_dist { YGFX_UNIFORM = 0, YGFX_BINARY = 1, YGFX_GAUSSIAN = 2,
-                                 YGFX_SIMPLEX = 3   /* v0.10: gradient noise, fBm */ } ygfx_noise_dist;
+                                 YGFX_SIMPLEX = 3   /* gradient noise, fBm */ } ygfx_noise_dist;
 
 /* One stimulus. A plain value: copy it, keep arrays of it, set fields
  * directly. The float fields are the parameter table's (ygfx_params) and
@@ -2844,11 +2163,10 @@ typedef struct ygfx_stim {
     float       seed;         /* NOISE: an integer below 2^24                   */
     float       check;        /* NOISE check size, px; 0 = 1                    */
     float       p[32];        /* USER parameters; POLYGON vertices              */
-    ygfx_tex  tex;          /* IMAGE; USER: ysp_tex0 (v0.10.4)                */
+    ygfx_tex  tex;          /* IMAGE; USER: ysp_tex0                          */
     ygfx_buf  buf;          /* DOTS: x, y float pairs, units, from x, y       */
     uint32_t    count;        /* DOTS                                           */
     ygfx_pipe pipe;         /* USER                                           */
-    /* v0.2 */
     float       stroke;       /* band width, px; 0 = fill                       */
     float       miter_limit;  /* MITER: miter length / stroke width; 0 = 4       */
     float       tint[4];      /* IMAGE: linear rgb and alpha factors; 1 each      */
@@ -2858,7 +2176,6 @@ typedef struct ygfx_stim {
     uint8_t     reserved2_[2];
     ygfx_tex  mask;         /* YGFX_MASK_TEX: signed distance in texels      */
     const struct ygfx_group* group;   /* NULL = none (GROUPS)                  */
-    /* v0.3 */
     float       offset;       /* px: the boundary moved out (+) or in (-); SHAPE */
     float       dash[2];      /* px: dash and gap along the boundary; 0 = none   */
     float       dash_offset;  /* px along the boundary: march it                 */
@@ -2875,7 +2192,6 @@ typedef struct ygfx_stim {
     const ygfx_prim*  prims;
     const ygfx_fx*    fx;   /* NULL = none                                     */
     const ygfx_paint* paint;   /* NULL = color                                 */
-    /* v0.4 */
     uint32_t    first;        /* DOTS, glyph runs: the first record of buf drawn */
     const ygfx_inst* inst;  /* INSTANCES: n_inst elements; NULL = one stimulus */
     uint32_t    n_inst;
@@ -2883,19 +2199,18 @@ typedef struct ygfx_stim {
     const float* palette;     /* rgb triples: color (color stimuli) or dir
                                * (modulation) by YGFX_I_COLOR                  */
     uint32_t    n_palette;    /* 1..YGFX_MAX_PALETTE                           */
-    /* v0.6 */
     ygfx_cset set;          /* TEXT: the curve set                             */
     const ygfx_citem* items; /* TEXT: count items copied at each draw; NULL = count
                                * items in buf from first                         */
     float       size;         /* TEXT: units per set unit (the font size per em)  */
-    /* v0.10: NOISE SIMPLEX */
+    /* NOISE SIMPLEX */
     float       gn_scale;     /* units per lattice cell (the feature size)       */
     float       gn_z;         /* the third coordinate, cells: bind it to evolve  */
     float       gn_lacunarity, gn_gain;   /* per octave: frequency, amplitude  */
     int32_t     gn_octaves;   /* 1..8                                            */
 } ygfx_stim;
 
-/* v0.6, BLUR: a separable Gaussian blur of a target (the layer) into
+/* BLUR: a separable Gaussian blur of a target (the layer) into
  * another (the result). */
 typedef enum ygfx_blur_source {
     YGFX_BLUR_BOX = 0,      /* the layer holds box-filtered coverage (curve runs,
@@ -2940,13 +2255,12 @@ typedef struct ygfx_instances_desc {
 #define YGFX_STIM_PREMULTIPLIED 0x8u  /* IMAGE: rgb already times alpha (set
                                          * for a target by ygfx_image)        */
 #define YGFX_STIM_ALIASED      0x10u  /* TEXT: coverage 0 or 1 at the pixel
-                                         * center (v0.6)                        */
-#define YGFX_STIM_COVERAGE     0x20u  /* IMAGE: red is coverage, tint the color
-                                         * (v0.6)                               */
-#define YGFX_STIM_RAYS         0x40u  /* TEXT: the rays everywhere (v0.7)   */
+                                         * center                               */
+#define YGFX_STIM_COVERAGE     0x20u  /* IMAGE: red is coverage, tint the color */
+#define YGFX_STIM_RAYS         0x40u  /* TEXT: the rays everywhere          */
 #define YGFX_STIM_TRIM         0x80u  /* SHAPE: trim is set: (0, 0) is a trim
                                          * of zero length, not the whole
-                                         * (v0.19; DASHES AND TRIM)            */
+                                         * (DASHES AND TRIM)                   */
 
 /* A flat group (GROUPS): place, anchor and box on the screen; its members'
  * place, x, y and ori are in its frame. One level: a group has no group. */
@@ -2980,10 +2294,9 @@ typedef struct ygfx_shape_desc {
     float shape_p[4]; const float* vertices;                   /* POLYGON: n x, y */
     float stroke; ygfx_stroke_align stroke_align; ygfx_join join; float miter_limit;
     ygfx_tex mask; const ygfx_group* group;
-    /* v0.3 */
     float offset; float dash[2]; float dash_offset; float trim[2];
     ygfx_cap cap; ygfx_blend_mode blend; bool dash_snap;
-    bool trim_set;                                             /* v0.19: YGFX_STIM_TRIM */
+    bool trim_set;                                             /* YGFX_STIM_TRIM */
     const float* path; int n_path;                             /* POLYLINE, QBEZIER */
     const ygfx_fx* fx; const ygfx_paint* paint;
 } ygfx_shape_desc;
@@ -3014,10 +2327,10 @@ typedef struct ygfx_glyphs_desc {
     float stroke; ygfx_stroke_align stroke_align; ygfx_join join; float offset;
     ygfx_blend_mode blend;
     const ygfx_group* group;
-    uint32_t first;                                            /* v0.4: the first record in buf */
+    uint32_t first;                                            /* the first record in buf */
 } ygfx_glyphs_desc;
 
-/* v0.6, CURVE SETS: one font or artwork set as two flat arrays, the format
+/* CURVE SETS: one font or artwork set as two flat arrays, the format
  * of docs/gfx.md "Curve sets: the format" (version 1). */
 #define YGFX_CSET_MAGIC    0x43505359u   /* "YSPC" in little-endian bytes   */
 #define YGFX_CSET_VERSION  1u
@@ -3051,7 +2364,7 @@ typedef struct ygfx_crun_desc {
     ygfx_blend_mode blend;
     bool aliased;                                              /* coverage 0 or 1 at the
                                                                 * pixel center */
-    bool rays;                                                 /* v0.7: the rays even
+    bool rays;                                                 /* the rays even
                                                                 * where the exact area
                                                                 * applies (RUNS) */
     const ygfx_group* group;
@@ -3064,7 +2377,7 @@ typedef struct ygfx_grating_desc {
     ygfx_shape_kind aperture;                                /* 0 = RECT */
     ygfx_edge edge; float edge_width; float dir[3];
     float stroke; ygfx_stroke_align stroke_align; ygfx_tex mask; const ygfx_group* group;
-    float shape_p[4];                                          /* v0.4: the aperture's */
+    float shape_p[4];                                          /* the aperture's */
 } ygfx_grating_desc;
 
 typedef struct ygfx_gabor_desc {
@@ -3085,7 +2398,7 @@ typedef struct ygfx_dots_desc {
                                                 * CIRCLE or NO_APERTURE (default) */
     float stroke; ygfx_stroke_align stroke_align;                 /* rings */
     const ygfx_group* group;
-    uint32_t first;                                            /* v0.4: the first x, y pair in buf */
+    uint32_t first;                                            /* the first x, y pair in buf */
 } ygfx_dots_desc;
 
 typedef struct ygfx_image_desc {
@@ -3097,10 +2410,8 @@ typedef struct ygfx_image_desc {
     float tint[4];                                             /* all 0 = 1 */
     bool add;                                                  /* YGFX_STIM_ADD */
     const ygfx_group* group;
-    /* v0.4 */
     bool premultiplied;            /* the texture holds rgb x alpha (YGFX_STIM_PREMULTIPLIED);
                                     * default straight alpha. A target sets it */
-    /* v0.6 */
     bool coverage;                 /* a 1-channel texture's red is coverage: rgb =
                                     * tint.rgb, alpha = red x tint.a            */
 } ygfx_image_desc;
@@ -3111,8 +2422,8 @@ typedef struct ygfx_noise_desc {
     ygfx_noise_dist dist; float contrast;                    /* 0 = 1 */
     ygfx_shape_kind aperture; ygfx_edge edge; float edge_width; float dir[3];
     float stroke; ygfx_stroke_align stroke_align; ygfx_tex mask; const ygfx_group* group;
-    float shape_p[4];                                          /* v0.4: the aperture's */
-    /* v0.10, SIMPLEX: gradient noise (NOISE) */
+    float shape_p[4];                                          /* the aperture's */
+    /* SIMPLEX: gradient noise (NOISE) */
     float scale;                   /* units per lattice cell; required          */
     float z;                       /* cells                                     */
     int   octaves;                 /* 0 = 1; at most 8                          */
@@ -3125,8 +2436,8 @@ typedef struct ygfx_user_desc {
     ygfx_shape_kind aperture; ygfx_edge edge; float edge_width;
     float color[3]; float dir[3]; const float* p; int n_p;
     float stroke; ygfx_stroke_align stroke_align; ygfx_tex mask; const ygfx_group* group;
-    float shape_p[4];                                          /* v0.4: the aperture's */
-    ygfx_tex tex;                                              /* v0.10.4: ysp_tex0 */
+    float shape_p[4];                                          /* the aperture's */
+    ygfx_tex tex;                                              /* ysp_tex0 */
 } ygfx_user_desc;
 
 /* --- user shaders ---------------------------------------------------------- */
@@ -3159,28 +2470,25 @@ enum {
     YGFX_P_SHAPE_P0, YGFX_P_SHAPE_P1, YGFX_P_SHAPE_P2, YGFX_P_SHAPE_P3,
     YGFX_P_DOT_SIZE, YGFX_P_SEED, YGFX_P_CHECK,
     YGFX_P_P0,
-    /* v0.2, appended so v0.1's indices stay */
+    /* appended, so the indices above keep their values */
     YGFX_P_STROKE = YGFX_P_P0 + 32, YGFX_P_MITER_LIMIT,
     YGFX_P_TINT_R, YGFX_P_TINT_G, YGFX_P_TINT_B, YGFX_P_TINT_A,
     YGFX_P_SRC_X, YGFX_P_SRC_Y, YGFX_P_SRC_W, YGFX_P_SRC_H,
-    /* v0.3 */
     YGFX_P_OFFSET, YGFX_P_DASH, YGFX_P_GAP, YGFX_P_DASH_OFFSET,
     YGFX_P_TRIM_START, YGFX_P_TRIM_END,
-    /* v0.6 */
     YGFX_P_SIZE,
-    /* v0.10 */
     YGFX_P_NOISE_SCALE, YGFX_P_NOISE_Z, YGFX_P_NOISE_LACUNARITY, YGFX_P_NOISE_GAIN,
     YGFX_P_COUNT
 };
 
-/* v0.16: indices into ygfx_enum_params() (PARAMETERS): the stimulus
+/* Indices into ygfx_enum_params() (PARAMETERS): the stimulus
  * fields that are not floats. */
 enum {
     YGFX_E_PLACE, YGFX_E_ANCHOR, YGFX_E_SHAPE, YGFX_E_APERTURE, YGFX_E_DOTS_APERTURE, YGFX_E_EDGE,
     YGFX_E_SQUARE, YGFX_E_DIST, YGFX_E_OCTAVES, YGFX_E_STROKE_ALIGN, YGFX_E_JOIN, YGFX_E_CAP,
     YGFX_E_BLEND, YGFX_E_DASH_SNAP, YGFX_E_MODULATION, YGFX_E_LINEAR, YGFX_E_ADD,
     YGFX_E_PREMULTIPLIED, YGFX_E_COVERAGE, YGFX_E_ALIASED, YGFX_E_RAYS,
-    YGFX_E_TRIM_SET,          /* v0.19 */
+    YGFX_E_TRIM_SET,
     YGFX_E_COUNT
 };
 
@@ -3189,7 +2497,7 @@ typedef struct ygfx_bind {
     uint16_t      param;    /* YGFX_P_*, or YGFX_G_* with group              */
     uint16_t      channel;  /* index into the values (ytl_values())           */
     ygfx_group* group;    /* non-NULL: param is a field of this group          */
-    float*        field;    /* v0.3, non-NULL: values[channel] goes here; stim,
+    float*        field;    /* non-NULL: values[channel] goes here; stim,
                              * param and group are not read. Any float: a
                              * primitive's x, a stop's t, a shadow's sigma       */
 } ygfx_bind;
@@ -3204,17 +2512,17 @@ typedef struct ygfx_param {
     const char* doc;
     uint32_t    offset;   /* in ygfx_stim                                      */
     uint32_t    kinds;    /* bit (1 << ygfx_kind) for each kind that reads it  */
-    const char* values;   /* v0.16, enum rows: "name=value" pairs joined by
+    const char* values;   /* enum rows: "name=value" pairs joined by
                            * ',', in value order; NULL for other types       */
 } ygfx_param;
 
 /* --- backend (the gfx backend interface) ------------------------------------ */
 
-#define YGFX_BACKEND_VERSION 6   /* 3: v0.4, program binaries (caps strings,
+#define YGFX_BACKEND_VERSION 6   /* 3: program binaries (caps strings,
                                     * pipeline_src.binary, pipeline_binary);
-                                    * 4: v0.13, the capture calls; 5: v0.21,
+                                    * 4: the capture calls; 5:
                                     * texture_src.srgb and texture_native;
-                                    * 6: v0.23, pass_region (SUB-FRAMES).
+                                    * 6: pass_region (SUB-FRAMES).
                                     * open() takes 3 to 6 */
 
 typedef struct ygfx_backend_open {
@@ -3237,8 +2545,8 @@ typedef struct ygfx_backend_caps {
     char     glsl[128];
     uint32_t binary_format;
     uint32_t features;             /* YGFX_FEAT_IMPORT_*                       */
-    int32_t  max_texture;          /* v0.6: GL_MAX_TEXTURE_SIZE; 0 = 2048         */
-    bool     parallel_compile;     /* v0.11.1: pipeline_make returns while the
+    int32_t  max_texture;          /* GL_MAX_TEXTURE_SIZE; 0 = 2048               */
+    bool     parallel_compile;     /* pipeline_make returns while the
                                     * driver compiles (KHR_parallel_shader_compile) */
 } ygfx_backend_caps;
 
@@ -3341,7 +2649,7 @@ typedef struct ygfx_backend {
      * format, for a renderer in a context that shares this one; < 0 = none.
      * NULL = no shared textures */
     int  (*texture_native)(void* c, uint32_t id, uint32_t* gl_name, uint32_t* gl_format);
-    /* version 6 (SUB-FRAMES, v0.23): after pass_begin, limits the pass's
+    /* version 6 (SUB-FRAMES): after pass_begin, limits the pass's
      * draws to GL's rectangle x, y, w, h of its target and writes only the
      * channels of mask (1 R, 2 G, 4 B, 8 A); w 0 = the whole target, mask
      * 15. pass_begin resets both. NULL = no sub-frames */
@@ -3361,7 +2669,7 @@ typedef struct ygfx_backend {
 #endif
 #define YGFX__N_BUILTIN     10
 #define YGFX__N_VSPEC       3           /* specialized vector programs (KINDS) */
-#define YGFX__BACKEND_WORDS 1344   /* v0.21: the rows programs (was 1280) */
+#define YGFX__BACKEND_WORDS 1344   /* room for the rows programs too */
 #define YGFX__UBO_RING      3
 #ifndef YGFX_MAX_PASSES
 #define YGFX_MAX_PASSES    16          /* target passes per frame              */
@@ -3378,7 +2686,7 @@ typedef struct ygfx__seg {
     int32_t  frame_slot;           /* its frame block                             */
     int32_t  has_clear;
     float    clear[4];
-    int32_t  box[4];               /* v0.23 SUB-FRAMES: GL's scissor box; w 0 = none */
+    int32_t  box[4];               /* SUB-FRAMES: GL's scissor box; w 0 = none */
     uint32_t mask;                 /* the color write mask, 15 = all             */
 } ygfx__seg;
 
@@ -3405,7 +2713,7 @@ typedef struct ygfx__cmd {
 } ygfx__cmd;
 
 #ifndef YGFX_MAX_CSETS
-#define YGFX_MAX_CSETS     8           /* curve sets (v0.6)                      */
+#define YGFX_MAX_CSETS     8           /* curve sets                             */
 #endif
 
 /* A curve set's texture pair and what the CPU keeps of it. */
@@ -3477,23 +2785,22 @@ typedef struct ygfx_gfx {
     ygfx__res            tex[YGFX_MAX_TEXTURES];
     ygfx__res            buf[YGFX_MAX_BUFFERS];
     ygfx__res            pipe[YGFX_MAX_PIPELINES];
-    /* v0.4 */
     const ygfx_cache*    cache;
     ygfx_programs        progs;
     int32_t                calibrated;
     uint32_t               features;                /* YGFX_FEAT_*             */
     uint32_t               video_pipe;              /* backend id; made at the first
                                                      * encoded texture           */
-    uint32_t               rows_pipe[4];            /* v0.21: image color, modulation,
+    uint32_t               rows_pipe[4];            /* image color, modulation,
                                                      * add and video with YSP_ROWS_UP;
                                                      * made at the first texture with
                                                      * rows bottom first          */
     uint32_t               eotf;                    /* the display's transfer: 256 x 3
                                                      * R32F, the inverse of the CLUT */
     uint32_t               gauss;                   /* NOISE GAUSSIAN's quantiles:
-                                                     * 256 x 256 R32F (v0.7)      */
+                                                     * 256 x 256 R32F             */
     int32_t                has_xyz;                 /* the calibration has xy     */
-    /* v0.5: ysp/color.h's context from the calibration (COLOR) */
+    /* ysp/color.h's context from the calibration (COLOR) */
     int32_t                has_color;
     ycol_ctx             color;
     double                 ok_black[3], ok_off[3];  /* Oklab's black term, as the
@@ -3507,22 +2814,22 @@ typedef struct ygfx_gfx {
                                                      * the four of rows_pipe   */
     uint32_t               pipe_inst[YGFX_MAX_PIPELINES];   /* users' */
     char*                  pipe_body[YGFX_MAX_PIPELINES];   /* kept for them */
-    /* v0.6: curve sets and the text program, made at the first set */
+    /* curve sets and the text program, made at the first set */
     ygfx__cs             cset[YGFX_MAX_CSETS];
     uint32_t               text_pipe;
     uint32_t               text_rays_pipe;          /* without the exact area, at
                                                      * the first .rays run      */
-    uint32_t               text_paint_pipe;         /* v0.22: paint records, at the
+    uint32_t               text_paint_pipe;         /* paint records, at the
                                                      * first YGFX_I_PAINT run   */
     uint32_t               blur_pipe;               /* BLUR, at the first blur   */
     float                  ppu_keep;                /* px per unit outside a 2x layer */
-    /* v0.11.1: ygfx_open_start() to ygfx_open() (OPEN START) */
+    /* ygfx_open_start() to ygfx_open() (OPEN START) */
     int32_t                started;                 /* YGFX__START_*; open is 0 */
     int32_t                start_mode;              /* what the start did, for describe */
     ygfx_desc            sdesc;                   /* the start's desc         */
     ygfx__prec           prec[YGFX__N_BUILTIN + 1], vprec[YGFX__N_VSPEC];
-    struct ygfx__cap*      cap;                     /* v0.13: CAPTURE, from start */
-    /* v0.23: SUB-FRAMES and the 16-bit outputs */
+    struct ygfx__cap*      cap;                     /* CAPTURE, from start */
+    /* SUB-FRAMES and the 16-bit outputs */
     yscr_subframes       sub;                     /* sub.n < 2: none           */
     int32_t                sub_k;                   /* the sub-frame being recorded; -1 */
     int32_t                sub_calls;               /* ygfx_subframe() this frame */
@@ -3548,8 +2855,8 @@ YGFX_API const char* ygfx_strerror(int code);
  * compiles the built-in programs, makes the scene target, the CLUT and the
  * uniform buffers, and allocates the per-frame staging once (max_draws x 256
  * bytes). Nothing is allocated after it. False with ygfx_error() set:
- * no EXT_color_buffer_float, an output, stereo or scene format v0.1 does not
- * have, a calibration that fails ycol_cal_check() or is not sealed (seal it
+ * no EXT_color_buffer_float, an output, stereo or scene format that open()
+ * refuses, a calibration that fails ycol_cal_check() or is not sealed (seal it
  * with ycol_cal_derive() or ycol_cal_save() after the last change). On a
  * screen without GL (SIM) it opens the null backend: everything runs, nothing
  * is drawn. */
@@ -3570,11 +2877,11 @@ YGFX_API bool        ygfx_is_open(const ygfx_gfx* g);
 /* One line for the log: backend, renderer, size, scene format, CLUT, dither,
  * units. Returns snprintf's count. */
 YGFX_API int         ygfx_describe(const ygfx_gfx* g, char* buf, size_t cap);
-/* v0.4. The screen it opened on (NULL headless or closed); whether it opened
+/* The screen it opened on (NULL headless or closed); whether it opened
  * with a calibration; what desc.cache did. */
 YGFX_API yscr_screen* ygfx_screen(const ygfx_gfx* g);
 YGFX_API bool           ygfx_calibrated(const ygfx_gfx* g);
-/* v0.5: the ysp/color.h context open() made from desc.cal, desc.background,
+/* The ysp/color.h context open() made from desc.cal, desc.background,
  * desc.cones and desc.lum (COLOR): colors, cone contrast and DKL directions
  * with the background and luminance PAINT uses. NULL without a calibration. */
 YGFX_API const ycol_ctx* ygfx_color(const ygfx_gfx* g);
@@ -3586,7 +2893,7 @@ YGFX_API uint32_t       ygfx_features(const ygfx_gfx* g);
  * renamed. Nothing is ever deleted. NULL when dir is NULL, empty or too
  * long. fc must outlive the gfx. */
 YGFX_API const ygfx_cache* ygfx_file_cache_init(ygfx_file_cache* fc, const char* dir);
-/* v0.10.1: the per-user program cache folder (UTF-8, no trailing slash)
+/* The per-user program cache folder (UTF-8, no trailing slash)
  * into out (PROGRAM CACHE): YGFX_OK, or YGFX_ERR_ARG with out empty
  * when there is none that only this user can write. Makes no folder. */
 YGFX_API int ygfx_default_cache_dir(char* out, size_t cap);
@@ -3600,12 +2907,12 @@ YGFX_API ygfx_stim ygfx_dots(const ygfx_dots_desc* d);
 YGFX_API ygfx_stim ygfx_image(const ygfx_gfx* g, const ygfx_image_desc* d);
 YGFX_API ygfx_stim ygfx_noise(const ygfx_noise_desc* d);
 YGFX_API ygfx_stim ygfx_user(const ygfx_user_desc* d);
-/* v0.3. A compound: a SHAPE of kind YGFX_COMPOUND whose prims point at
+/* A compound: a SHAPE of kind YGFX_COMPOUND whose prims point at
  * the desc's array (keep it alive; bind its fields with ygfx_bind.field).
  * A glyph run: a SHAPE with MASK_TEX on the atlas and buf, count glyphs. */
 YGFX_API ygfx_stim ygfx_compound(const ygfx_compound_desc* d);
 YGFX_API ygfx_stim ygfx_glyphs(const ygfx_glyphs_desc* d);
-/* v0.6, CURVE SETS. A set from its two arrays (setup: validates them,
+/* CURVE SETS. A set from its two arrays (setup: validates them,
  * uploads them, and makes the text program the first time). On failure id
  * 0 and ygfx_error() says why. */
 YGFX_API ygfx_cset ygfx_cset_make(ygfx_gfx* g, const ygfx_cset_desc* d);
@@ -3613,9 +2920,9 @@ YGFX_API ygfx_cset ygfx_cset_make(ygfx_gfx* g, const ygfx_cset_desc* d);
  * n - 1] and set their table entries; uploads what is new. Between frames. */
 YGFX_API int  ygfx_cset_add(ygfx_gfx* g, ygfx_cset s, const ygfx_cset_desc* now, const uint32_t* glyphs, int n);
 YGFX_API void ygfx_cset_free(ygfx_gfx* g, ygfx_cset s);
-/* v0.6, RUNS: a TEXT stimulus of a curve set's glyphs or paths. */
+/* RUNS: a TEXT stimulus of a curve set's glyphs or paths. */
 YGFX_API ygfx_stim ygfx_crun(ygfx_gfx* g, const ygfx_crun_desc* d);
-/* v0.6, BLUR. ygfx_blur_make() at setup: the layer, a scratch target and
+/* BLUR. ygfx_blur_make() at setup: the layer, a scratch target and
  * the result, and the blur program the first time; YGFX_OK or a code with
  * ygfx_error() saying why. ygfx_blur_apply() in a frame, outside a target
  * pass: two passes (of the 16) that blur the layer into the result by
@@ -3623,7 +2930,7 @@ YGFX_API ygfx_stim ygfx_crun(ygfx_gfx* g, const ygfx_crun_desc* d);
 YGFX_API int  ygfx_blur_make(ygfx_gfx* g, ygfx_blur* b, const ygfx_blur_desc* d);
 YGFX_API int  ygfx_blur_apply(ygfx_gfx* g, ygfx_blur* b);
 YGFX_API void ygfx_blur_free(ygfx_gfx* g, ygfx_blur* b);
-/* v0.4, INSTANCES. A copy of tmpl that draws d->n elements in one call. It
+/* INSTANCES. A copy of tmpl that draws d->n elements in one call. It
  * makes the instanced program now (setup; through desc.cache), so the first
  * draw compiles nothing. Keep d->inst and d->palette alive: the stimulus
  * points at them, and draw() reads them. On failure the copy has n_inst 0
@@ -3653,14 +2960,14 @@ YGFX_API int  ygfx_begin(ygfx_gfx* g, const yscr_frame* f);
 YGFX_API int  ygfx_draw(ygfx_gfx* g, const ygfx_stim* s);
 YGFX_API int  ygfx_draw_n(ygfx_gfx* g, const ygfx_stim* s, int n);
 YGFX_API int  ygfx_end(ygfx_gfx* g);
-/* v0.8, SETUP PASSES: target passes outside a screen frame (static text,
+/* SETUP PASSES: target passes outside a screen frame (static text,
  * artwork, a blur layer), at setup or between frames. Between the two,
  * begin_target/end_target, draws into the target and ygfx_blur_apply();
  * a draw into the scene is refused. end_setup() runs the passes and touches
  * neither the scene, the output stage nor the frame count. */
 YGFX_API int  ygfx_begin_setup(ygfx_gfx* g);
 YGFX_API int  ygfx_end_setup(ygfx_gfx* g);
-/* v0.11, PRIME: draws once with every program made so far (the built-in
+/* PRIME: draws once with every program made so far (the built-in
  * kinds, the specialized vector programs, the instanced, video, text and
  * blur programs made so far, the caller's pipelines, the output stage) as
  * zero-size quads into the scene, then waits for the GPU. Nothing is
@@ -3702,7 +3009,7 @@ YGFX_API ygfx_tex ygfx_texture(ygfx_gfx* g, const ygfx_texture_desc* d);
 YGFX_API int        ygfx_texture_update(ygfx_gfx* g, ygfx_tex t, int x, int y, int w, int h,
                                             const void* data, size_t stride);
 YGFX_API void       ygfx_texture_free(ygfx_gfx* g, ygfx_tex t);
-/* v0.4, VIDEO. Every plane of an NV12 or I420 texture (two or three uploads),
+/* VIDEO. Every plane of an NV12 or I420 texture (two or three uploads),
  * or one plane's rectangle in that plane's texels (0 Y, 1 CbCr or Cb, 2 Cr).
  * Between frames. */
 YGFX_API int        ygfx_texture_update_planes(ygfx_gfx* g, ygfx_tex t, const ygfx_planes* p);
@@ -3712,7 +3019,7 @@ YGFX_API int        ygfx_texture_update_plane(ygfx_gfx* g, ygfx_tex t, int plane
  * the import made (a GL texture and an EGLImage per plane for D3D11), never
  * the source. Setup only. YGFX_ERR_NOT_IMPLEMENTED without the feature. */
 YGFX_API ygfx_tex ygfx_texture_import(ygfx_gfx* g, const ygfx_import_desc* d);
-/* v0.21 (SHARED TEXTURES): makes a texture another renderer draws into and
+/* SHARED TEXTURES: makes a texture another renderer draws into and
  * gives its GL name in *out; the gfx owns it and ygfx_texture_free()
  * deletes it, so free it only after the renderer stops writing. Its texels
  * are not set until the renderer writes them. Setup only. Id 0 on a
@@ -3736,18 +3043,17 @@ YGFX_API void        ygfx_pipeline_free(ygfx_gfx* g, ygfx_pipe p);
  * pack tool validates the same text. Returns the length, or a negative code
  * when cap is too small (the length needed is then -return - 1000). */
 YGFX_API int ygfx_shader_wrap(const char* body, ygfx_shader_mode mode, char* out, size_t cap);
-/* The SHADER CONTRACT's version (v0.10.3); 2 from v0.10.5 (stim.tex is the
- * body's ysp_tex0, v0.10.4). */
+/* The SHADER CONTRACT's version; 2: stim.tex is the body's ysp_tex0. */
 #define YGFX_SHADER_CONTRACT 2
 
 /* The output stage's table: lut holds n values per channel, red first, linear
  * to device value 0..1, 2 <= n <= 4096. Between frames. */
 YGFX_API int ygfx_set_lut(ygfx_gfx* g, const float* lut, int n);
-/* v0.23: one table of n for all three channels: a device that shows each
+/* One table of n for all three channels: a device that shows each
  * channel as grey (QUAD12X) has one transfer, the grey mode's (SUB-FRAMES). */
 YGFX_API int ygfx_set_lut_grey(ygfx_gfx* g, const float* lut, int n);
 
-/* v0.23, SUB-FRAMES. Sets the layout of each input frame (sf NULL or n < 2:
+/* SUB-FRAMES. Sets the layout of each input frame (sf NULL or n < 2:
  * none), between frames; also on the screen (yscr_set_subframes()), so its
  * flip records carry it. Refused (YGFX_ERR_ARG, with the reason): a
  * rectangle outside the scene, rectangles of different sizes or of
@@ -3778,7 +3084,7 @@ YGFX_API int ygfx_subframes_quad(int n, int w, int h, int64_t period_ns, yscr_su
 YGFX_API int ygfx_read_scene(ygfx_gfx* g, int x, int y, int w, int h, float* rgba);
 YGFX_API int ygfx_read_output(ygfx_gfx* g, int x, int y, int w, int h, uint8_t* rgba);
 
-/* v0.13, CAPTURE: the output of chosen frames, copied without a stall and
+/* CAPTURE: the output of chosen frames, copied without a stall and
  * written off the frame thread. */
 /* One captured frame, as on_frame gets it on the writer thread. rgba is the
  * top row of the rectangle; row r is at rgba + r * stride (stride < 0 when
@@ -3882,7 +3188,7 @@ YGFX_API int ygfx_apply(const ygfx_bind* b, int n, const float* values);
 
 /* The parameter table; *n gets YGFX_P_COUNT. */
 YGFX_API const ygfx_param* ygfx_params(int* n);
-/* v0.3: the float fields of ygfx_prim, ygfx_fx and ygfx_paint, for a
+/* The float fields of ygfx_prim, ygfx_fx and ygfx_paint, for a
  * designer; offset is within that struct, kinds is 0. Bind them with
  * ygfx_bind.field. */
 YGFX_API const ygfx_param* ygfx_prim_params(int* n);
@@ -3890,7 +3196,7 @@ YGFX_API const ygfx_param* ygfx_fx_params(int* n);
 YGFX_API const ygfx_param* ygfx_paint_params(int* n);
 /* The desc fields a designer sets (yscr_param's shape). */
 YGFX_API const yscr_param* ygfx_desc_params(int* n);
-/* v0.16 (PARAMETERS): the stimulus fields that are not floats; *n gets
+/* PARAMETERS: the stimulus fields that are not floats; *n gets
  * YGFX_E_COUNT. Row e of a stimulus: get returns its value, set writes
  * value and returns YGFX_OK; both YGFX_ERR_ARG for a kind the row does not
  * take or a value it does not list (get: an anchor between the points). */
@@ -3908,16 +3214,16 @@ YGFX_API int ygfx_enum_set(ygfx_stim* s, int e, int value);
 YGFX_API float ygfx_noise_value(int32_t cx, int32_t cy, uint32_t seed, ygfx_noise_dist dist);
 YGFX_API void  ygfx_noise_fill(float* out, int w, int h, uint32_t seed, ygfx_noise_dist dist);
 YGFX_API void  ygfx_noise_gauss(float* out, int w, int h, uint32_t seed);
-YGFX_API uint32_t ygfx_hash(uint32_t v);   /* triple32 (v0.9; pcg_hash before) */
+YGFX_API uint32_t ygfx_hash(uint32_t v);   /* triple32 */
 /* NOISE's and the dither's key of point (cx, cy) under seed: the shaders'
- * ysp_hash2(), bit for bit (v0.9). */
+ * ysp_hash2(), bit for bit. */
 YGFX_API uint32_t ygfx_hash2(int32_t cx, int32_t cy, uint32_t seed);
 /* NOISE SIMPLEX at pixel (ix, iy) of the stimulus's box, from its top-left
  * corner: what the GPU draws there, bit for bit, when the box is not turned
- * and sits on whole px (before contrast and aperture; v0.10). */
+ * and sits on whole px (before contrast and aperture). */
 YGFX_API float ygfx_simplex_value(const ygfx_gfx* g, const ygfx_stim* s, int32_t ix, int32_t iy);
 
-/* v0.6, CURVE SETS, CPU only (no gfx): the format's check (YGFX_OK, or
+/* CURVE SETS, CPU only (no gfx): the format's check (YGFX_OK, or
  * YGFX_ERR_FORMAT with msg naming the glyph and the word), and the winding
  * number of glyph `glyph` at the point x, y in set units, by the band rays the
  * shader casts, in double: +1 inside a contour that turns clockwise on the
@@ -3926,7 +3232,7 @@ YGFX_API float ygfx_simplex_value(const ygfx_gfx* g, const ygfx_stim* s, int32_t
 YGFX_API int ygfx_cset_check(const ygfx_cset_desc* d, char* msg, size_t cap);
 YGFX_API int ygfx_cset_winding(const ygfx_cset_desc* d, uint32_t glyph, double x, double y);
 
-/* v0.15, FIRST TRIAL. Opens the screen with sd (NULL: a zeroed desc) and
+/* FIRST TRIAL. Opens the screen with sd (NULL: a zeroed desc) and
  * this gfx on it with gd (NULL: zeroed; gd->screen is set here), the two
  * overlapped as OPEN START describes, then ygfx_prime(). sd->on_context
  * must be NULL: this call uses it. False with ygfx_error() set, the
@@ -3939,7 +3245,7 @@ YGFX_API bool ygfx_open_screen(ygfx_gfx* g, yscr_screen* s, const yscr_desc* sd,
 #define YGFX_SHOW_KEY  1   /* a key ended it; *key holds the press          */
 #define YGFX_SHOW_QUIT 2   /* yscr_begin() returned YSCR_QUIT (Shift+Esc)   */
 
-/* v0.15, FIRST TRIAL. A frame loop on the gfx's screen that draws
+/* FIRST TRIAL. A frame loop on the gfx's screen that draws
  * stims[0 .. n - 1] each frame until a press of a key in keys[] (SDL
  * scancodes; n_keys 0: any key), or until max_ns (0: none) from the first
  * frame's onset. A press counts from the first frame's predicted onset
@@ -3956,7 +3262,7 @@ YGFX_API int ygfx_show_until_key(ygfx_gfx* g, const ygfx_stim* stims, int n, con
 
 #endif /* YSP_GFX_H_INCLUDED */
 
-/* v0.15, TEXT: with ysp/outline.h included before this header (in the
+/* TEXT: with ysp/outline.h included before this header (in the
  * file that compiles the implementation too). Outside the include guard,
  * so the order of two includes does not hide it. */
 #if defined(YSP_OUTLINE_H_INCLUDED) && defined(YSP_GFX_H_INCLUDED) && !defined(YSP_GFX_TEXT_INCLUDED)
@@ -4051,7 +3357,7 @@ static void ygfx__set_error(char* buf, size_t cap, const char* fmt, ...) {
 }
 
 
-/* v0.3: the vector program's packing and CPU form, further down */
+/* The vector program's packing and CPU form, further down */
 static int ygfx__is_vector(const ygfx_stim* s);
 static const float* ygfx__gauss_table(void);   /* NOISE GAUSSIAN, further down */
 /* NOISE SIMPLEX's per-octave integers (further down) */
@@ -4061,7 +3367,7 @@ static uint32_t ygfx__vspec_pick(const ygfx_gfx* g, const float* b, uint32_t pip
 static int ygfx__vpack(const ygfx_gfx* g, const ygfx_stim* s, float* b, double ext[2], double sh2[2], int* clipped, const char** err);
 static int ygfx__vhard(const float* b, double px, double py);
 static double ygfx__edge_reach(const ygfx_stim* s);
-/* v0.6: a run's packing, with the curve sets further down */
+/* A run's packing, with the curve sets further down */
 struct ygfx__cmd;
 static uint32_t ygfx__text_pack(ygfx_gfx* g, const ygfx_stim* s, float* b, struct ygfx__cmd* cmd, int* why);
 
@@ -4274,7 +3580,7 @@ typedef struct ygfx__glpipe { ygfx__GLuint prog, vao, vs, fs; int32_t blend, ins
 
 #define YGFX__GL_TEX  (3 * YGFX_MAX_TEXTURES + 9)   /* three planes a texture */
 #define YGFX__GL_BUF  (YGFX_MAX_BUFFERS + YGFX__UBO_RING + 1)
-#define YGFX__GL_PIPE (YGFX_MAX_PIPELINES + 2 * YGFX__N_BUILTIN + YGFX__N_VSPEC + 16)   /* v0.21: + 8, the rows programs */
+#define YGFX__GL_PIPE (YGFX_MAX_PIPELINES + 2 * YGFX__N_BUILTIN + YGFX__N_VSPEC + 16)   /* 8 of the 16: the rows programs */
 
 /* Program binaries: ES 3.0 has them, WebGL 2 does not, so they are loaded
  * apart from the required table and may be NULL. */
@@ -4330,7 +3636,7 @@ typedef struct ygfx__gl {
      * would not change anything; -1 = unknown */
     int64_t        c_prog, c_vao, c_blend, c_fbo, c_inst;
     int64_t        c_tex[6];
-    int32_t        c_sc, c_mask, c_box[4];   /* v0.23 SUB-FRAMES: scissor on, write mask */
+    int32_t        c_sc, c_mask, c_box[4];   /* SUB-FRAMES: scissor on, write mask */
     int64_t        c_range_buf[2], c_range_off[2];
 } ygfx__gl;
 
@@ -5338,7 +4644,7 @@ static const char ygfx__glsl_vs_body[] =
     "#ifdef YSP_VIDEO\n"
     "    for (int k = 0; k < 7; k++) ysp_vk[k] = ysp_v[i * 16 + 8 + k];\n"
     "#endif\n"
-    /* an image's rows bottom first (v0.21): its height, once a vertex */
+    /* an image's rows bottom first: its height, once a vertex */
     "#if defined(YSP_ROWS_UP) && !defined(YSP_VIDEO)\n"
     "    ysp_rh = int(ysp_v[i * 16 + 9].x);\n"
     "#endif\n"
@@ -5363,7 +4669,7 @@ static const char ygfx__glsl_fs_lib[] =
     "vec2 ysp_p;\n"
     "const float ysp_PI = 3.14159265358979;\n"
     /* triple32 (Chris Wellons, hash-prospector, public domain): the
-     * ygfx_hash() of the CPU, step for step (docs/gfx.md, v0.9) */
+     * ygfx_hash() of the CPU, step for step (docs/gfx.md, "Decisions") */
     "uint ysp_hash(uint x) {\n"
     "    x ^= x >> 17u; x *= 0xed5ad4bbu;\n"
     "    x ^= x >> 11u; x *= 0xac4c1b51u;\n"
@@ -5373,8 +4679,8 @@ static const char ygfx__glsl_fs_lib[] =
     "}\n"
     /* A 2D key: the point's index times an odd key of the seed, XOR a second
      * key, through one hash. Injective over any 65536 x 65536 window, and a
-     * point's value is unrelated across seeds (docs/gfx.md, v0.9: the
-     * nested form gave rows that were copies of each other) */
+     * point's value is unrelated across seeds (docs/gfx.md, "Decisions":
+     * a nested form gave rows that were copies of each other) */
     "uint ysp_hash2(uvec2 c, uint seed) {\n"
     "    uint k = ysp_hash(seed), m = ysp_hash(k ^ 0x9E3779B9u);\n"
     "    return ysp_hash((c.x + (c.y << 16u)) * (k | 1u) ^ m);\n"
@@ -5588,11 +4894,11 @@ static const char ygfx__body_gabor[] =
     "    float ay = ysp_misc.w * p.y;\n"
     "    return cos(2.0 * ysp_PI * x) * exp(-(p.x * p.x + ay * ay) / (2.0 * ysp_misc.z * ysp_misc.z));\n"
     "}\n";
-/* SIMPLEX (v0.10): 3D simplex noise in integers, so that the CPU's
+/* SIMPLEX: 3D simplex noise in integers, so that the CPU's
  * ygfx_simplex_value() gives the same bits. Lattice coordinates are Q14
  * (1/16384 of a cell), biased by 2^28 so that every quantity is unsigned,
  * and every product stays below 2^31; the integer form costs 1.33 to 1.37
- * times f32 simplex per octave (docs/gfx.md, v0.10). Gradients: the 12
+ * times f32 simplex per octave (docs/gfx.md, "Decisions"). Gradients: the 12
  * cube edges in 16 slots, by the corner's key's top 4 bits. */
 static const char ygfx__body_noise[] =
     "const ivec3 ysp_gn_g_[16] = ivec3[16](ivec3(1,1,0),ivec3(-1,1,0),ivec3(1,-1,0),ivec3(-1,-1,0),ivec3(1,0,1),\n"
@@ -5652,11 +4958,11 @@ static const char ygfx__body_noise[] =
     "    if (ysp_misc.z > 0.5) return (h & 0x80000000u) != 0u ? 1.0 : -1.0;\n"
     "    return float(int(((h >> 9u) << 1u) + 1u) - 8388608) * (1.0 / 8388608.0);\n"
     "}\n";
-/* Rows bottom first (v0.21), in the programs made with YSP_ROWS_UP only (at
+/* Rows bottom first, in the programs made with YSP_ROWS_UP only (at
  * the first such texture): H is the texture's height. Only the row of each
  * texelFetch turns over; the clamps and weights are the top-first image's,
  * so the result equals the same texels uploaded top first, bit for bit. In
- * the other programs the macros give v0.20's code: a turn chosen per
+ * the other programs the macros add nothing: a turn chosen per
  * fragment cost 4 % of a linear 1080p image and 10 % of a linear encoded
  * one on Mesa's Intel UHD 770 (measured, docs/gfx.md). */
 #define YGFX__GLSL_ROWS \
@@ -5738,7 +5044,7 @@ static const char ygfx__body_image_add[] =
 static const char ygfx__body_dots[] =
     "vec4 ysp_main(vec2 p) { return vec4(ysp_color.rgb, 1.0); }\n";
 
-/* The vector program (v0.3): SDF primitives with gradients and arc
+/* The vector program: SDF primitives with gradients and arc
  * lengths, the compound fold, dashes, trim, paint and effects. Its own
  * main; the CPU form is ygfx__vfield() and the functions it calls.
  * Primitives from Inigo Quilez's 2D distance functions (MIT) and
@@ -6267,7 +5573,7 @@ static const char ygfx__glsl_vec5[] =
 
 static const char* const ygfx__glsl_vec[] = { ygfx__glsl_vec0, ygfx__glsl_vec0b, ygfx__glsl_vec1, ygfx__glsl_vec2, ygfx__glsl_vec3, ygfx__glsl_vec3b, ygfx__glsl_vec4, ygfx__glsl_vec4b, ygfx__glsl_vec5 };
 
-/* The text program (v0.6, RUNS): one glyph or path per instance, from a
+/* The text program (RUNS): one glyph or path per instance, from a
  * curve set's two textures (CURVE SETS). The vertex shader finds the glyph's
  * record, builds the item's map from em to the pass's GL px and emits the
  * turned glyph box grown by 1 px. The fragment shader casts two rays from
@@ -6287,7 +5593,7 @@ static const char ygfx__glsl_text_vs[] =
     YGFX__GLSL_CSD
     "uvec4 ysp_w4_(int t, int L) { return texelFetch(ysp_utex0, ivec2(t & ((1 << L) - 1), t >> L), 0); }\n";
 
-/* v0.22 (PAINT RECORDS): the paint program's vertex stage reads the item's
+/* PAINT RECORDS: the paint program's vertex stage reads the item's
  * record from the curve texels and hands its header and parameters on */
 static const char ygfx__glsl_text_vs_paint_decl[] =
     "uniform sampler2D ysp_tex0;\n"
@@ -6593,7 +5899,7 @@ static const char ygfx__glsl_text_out[] =
     "    ysp_out = vec4(ysp_tc.rgb * (cov * ysp_tc.a), cov * ysp_tc.a);\n"
     "}\n";
 
-/* v0.22 (PAINT RECORDS): the paint at the pixel's em point p, premultiplied
+/* PAINT RECORDS: the paint at the pixel's em point p, premultiplied
  * linear light. A gradient's parameter t: linear, an affine function of p;
  * radial, the root t >= 0 of |q - t d| = t with q the record's map of p
  * (the end circle the unit circle about the start point, the start radius
@@ -6635,7 +5941,7 @@ static const char ygfx__glsl_output[] =
     "uniform sampler2D ysp_tex1;\n"   /* the CLUT, n x 3                    */
     "out vec4 ysp_out;\n"
     /* triple32 (Chris Wellons, hash-prospector, public domain): the
-     * ygfx_hash() of the CPU, step for step (docs/gfx.md, v0.9) */
+     * ygfx_hash() of the CPU, step for step (docs/gfx.md, "Decisions") */
     "uint ysp_hash(uint x) {\n"
     "    x ^= x >> 17u; x *= 0xed5ad4bbu;\n"
     "    x ^= x >> 11u; x *= 0xac4c1b51u;\n"
@@ -6645,8 +5951,8 @@ static const char ygfx__glsl_output[] =
     "}\n"
     /* A 2D key: the point's index times an odd key of the seed, XOR a second
      * key, through one hash. Injective over any 65536 x 65536 window, and a
-     * point's value is unrelated across seeds (docs/gfx.md, v0.9: the
-     * nested form gave rows that were copies of each other) */
+     * point's value is unrelated across seeds (docs/gfx.md, "Decisions":
+     * a nested form gave rows that were copies of each other) */
     "uint ysp_hash2(uvec2 c, uint seed) {\n"
     "    uint k = ysp_hash(seed), m = ysp_hash(k ^ 0x9E3779B9u);\n"
     "    return ysp_hash((c.x + (c.y << 16u)) * (k | 1u) ^ m);\n"
@@ -6678,17 +5984,17 @@ static const char ygfx__glsl_output[] =
     "    ysp_out = vec4(code / mx, 1.0);\n"
     "}\n";
 
-/* v0.23: the output stage for MONO_PP, COLOR_PP and the noise dither of
- * one-channel sub-frames. A program of its own: in v0.22's program the extra
- * branches moved the AMD RX 6600's empty 1080p frame from GPU p50 0.13 to
- * 0.19 ms to about 0.20 ms (docs/gfx.md, "v0.23.0"); v0.22's keeps its text
- * and its cost. */
+/* The output stage for MONO_PP, COLOR_PP and the noise dither of
+ * one-channel sub-frames. A program of its own: the same branches in the
+ * 8-bit program moved the AMD RX 6600's empty 1080p frame from GPU p50 0.13
+ * to 0.19 ms to about 0.20 ms (docs/gfx.md, "Decisions"); the 8-bit program
+ * keeps its text and its cost. */
 static const char ygfx__glsl_output_x[] =
     "uniform sampler2D ysp_tex0;\n"   /* the scene                          */
     "uniform sampler2D ysp_tex1;\n"   /* the CLUT, n x 3                    */
     "out vec4 ysp_out;\n"
     /* triple32 (Chris Wellons, hash-prospector, public domain): the
-     * ygfx_hash() of the CPU, step for step (docs/gfx.md, v0.9) */
+     * ygfx_hash() of the CPU, step for step (docs/gfx.md, "Decisions") */
     "uint ysp_hash(uint x) {\n"
     "    x ^= x >> 17u; x *= 0xed5ad4bbu;\n"
     "    x ^= x >> 11u; x *= 0xac4c1b51u;\n"
@@ -6698,8 +6004,8 @@ static const char ygfx__glsl_output_x[] =
     "}\n"
     /* A 2D key: the point's index times an odd key of the seed, XOR a second
      * key, through one hash. Injective over any 65536 x 65536 window, and a
-     * point's value is unrelated across seeds (docs/gfx.md, v0.9: the
-     * nested form gave rows that were copies of each other) */
+     * point's value is unrelated across seeds (docs/gfx.md, "Decisions":
+     * a nested form gave rows that were copies of each other) */
     "uint ysp_hash2(uvec2 c, uint seed) {\n"
     "    uint k = ysp_hash(seed), m = ysp_hash(k ^ 0x9E3779B9u);\n"
     "    return ysp_hash((c.x + (c.y << 16u)) * (k | 1u) ^ m);\n"
@@ -6823,7 +6129,7 @@ static int ygfx__test_no_float_blend = 0;
 
 #define YGFX__BLOCK 256u
 #define YGFX__RES_TARGET 0x1     /* ygfx__res.flags: a render target */
-#define YGFX__RES_ROWS_UP 0x2    /* texel row 0 is the image's bottom (v0.21) */
+#define YGFX__RES_ROWS_UP 0x2    /* texel row 0 is the image's bottom */
 /* The local y axis sign the coordinate convention gives (ygfx__place). */
 #define YGFX__Y_SIGN (-1.0f)
 /* Frame blocks at the start of the staging: the scene's, one per target
@@ -6999,7 +6305,7 @@ static int ygfx__make_pipe(ygfx_gfx* g, const char* defs, const char* body, int 
     return rc;
 }
 
-/* x: the v0.23 program (ygfx__glsl_output_x) into *id, not deferred */
+/* x: the 16-bit and sub-frame program (ygfx__glsl_output_x) into *id, not deferred */
 static int ygfx__make_output_to(ygfx_gfx* g, ygfx__prec* r, int x, uint32_t* id, int deferred) {
     const char* body = x ? ygfx__glsl_output_x : ygfx__glsl_output;
     size_t nv = strlen(ygfx__glsl_common) + strlen(ygfx__glsl_vs_output) + 1;
@@ -7076,7 +6382,7 @@ static void ygfx__paint_spaces(ygfx_gfx* g) {
 }
 
 /* The built-in programs. The defines change what a program holds, not what
- * it computes: SHAPE's offset is 0 for a v0.2 stimulus, and d - 0 is d. */
+ * it computes: SHAPE's offset is 0 for a stimulus without one, and d - 0 is d. */
 static const struct ygfx__builtin_def {
     const char* defs; const char* body; int mode; int inst; const char* name;
 } ygfx__builtins[YGFX__N_BUILTIN] = {
@@ -7092,7 +6398,7 @@ static const struct ygfx__builtin_def {
     { "#define YSP_GLYPHS 1\n#define YSP_OFFSET 1\n", ygfx__body_shape, YGFX_COLOR, 2, "glyphs" },
 };
 
-/* ROWS (v0.21): the built-ins rows_pipe[0..2] are made from; [3] is video. */
+/* ROWS: the built-ins rows_pipe[0..2] are made from; [3] is video. */
 static const int ygfx__rows_builtin[3] = { YGFX__B_IMAGE_COLOR, YGFX__B_IMAGE_MOD, YGFX__B_IMAGE_ADD };
 
 /* pipe's index in rows_pipe, or -1. */
@@ -7114,7 +6420,7 @@ static uint32_t ygfx__rows_of(const ygfx_gfx* g, uint32_t pipe) {
  * defines that remove what one case cannot reach, so each computes what the
  * generic program computes for that case (the test compares them bit for
  * bit). Built only where one closed at least half of a cost bar's gap
- * (docs/gfx.md, "Kind-specialized vector programs"). kind is the
+ * (docs/gfx.md, "Decisions"). kind is the
  * shader's primitive kind (ygfx__vkind()); tier: PLAIN one primitive, no
  * dash, trim, paint or fx; ALONG one primitive with dashes or trim, no paint
  * or fx; FOLD a compound of that kind only, no paint. */
@@ -7271,11 +6577,12 @@ static bool ygfx__open_b(ygfx_gfx* g, const ygfx_desc* d) {
     /* RGBA16F: an RGBA32F scene took 2.3 to 2.9 times the GPU time on
      * blend-heavy frames and gives nothing at 8-bit output (docs/gfx.md).
      * MONO_PP and COLOR_PP write 16 bits, and half floats hold 11 near 1
-     * (v0.23: 64 codes from 0.9 gave 3 outputs), so they take 32-bit
+     * (measured: 64 codes from 0.9 gave 3 outputs), so they take 32-bit
      * floats; a renderer that cannot blend them refuses them rather than
      * give 11 bits under a 16-bit name. MONO_PP reads red only, so R32F,
      * which blends at RGBA16F's rate on the RX 6600; the cost is the
-     * 128-bit pixel: the ratio held from 960 x 540 to 1920 x 1080 (v0.23.1). The test
+     * 128-bit pixel: the ratio held from 960 x 540 to 1920 x 1080 (docs/gfx.md,
+     * "Decisions"). The test
      * reads RGBA32F to measure shader error below half precision. */
     g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F
                       : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);
@@ -7578,7 +6885,7 @@ YGFX_API int ygfx_describe(const ygfx_gfx* g, char* buf, size_t cap) {
     else if (g->cache) where = "(caller)";
     if (g->cache && (!g->caps.binary_format || !g->be->pipeline_binary)) unused = " (unused: no binary format)";
     more[0] = '\0';
-    if (g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP || g->sub.n > 1)   /* v0.23 */
+    if (g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP || g->sub.n > 1)
         snprintf(more, sizeof more, "%s%s%.0d%s", g->output == YGFX_OUT_MONO_PP ? ", output mono_pp (M16)"
                  : g->output == YGFX_OUT_COLOR_PP ? ", output color_pp (C48)" : "",
                  g->sub.n > 1 ? ", subframes " : "", g->sub.n > 1 ? g->sub.n : 0,
@@ -7869,8 +7176,8 @@ YGFX_API ygfx_stim ygfx_dots(const ygfx_dots_desc* d) {
     s.dot_size = d->dot_size; s.edge = (uint16_t)d->edge; s.edge_width = d->edge_width;
     ygfx__copy3(s.color, d->color);
     if (d->opacity != 0.0f) s.opacity = d->opacity;
-    /* RECT is aperture 0: with no box it is the zero default, no aperture
-     * (v0.3 and before drew nothing then) */
+    /* RECT is aperture 0: with no box it is the zero default, no aperture,
+     * so a zeroed desc draws its dots */
     s.shape = (uint16_t)((d->aperture == YGFX_RECT && d->w > 0.0f) || d->aperture == YGFX_CIRCLE ? d->aperture : YGFX_NO_APERTURE);
     s.w = d->w; s.h = d->h != 0.0f ? d->h : d->w;
     s.stroke = d->stroke; s.stroke_align = (uint8_t)d->stroke_align; s.group = d->group;
@@ -8408,7 +7715,7 @@ static int ygfx__miter(const ygfx_stim* s, int shape, float* ml) {
 }
 
 
-/* With YGFX_STIM_TRIM (v0.19) only (0, 1) and wider is the whole; without
+/* With YGFX_STIM_TRIM only (0, 1) and wider is the whole; without
  * it (0, 0) is too (DASHES AND TRIM). */
 #define YGFX__TRIMMED(s) \
     (!((s)->trim[0] <= 0.0f && (s)->trim[1] >= 1.0f) && \
@@ -8627,7 +7934,7 @@ static uint32_t ygfx__pack(ygfx_gfx* g, const ygfx_stim* s, float* b, ygfx__cmd*
         if (sx < 0 || sy < 0 || sw < 1 || sh < 1 || sx + sw > (float)r->w || sy + sh > (float)r->h)
             return ygfx__refuse(g, why, YGFX_ERR_ARG, "the image's src rectangle is not inside its texture");
         b[32] = sx; b[33] = sy; b[34] = sw; b[35] = sh;
-        /* rows bottom first (v0.21): the texture's height, so the program
+        /* rows bottom first: the texture's height, so the program
          * reads row H - 1 - y for the image's row y (0: rows top first) */
         if (r->flags & YGFX__RES_ROWS_UP) b[r->enc.matrix ? 58 : 36] = (float)r->h;
         break;
@@ -8670,8 +7977,8 @@ static uint32_t ygfx__pack(ygfx_gfx* g, const ygfx_stim* s, float* b, ygfx__cmd*
     default:
         return 0;
     }
-    /* a stimulus that can cover no pixel is refused, not drawn as nothing
-     * (v0.3's dot fields drew nothing by their zero default) */
+    /* a stimulus that can cover no pixel is refused, not drawn as nothing:
+     * an empty screen with no error would hide the wrong field */
     if (s->kind != YGFX_DOTS && !ygfx__is_glyphs(s)) {
         char msg[200];
         const char* no = NULL;
@@ -8734,7 +8041,7 @@ static uint32_t ygfx__pack(ygfx_gfx* g, const ygfx_stim* s, float* b, ygfx__cmd*
         reach = out_r > in_r ? out_r : in_r;
         /* A DIST atlas holds true distances inside, so only the outside reach
          * meets its padding (sdf_range = twice the padding). A DIST mask with
-         * no sdf_range is v0.2's whole-texture mask, unchecked; rectangles and
+         * no sdf_range is a whole-texture mask, unchecked; rectangles and
          * glyph runs on one must state it. */
         if (mask_kind == YGFX_SDF_DIST) {
             if (!(m->sdf_range > 0.0f) && (ygfx__is_glyphs(s) || (s->kind != YGFX_IMAGE && s->src[2] > 0.0f && s->src[3] > 0.0f)))
@@ -9733,7 +9040,7 @@ static int ygfx__prime(ygfx_gfx* g) {
     bd.tex[0] = g->scene;
     bd.tex[1] = g->lut;
     g->be->pass_begin(g->bctx, 0, g->w, g->h, NULL);
-    if (g->output_x_pipe) {   /* v0.23's, before the one the back buffer keeps */
+    if (g->output_x_pipe) {   /* the 16-bit and sub-frame program, before the one the back buffer keeps */
         bd.pipeline = g->output_x_pipe;
         g->be->apply(g->bctx, &bd);
         g->be->draw(g->bctx, 3, 1);
@@ -9825,9 +9132,9 @@ static int ygfx__video_pipe(ygfx_gfx* g) {
     return rc < 0 ? rc : YGFX_OK;
 }
 
-/* ROWS (v0.21): the image programs with YSP_ROWS_UP, made at the first
- * texture with rows bottom first (and the video one at the first encoded
- * one), so the programs of every other image keep v0.20's code. */
+/* ROWS: the image programs with YSP_ROWS_UP, made at the first texture
+ * with rows bottom first (and the video one at the first encoded one), so
+ * the programs of every other image keep their code and their cost. */
 static int ygfx__rows_pipes(ygfx_gfx* g, int video) {
     static const char* const names[4] = { "image, rows up", "image modulation, rows up", "image add, rows up", "image video, rows up" };
     char defs[96];
@@ -10224,7 +9531,7 @@ YGFX_API void ygfx_pipeline_free(ygfx_gfx* g, ygfx_pipe p) {
     memset(&g->pipe[p.id - 1], 0, sizeof g->pipe[0]);
 }
 
-/* grey (v0.23): one table of n for all three channels (SUB-FRAMES) */
+/* grey: one table of n for all three channels (SUB-FRAMES) */
 static int ygfx__set_lut(ygfx_gfx* g, const float* lut, int n, int grey) {
     int rc, c;
     YRT_ZONE(z, "ygfx.upload");
@@ -10285,8 +9592,8 @@ static int ygfx__read_output(ygfx_gfx* g, int x, int y, int w, int h, uint8_t* r
 }
 
 /* A target's or a blur's format 0: what the output needs. RGBA16F holds 11
- * bits, so content drawn through it into a 16-bit output loses 5 (v0.23.1:
- * 64 consecutive M16 codes through a default target came out as 3). */
+ * bits, so content drawn through it into a 16-bit output loses 5 (measured:
+ * 64 consecutive M16 codes through an RGBA16F target came out as 3). */
 static ygfx_format ygfx__deep_format(const ygfx_gfx* g) {
     return g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F : YGFX_RGBA16F;
 }
@@ -10319,7 +9626,8 @@ static ygfx_tex ygfx__target(ygfx_gfx* g, const ygfx_target_desc* d) {
      * incomplete, and every read of it, texelFetch too, gives (0, 0, 0, 1)
      * (ES 3.0 3.8.13, 2.11.9): static content would draw black. NEAREST
      * keeps every built-in draw exact; refusing, as ygfx_texture() does,
-     * would refuse a format-0 target that v0.23.0 made under M16 and C48. */
+     * would refuse a linear format-0 target under M16 and C48, which the same
+     * desc makes at 8-bit output. */
     src.w = d->w; src.h = d->h; src.format = fmt; src.target = true;
     src.linear = d->linear && (fmt != YGFX_RGBA32F || g->caps.float_linear);
     if (g->be->texture_make(g->bctx, &src, &g->tex[slot].bid) < 0) {
@@ -10545,7 +9853,7 @@ static void ygfx__cap_reclaim(ygfx_gfx* g, ygfx__cap* c, int gl_ok) {
 
 /* Copies the GPU has finished become readable, oldest first, at most max of
  * them (<= 0: all); wait_ns > 0 waits for each. A map costs the frame
- * thread 2.6 ms mean at 1920 x 1200 on ANGLE (docs/gfx.md, "v0.13"), so a
+ * thread 2.6 ms mean at 1920 x 1200 on ANGLE (measured), so a
  * frame maps one: after a stall the backlog spreads over the next frames.
  * The GPU finishes copies in order, so the first one not done ends it. */
 static void ygfx__cap_poll(ygfx_gfx* g, ygfx__cap* c, int64_t wait_ns, int max) {
@@ -11001,7 +10309,8 @@ YGFX_API int ygfx_cset_winding(const ygfx_cset_desc* d, uint32_t glyph, double x
 
 /* Test seams, not API: 0 takes the rays where the exact area applies (to
  * measure the rays on resolved glyphs); the cap (px) of the half-plane
- * coverage along a ray; the rays' mix's e (docs/gfx.md, v0.6). */
+ * coverage along a ray; the rays' mix's e (docs/gfx.md, "Curve runs: measured, then deleted or
+ * not built"). */
 static int   ygfx__text_v3 = 1;
 /* Test seam: 0 keeps turned and aliased runs on the exact-area program */
 static int   ygfx__text_auto = 1;
@@ -11010,9 +10319,9 @@ static float ygfx__text_cap = 1.0f, ygfx__text_e = 1.0f / 64.0f;
 /* kind 1: the program without the exact area, for .rays runs. A flag in the
  * one program cost 0.7 ms more on a 12 px page than a program without the
  * code (6.0 against 5.3 ms, Iris Xe): the exact area's registers stay
- * reserved (docs/gfx.md, v0.7). kind 2 (v0.22): the paint program, the
+ * reserved (docs/gfx.md, "Decisions"). kind 2: the paint program, the
  * exact-area program with paint records, a program of its own for the same
- * reason; the monochrome programs' text is the same bytes as v0.21's. */
+ * reason, so the monochrome programs keep their text and their cost. */
 static int ygfx__text_program(ygfx_gfx* g, int kind) {
     char defs[80];
     size_t nv, nf;
@@ -11216,7 +10525,7 @@ YGFX_API ygfx_stim ygfx_crun(ygfx_gfx* g, const ygfx_crun_desc* d) {
     if (!(d->fields & YGFX_I_PAINT) &&
         (d->rays || d->aliased || d->group || (d->fields & YGFX_I_ORI) || fmodf(fabsf(d->ori), 90.0f) != 0.0f))
         ygfx__text_program(g, 1);
-    /* setup: the paint program, for runs of color glyph layers (v0.22) */
+    /* setup: the paint program, for runs of color glyph layers */
     if (d->fields & YGFX_I_PAINT) ygfx__text_program(g, 2);
     /* no box: the items' extent, its top-left kept in shape_p[0..1] (item units) */
     if (d->w == 0.0f && d->h == 0.0f && d->items && s.count && d->set.id >= 1 && d->set.id <= YGFX_MAX_CSETS &&
@@ -11324,7 +10633,7 @@ static uint32_t ygfx__text_pack(ygfx_gfx* g, const ygfx_stim* s, float* b, ygfx_
     b[16] = (float)c->lt; b[17] = 0.75f; b[18] = (float)c->G; b[19] = (float)s->count;   /* a batch finds its runs by it */
     b[20] = ygfx__text_cap; b[21] = ygfx__text_e;
     b[22] = s->shape_p[0]; b[23] = s->shape_p[1];   /* the box's top-left in item units */
-    b[28] = (float)c->n_texels;   /* v0.22: the paint program's bound on a record */
+    b[28] = (float)c->n_texels;   /* the paint program's bound on a record */
     {   /* the placement in px with y down, the same in every pass (the text program) */
         double a[2], m[2], cs, sn;
         ygfx__frame_px(g, s, (double)g->cur_w, (double)g->cur_h, a, m, &cs, &sn);
@@ -11554,7 +10863,7 @@ YGFX_API void ygfx_blur_free(ygfx_gfx* g, ygfx_blur* b) {
 /* --- noise ------------------------------------------------------------------- */
 
 /* triple32, from Chris Wellons's hash-prospector (public domain): the best
- * measured avalanche of the 32-bit candidates (docs/gfx.md, v0.9). */
+ * measured avalanche of the 32-bit candidates (docs/gfx.md, "Decisions"). */
 YGFX_API uint32_t ygfx_hash(uint32_t x) {
     x ^= x >> 17; x *= 0xed5ad4bbu;
     x ^= x >> 11; x *= 0xac4c1b51u;
@@ -11826,7 +11135,7 @@ static void ygfx__mul3(const double* m, const double* v, double* out) {
     out[0] = t0; out[1] = t1; out[2] = t2;
 }
 
-/* --- v0.3: the vector program's data and its CPU form ----------------------- */
+/* --- the vector program's data and its CPU form ------------------------------ */
 
 /* The vector program's block, past the vertex shader's two vec4:
  *   2  opacity, gate, offset px, the band's center offset px
@@ -12084,8 +11393,8 @@ static void ygfx__vp_ellipse(double qx, double qy, double a, double b, int it, d
  * arithmetic-geometric mean, pi / (2 M(a, b)) (a^2 - sum 2^(n-1) c_n^2).
  * It converges quadratically: 5 steps reach double precision up to 20:1.
  * Within 9e-16 (relative) of a long-double Simpson reference, and the same
- * float as v0.6.0's 1024-point quadrature at every aspect tested, at 0.02
- * us a call against 23 to 50 us (docs/gfx.md, v0.7). */
+ * float as a 1024-point quadrature at every aspect tested, at 0.02 us a
+ * call against 23 to 50 us (docs/gfx.md, "Decisions"). */
 static double ygfx__ell_quarter(double a, double b) {
     double big = a > b ? a : b, an = big, gn = a > b ? b : a, p2 = 0.5, sum;
     int i;
@@ -12774,8 +12083,9 @@ static int ygfx__vpack(const ygfx_gfx* g, const ygfx_stim* s, float* b, double e
                 n++;
             }
             /* The quad is centered on the path's box, not on the origin: a
-             * path away from the origin paid for the empty mirror half (10.6
-             * against 5.1 ms of GPU for 224 points, docs/gfx.md, "v0.18.0").
+             * quad on the origin pays for the empty mirror half of a path
+             * away from it (10.6 against 5.1 ms of GPU for 224 points,
+             * docs/gfx.md, "Decisions").
              * An element template keeps the origin: its element's center
              * comes from the anchor alone. */
             for (k = 0; k < n; k++) {
@@ -13499,7 +12809,7 @@ YGFX_API ygfx_pipe ygfx_pipeline(ygfx_gfx* g, const ygfx_pipeline_desc* d) {
     return r;
 }
 
-/* --- v0.15, FIRST TRIAL ---------------------------------------------------- */
+/* --- FIRST TRIAL ---------------------------------------------------------- */
 
 typedef struct ygfx__os_ctx { ygfx_gfx* g; ygfx_desc d; } ygfx__os_ctx;
 
@@ -13649,7 +12959,7 @@ static uint8_t* ygfx__read_file(const char* path, size_t* n) {
 
 /* The error's list of the font paths tried: a path that does not fit is
  * cut and ends in "...", so the message never shows a cut path as a whole
- * one (v0.17.1). */
+ * one. */
 static void ygfx__tried_add(char* list, size_t cap, const char* s) {
     size_t u = strlen(list), m = strlen(s), sep = u ? 2 : 0;
     if (u + sep + 4 > cap) return;   /* not even "..." fits */
@@ -13723,7 +13033,7 @@ static int ygfx__text_make(ygfx_gfx* g, ygfx_text* t, const ygfx_text_desc* d) {
         } else {
             pn = snprintf(path, sizeof path, "%s", f);
         }
-        /* a path cut to fit names another file, which must not open (v0.17.1) */
+        /* a path cut to fit names another file, which must not open */
         if (pn > 0 && (size_t)pn < sizeof path) bytes = ygfx__read_file(path, &nbytes);
         if (!bytes) ygfx__tried_add(tried, sizeof tried, path);
     }
