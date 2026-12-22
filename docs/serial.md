@@ -70,6 +70,24 @@ looks the way it does.
 
 ## Decisions
 
+Each row names the option, what decided it and where this page has the
+detail. Numbers are from one Teensy 4.0 echo board unless a row says
+otherwise.
+
+| Option | Decision | Why |
+|---|---|---|
+| Timing code: this header's own copy, or `ysp/rt.h`'s | `ysp/rt.h`'s clock, waits, ladder and worker | This copy alone busy-spun the whole width in `yser_pulse` on Windows, and its worker spin could not see a replacement pulse or a close ([Depends on ysp/rt.h](#depends-on-ysprth)) |
+| macOS waits: `poll()` or `select()` | `select()`; a descriptor at or above `FD_SETSIZE` refuses the open | Apple's `poll(2)` documents that it does not support devices ([The wait call](#the-wait-call-per-posix-platform)) |
+| `yser_pulse_async()`: write the onset on the caller's thread, or queue it | Queue it; the worker writes both bytes | A driver write cost the caller 462 us median (737 us p99) on Windows `usbser.sys`; the queue returns in 20 us median, 48 us p99 ([Async pulse](#async-pulse), [Results with v0.6.0](#results-with-v060)) |
+| The width: from the onset write's return, or its start | From its start, and at least `min_hold_ns` (0.25 ms) after its return | From the return, every pulse was +0.34 to +0.42 ms long at the device (median), because the byte arrives during the write; from the start, -57 to -22 us. With practically no hold the shortest pulse at the device was 56 us ([Pulse](#pulse), [Results with v0.6.0](#results-with-v060)) |
+| RTS on Windows | Set DTR again to its level after an RTS change, on `usbser.sys` only (`rts_via_dtr`) | `usbser.sys` sent no RTS change to the device without a DTR request; other drivers get no second request ([RTS on usbser.sys](#rts-on-usbsersys), [Driver detection](#driver-detection-v061)) |
+| A bracket around a byte write as the onset bound | `t0` plus the measured delay is the estimate; `t1` bounds the onset only where the write waits for the transfer | Windows: the byte arrived before the write returned (0.42 ms median write). Linux `cdc_acm`: the write returned in 10 us, and the byte arrived 47 us after `t0` ([Results on Linux (v0.6.1)](#results-on-linux-v061)) |
+| A close with a pending trailing byte: bound by `write_timeout_ns`, or by a fixed time | A fixed 50 ms | A trigger sender may set `write_timeout_ns` to seconds or infinite; a healthy device takes the byte in microseconds ([Async pulse](#async-pulse)) |
+| A width near `INT64_MAX` | Saturate: hold `on` until the next write | The plain sum overflowed and wrote `off` at once ([A pulse without end](#a-pulse-without-end-v062)) |
+| macOS `exclusive`: `TIOCEXCL` alone, or with `flock()` | Both | `TIOCEXCL` alone let a second open of a pseudo-terminal through ([Exclusive on macOS](#exclusive-on-macos-v063)) |
+| Release of exclusive mode | `TIOCNXCL` at `yser_close()` and at a failed open, by the handle that set it | Linux keeps the flag until the tty's last close: with another descriptor open, every later open failed with `EBUSY` (CI's Linux runners) ([The release of exclusive mode](#the-release-of-exclusive-mode-v070)) |
+| Timed loops: the clock after the read or write, or before | Before; a clock past the deadline gets one more call with timeout 0 | A caller stalled after a short read returned short, though the rest came in the stall. The Windows read that resumes after a purge keeps the clock after: a rare path that nothing here builds or runs ([The clock before the read](#the-clock-before-the-read-v072)) |
+
 ### Depends on ysp/rt.h
 
 v0.4 deletes every line of timing code in this header and includes `ysp/rt.h`

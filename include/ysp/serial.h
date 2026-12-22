@@ -138,17 +138,17 @@
  *         default to 16 ms. Set desc.low_latency = true to request 1 ms; the
  *         LOW LATENCY section says what each platform can actually do.
  *     Measured on one setup only: a Teensy 4.0 (native USB high speed,
- *     Windows' usbser.sys), Windows 11, Intel Core i7-1360P, 2026-10-12; the
+ *     Windows' usbser.sys), Windows 11, Intel Core i7-1360P; the
  *     edge is the board's receive time (docs/serial.md, "Pulses: onset and
- *     width", "Results with v0.6.0"; 1600 pulses per call, 1 to 10 ms):
+ *     width"; 1600 pulses per call, 1 to 10 ms):
  *       - Onset from just before the call: yser_pulse() 218 us median, p99
  *         365 us; yser_pulse_async() 267 us median, p99 408 us (the
  *         worker's wake); yser_set_dtr() 86 us, yser_set_rts() 118 us.
  *       - Width, yser_pulse() and yser_pulse_async(): -57 to -22 us median
  *         off the request, p5 -114 us, p99 up to +104 us. The width runs
- *         from the start of the onset write; until v0.5.1 it ran from the
- *         write's return and was +0.34 to +0.42 ms long (median), because
- *         the byte reaches the device during that write. A pulse you time
+ *         from the start of the onset write; timed from the write's return
+ *         it was +0.34 to +0.42 ms long (median), because the byte reaches
+ *         the device during that write. A pulse you time
  *         yourself from a call's return has that error too; time it with
  *         yser_pulse_off_at_ns(), the rule of both calls.
  *       - yser_pulse_async() returns in 20 us median, 48 us p99.
@@ -160,7 +160,7 @@
  *         libraries' RTS calls (pyserial, EscapeCommFunction) do not reach
  *         such a device.
  *     Linux, the same board on cdc_acm, Debian 12, kernel 6.11 (liquorix,
- *     PDS), Intel Core i5-14500, 2026-10-12 (docs/serial.md, "Results on
+ *     PDS), Intel Core i5-14500 (docs/serial.md, "Results on
  *     Linux"; 1600 pulses per call, 1 to 10 ms, the worker on SCHED_FIFO 1
  *     under an rtprio grant of 50):
  *       - Onset (the clock fit's bound is 35 to 56 us): yser_pulse() 48 us
@@ -173,8 +173,10 @@
  *         yser_set_rts() return after about 50 us, with the edge inside.
  *       - yser_pulse_async() returns in 1.2 us median, 3 us p99.
  *       - Missed: 0 of 14400.
- *     Not measured: FTDI and other bridges, RS-232, macOS, another Linux
- *     machine or driver. Do not carry these numbers to them.
+ *     macOS, the same board on AppleUSBACMData, one Apple M2 Mac mini:
+ *     docs/serial.md, "macOS with the Teensy 4.0 echo board".
+ *     Not measured: FTDI and other bridges, RS-232, another macOS, Linux
+ *     or Windows machine or driver. Do not carry these numbers to them.
  *     To timestamp a trigger, bracket the call:
  *         int64_t t0 = yrt_now_ns();
  *         yser_write_byte(&sp, code);
@@ -357,8 +359,8 @@
  *              so yser_open() refuses the port with a message rather than
  *              corrupting the stack, in the unlikely case that a process has
  *              that many files open.
- *   Neither path has run on a Mac yet. If a macOS reader never wakes, or
- *   wakes without data, this is the first thing to check.
+ *   If a macOS reader never wakes, or wakes without data, this is the
+ *   first thing to check.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -395,151 +397,20 @@
  *       cl /O2 /Iinclude examples\serial\trigger.c
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.7.2 - The timed loops read the clock before the read or write that
- *          decides (ysp/eye.h 0.10.0's rule). yser_read() with
- *          YSER_READ_ALL read, then read the clock, so a caller stalled
- *          after a short read returned short, though the rest came in the
- *          stall; the POSIX timed write did the same after a write that a
- *          full buffer refused, though the stall made room. A clock past
- *          the deadline now gets one more read or write that does not
- *          wait. A test-only clock seam (YSER__NOW_NS). No API change.
- *          The Windows read's resume after a purge aborted it keeps the
- *          old order: a rare path (a YSER_PURGE_RX on the reading
- *          thread), and a last look there is a second read with new
- *          timeouts, not built here (docs/serial.md).
- *   v0.7.1 - Documentation only (numbered v0.6.3 on its branch, merged over
- *          v0.6.3 and v0.7.0): TIMING and STATUS give the first Linux
- *          run (a Teensy 4.0 on cdc_acm), where a byte write returns
- *          before the byte reaches the device, so a bracket does not bound
- *          the onset there. YSER_ASYNC_FIFO's priority is ysp/rt.h's (1
- *          under a limits.conf grant of 50 or less), not always 80.
- *   v0.7.0 - POSIX: yser_close() of an exclusive handle clears TIOCEXCL
- *          (TIOCNXCL), as does a failed yser_open() after it set it.
- *          Linux keeps the mode until the tty's last close, so another
- *          descriptor of the tty (a pseudo-terminal's master, a
- *          ModemManager probe) made every later open fail with EBUSY.
- *          New yser_port.exclusive (true when this handle set the mode),
- *          in former padding; the minor version is for the layout.
- *   v0.6.3 - macOS: desc.exclusive also takes flock(LOCK_EX | LOCK_NB)
- *          and refuses the open when another handle or process holds it.
- *          TIOCEXCL alone let a second open of a pseudo-terminal through.
- *          The lock goes with the descriptor at yser_close(). No API
- *          change.
- *   v0.6.2 - yser_pulse_off_at_ns() saturates start + width and
- *          return + hold at INT64_MAX, so yser_pulse() and
- *          yser_pulse_async() with a width near INT64_MAX hold `on` until
- *          the next write (yser_pulse() waits without end). The plain sum
- *          overflowed (undefined behavior) and in practice wrote `off` at
- *          once. No API change.
- *   v0.6.1 - yser_open() reads the port's driver on Windows (SetupAPI,
- *          SPDRP_SERVICE) into the new yser_port.driver, and
- *          yser_set_rts() sets DTR again only where it is usbser.sys (the
- *          new yser_port.rts_via_dtr); another driver gets the RTS request
- *          alone, as before v0.6.0. New yser_port_info.driver. New
- *          yser_pulse_off_at_ns(): the trailing-edge rule of both pulse
- *          calls, for a pulse the caller times (ysp/device.h uses it).
- *   v0.6.0 - yser_pulse_async() only queues the pulse (no I/O, no
- *          allocation; 20 us median against 462 us), and the worker writes
- *          both bytes. Output keeps the order of the calls: every other
- *          writer-role call writes queued onsets first. It returns 0 when
- *          16 onsets wait, and reports a failed worker write on the next
- *          call. yser_pulse() and yser_pulse_async() time the width from the
- *          start of the onset write, at least the new desc.min_hold_ns
- *          (default 0.25 ms) after its return: the width error went from
- *          +0.34 to +0.42 ms median to -57 to -22 us on a Teensy 4.0.
- *          yser_set_rts() on Windows sets DTR again to its level, which
- *          makes usbser.sys send the RTS change; before, none arrived.
- *          New yser_port.min_hold_ns and YSER_DEFAULT_MIN_HOLD_NS.
- *   v0.5.1 - TIMING gives the onset and width measured on a Teensy 4.0 over
- *          usbser.sys, and names what was not measured; it no longer says
- *          "about 1 ms onset" or that widths below a few ms are unreliable.
- *          No code change.
- *   v0.5.0 -The ysp conventions (README.md, Conventions); breaks the API.
- *          Every time is int64_t ns on the yrt_now_ns() clock:
- *          yser_pulse() and yser_pulse_async() take width_ns,
- *          yser_read() takes timeout_ns, yser_send_break() takes
- *          duration_ns, and yser_desc.write_timeout_ms and
- *          yser_port.write_timeout_ms are write_timeout_ns.
- *          YSER_TIMEOUT_INFINITE is -1 and YSER_DEFAULT_WRITE_TIMEOUT_MS is
- *          YSER_DEFAULT_WRITE_TIMEOUT_NS. yser_now_us() is gone: bracket a
- *          write with yrt_now_ns(). A negative width or break duration is
- *          YSER_ERR_ARG. YSER_VERSION_* macros. The OS waits stay in whole
- *          milliseconds: a timeout rounds up to the next millisecond.
- *
- *   v0.4 deleted this header's private timing code and
- *   depends on ysp/rt.h for it:
- *     - The monotonic clock, the pulse-width wait, the break sleep, the
- *       SCHED_DEADLINE / SCHED_FIFO ladder, the sched_setattr declarations and
- *       the async-pulse worker thread are all gone from here. yser_now_us() is
- *       yrt_now_us(), so "your timestamps and the library's share one base"
- *       is true by construction instead of by two copies of the same code
- *       agreeing. There were three such copies in this repository; the Windows
- *       spin bug that only this one had is the reason there is now one.
- *     - yser_sched_deadline is a typedef of yrt_sched_deadline and
- *       yser_async_policy of yrt_policy. The YSER_ASYNC_*, YSER_DEFAULT_RT_*
- *       and type names all still work, but the NUMERIC VALUES of the policy
- *       enum changed, because yrt_policy has a macOS rung between DEADLINE
- *       and FIFO: recompile anything that stored those integers, do not just
- *       relink it. On macOS async_policy can now report
- *       YRT_POLICY_TIME_CONSTRAINT, a rung this header did not have.
- *     - Blocking yser_pulse() no longer busy-spins the whole width on Windows.
- *       It sleeps to the deadline and spins only the last
- *       YRT_DEFAULT_SPIN_NS, as the async worker always did.
- *     - The async worker is one yrt_worker plus a small writer mutex that
- *       stays here, because the mutex is about the byte stream, not about the
- *       deadline. THREADING says what each one owns.
- *
- *   v0.3 was a correctness pass over the two backends nobody has run yet,
- *   plus two documentation corrections:
- *     - Windows: a failed GetOverlappedResult on a write no longer reports a
- *       driver error as a short count (which a caller retries forever); an
- *       aborted read that was neither an interrupt nor a disconnect waits out
- *       the rest of its timeout instead of returning 0; a failed
- *       SetCommTimeouts maps through the disconnect test; the worker's
- *       sub-millisecond spin now yields to a replacement pulse and to quit.
- *     - macOS: the reader and the writer wait with select(), not poll(),
- *       because Apple's poll(2) still documents that it does not support
- *       devices. Linux keeps poll(). See POSIX WAITS.
- *     - Linux: the low_latency readback resolves the device name first, so a
- *       /dev/serial/by-id/... symlink no longer leaves low_latency false.
- *     - yser_close()'s flush of a pending trailing byte is bounded by 50 ms
- *       instead of by write_timeout_ms, so a wedged device cannot hold a
- *       close open for a second, or forever under YSER_TIMEOUT_INFINITE.
- *     - yser_open() refuses a handle that is still open instead of leaking
- *       its descriptor and its worker thread.
- *     - YSER_API is on the definitions too, so `static` works.
- *
- *   v0.2 changed five signatures from the v0.1 specification: yser_interrupt,
- *   yser_purge, yser_send_break, yser_set_dtr and yser_set_rts return int
- *   (0 or a YSER_ERR_* code), not bool, because they can be called from a
- *   thread that does not own the message buffer. See RETURN VALUES. It also
- *   added yser_pulse_async() and its worker thread. (Since v0.7.1 STATUS
- *   says which rungs of its ladder have run.)
- *   docs/serial.md holds the design rationale.
- *
- *   STATUS: IMPLEMENTED on Windows (Win32 COM API, overlapped I/O) and POSIX
- *   (Linux and macOS termios). Tested against a virtual port pair on Linux,
- *   including one reader thread plus one writer thread on a single handle
- *   under ThreadSanitizer. Windows has run on one device, a Teensy 4.0 on
- *   usbser.sys (TIMING, docs/serial.md); no FTDI or other bridge driver,
- *   so the path where rts_via_dtr is false has not run on a device. Linux
- *   has run on the same board over cdc_acm (TIMING), with the worker on
- *   SCHED_FIFO 1 under an rtprio grant; SCHED_DEADLINE has not been
- *   granted on any machine here. On macOS (IOSSIOSPEED, /dev/cu.*
- *   enumeration, the select() waits) nothing but the compiler has seen the
- *   code. The timing code is ysp/rt.h's, so its STATUS block applies too.
- *   v0.7.2 (2026-12-21, the Linux desktop, GCC 12.2): serial_test.c's
- *   test_wait_stall stalls the caller at a clock read inside a READ_ALL
- *   read and a 1 MB timed write on a pseudo-terminal (more than any
- *   buffer, so the size and the load do not matter); it passed 1200 of
- *   1200 runs 40 in parallel, 3000 of 3000 with 20 CPU-bound processes
- *   too, and 200 of 200 one at a time, also under ASan, UBSan and
- *   ThreadSanitizer. Mutants ser-04 and ser-05 restore the old order:
- *   both killed. Windows: the write did not
- *   change (its bound is the driver's); READ_ALL's last read there is the
- *   read with timeout 0 (return what is buffered), not built here.
+ *   - One device has run: a Teensy 4.0, on Windows (usbser.sys), Linux
+ *     (cdc_acm) and macOS (AppleUSBACMData). No FTDI or other bridge and
+ *     no RS-232 port, so the Windows path where rts_via_dtr is false has
+ *     not run on a device.
+ *   - SCHED_DEADLINE has not been granted on any machine here; the Linux
+ *     worker ran on SCHED_FIFO 1 under an rtprio grant.
+ *   - IOSSIOSPEED has run only on a USB CDC port, which ignores the rate.
+ *     Linux custom bauds (termios2, BOTHER) are not supported.
+ *   - Windows: the read that resumes after a YSER_PURGE_RX aborted it reads
+ *     the clock after its look, so a stall there can return 0 for bytes
+ *     that came in the stall (a rare path: a purge on the reading thread).
+ *   - No wait on CTS or DSR (yser_wait_lines).
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -693,10 +564,9 @@ typedef yrt_sched_deadline yser_sched_deadline;
  * yser_open() and log it next to your timing data; jitter numbers without it
  * are unlabeled. yrt_policy_name() prints it.
  *
- * The YSER_ASYNC_* names below are aliases of the yrt_policy enumerators
- * they always described. Their NUMERIC values changed in v0.4, because
- * yrt_policy carries a macOS rung this header never had, so async_policy can
- * now also be YRT_POLICY_TIME_CONSTRAINT and nothing may store these
+ * The YSER_ASYNC_* names below are aliases of the yrt_policy enumerators.
+ * yrt_policy carries a macOS rung, so async_policy can also be
+ * YRT_POLICY_TIME_CONSTRAINT; compare the names, and do not store these
  * integers across a rebuild. */
 typedef yrt_policy yser_async_policy;
 
@@ -1984,7 +1854,7 @@ YSER_API int yser_send_break(yser_port* p, int64_t duration_ns) {
         return yser__gone(e) ? YSER_ERR_DISCONNECTED : YSER_ERR_IO;
     }
     /* yrt_sleep_ns() hands the bulk of the wait to the OS and spins only its
-     * tail, so a break no longer has the 15.6 ms Windows tick as its floor. */
+     * tail, so a break does not have the 15.6 ms Windows tick as its floor. */
     (void)yrt_sleep_ns(duration_ns);
     if (!ClearCommBreak((HANDLE)p->handle)) {
         DWORD e = GetLastError();
@@ -2534,10 +2404,10 @@ static int yser__write_timed(yser_port* p, const void* buf, int len, uint32_t ti
         }
         /* The transmit buffer is full (or the peer is not draining it under
          * flow control): wait for room, bounded by the caller's timeout.
-         * The clock before the write that decides (v0.7.2): a caller
-         * stalled past the deadline after a full write returned short
-         * though the stall made room. A clock past the deadline gets one
-         * more look at the room, a wait of 0. */
+         * The clock before the write that decides: with the clock after
+         * it, a caller stalled past the deadline after a full write would
+         * return short though the stall made room. A clock past the
+         * deadline gets one more look at the room, a wait of 0. */
         if (!infinite && now >= deadline) break;
         int tmo = infinite ? -1 : (int)yser__remaining_ms(deadline);
         int ev = yser__wait(p->fd, -1, true, tmo);
@@ -2720,7 +2590,7 @@ YSER_API int yser_send_break(yser_port* p, int64_t duration_ns) {
  *  stays here is the part that is about the byte stream rather than about
  *  time.
  *
- *  Since v0.6 the worker writes both edges. yser_pulse_async() only puts
+ *  The worker writes both edges. yser_pulse_async() only puts
  *  the onset byte in a small queue and wakes the worker, so the caller pays
  *  for a lock and a wake, not for a driver write (0.46 ms median on the
  *  Teensy 4.0 under usbser.sys, docs/serial.md). The price is the wake: the
@@ -3293,14 +3163,14 @@ YSER_API int yser_pulse(yser_port* p, uint8_t on, uint8_t off, int64_t width_ns)
     int64_t t0 = yrt_now_ns();
     int r = yser_write_byte(p, on);
     if (r != 1) return r;
-    /* The width runs from the onset write's START. Until v0.6 it ran from
-     * the write's return, so the write's own cost was not subtracted from it;
-     * but over USB the byte reaches the device during that write, not after
-     * it (on a Teensy 4.0 under usbser.sys a byte write took 423 us median
-     * and its byte arrived at 179 us), so the device saw every pulse
-     * +0.34 to +0.42 ms long (median), with a p5 to p95 spread of about
-     * 0.4 ms that was the write's own return jitter. From the start, the
-     * error is the trailing edge's latency minus the leading edge's:
+    /* The width runs from the onset write's START. Over USB the byte
+     * reaches the device during that write, not after it (on a Teensy 4.0
+     * under usbser.sys a byte write took 423 us median and its byte arrived
+     * at 179 us), so a width timed from the write's return made the device
+     * see every pulse +0.34 to +0.42 ms long (median), with a p5 to p95
+     * spread of about 0.4 ms that was the write's own return jitter. From
+     * the start, the error is the trailing edge's latency minus the leading
+     * edge's:
      * -50 to -18 us median, p5 to p95 spread 43 to 136 us (docs/serial.md,
      * Pulses). min_hold_ns keeps a stalled onset write from collapsing the
      * pulse: the trailing write never starts sooner than that after the
@@ -3340,10 +3210,10 @@ YSER_API int yser_read(yser_port* p, void* buf, int cap, int64_t timeout_ns, int
         got += n;
         if (got >= cap || n == 0) break; /* done, or the wait timed out */
         if (!infinite) {
-            /* The clock before the read that decides (v0.7.2): a caller
-             * stalled past the deadline after a read returned short by
-             * the bytes that came in the stall. A clock past the deadline
-             * gets one more read that does not wait. */
+            /* The clock before the read that decides: with the clock after
+             * it, a caller stalled past the deadline after a read would
+             * return short by the bytes that came in the stall. A clock past
+             * the deadline gets one more read that does not wait. */
             if (now >= deadline) break;
             now = yser__now_us();
             remaining = yser__ms_left(deadline, now);
