@@ -303,7 +303,7 @@ int main(int argc, char** argv) {
     summary("read - sample stamp (queue)", queue, n_lat);
     if (inject) summary("onset - SendInput() of the sample", from_send, n_send);
     if (inject) printf("  samples whose x matched no recent SendInput(): %d\n", unmatched);
-    printf("late frame start (docs/gfx.md Next 12) would move the read toward the onset; not built\n");
+    printf("late frame start (docs/gfx.md, \"Open items\" 8) would move the read toward the onset; not built\n");
     failed |= sim ? sim_bad != 0 || n_lat < (int)n - 3 : read_bad > 0;
     if (failed) { fprintf(stderr, "gfx_gaze_contingent: a check failed\n"); return 1; }
     printf("checks passed%s\n", sim ? "" : read_bad < 0 ? " (no read-back: fewer than 6 frames)" : "");
