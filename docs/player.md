@@ -1645,24 +1645,33 @@ reason and evidence, is a row of
 [Decisions: gaze roles on a rig](#decisions-gaze-roles-on-a-rig); the runs
 are in [Gaze roles on the mouse emulation](#gaze-roles-on-the-mouse-emulation).
 
-## Explanation: two hands and pending groups
+## Explanation: two hands
 
 A two-mouse definition at 60 Hz with 1 kHz samples (`repro_unv`): roles
 lh and rh, both relative; state a exits on a hold region of lh
 (`stay_s` 0.1155), and b exits on `far` (lh), on `farr` (rh) and on
 `after_s`. The hold ends between samples, so the lh sample after it
 finds the hit, and the player arms both hands' controls at the hit's
-time. rh's sample at the same time is not fed yet, so `farr`'s past
-group has no `L` in R. sig.h makes such a group pending: made at its
-place, decided by rh's next sample or the next frame (exact), and
-counted only on what a graph with no window would make differently
-(docs/sig.md, "Pending groups").
+time. rh's sample at the same time is not fed yet.
 
-The player's guard reads sig.h's counts after a trial's flush too, since
-a group still pending at the flush is counted there (`v2_unv_guard()`).
-The disarm at a state's end makes and ends a pending arm (rule 3), also
-when b exits at its entry while `farr`'s arm is still pending. The
-choice against counting the group at once is in
+sig.h puts a group in a class by its footprint (docs/sig.md, "Late
+input"). `far`'s group reads lh, whose input has reached the hit's time:
+the group is past, and the lh sample that made it past is its `L`.
+`farr`'s group reads rh only, whose input is earlier than the hit's
+time: the group is ahead and waits (rule 3). rh's next sample, or the
+next frame (a frame meets every footprint), lets it in at its place,
+and the header decides it there, exact. So a past group always has its
+`L` in R, and no group is pending.
+
+The player's guard reads sig.h's counts after each past arm, at a
+state's end, after each frame's input and after the flush at a trial's
+end (`v2_guard()`). The waiting arm adds to none of them. When b exits
+at its entry (an exit on a region of lh that the hand is in already),
+`farr`'s arm still waits. The exit's disarm is later than the arm, so it
+lets the arm in and ends it (rule 3); it does not cancel it. An arm that
+still waits at a trial's flush is cancelled there and counted in
+`arm_ahead_cancelled`, which is not a fallback, and the guard does not
+read it. The options are in
 [Decisions: two hands](#decisions-two-hands).
 
 ## Explanation: a display faster than 60 Hz
@@ -1845,7 +1854,7 @@ open.
 | Option | Measured | Decision |
 |---|---|---|
 | Count a past group with no `L` in R at once (docs/sig.md, "When the header tests") | The Linux desktop, `--sim`, Release, 2026-11-14 ([Two hands](#two-hands)): `repro_unv`, the guard stops the first trial at 60 and 500 Hz. The two-hand sample, seeds 108001 to 110500: 2 guard stops at each rate | Not used |
-| Make it pending | The same machine and runs: `repro_unv`, 2 trials, `unverified` 0. The two-hand sample: 1 guard stop at each rate (seed 108318 runs). `compare.py`'s six examples: 70 of 70 CSV files byte-identical to the files with the group counted at once, at 60 and at 500 Hz | Used |
+| Make a past group with no `L` in R pending: made at its place, decided by the second hand's next sample or the next frame | The same machine and runs: `repro_unv`, 2 trials, `unverified` 0. The two-hand sample: 1 guard stop at each rate (seed 108318 runs). `compare.py`'s six examples: 70 of 70 CSV files byte-identical to the files with the group counted at once, at 60 and at 500 Hz | Used, then replaced: a past group by its footprint has its `L` in R, so no group is pending, and `farr`'s group is ahead and waits (docs/sig.md, "Late input"). Classes by the input time of every node made the group past on the other hand's input, which it does not read. No measurement of this shape with the footprint classes |
 
 ### Decisions: limits counted in frames
 
@@ -2283,8 +2292,8 @@ trial's end ([Where a frame's time goes](#where-a-frames-time-goes)).
 
 ### Two hands
 
-2026-11-14 (commit 0524771d), `--sim`, Release. The evidence for
-[Decisions: two hands](#decisions-two-hands).
+2026-11-14 (commit 0524771d), `--sim`, Release, with sig.h's pending
+groups. The evidence for [Decisions: two hands](#decisions-two-hands).
 
 | Check | 60 Hz | 500 Hz |
 |---|---|---|
