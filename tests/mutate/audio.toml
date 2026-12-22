@@ -270,6 +270,57 @@ replace = '''
                 st->au_ = NULL;
                 return;'''
 
+# The rate refusal's advice is the opening backend's (STRICT OPEN):
+# test_rate_advice and the strict opens of the scripted devices.
+
+[[mutant]]
+id = "conv-04"
+name = "the output's rate advice is always the Windows text"
+test = "audio"
+why = "Only WASAPI takes its rate from the Windows Default Format; a CUSTOM device's rate comes from its own open()."
+find = "                   yau__rate_why(d.backend, 0, d.capture != NULL, d.exclusive));"
+replace = "                   yau__rate_why(YAU_BACKEND_WASAPI, 0, d.capture != NULL, d.exclusive));"
+
+[[mutant]]
+id = "conv-05"
+name = "the input's rate advice is always the Windows text"
+test = "audio"
+why = "An input's advice is its backend's too: a CUSTOM input's rate comes from its own open()."
+find = "                  yau__rate_why(b, 1, c->duplex, c->desc.exclusive));"
+replace = "                  yau__rate_why(YAU_BACKEND_WASAPI, 1, c->duplex, c->desc.exclusive));"
+
+[[mutant]]
+id = "conv-06"
+name = "an ALSA DUPLEX input counts as an input of its own"
+test = "audio"
+why = "A DUPLEX device takes the output's rate, which miniaudio asks for as 48000 Hz; only an exclusive input of its own asks for the project rate."
+find = "        return input && !duplex && excl"
+replace = "        return input && excl"
+
+[[mutant]]
+id = "conv-07"
+name = "a Web DUPLEX output counts as an output alone"
+test = "audio"
+why = "miniaudio names the AudioContext's rate for an output alone; a context that records runs at the browser's rate."
+find = "        return input || duplex"
+replace = "        return input"
+
+[[mutant]]
+id = "conv-08"
+name = "AUTO on Linux counts its input as shared"
+test = "audio"
+why = "AUTO on Linux opens an input ALSA exclusive, which asks for the project rate: the advice is that the card does not offer it."
+find = "        excl = excl || YAU__LINUX;"
+replace = "        (void)excl;"
+
+[[mutant]]
+id = "conv-09"
+name = "a PulseAudio input's advice names the sink"
+test = "audio"
+why = "An input's rate through PulseAudio is its source's."
+find = """        return input ? "Through PulseAudio the rate is the source's. Change the device's rate in the system's """"
+replace = """        return !input ? "Through PulseAudio the rate is the source's. Change the device's rate in the system's """"
+
 # PulseAudio's position source. These need a running PulseAudio server,
 # the test_audio_pulse program, and YSP_MINIAUDIO set to the folder that
 # holds miniaudio.h. The callback feed is web-02's edit;

@@ -1,4 +1,4 @@
-/* ysp/audio.h - v0.10.1 - public domain single-header audio library
+/* ysp/audio.h - v0.10.2 - public domain single-header audio library
  *
  *   Sound at a time on the ysp/rt.h clock. A buffer is played with
  *   yau_play_at(buf, t); the header plans its first sample on the device
@@ -1221,8 +1221,8 @@
 
 #define YAU_VERSION_MAJOR 0
 #define YAU_VERSION_MINOR 10
-#define YAU_VERSION_PATCH 1
-#define YAU_VERSION_STRING "0.10.1"
+#define YAU_VERSION_PATCH 2
+#define YAU_VERSION_STRING "0.10.2"
 
 #include "ysp/rt.h"
 
@@ -7303,10 +7303,60 @@ static const yau_device yau__vnull_device = {
     YAU_DEVICE_VERSION, "null (virtual clock)", yau__vnull_open, yau__vnull_start, yau__vnull_stop, yau__vnull_close, NULL
 };
 
+/* The advice of a rate refusal (STRICT OPEN): each backend takes its rate
+ * from a different place, and only WASAPI's is a Windows setting.
+ * input: the input's refusal; duplex: either half of a DUPLEX device. */
+static const char* yau__rate_why(yau_backend b, int input, int duplex, int excl) {
+    if (b == YAU_BACKEND_AUTO) {   /* as yau__ma_backend() and the opens resolve it */
+#if defined(_WIN32)
+        b = YAU_BACKEND_WASAPI;
+#elif defined(__APPLE__)
+        b = YAU_BACKEND_COREAUDIO;
+#elif defined(__EMSCRIPTEN__)
+        b = YAU_BACKEND_WEB;
+#else
+        b = YAU_BACKEND_ALSA;
+        excl = excl || YAU__LINUX;
+#endif
+    }
+    switch (b) {
+    case YAU_BACKEND_WASAPI:
+        return input ? "On Windows the rate is the device's Default Format (Sound > Recording > the device "
+                       "> Properties > Advanced)."
+                     : "On Windows the rate is the device's Default Format (Sound > the device > Properties "
+                       "> Advanced), in exclusive mode too. Change it there or change the project rate.";
+    case YAU_BACKEND_COREAUDIO:
+        return "On macOS the rate is the device's own. Set it in Audio MIDI Setup or change the project rate.";
+    case YAU_BACKEND_ALSA:
+        /* miniaudio asks for its default of 48000 Hz unless the open names
+         * a rate, and only an exclusive input of its own names one */
+        return input && !duplex && excl
+            ? "The card does not offer the project rate through ALSA. Change the project rate."
+            : "ALSA asks the device for 48000 Hz and takes the nearest rate it offers. Change the project rate.";
+    case YAU_BACKEND_PULSE:
+        return input ? "Through PulseAudio the rate is the source's. Change the device's rate in the system's "
+                       "sound settings or change the project rate."
+                     : "Through PulseAudio the rate is the sink's. Change the device's rate in the system's "
+                       "sound settings or change the project rate.";
+    case YAU_BACKEND_WEB:
+        /* miniaudio names the rate of an output alone; a context that
+         * records runs at the browser's choice */
+        return input || duplex
+            ? "The browser picks the rate of a context that records. Change the device's rate in the "
+              "system's sound settings or change the project rate."
+            : "The browser was asked for the project rate and runs the AudioContext at another. "
+              "Change the project rate.";
+    case YAU_BACKEND_CUSTOM:
+        return "desc.dev's open() gave this rate. Make it give the project rate or change the project rate.";
+    default:
+        return "Change the device's rate in the system's sound settings or change the project rate.";
+    }
+}
+
 /* CAPTURE, defined with the capture below: yau_open() sets up a DUPLEX
  * capture with them */
 static int  yau__cap_desc(yau_capture* c, const yau_capture_desc* d);
-static int  yau__cap_setup(yau_capture* c);
+static int  yau__cap_setup(yau_capture* c, yau_backend b);
 static bool yau__cap_warm(yau_capture* c);
 static void yau__cap_free(yau_capture* c);
 
@@ -7393,10 +7443,9 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
     /* STRICT OPEN */
     need = d.format.sample == YAU_S16 ? 16 : 24;
     if (au->dcaps.rate != d.format.rate) {
-        yau__err(au, "ysp_audio: device '%s' runs at %u Hz; the project is %u Hz. On Windows the "
-                   "rate is the device's Default Format (Sound > the device > Properties > Advanced), "
-                   "in exclusive mode too. Change it there or change the project rate.",
-                   au->dcaps.name, (unsigned)au->dcaps.rate, (unsigned)d.format.rate);
+        yau__err(au, "ysp_audio: device '%s' runs at %u Hz; the project is %u Hz. %s",
+                   au->dcaps.name, (unsigned)au->dcaps.rate, (unsigned)d.format.rate,
+                   yau__rate_why(d.backend, 0, d.capture != NULL, d.exclusive));
         rc = -1;
     } else if (au->dcaps.channels != d.format.channels) {
         yau__err(au, "ysp_audio: device '%s' has %u channels; the project has %u. Change the "
@@ -7437,7 +7486,7 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
         d.capture->duplex = 1;
         d.capture->dev = au->dev;   /* the describe line names the backend */
         d.capture->dev_ctx = au->dev_ctx;
-        if (yau__cap_setup(d.capture) < 0) {
+        if (yau__cap_setup(d.capture, d.backend) < 0) {
             yau__err(au, "%s", d.capture->error);
             if (au->dev->close) au->dev->close(au->dev_ctx);
             if (au->arena_owned) free(au->arena);
@@ -8868,14 +8917,14 @@ static int yau__cap_desc(yau_capture* c, const yau_capture_desc* d) {
 /* STRICT OPEN for the input, then the ring: the device's own rate, channel
  * count (all of them unless the desc names a count, which must match), map
  * and at least the resolution asked for. */
-static int yau__cap_setup(yau_capture* c) {
+static int yau__cap_setup(yau_capture* c, yau_backend b) {
     const yau_format* f = &c->desc.format;
     int i, need = f->sample == YAU_S16 ? 16 : 24;
     int64_t floats;
     if (c->dcaps.rate != f->rate) {
-        yau__cerr(c, "ysp_audio: input '%s' runs at %u Hz; the project is %u Hz. On Windows the rate is the "
-                     "device's Default Format (Sound > Recording > the device > Properties > Advanced).",
-                  c->dcaps.name, (unsigned)c->dcaps.rate, (unsigned)f->rate);
+        yau__cerr(c, "ysp_audio: input '%s' runs at %u Hz; the project is %u Hz. %s",
+                  c->dcaps.name, (unsigned)c->dcaps.rate, (unsigned)f->rate,
+                  yau__rate_why(b, 1, c->duplex, c->desc.exclusive));
         return YAU_ERR_FORMAT;
     }
     if (c->dcaps.channels == 0 || (f->channels && c->dcaps.channels != f->channels)) {
@@ -9009,7 +9058,7 @@ YAU_API bool yau_capture_open(yau_capture* c, const yau_capture_desc* d) {
     in.device = c->desc.device;
     in.capture = 1;
     rc = c->dev->open(c->dev_ctx, &in, &c->dcaps, c->error, sizeof c->error);
-    if (rc >= 0) rc = yau__cap_setup(c);
+    if (rc >= 0) rc = yau__cap_setup(c, c->desc.backend);
     else if (!c->error[0]) yau__cerr(c, "ysp_audio: the input did not open (%s)", yau_strerror(rc));
     if (rc < 0) {
         if (c->dev->close) c->dev->close(c->dev_ctx);

@@ -1613,10 +1613,9 @@ header's BACKENDS says it where a reader chooses a backend: through
 PulseAudio the project's resolution must not pass the sink's.
 
 The rate follows the same strict open: a project at 44100 Hz on a sink
-at 48000 Hz is refused. The message's advice is for Windows on every
-backend ("On Windows the rate is the device's Default Format (Sound >
-the device > Properties > Advanced) ..."), so on PulseAudio it names a
-setting that does not exist there.
+at 48000 Hz is refused. The message says that through PulseAudio the
+rate is the sink's (for an input, the source's), and to change the
+device's rate in the system's sound settings or change the project rate.
 
 ### The position
 
@@ -1702,8 +1701,8 @@ On ALSA in exclusive mode:
 - A failed open names `pasuspender`.
 - The rate. The output asks for none, so miniaudio asks the PCM for its
   default of 48000 Hz and takes the nearest rate the card offers. The
-  strict open refuses a project at another rate. An input of its own
-  asks for the desc's rate.
+  strict open refuses a project at another rate, and its message says
+  so. An input of its own asks for the desc's rate.
 
 On Linux the device thread also takes ysp/rt.h's ladder at its first
 callback (SCHED_FIFO 1 under the rtprio grant of 50): miniaudio's

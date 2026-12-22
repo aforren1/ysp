@@ -4,3 +4,10 @@ One entry per release of a header or a binding: the date, the name and
 version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
+
+## 2026-12-22: audio.h 0.10.2
+
+- The refusal of a device rate that is not the project's gives advice for
+  the backend that opened the device (WASAPI, CoreAudio, ALSA, PulseAudio,
+  Web, CUSTOM), on the output and the input. Only WASAPI names the Windows
+  Default Format.
