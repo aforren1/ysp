@@ -52,6 +52,9 @@ and the pack tool reads through it: one parser in the repository.
 | A byte order mark | Skipped at the start | RFC 8259 lets a reader ignore it; Windows editors write it |
 | The canonical form | The pack manifest's (docs/pack.md 7): keys in bytewise order, two spaces, one member per line, an array of scalars on one line, `\u00XX` lowercase for control bytes, int64 integers in plain decimal | It existed, and the corpus of the pack tool pins it |
 | Other numbers in the canonical form | v0.1: written as their text. v0.2.0: their exact value in one spelling (Canonical numbers, below) | v0.1's profile and manifest built every number from integers; the experiment definition (experiment_format.md D2, gap G7) has reals written by hand |
+| A double's text: `snprintf` or Ryu | Ryu, small tables, integer arithmetic only. See [Canonical numbers, Decisions](#decisions-1) | Measured: 68.7 ns a random double on MSVC 19.44 and MinGW gcc 16.1 (Iris Xe laptop, -O2), against 813 ns and 1615 ns for `snprintf("%.17g")`. 10 million doubles give Python's text byte for byte on MSVC, MinGW, WSL2 gcc (also `-ffp-contract=fast`) and wasm ([Results](#results-1)) |
+| The exponent limit (10^+-999999999) | Kept | The fuzz target found `1234567890e999999999`, which respelled to an exponent the reader refused. See [Canonical numbers, Decisions](#decisions-1) |
+| MSVC `/fp:fast` | Not supported | Measured: the reader's own checks fail under it (a signed zero, values near 10^300, `HUGE_VAL` folded to 10^300). See [Results](#results-1) |
 
 ## Results
 

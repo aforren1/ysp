@@ -2,8 +2,8 @@
  *
  *   One JSON reader for every ysp program that reads JSON at run time or in
  *   a tool: the rig profile (ysp/rigfile.h), the pack tool's source
- *   descriptions and manifests (pack/pack_tool.c), and later the
- *   experiment definition if its format is JSON. A strict RFC 8259 reader
+ *   descriptions and manifests (pack/pack_tool.c), and the experiment
+ *   definition (ysp/experiment.h). A strict RFC 8259 reader
  *   that refuses what a lenient one guesses at (comments, trailing commas,
  *   duplicate keys, invalid UTF-8, lone surrogates), with a depth and a
  *   size limit, an error with its line and column, numbers kept as their
@@ -136,8 +136,8 @@
  *     else                   the first digit, '.' and the others if any,
  *                            'e', a '+' or '-', E without leading zeros:
  *                            1e+21, 1.5e-19, -5e-324
- *   So every int64 integer is plain decimal (as before), every
- *   yjs_new_fixed() text is unchanged (|value| >= 10^-18), and a double
+ *   So every int64 integer is plain decimal, every yjs_new_fixed() text
+ *   is plain decimal (|value| >= 10^-18), and a double
  *   is written as JavaScript's String(x) writes it except from 10^-18 to
  *   below 10^-6, where JavaScript uses an exponent. Integer text
  *   stays integer text, and every accessor (yjs_int64() of integer text,
@@ -166,40 +166,15 @@
  *   nothing writes.
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.2.1 - builds under gcc -O3 -Werror (MinGW gcc 16.1, CMake's Release):
- *          gcc flagged (-Wnonnull, -Wstringop-overread) a path that cannot
- *          run, the empty second piece of yjs_format_double(); the piece is
- *          now "" and its count clamped. No byte changed.
- *   v0.2.0 - canonical numbers (docs/experiment_format.md, gap G7): the
- *          writer writes every number's exact value in one spelling
- *          (CANONICAL NUMBERS), not its source text; yjs_format_double()
- *          and yjs_new_double() give the shortest decimal that reads back
- *          (Ryu, integer only), not snprintf's. The reader refuses a
- *          number whose first digit is past 10^+-999999999. Changed bytes:
- *          a parsed number that was not already canonical ("1.50", "1E5",
- *          "-0.0"), and yjs_new_double() text (1e300 was "1e300", now
- *          "1e+300"; -5e-324 was "-4.94065645841247e-324"). yjs_new_int()
- *          and yjs_new_fixed() text and every int64 integer are unchanged.
- *          The shortest-double code is the RYU SECTION, under the Boost
- *          Software License 1.0 (the rest stays MIT-0).
- *   v0.1.1 - documentation only: checked against the repository
- *          conventions (README.md, Conventions), which it already met (the
- *          arena is init and _free, a parse writes its message into the
- *          caller's yjs_error, every failure is a negative YJS_ERR_*, the
- *          USAGE block builds as C99 and C++17). The CHANGELOG moved to the
- *          end of this comment. No code changed.
- *   v0.1.0 - first version: the reader and the writer of the pack tool
- *          (docs/pack.md 3) made a header, with numbers as text, the
- *          arena, sorted objects, the builder and the accessors.
- *
- *   STATUS: v0.2.0 (2026-10-21): 10 million doubles give the reference's
- *   text byte for byte on MSVC 19.44, MinGW-w64 gcc 16.1, WSL2 gcc 11.4
- *   (also -ffp-contract=fast) and emcc under node; about 69 ns a double.
- *   v0.1.1 (2026-10-10, MSVC 19.44 and MinGW-w64 gcc: the test
- *   passes unchanged); v0.1.0, 2026-10-09. docs/json.md has the measurements and the
- *   test counts.
+ *   No streaming (SAX) reader: the reader parses a document whole, up to
+ *   opts.max_bytes. No JSON5, comments or other extensions. The source
+ *   order of an object's members is not kept. MSVC /fp:fast is not supported: the
+ *   reader's own checks fail (a signed zero, values near 10^300); the
+ *   formatter uses no floating point. Not run on a big-endian host. The
+ *   fuzz target (tests/fuzz/json_fuzz.c) is not in CI. Measurements and
+ *   decisions: docs/json.md.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, except the RYU SECTION (the shortest
