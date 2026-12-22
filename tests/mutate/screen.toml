@@ -1,16 +1,21 @@
-# v0.11.0: the glx- mutants run tests/adapt/screen_glx_test.c, which needs
+# The glx- mutants run tests/adapt/screen_glx_test.c, which needs
 # an X session with Mesa and takes the screen for about 7 s per mutant.
 # Set YSP_SDL3 to an SDL3 install prefix (3.4.18 or later on Xfwm4: 3.4.0
 # can end the process on an X error, docs/screen.md). Run them with -j 1.
 
-# ysp/screen.h mutants: the v0.3.1 list (aborts, panic, icon), the 12 of the
-# 41 that ysp/screen.h's header comment counts, v0.3.2's 2 (text input,
-# both killed on 2026-10-07), v0.3.3's 5 (input), v0.3.4's 3 (devices),
-# v0.3.5's 5 (raw mice; the 2 on its queue went with the queue),
-# v0.4.0's 6 (the input bridge), v0.4.1's 15 (the key filter, kd-) and
-# v0.4.2's 3 (kd-16 to kd-18, the key-up fix) and 13 (the sync guard,
-# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 20 (bg-, the input bridge's gate), v0.24.0's 29 (dk-01 to dk-37 less dk-06, dk-07, dk-11, dk-13, dk-14, dk-18 to dk-20, which tested the name and bounds fallbacks the exact rule removed; display ids; ds-01 moved to the displays test), v0.24.2's 7 (wst-01 to wst-04, glx-58 to glx-60: the clock before the look). The 29 earlier mutants
-# were run from scripts that were not kept.
+# ysp/screen.h mutants, by topic: aborts, panic and icon; text input
+# (text-); input (input-); devices (dev-); raw mice (rm-); the input
+# bridge (br-) and its gate (bg-); the key filter (kd-); the sync guard
+# (sg-); held frames (eg-); the depth policy, the guessed grid and early
+# flips (dp-); settling at open (st-); the foreground and the slot held
+# after settling (fg-); the context hook (ch-; ch-06 runs the gfx test);
+# the messages (cv-); the window thread (wt-; wt-20 on run
+# tests/adapt/screen_window_test.c on real windows); the grid after a gap
+# (gp-); the next screen's raise (fg-08, on real windows); GL between
+# frames on COMPOSITION (bf-01); handles (lk-), no free buffer (bf-02,
+# bf-03) and display ids (dk-, ds-01); the METAL backend (mt-; mt-08 to
+# mt-10 run tests/adapt/screen_metal_test.c on a Mac); the clock before
+# the look (wst-, glx-58 to glx-60).
 header = "ysp/screen.h"
 
 [test.screen]
@@ -344,7 +349,7 @@ why = "The YSCR_EV_INPUT_LOST record is written when a count moves, not every fr
 find = '    if (v[0] == yscr__in.logged[0] && v[1] == yscr__in.logged[1] && v[2] == yscr__in.logged[2]) {'
 replace = '    if (0) {'
 
-# --- v0.22.0: the input bridge's gate around SDL's quit (bg-). The
+# --- The input bridge's gate around SDL's quit (bg-). The
 # screen_glx ones run tests/adapt/screen_glx_test.c's part 5 (a failed open
 # with a pushing thread) and part 13 (a close from an event watch, a push
 # held past the bound) --------
@@ -538,8 +543,8 @@ why = "After a close kept SDL's video up, SDL's main thread is the thread that s
 find = "        else if (sdl_elsewhere == 2)"
 replace = "        else if (0)"
 
-# --- v0.4.1: the second-report filter (INPUT, "Second key reports"; was
-# ysp/response.h's R3 and its d-01 to d-04) ----------------------------------
+# --- The second-report filter (INPUT, "Second key reports"; the rule R3
+# of ysp/response.h) ----------------------------------------------------------
 
 [[mutant]]
 id = "kd-01"
@@ -796,7 +801,7 @@ why = "Queued and estimated presents shift a few across a block's edges; without
 find = 's->sync_p > s->sync_r + YSCR__MAX_PEND) yscr__sync_fire'
 replace = 's->sync_p > s->sync_r) yscr__sync_fire'
 
-# v0.4.3: held frames a vblank early (the grid moves only on OS times on it).
+# Held frames a vblank early (the grid moves only on OS times on it).
 
 [[mutant]]
 id = "eg-01"
@@ -1266,7 +1271,7 @@ why = "Measured: after the last settle flip the bound back buffer was the one pr
 find = "    if (rc >= 0 && !s->slot_held &&"
 replace = "    if (0 &&"
 
-# v0.5.2 (ch-): desc.on_context, the hook before settling (CONTEXT HOOK).
+# ch-: desc.on_context, the hook before settling (CONTEXT HOOK).
 
 [[mutant]]
 id = "ch-01"
@@ -1373,7 +1378,7 @@ why = "The mean of 20 intervals is the period; the median of coarse callback tim
 find = "    w->period = (int64_t)llround(m);"
 replace = "    w->period = med;"
 
-# v0.8.0: the simulated backend on ysp/rt.h's virtual clock (test_sim_virtual).
+# The simulated backend on ysp/rt.h's virtual clock (test_sim_virtual).
 
 [[mutant]]
 id = "sv-01"
@@ -1391,7 +1396,7 @@ why = "A log must say its records are on the virtual clock, or a dry run reads a
 find = '''                    yrt_is_virtual() ? " clock=virtual" : "", s->caps.mode.w, s->caps.mode.h,'''
 replace = '''                    "", s->caps.mode.w, s->caps.mode.h,'''
 
-# v0.9.0: the parameter table's values (test_params), and the table across
+# The parameter table's values (test_params), and the table across
 # every header (param_tables_test.c).
 
 [test.tables]
@@ -1448,7 +1453,7 @@ why = "The rule across every table: an enum's default is one of its values."
 find = '''        { "settle",          "enum", 0, 3, 0, "",'''
 replace = '''        { "settle",          "enum", 0, 3, 0.5, "",'''
 
-# --- v0.10.0: the window thread (wt-). wt-01 to wt-09 run the core test;
+# --- The window thread (wt-). wt-01 to wt-09 run the core test;
 # wt-20 on run tests/adapt/screen_window_test.c on real windows (MSVC, the
 # SDL3 VC package, ANGLE and a display: this machine's paths), one case
 # each through YSCR_WINDOW_TEST_ONLY.
@@ -1628,7 +1633,7 @@ find = '''        if (c->gamepad) InterlockedDecrement(&yscr__wt.pads);'''
 replace = ''
 env = { YSCR_WINDOW_TEST_ONLY = "gamepads" }
 
-# --- v0.10.1: the grid after a gap (gp-), on the core test's scripted
+# --- The grid after a gap (gp-), on the core test's scripted
 # display and its system-vblank seam.
 
 [[mutant]]
@@ -1664,7 +1669,7 @@ why = "One question per gap: a refused answer stands until an OS time anchors th
 find = '''    if (s->gap_asked == s->vb_t) return;   /* once per gap: a refusal stands */'''
 replace = ''
 
-# --- v0.10.2: the next screen's raise (fg-), on real windows. The case
+# --- The next screen's raise (fg-), on real windows. The case
 # needs a process that may take the foreground: run mutate.py from a
 # terminal in front and give no input meanwhile, else it skips and the
 # mutant survives.
@@ -1678,7 +1683,7 @@ find = '''        yscr__win.allow_foreground(GetCurrentProcessId());'''
 replace = '''        (void)0;'''
 env = { YSCR_WINDOW_TEST_ONLY = "sequence" }
 
-# --- v0.10.3: GL between frames on COMPOSITION (bf-), on real windows. The
+# --- GL between frames on COMPOSITION (bf-), on real windows. The
 # case raises its window with FORCE; a window that is not in front does not
 # show the wait.
 
@@ -1691,7 +1696,7 @@ find = '''    yscr__comp_park(c);'''
 replace = '''    (void)0;'''
 env = { YSCR_WINDOW_TEST_ONLY = "between" }
 
-# --- v0.10.4: handles, no free buffer, display ids (lk-, bf-, ds-), on real
+# --- Handles, no free buffer, display ids (lk-, bf-, ds-), on real
 # windows.
 
 [[mutant]]
@@ -2236,7 +2241,7 @@ why = "begin() tells the reader whether a window of this process has the keyboar
 find = "    yscr__a_store(&yscr__lm.focused, SDL_GetKeyboardFocus() != NULL);"
 replace = "    (void)0;"
 
-# v0.18.0 (from the task examples): synthetic events kept on request, an
+# From the task examples: synthetic events kept on request, an
 # SDL event at the caller's time (part 0 of the test, SIM, no display),
 # and the raw mouse reader's counts in the describe line (part 12).
 [[mutant]]
@@ -2289,7 +2294,7 @@ find = """#if defined(YSCR__GLX) && !defined(YRT_NO_THREADS)
 replace = """#if 0
     if (s->raw_mice) {   /* the evdev reader's counts"""
 
-# v0.19.0 (B7): a key's tier follows its stamp on Linux X11 (parts 4 and
+# B7: a key's tier follows its stamp on Linux X11 (parts 4 and
 # 11 of the test).
 [[mutant]]
 id = "glx-37"
@@ -2317,9 +2322,9 @@ find = """        if (t && kernel) {
 replace = """        if (t) {
             t_kernel = t;"""
 
-# v0.11.0's 10 (mt-, the METAL backend), v0.12.0's 3 (mt-11 to mt-13, the
-# measured constants) and v0.13.0's 3 (mt-14 to mt-16, variable refresh) and v0.13.1's 2 (mt-17, mt-18, the
-# period from CADisplayLink). mt-01 to mt-07 and mt-11 to mt-13 run the core test
+# The METAL backend (mt-): the backend, its measured constants (mt-11 to
+# mt-13), variable refresh (mt-14 to mt-16) and the period from
+# CADisplayLink (mt-17, mt-18). mt-01 to mt-07 and mt-11 to mt-13 run the core test
 # on any platform; mt-08 to mt-10 run tests/adapt/screen_metal_test.c on
 # this Mac's window server with ANGLE (the screen may be locked: the sync
 # and code read-backs run without a shown frame).
@@ -2436,7 +2441,7 @@ why = "Core Animation's deadline was up to 1.18 ms past one period and the prese
 find = '#define YSCR__MTL_MARGIN_NS 2000000'
 replace = '#define YSCR__MTL_MARGIN_NS 1000000'
 
-# v0.13.0's 3 (mt-14 to mt-16, a variable refresh mode refused on METAL).
+# mt-14 to mt-16: a variable refresh mode refused on METAL.
 [[mutant]]
 id = "mt-14"
 name = "a variable mode taken as fixed"
@@ -2461,7 +2466,7 @@ why = "The METAL presenter must refuse a display in a variable refresh mode at o
 find = '    if (yscr__mtl_variable(m->min_iv_ns, m->max_iv_ns)) {'
 replace = '    if (0) {'
 
-# v0.13.1's 2 (mt-17, mt-18: the period from CADisplayLink).
+# mt-17, mt-18: the period from CADisplayLink.
 [[mutant]]
 id = "mt-17"
 name = "the link's nominal duration as the period"
@@ -2478,7 +2483,7 @@ why = "The period comes from CADisplayLink; CVDisplayLink (deprecated in macOS 1
 find = '    m->period_ns = yscr__mtl_link_read(m);'
 replace = '    m->period_ns = 0;'
 
-# v0.14.0's 3 (mt-19 to mt-21: the macOS 14 floor).
+# mt-19 to mt-21: the macOS 14 floor.
 [[mutant]]
 id = "mt-19"
 name = "open() does not refuse a system older than macOS 14"
@@ -2503,7 +2508,7 @@ why = "The describe line names the period's source and why: CVDisplayLink only w
 find = '"cvdisplaylink-no-callback",'
 replace = '"cvdisplaylink",'
 
-# v0.14.1's 2 (mt-22, mt-23: the first open's period).
+# mt-22, mt-23: the first CADisplayLink timestamp left out of the period.
 [[mutant]]
 id = "mt-22"
 name = "the first callback's timestamp kept"
@@ -2520,7 +2525,7 @@ why = "The describe line says why CVDisplayLink was used: no callback, or callba
 find = '            if (m->period_ns > 0) m->period_src = yscr__mtl_link_n >= 3 ? YSCR__MTL_SRC_CV_GRID : YSCR__MTL_SRC_CV;'
 replace = '            if (m->period_ns > 0) m->period_src = YSCR__MTL_SRC_CV;'
 
-# v0.15.0's 4 (mt-24 to mt-27: NSEvent stamps for keys and mouse buttons).
+# mt-24 to mt-27: NSEvent stamps for keys and mouse buttons.
 [[mutant]]
 id = "mt-24"
 name = "no offset test"
@@ -2553,10 +2558,10 @@ why = "On macOS a key or mouse button must carry NSEvent.timestamp, not SDL 3.4'
 find = '            ctx.t_os = yscr__nsm_stamp_once(ev, t);'
 replace = '            ctx.t_os = 0;'
 
-# v0.16.0's 18 (mt-28 to mt-45: the panic watchdog, the gamma table, the
-# code risk state and raw mice on METAL; yscr_poll()'s NSEvent time).
-# metal_new runs the Metal test's v0.16.0 cases only (state, gamma,
-# rawmice, panic): about 1.5 min a mutant instead of 4.
+# mt-28 to mt-45: the panic watchdog, the gamma table, the code risk state
+# and raw mice on METAL; yscr_poll()'s NSEvent time. metal_new runs only
+# the Metal test's cases for these (state, gamma, rawmice, panic): about
+# 1.5 min a mutant instead of 4.
 [test.metal_new]
 source = "tests/adapt/screen_metal_test.c"
 compiler = "gcc"
@@ -2724,7 +2729,7 @@ why = "yscr_poll() gives a key or mouse button the NSEvent time yscr_event_input
 find = '            if (t_os) *t_rt = t_os;'
 replace = '            (void)t_os;'
 
-# v0.16.1's 3 (mt-46 to mt-48: stale raw mouse values on macOS).
+# mt-46 to mt-48: stale raw mouse values on macOS.
 [[mutant]]
 id = "mt-46"
 name = "values from before the reader's start kept"
@@ -2749,7 +2754,7 @@ why = "The stale rule needs the time just before IOHIDManagerOpen; with 0 a valu
 find = '        yscr__rm.t_start = yscr__now();'
 replace = ''
 
-# v0.16.1, after the hand runs of 17:07 and 17:08: relative zeros (mt-49, mt-50).
+# mt-49, mt-50: relative zeros, which hand runs showed.
 [[mutant]]
 id = "mt-49"
 name = "an absolute 0 dropped as empty"
@@ -2768,7 +2773,7 @@ find = '''    if (yscr__hid_empty(relative, v)) {
 replace = '''    if (0) {
         YSCR__RM_VALUE(page, usage, v, t, YSCR__RM_EMPTY);'''
 
-# v0.20.0 (ex-: the extension phase), run by tests/adapt/screen_test.c.
+# ex-: the extension phase, run by tests/adapt/screen_test.c.
 [[mutant]]
 id = "ex-01"
 name = "the extension phase not marked"
@@ -2793,7 +2798,7 @@ why = "The probe's workaround: a renderer's time in _SCRIPT hides which of the t
 find = "    s->acc[phase] = yscr__sat32((int64_t)s->acc[phase] + (now - s->mark_t));"
 replace = "    if (phase == YSCR_PHASE_EXTENSION) phase = YSCR_PHASE_SCRIPT;\n    s->acc[phase] = yscr__sat32((int64_t)s->acc[phase] + (now - s->mark_t));"
 
-# ss-: v0.21.0 sub-frames (docs/screen.md, "Sub-frames (v0.21.0)").
+# ss-: sub-frames (docs/screen.md, "Sub-frames").
 # The Linux desktop, gcc 12.
 
 [[mutant]]
@@ -2870,7 +2875,7 @@ why = "Without a new generation, a record of the old layout reads as one of the 
 find = "    s->sub_gen++;\n"
 replace = ""
 
-# v0.23.0: NAMING A DISPLAY and THE DISPLAY USED (screen_test.c's
+# NAMING A DISPLAY and THE DISPLAY USED (screen_test.c's
 # test_find_display), and GLX_OML's refusal of a display on another X
 # screen (screen_glx_test.c part 14). Not reached on this machine: the
 # remap of display 0 to $DISPLAY's screen (SDL lists that screen's primary
@@ -3062,7 +3067,7 @@ why = "With SDL_VIDEO_DISPLAY_PRIORITY the walk is not SDL's order, so the X scr
 find = "    if (pri && pri[0]) return SDL_GetDisplayForWindow(w);"
 replace = "    if (pri && pri[0]) { yscr__x_display_of(dstr, 0, xd, xd_cap); return SDL_GetDisplayForWindow(w); }"
 
-# v0.24.2: each wait reads the clock before the look that decides
+# Each wait reads the clock before the look that decides
 # (screen_test.c test_wait_stall, screen_glx_test.c part 15: the caller
 # stalled at a clock read inside the wait).
 
