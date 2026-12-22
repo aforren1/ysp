@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-rigfile"
-version = "0.13.0.0"  # ysp/rigfile.h's version; a fourth number counts binding-only changes (docs/bindings.md, "Versions"); tests/test_rigfile.py checks it against __version__
+version = "0.13.0.0"  # ysp/rigfile.h's version; a fourth number, always written (.0 for none), counts binding-only changes (docs/bindings.md, "Versions"); tests/test_rigfile.py checks it against __version__
 description = "The rig profile: the device of each role, loopback results, viewing geometry"
 readme = "README.md"
 requires-python = ">=3.11"

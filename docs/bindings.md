@@ -1267,9 +1267,10 @@ assert k is yin.Kind(12) and k.name == "USER+4"
 
 Why pseudo-members: a member for each value (`USER_1` to `USER_239`)
 puts 239 names in completion and in `list(Kind)`. A plain int for the
-range is a second spelling, which the type checker cannot check, and no
-member at all refuses 9 to 15. `user(n)` keeps one spelling for each value, keeps the
-static type `Kind`, and makes nothing until a value is used.
+range is a second spelling, which the type checker cannot check. With no
+member for the range, the enum refuses the values 9 to 15. `user(n)` keeps
+one spelling for each value, keeps the static type `Kind`, and makes
+nothing until a value is used.
 
 ## Reading buffers
 
@@ -1472,11 +1473,17 @@ call can poll. [Conventions](conventions.md) lists the exceptions.
 
 ## Versions
 
-A Python distribution's version is its header's version. A change to the
-binding alone adds a fourth number, which counts such changes and goes
-away when the header's version moves: for example, 0.5.0.1 is the
-header's v0.5.0 with one binding change, 0.5.0.2 with two, and 0.5.1 is
-the header's v0.5.1. PEP 440 accepts the fourth number as a release
+A Python distribution's version is its header's version, then a fourth
+number when the binding has changed alone. The fourth number counts the
+changes of the binding alone: for example, 0.5.0.1 is the header's
+v0.5.0 with one binding change, and 0.5.0.2 with two. When the header's
+version moves, a binding either starts the count again (0.5.1 is the
+header's v0.5.1 with none) or keeps it (`ysp-rt` 0.12.1.4 is ysp/rt.h
+v0.12.1 and its fourth change of the binding alone); either way the new
+version sorts after the old. `ysp-rigfile` always writes the fourth
+number, .0 for none. So the header's version is the first three numbers,
+not the whole version. PEP 440 accepts
+ the fourth number as a release
 segment, and 0.5.0.1 sorts after 0.5.0 and before 0.5.1. A post-release
 (0.5.0.post1) is not used: it means "no code changed", and a binding
 change can break the API. Each package's tests check that `__version__`

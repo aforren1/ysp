@@ -223,8 +223,7 @@ needs `ysp-rt` 0.10.3.1. 0.4.1.1 was v0.4.1 with the CPython 3.10 floor.
 
 `ysp-parallel` 0.4.0.1 is `ysp/parallel.h` v0.4.0 with binding revision 1,
 the change to seconds. The first three numbers are the header's version; a
-fourth counts changes to the binding alone and goes away when the header's
-version changes. `ypar.__version__` gives the same string.
+fourth counts changes to the binding alone (docs/bindings.md, "Versions"). `ypar.__version__` gives the same string.
 
 0.4.0.1 breaks the API of 0.4.0. Replace `now_us()` with `now()` (seconds),
 `usec` with `width`, and the `rt_*_ns` arguments with `rt_*`, all in

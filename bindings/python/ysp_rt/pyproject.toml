@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-rt"
-version = "0.12.1.4"  # ysp/rt.h's version; a fourth number counts binding-only changes (docs/bindings.md, "Versions"); tests/test_rt.py checks it against __version__
+version = "0.12.1.4"  # ysp/rt.h's version; a fourth number counts binding-only changes and is kept when rt.h's version moves (docs/bindings.md, "Versions"); tests/test_rt.py checks it against __version__
 description = "The ysp clock, deadline waits, clock correlation and device clock fit"
 readme = "README.md"
 requires-python = ">=3.11"

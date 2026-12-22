@@ -594,7 +594,8 @@ PyMODINIT_FUNC PyInit_rt(void) {
         Py_XDECREF(enum_mod);
         if (bad) goto fail;
     }
-    /* the fourth number counts changes of the binding alone (docs/bindings.md, "Versions") */
+    /* the fourth number counts changes of the binding alone and is kept
+     * when ysp/rt.h's version moves (docs/bindings.md, "Versions") */
     if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".4") < 0) goto fail;
     if (rt_add_obj(m, "DEFAULT_SPIN", rt_s(YRT_DEFAULT_SPIN_NS)) < 0 ||
         rt_add_obj(m, "VIRTUAL_T0", rt_s(YRT_VIRTUAL_T0_NS)) < 0)

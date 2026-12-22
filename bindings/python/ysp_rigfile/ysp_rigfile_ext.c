@@ -55,8 +55,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* The header's version and a fourth number for a change of the binding
- * alone (docs/bindings.md, "Versions"); tests/test_rigfile.py checks it against
+/* The header's version and a fourth number, always written (.0 for none),
+ * that counts changes of the binding alone (docs/bindings.md, "Versions"); tests/test_rigfile.py checks it against
  * pyproject.toml. */
 #define RG_VERSION YRIG_VERSION_STRING ".0"
 
