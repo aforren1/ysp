@@ -1588,7 +1588,7 @@ Onset, median (p99): byte 52 us (69), DTR 25 us (34), RTS 26 us (33).
 line (the call makes the leading write or line change itself).
 
 - On Linux a byte write returns before the byte reaches the board, and a
-  DTR or RTS call returns after its edge (docs/serial.md, "Results on
+  DTR or RTS call returns after its edge (docs/serial.md, "Pulses on
   Linux"). The rule times the width from the leading call's start, so
   both families come out within 1 us of the request at the median, and
   the line pulses within 7 us at p99.

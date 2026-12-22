@@ -10,8 +10,7 @@ flags = ["-std=c11", "-O2", "-w"]
 libs = []
 timeout = 60
 
-# v0.6.3: desc.exclusive on macOS (docs/serial.md, "macOS on a
-# pseudo-terminal pair").
+# desc.exclusive on macOS (docs/serial.md, "Exclusive on macOS").
 
 [[mutant]]
 id = "ser-01"
@@ -22,7 +21,8 @@ why = "A second exclusive open of the same port succeeds: two programs write one
 find = '''    if (d->exclusive && flock(p->fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {'''
 replace = '''    if (0) {'''
 
-# v0.7.0: yser_close() clears TIOCEXCL. Linux keeps the mode until the
+# yser_close() clears TIOCEXCL (docs/serial.md, "The release of exclusive
+# mode"). Linux keeps the mode until the
 # tty's last close, and the test's pseudo-terminal master keeps the tty
 # open, so the reopen after the close sees it. macOS let the reopen
 # through either way: these mutants live on Linux only.
@@ -45,8 +45,9 @@ why = "The close skips TIOCNXCL, so the port stays exclusive after it closes."
 find = '''    p->exclusive = d->exclusive;'''
 replace = '''    p->exclusive = false;'''
 
-# v0.7.2: the timed loops read the clock before the read or write that
-# decides (test_wait_stall stalls the caller at a clock read). Linux only:
+# The timed loops read the clock before the read or write that decides
+# (docs/serial.md, "The clock before the read"; test_wait_stall stalls the
+# caller at a clock read). Linux only:
 # the stall needs a pseudo-terminal (none on Windows), and the test has
 # not run on macOS.
 

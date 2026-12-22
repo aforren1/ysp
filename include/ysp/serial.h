@@ -160,7 +160,7 @@
  *         libraries' RTS calls (pyserial, EscapeCommFunction) do not reach
  *         such a device.
  *     Linux, the same board on cdc_acm, Debian 12, kernel 6.11 (liquorix,
- *     PDS), Intel Core i5-14500 (docs/serial.md, "Results on
+ *     PDS), Intel Core i5-14500 (docs/serial.md, "Pulses on
  *     Linux"; 1600 pulses per call, 1 to 10 ms, the worker on SCHED_FIFO 1
  *     under an rtprio grant of 50):
  *       - Onset (the clock fit's bound is 35 to 56 us): yser_pulse() 48 us
