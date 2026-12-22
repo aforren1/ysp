@@ -65,7 +65,7 @@ avoid such grids by 10 ppb; a real display is never that exact.
 
 ## Late decodes and outages
 
-The decision for each display frame is in "Decisions", "Frames".
+The decision for each display frame is in "Decisions: frames".
 
 The decoder learns the due frame before it decodes, so a random-access
 decoder skips a stalled frame as soon as it is older than due (one
@@ -279,7 +279,7 @@ libx264 and libx265; each frame carries its index in 16 luma bars). The
 core test runs the Media Foundation cases when `YVID_TEST_MEDIA` names
 the clips' directory and skips them with a message otherwise.
 
-### Findings that changed the code
+### What Media Foundation does
 
 | Finding | Seen on | Change |
 |---|---|---|
@@ -319,14 +319,18 @@ test land on the exact frame (bars and hash).
 ## AVFoundation
 
 On macOS an MP4 file opens through `YVID_BACKEND_AVF`. It uses the same
-canonical form, the same index and the same checks as Media Foundation, and
-one index serves both platforms. AVAssetReader demuxes, and VideoToolbox
-decodes each sample in a `VTDecompressionSession`, synchronously, on the
-decode thread. Nothing is linked and no Apple header is included; the
-choices and their reasons are in "Decisions", "macOS". The machine is the
-Mac mini.
+canonical form, the same index and the same checks as Media Foundation,
+and one index serves both platforms. AVAssetReader demuxes, and
+VideoToolbox decodes each sample in a `VTDecompressionSession`,
+synchronously, on the decode thread. Nothing is linked and no Apple
+header is included; the choices and their reasons are in "Decisions:
+macOS". The machine is the Mac mini. Other builds and measurements ran
+on the same machine during the functional runs of this section, so it
+gives no timing; the timing is in [AVFoundation: decode thread, open,
+seek](#avfoundation-decode-thread-open-seek-m1-m3-m4), run on a quiet
+machine.
 
-### Findings that changed the code
+### What AVFoundation and VideoToolbox do
 
 | Finding | Seen on | Change |
 |---|---|---|
@@ -344,7 +348,7 @@ Mac mini.
 A path is a file URL made from the path's UTF-8 bytes. Memory and a
 `yvid_reader` go through a URL of this header's scheme and an
 `AVAssetResourceLoader` delegate that answers 1 MB a request on its own
-serial queue ("Decisions", "macOS"). On `c_1080p60` (11.0 MB) through a
+serial queue ("Decisions: macOS"). On `c_1080p60` (11.0 MB) through a
 reader, AVFoundation asks for bytes after offset 0 (3 requests at open,
 15.7 MB read by a seek and 60 frames more); on `c_720p30` (2.6 MB) it
 asked for offset 0 only. So the test reads the larger clip through a
@@ -389,7 +393,7 @@ tier comes from them.
 
 ### FFmpeg
 
-Each choice has its measurement ("Decisions", "Linux"). The options that
+Each choice has its measurement ("Decisions: Linux"). The options that
 measured no better are not in the header.
 
 **Link or load.** `libavcodec.so.59` on Debian 12 pulls in 96 other
@@ -437,7 +441,9 @@ open decodes there too: lavc makes the hardware's decoder at the first
 packet, so any driver thread starts then. `test_ff_policy` opens from a
 SCHED_FIFO thread, reads every thread's policy from the kernel before
 anything decodes, closes at once if a thread inherited, and otherwise
-decodes and seeks and reads them again. During a `video_play --elevate`
+decodes and seeks and reads them again. A build that inherits fails
+this test before its first decode, so no run had a SCHED_FIFO pool
+decode under load. During a `video_play --elevate`
 run, `ps -L`: the frame thread and Mesa's GL threads (made by
 `yscr_open()`, as `ysp/screen.h` says) are FIFO 1; the 4 FFmpeg workers
 and the decode thread are SCHED_OTHER. Threads do inherit the opener's
@@ -670,7 +676,7 @@ The header follows the repository conventions (README.md, Conventions):
 ## UTF-8 paths and error codes
 
 Every path is UTF-8 on every platform, and the handle keeps the last
-failure's code beyond its message ("Decisions", "Paths and errors").
+failure's code beyond its message ("Decisions: paths and errors").
 
 The open's codes: `ARG` for a bad desc field, `CLOSED` for a timeline
 that is not open, `NOT_IMPLEMENTED` for what is not built (the SHARED GPU
@@ -821,7 +827,7 @@ measurement ("Not measured" and the reason). Each row links the section
 with the prose. "Windows laptop", "Mac mini" and "Linux desktop" are the
 machines of the intro.
 
-### Design
+### Decisions: design
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -830,42 +836,42 @@ machines of the intro.
 | The movie clock read from the timeline, not written into it | Not measured: a design choice. Exact base rates then needed one change here, the lead in RT ns ([Base rates](#base-rates)) | With `desc.timeline` and `desc.base`, `movie_time(onset)` is `ytl_base_time()`. play, pause, seek and loop anchor, pause and rewind the base |
 | The design's other recommendations | Not measured: design choices | No second display-locked clock; 10-bit refused; the timestamp checked on every frame and the hash on CPU paths; pl_mpeg fetched and pinned; QOI in the header; manual mode for frame-index control |
 
-### Frames
+### Decisions: frames
 
 j is the frame on screen, i the due frame, e the nominal due frame. The
 six case rows are the scheduler's decision for each display frame.
 
 | Option | Measured | Decision |
 |---|---|---|
-| Never early: the due frame only once its time has passed (`YVID_LEAD_NONE`) | Under 2 us of onset noise, 30 fps on 60 Hz: 26 to 39 of 700 display frames misplaced; lead 0.5 placed every frame (core test, [The due rule and frame times](#the-due-rule-and-frame-times)) | Lead 0.5, the timeline's rule |
-| A slip as a change in the offset between the due and the nominal frame, without a restart | After the first slip the offset alternates 0, 1, 0, 1, so every frame looked like a slip; with a restart at each slip, 4 slips in 9000 display frames at 487.3 ppm, as the exact model predicts ([Cadence and slips](#cadence-and-slips)) | Restart the nominal schedule at each slip |
+| Never early: the due frame only once its time has passed (`YVID_LEAD_NONE`) | Core test, a scripted display on ysp/rt.h's virtual clock, under 2 us of onset noise, 30 fps on 60 Hz: 26 to 39 of 700 display frames misplaced; lead 0.5 placed every frame (core test, [The due rule and frame times](#the-due-rule-and-frame-times)) | Lead 0.5, the timeline's rule |
+| A slip as a change in the offset between the due and the nominal frame, without a restart | Core test, a scripted display on ysp/rt.h's virtual clock: after the first slip the offset alternates 0, 1, 0, 1, so every frame looked like a slip; with a restart at each slip, 4 slips in 9000 display frames at 487.3 ppm, as the exact model predicts ([Cadence and slips](#cadence-and-slips)) | Restart the nominal schedule at each slip |
 | Case i = j = e | Not measured: the rule follows from the due rule and the cadence | REPEATED j; reason DUE at a multiple, CADENCE beyond floor(R/r) |
 | Case i = j, i != e | Not measured: the rule follows from the nominal schedule | REPEATED j; reason DRIFT |
 | Case i > j, i ready | Not measured: the rule follows from the due rule | SHOWN i; reason DUE; DRIFT when the slip has no drop; SEEK, LOOP, MANUAL after those |
 | Case i > j, i not ready, a frame in (j, i) ready | Not measured: the rule follows from the due rule | SHOWN that frame; reason DECODE_LATE |
 | Case i > j, nothing ready | Not measured: the rule follows from the due rule | REPEATED j; reason DECODE_LATE |
 | Frames j+1 .. shown-1 | Not measured: the reasons follow from the cause of each drop | DROPPED; DECODE_LATE for those due before they were ready; DISPLAY_LATE when the vblank count jumped; DRIFT for a slip; CADENCE when the nominal schedule drops them too |
-| A resume at the frozen time | Core test: the frozen movie time showed on two display frames, with the pause between them ([Pause, resume and seek](#pause-resume-and-seek)) | A resume starts one display period after the frozen time |
-| Stale slots kept after a seek | Core test: after a seek every slot held a stale frame and the decoder had none free ([Pause, resume and seek](#pause-resume-and-seek)) | Slots of an older epoch are freed at the head of the ready queue on every update |
-| After `YVID_PENDING`, wait for a message without the idle mark | Threaded test, Windows and CI's macOS runner: a 300 ms outage from frame 40, then a seek at display frame 200: 0 frames after the stall, 239 of 400 shown; with the mark: 359 to 368 of 400. Deterministic case: no frame after display frame 40 against the due frame on display frame 121 ([Recovery after a decoder outage](#recovery-after-a-decoder-outage)) | The decode thread marks itself idle after `YVID_PENDING`, and the next `yvid_update()` wakes it |
-| The slot of a PENDING decode pushed back onto the free queue | ThreadSanitizer, a 300 ms stall at frame 40 on the real decode thread: "data race ... in yvid__free_push" ([The decode thread's free queue](#the-decode-threads-free-queue)) | The decode thread keeps that slot for its next decode |
-| A decode thread on real time under ysp/rt.h's virtual clock | `video_play --sim` showed 6 of 60 frames and dropped 54, a different count each run ([Inline on the virtual clock](#inline-on-the-virtual-clock)) | Inline decode on the virtual clock |
+| A resume at the frozen time | Core test, a scripted display on ysp/rt.h's virtual clock: the frozen movie time showed on two display frames, with the pause between them ([Pause, resume and seek](#pause-resume-and-seek)) | A resume starts one display period after the frozen time |
+| Stale slots kept after a seek | Core test, a scripted display on ysp/rt.h's virtual clock: after a seek every slot held a stale frame and the decoder had none free ([Pause, resume and seek](#pause-resume-and-seek)) | Slots of an older epoch are freed at the head of the ready queue on every update |
+| After `YVID_PENDING`, wait for a message without the idle mark | Threaded test, the Windows laptop (MSVC and MinGW gcc) and CI's macOS runner: a 300 ms outage from frame 40, then a seek at display frame 200: 0 frames after the stall, 239 of 400 shown; with the mark: 359 to 368 of 400. Deterministic case: no frame after display frame 40 against the due frame on display frame 121 ([Recovery after a decoder outage](#recovery-after-a-decoder-outage)) | The decode thread marks itself idle after `YVID_PENDING`, and the next `yvid_update()` wakes it |
+| The slot of a PENDING decode pushed back onto the free queue | The Windows laptop, gcc 11.4 in WSL2 under ThreadSanitizer, a 300 ms stall at frame 40 on the real decode thread: "data race ... in yvid__free_push" ([The decode thread's free queue](#the-decode-threads-free-queue)) | The decode thread keeps that slot for its next decode |
+| A decode thread on real time under ysp/rt.h's virtual clock | The Windows laptop: `video_play --sim` showed 6 of 60 frames and dropped 54, a different count each run ([Inline on the virtual clock](#inline-on-the-virtual-clock)) | Inline decode on the virtual clock |
 
-### Decoding and upload on Windows
+### Decisions: decoding and upload on Windows
 
 | Option | Measured | Decision |
 |---|---|---|
 | CRC-32 for the frame sequence and the index | XXH64 at 4.3 to 5.3 GB/s, 0.6 to 0.7 ms a 1080p I420 frame; with `memcpy` loads on MSVC 11.87 to 14.11 GB/s against 5.93 to 6.32 for byte loads (MSVC 19.44 /O2, the Windows laptop, [Frame sequence and the index](#frame-sequence-and-the-index)) | XXH64, `memcpy` loads |
 | RGBA8 converted on the decode thread (one upload of 4 bytes a pixel) | `yvid_update()` 0.9 to 1.07 ms mean against 0.39 to 0.47 for planar NV12 or I420; RGBA8 with DXVA fell behind at 1080p60 (DECODE_LATE). 1080p, the Windows laptop, a 640 x 360 composed window ([Media Foundation: the frame thread (M2)](#media-foundation-the-frame-thread-m2)). With pl_mpeg, the decode thread spent 6.7 to 7.8 ms a 1080p frame on the conversion against 5.5 ms on the decode, and `yvid_update()` with the RGBA8 upload took 0.52 ms mean at 720p and 0.95 ms at 1080p ([Windows: pl_mpeg, hashes and frame sequences](#windows-pl_mpeg-hashes-and-frame-sequences)) | Planar upload. `yvid_yuv_to_rgba()` stays as a tool |
-| The CPU conversion in one pass a row | MSVC 19.44 /O2 6.80 ms against 7.03 ms for two passes; gcc 11 -O3 (WSL2) 11.2 against 6.7 ms ([Upload and conversion](#upload-and-conversion)) | Two passes |
-| Media Foundation's hardware decoder MFT that writes system memory | The same process CPU as the software decoder and the same frame-thread cost ([Media Foundation: the frame thread (M2)](#media-foundation-the-frame-thread-m2)) | Deleted |
-| Windows AUTO decoder: software | Software 29 to 33 ms of process CPU a 1080p frame against 11 to 13 for DXVA; DXVA seeks 4 to 5 times faster, opens about 100 ms slower and spends its readback on the decode thread, which has room for it; the frame thread costs the same with every decoder ([Media Foundation: the frame thread (M2)](#media-foundation-the-frame-thread-m2)) | AUTO is DXVA, else the software decoder |
-| `MF_LOW_LATENCY` | Frame 1 got frame 0's time, then 100 ns roundings accumulated ([Findings that changed the code](#findings-that-changed-the-code)) | Not set |
-| GPU path: hold the decoder's own surfaces for decode-ahead | With ahead 6 (8 surfaces held), ReadSample never returned ([GPU path](#gpu-path)) | One GPU copy a frame into the movie's own textures |
-| GPU path as the default | 20 to 50 % less process CPU at 1080p, but draw and flip p99 1.5 to 8 ms against 0.9 to 2 ms for UPLOAD; drops did not separate them ([The GPU path (M7)](#the-gpu-path-m7)) | UPLOAD stays the default; `gpu_path` is the knob |
+| The CPU conversion in one pass a row | The Windows laptop, 1080p, an A/B in one process: MSVC 19.44 /O2 6.80 ms against 7.03 ms for two passes; gcc 11 -O3 (WSL2) 11.2 against 6.7 ms ([Upload and conversion](#upload-and-conversion)) | Two passes |
+| Media Foundation's hardware decoder MFT that writes system memory | The Windows laptop, 1080p, 2026-10-06: the same process CPU as the software decoder and the same frame-thread cost ([Media Foundation: the frame thread (M2)](#media-foundation-the-frame-thread-m2)) | Deleted |
+| Windows AUTO decoder: software | The Windows laptop, 1080p, 2026-10-06: software 29 to 33 ms of process CPU a 1080p frame against 11 to 13 for DXVA; DXVA seeks 4 to 5 times faster, opens about 100 ms slower and spends its readback on the decode thread, which has room for it; the frame thread costs the same with every decoder ([Media Foundation: the frame thread (M2)](#media-foundation-the-frame-thread-m2)) | AUTO is DXVA, else the software decoder |
+| `MF_LOW_LATENCY` | The Windows laptop, Microsoft's H.264 decoder on c_720p30: frame 1 got frame 0's time, then 100 ns roundings accumulated ([What Media Foundation does](#what-media-foundation-does)) | Not set |
+| GPU path: hold the decoder's own surfaces for decode-ahead | The Windows laptop, DXVA on the Iris Xe, every clip: with ahead 6 (8 surfaces held), ReadSample never returned ([GPU path](#gpu-path)) | One GPU copy a frame into the movie's own textures |
+| GPU path as the default | The Windows laptop, 2026-10-06, the 640 x 360 composed window, DXVA, 1080p: 20 to 50 % less process CPU at 1080p, but draw and flip p99 1.5 to 8 ms against 0.9 to 2 ms for UPLOAD; drops did not separate them ([The GPU path (M7)](#the-gpu-path-m7)) | UPLOAD stays the default; `gpu_path` is the knob |
 | A second device and a shared texture (`YVID_PATH_SHARED`) | Not measured: the GPU path covers the case | Not built |
 
-### Soundtrack
+### Decisions: soundtrack
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -874,37 +880,37 @@ six case rows are the scheduler's decision for each display frame.
 | ysp/audio.h's private clock and sleep macros in the soundtrack's close | Not measured: `ysp-vis` compiles this header beside audio.h's declarations only, so those macros do not exist there ([The soundtrack through audio.h's public API](#the-soundtrack-through-audiohs-public-api)) | This header's own `YVID__NOW()` and `YVID__SLEEP_UNTIL()` |
 | The MP4's audio track through an `AVAssetReaderAudioMixOutput` into a `yau_stream` | Not measured: the soundtrack's length and loop checks are in WAV samples, the pack's canonical sound is the WAV, and no measurement asks for a second path. `c_audio.mp4` (AAC beside the video) plays | Not built. As on Windows, the MP4's audio track is ignored, and the soundtrack is a WAV played as a ysp/audio.h stream |
 
-### macOS
+### Decisions: macOS
 
 | Option | Measured | Decision |
 |---|---|---|
-| macOS: AVAssetReader decodes (NV12 output settings) | It does not report which decoder it took or whether it converted ([AVFoundation](#avfoundation)) | AVAssetReader demuxes only (an `AVAssetReaderTrackOutput` with no output settings gives the compressed samples in decode order); VideoToolbox decodes each sample in a `VTDecompressionSession`, synchronously, on the decode thread. The session takes `RequireHardwareAcceleratedVideoDecoder` or `EnableHardwareAcceleratedVideoDecoder` = false, and reports `UsingHardwareAcceleratedVideoDecoder`, so `info.hw` and the describe line say which decoder ran |
-| macOS: link the frameworks and include Apple's headers | CoreVideo's `CVImageBuffer.h` includes ApplicationServices on macOS, and that brings CarbonCore's global `pi`, `Rect` and `Point` into the caller's translation unit; the core test failed `-Wshadow` on its own local `pi` | Load at run time: AVFoundation, CoreMedia, CoreVideo, VideoToolbox, CoreFoundation, libobjc and libdispatch with `dlopen()`, as Media Foundation's DLLs on Windows. Copies of the types and constants; `tests/compile/video_avf.cpp` checks every copied layout and constant against the SDK at compile time, and every looked-up symbol against the SDK's own at run time. CoreMedia packs `CMTime`, `CMTimeRange` and the callback record to 4 bytes; the copies use the same pragma. The dispatch queue is a plain pointer: with `dispatch.h`, an implementation unit compiled as Objective-C with ARC failed (queues are ARC objects there) |
-| macOS: answer the resource loader's first request whole | A 280 MB clip (`m_1080p30.mp4`) through a reader: 44 MB read at open in 1 MB answers, 52 MB after 60 frames, 83 MB after a seek to frame 1500 and 60 more frames, against the whole file at open ([Byte sources](#byte-sources)) | 1 MB a request, cancellation checked between chunks. A path is a file URL; memory and a reader use a URL of this header's scheme and an `AVAssetResourceLoader` delegate, a class made at run time, that answers on its own serial queue |
-| macOS: a resource-loader URL per open | Not needed: a damaged copy opened after the intact one under the same URL decoded its own bytes ([AVFoundation findings](#findings-that-changed-the-code-1)) | One URL for every movie; no URL per open |
+| macOS: AVAssetReader decodes (NV12 output settings) | The Mac mini, macOS 27.0.1: it does not report which decoder it took or whether it converted ([AVFoundation](#avfoundation)) | AVAssetReader demuxes only (an `AVAssetReaderTrackOutput` with no output settings gives the compressed samples in decode order); VideoToolbox decodes each sample in a `VTDecompressionSession`, synchronously, on the decode thread. The session takes `RequireHardwareAcceleratedVideoDecoder` or `EnableHardwareAcceleratedVideoDecoder` = false, and reports `UsingHardwareAcceleratedVideoDecoder`, so `info.hw` and the describe line say which decoder ran |
+| macOS: link the frameworks and include Apple's headers | The Mac mini, macOS 27.0.1, Apple clang 21: CoreVideo's `CVImageBuffer.h` includes ApplicationServices on macOS, and that brings CarbonCore's global `pi`, `Rect` and `Point` into the caller's translation unit; the core test failed `-Wshadow` on its own local `pi` | Load at run time: AVFoundation, CoreMedia, CoreVideo, VideoToolbox, CoreFoundation, libobjc and libdispatch with `dlopen()`, as Media Foundation's DLLs on Windows. Copies of the types and constants; `tests/compile/video_avf.cpp` checks every copied layout and constant against the SDK at compile time, and every looked-up symbol against the SDK's own at run time; CMake links the frameworks to that check only. CoreMedia packs `CMTime`, `CMTimeRange` and the callback record to 4 bytes; the copies use the same pragma. The dispatch queue is a plain pointer: with `dispatch.h`, an implementation unit compiled as Objective-C with ARC failed (queues are ARC objects there); with the queue as a plain pointer it builds as C, C++, Objective-C and Objective-C with ARC |
+| macOS: answer the resource loader's first request whole | The Mac mini, macOS 27.0.1: AVFoundation reads URLs only, and the first request asks for all data to the end of the resource. A 280 MB clip (`m_1080p30.mp4`) through a reader: 44 MB read at open in 1 MB answers, 52 MB after 60 frames, 83 MB after a seek to frame 1500 and 60 more frames, against the whole file at open ([Byte sources](#byte-sources)) | 1 MB a request, cancellation checked between chunks. A path is a file URL; memory and a reader use a URL of this header's scheme and an `AVAssetResourceLoader` delegate, a class made at run time, that answers on its own serial queue |
+| macOS: a resource-loader URL per open | Not needed: a damaged copy opened after the intact one under the same URL decoded its own bytes ([What AVFoundation and VideoToolbox do](#what-avfoundation-and-videotoolbox-do)) | One URL for every movie; no URL per open |
 | macOS AUTO decoder: software | Software 20 to 24 ms mean, 38 to 52 ms p99 a 1080p frame, against 3.6 / 6.7 ms for hardware (the M2 Mac mini on AC, [AVFoundation: decode thread, open, seek](#avfoundation-decode-thread-open-seek-m1-m3-m4)) | AUTO is the hardware decoder, else software. `YVID_HW_VIDEOTOOLBOX` requires the hardware decoder; OFF is the software decoder. DXVA on macOS and VIDEOTOOLBOX on Windows are `YVID_ERR_REFUSED`: AUTO and OFF mean the same on both platforms, so a definition that uses them runs on both, and one that names a platform's decoder fails by name on the other |
-| macOS: an implementation unit compiled as Objective-C | Not measured: it needs `-x objective-c` (Objective-C++ for a C++ program), an OBJC language in CMake and a change in every binding build; no header in the collection has that precedent | The Objective-C runtime from C: `objc_msgSend` cast to each method's exact prototype, 31 selectors on 4 classes, looked up once. `preferredTransform` returns a 48-byte struct, which x86_64 returns through `objc_msgSend_stret` (compiled for x86_64, not run) |
+| macOS: an implementation unit compiled as Objective-C | Not measured: it needs `-x objective-c` (Objective-C++ for a C++ program), an OBJC language in CMake and a change in every binding build; no header in the collection has that precedent: ysp/screen.h reaches Cocoa through SDL3, ysp/rt.h calls Mach's C functions, and ysp/serial.h declined IOKit. CLAUDE.md requires C99 and C++ for every header | The Objective-C runtime from C: `objc_msgSend` cast to each method's exact prototype, 31 selectors on 4 classes, looked up once. `preferredTransform` returns a 48-byte struct, which x86_64 returns through `objc_msgSend_stret` (compiled for x86_64, not run) |
 | macOS: seek in the asset reader | Not measured: an asset reader cannot seek | A new reader whose time range starts half a frame after the keyframe's time; the reader starts at the sync sample at or before that time; then forward to the keyframe. A reader that starts after the keyframe is an error, not a landing on another frame |
-| macOS: a pixel format other than the stream's range | VideoToolbox converts to the format asked for; asked for the stream's own range, it converts nothing. The bars' luma codes are 16 and 235 on every clip; a conversion gives 0 and 255 | 420v, or 420f when the stream states full range. The test checks the bars' luma, because a conversion would also go into an index made the same way |
+| macOS: a pixel format other than the stream's range | The Mac mini, macOS 27.0.1, every test clip: VideoToolbox converts to the format asked for; asked for the stream's own range, it converts nothing. The bars' luma codes are 16 and 235 on every clip; a conversion gives 0 and 255 | 420v, or 420f when the stream states full range. The test checks the bars' luma, because a conversion would also go into an index made the same way |
 | macOS: color from the SPS only | Not measured: CoreMedia states HEVC's color, which the header's SPS parser cannot read (H.264 only) | CoreMedia's format description (from the `colr` box), and for H.264 also the SPS. Both stated and different is refused. An HEVC index on macOS needs no color in its desc; on Windows it does |
 | macOS: host time from AVFoundation | Not measured: the backend needs media time only | The samples' presentation times in the track's timescale (`out.pts`, `stream.timescale`). No host time is read, so `yrt_now_ns()` on `mach_absolute_time()` does not touch this backend |
 
-### Linux
+### Decisions: Linux
 
 | Option | Measured | Decision |
 |---|---|---|
 | Linux: link FFmpeg | Start to exit 15.04 to 15.08 ms linked against 0.19 ms with no FFmpeg; `dlopen()` adds 24.5 MB to the RSS (i5-14500, Debian 12, [Linux: link or load](#linux-link-or-load)) | Load at run time (`dlopen()` of the headers' sonames), at the first MP4 open. FFmpeg's headers at build time, only with `YVID_FFMPEG` |
 | Linux: a local copy of FFmpeg's layouts, no headers at build time | Not measured: it would copy LGPL declarations, and only one major could be tested on the Linux desktop | Not built. The types come from FFmpeg's headers, so no FFmpeg text is in this project |
-| Linux: I420 frames as the software decoder gives them | The interleave to NV12 costs 0.26 to 0.38 ms at 1080p on the decode thread; one NV12 index then serves every backend ([FFmpeg](#ffmpeg)) | Always NV12 |
-| Linux AUTO decoder: software | VAAPI 0.9 to 1.6 ms of process CPU a 1080p frame against 16 to 18 ms for software at 40 Mb/s; seeks 27 to 56 ms against 67 to 117 ms with 4 threads (RX 6600 and UHD 770); the frame thread pays the same with every decoder and nothing dropped; VAAPI uses 4 to 16 % of a core against 39 to 54 % ([Linux: the frame thread (M2)](#linux-the-frame-thread-m2)) | AUTO is VAAPI, else software when VAAPI cannot open the stream; the describe line says why |
-| Linux: the VAAPI device | The Intel UHD read back faster than the RX 6600 (2.3 to 2.9 ms against 2.8 to 4.1 ms at 1080p); no flip showed a cost from decoding on the display's GPU ([Linux: FFmpeg decode thread](#linux-ffmpeg-decode-thread-m1-m3-m4)) | FFmpeg's choice, its first DRM render node (the Intel UHD on the Linux desktop). `desc.hw_device` names another |
-| Linux: software decoder threads | One thread misses the bar at 1080p; 2 sit on it at 1080p60 (16.4 to 17.2 ms p99); 4 run the 1080p30 clip at about 7 times real time; 8 gain 20 to 30 % on a seek and cost twice the close time ([Linux: FFmpeg decode thread](#linux-ffmpeg-decode-thread-m1-m3-m4)) | Frame threads, 4 by default for software. `desc.decode_threads` is the knob |
-| Linux: slice threads | 4 slice threads 56 to 65 fps on the 1080p30 clip against 55 to 56 fps with one thread and 204 to 218 fps with 4 frame threads ([FFmpeg](#ffmpeg)) | Not an option |
-| Linux: a GPU path (DMA-BUF import) | The upload costs 0.3 to 0.5 ms a frame against a 16.7 ms frame; it could save at most the read-back on the decode thread (2.3 to 4.1 ms, which has room) and the upload. It needs `vaExportSurfaceHandle()` (libva's own header, which a header may not depend on) and an EGLImage import, which the header's GLX context does not have ([Linux: the frame thread (M2)](#linux-the-frame-thread-m2)) | Not built. NV12 planes through the existing upload |
+| Linux: I420 frames as the software decoder gives them | Linux desktop (i5-14500, RX 6600 and UHD 770, FFmpeg 5.1.6), 2026-11-05: the interleave to NV12 costs 0.26 to 0.38 ms at 1080p on the decode thread; one NV12 index then serves every backend ([FFmpeg](#ffmpeg)) | Always NV12 |
+| Linux AUTO decoder: software | Linux desktop (i5-14500, RX 6600 and UHD 770, FFmpeg 5.1.6), 2026-11-05: VAAPI 0.9 to 1.6 ms of process CPU a 1080p frame against 16 to 18 ms for software at 40 Mb/s; seeks 27 to 56 ms against 67 to 117 ms with 4 threads (RX 6600 and UHD 770); the frame thread pays the same with every decoder and nothing dropped; VAAPI uses 4 to 16 % of a core against 39 to 54 % ([Linux: the frame thread (M2)](#linux-the-frame-thread-m2)) | AUTO is VAAPI, else software when VAAPI cannot open the stream; the describe line says why |
+| Linux: the VAAPI device | Linux desktop (i5-14500, RX 6600 and UHD 770, FFmpeg 5.1.6), 2026-11-05: the Intel UHD read back faster than the RX 6600 (2.3 to 2.9 ms against 2.8 to 4.1 ms at 1080p); no flip showed a cost from decoding on the display's GPU ([Linux: FFmpeg decode thread](#linux-ffmpeg-decode-thread-m1-m3-m4)) | FFmpeg's choice, its first DRM render node (the Intel UHD on the Linux desktop). `desc.hw_device` names another |
+| Linux: software decoder threads | Linux desktop (i5-14500, RX 6600 and UHD 770, FFmpeg 5.1.6), 2026-11-05: one thread misses the bar at 1080p; 2 sit on it at 1080p60 (16.4 to 17.2 ms p99); 4 run the 1080p30 clip at about 7 times real time; 8 gain 20 to 30 % on a seek and cost twice the close time ([Linux: FFmpeg decode thread](#linux-ffmpeg-decode-thread-m1-m3-m4)) | Frame threads, 4 by default for software. `desc.decode_threads` is the knob |
+| Linux: slice threads | Linux desktop (i5-14500, RX 6600 and UHD 770, FFmpeg 5.1.6), 2026-11-05: 4 slice threads 56 to 65 fps on the 1080p30 clip against 55 to 56 fps with one thread and 204 to 218 fps with 4 frame threads ([FFmpeg](#ffmpeg)) | Not an option |
+| Linux: a GPU path (DMA-BUF import) | Linux desktop (i5-14500, RX 6600 and UHD 770, FFmpeg 5.1.6), 2026-11-05: the upload costs 0.3 to 0.5 ms a frame against a 16.7 ms frame; it could save at most the read-back on the decode thread (2.3 to 4.1 ms, which has room) and the upload. It needs `vaExportSurfaceHandle()` (libva's own header, which a header may not depend on) and an EGLImage import, which the header's GLX context does not have ([Linux: the frame thread (M2)](#linux-the-frame-thread-m2)) | Not built. NV12 planes through the existing upload |
 | Linux: FFmpeg's probe of the demuxer | Not measured: FFmpeg's other demuxers must not see the file | libavformat's `mov`, by name, over the header's byte source. No path or URL reaches FFmpeg, and memory and reader sources work |
 | Linux: rotation from FFmpeg's side data | Not measured: FFmpeg's side-data API for it moved between majors | Read from the `tkhd` box by the header. `tests/fuzz/video_mp4_fuzz.c` covers the box readers: 1,000,000 mutated inputs under ASan and UBSan, no finding |
 
-### Paths and errors
+### Decisions: paths and errors
 
 | Option | Measured | Decision |
 |---|---|---|

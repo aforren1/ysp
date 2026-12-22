@@ -1,6 +1,6 @@
 /* video_soundtrack.c - a movie with its WAV on ysp/audio.h's clock, on the
- * real display and sound device: docs/video.md's "Soundtrack" measurement
- * as a program. Each display frame: yau_update(), yvid_follow_audio(),
+ * real display and sound device: docs/video.md's "The soundtrack on
+ * WASAPI" measurement as a program. Each display frame: yau_update(), yvid_follow_audio(),
  * yvid_update(), the draw at 1:1, the flip. It prints every number that
  * section's tables report, from the records of the movie, the sound and the
  * flips: the times are ysp/screen.h's flip onsets and ysp/audio.h's fit, so

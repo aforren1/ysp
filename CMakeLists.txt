@@ -1059,8 +1059,8 @@ if(TARGET SDL3::SDL3 AND YSP_BUILD_EXAMPLES)
         # PsychoPy's movie demos (docs/rig_spec.md 15.5): RT from a video
         # frame's flip record, pause and seek by keys, a soundtrack stream.
         ysp_add_program(trial_movie examples/video/trial_movie.c rig methods)
-        # docs/video.md's "Soundtrack" measurement: a movie on the sound
-        # device's clock, with the numbers of its tables.
+        # docs/video.md's "The soundtrack on WASAPI" measurement: a movie on
+        # the sound device's clock, with the numbers of its tables.
         ysp_add_program(video_soundtrack examples/video/soundtrack.c rig methods)
     endif()
     # PsychoPy's color and monitor demos (docs/rig_spec.md 15.5): a patch
