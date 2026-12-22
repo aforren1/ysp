@@ -63,21 +63,29 @@ because empty braces are not C99.
 
 ## Decisions
 
-Answers from the review of 2026-10-06. The user can still override them.
+Options considered for the design, each with its measurement where one
+was made. Rows are not deleted.
 
-| # | Question | Decision |
+| Option | Measured | Decision |
 |---|---|---|
-| 1 | A standalone color header | Yes. Keep the boundary above. Update rig_spec 4.8 and 4.3 when the header lands in ysp/gfx.h. |
-| 2 | Compatibility names in ysp/gfx.h | Aliases only between stages A and B, never in a release. |
-| 3 | The black in CIELAB, CIELUV, Oklab | Absolute XYZ, black included. ysp/gfx.h's OKLAB paint gets the black term in stage C. |
-| 4 | D65 sources by default | Relative luminance, no adaptation (ysp/gfx.h's video choice), printed by `ycol_ctx_describe()` so every session logs it. |
-| 5 | Cone spaces without spectra | Refused. Datasheet spectra are allowed with the flag `YCOL_CAL_SPECTRA_NOMINAL`, set by `ycol_cal_set_spectra_nominal()` and shown in every describe line. |
-| 6 | Participant luminance | As designed. Oklab never takes it. |
-| 7, 8 | CIE 2006 age model; Smith-Pokorny and Judd-Vos | Out of v0.1, listed under LEFT OUT in the manual with the reason. |
-| 9 | Display P3 and Rec. 2020 | Source spaces like sRGB, through the same code path (primaries, white, transfer). |
-| 10 | Space names in strings | "cielab", "cielch", "cieluv", "cielchuv", to keep them apart from CSS `lab()`, which has a D50 white. |
-| 11 | Python color type | A namedtuple. |
-| 12 | Color tweens | `examples/color/bench.c` is written and built; it runs under the measurement lock later. |
+| A standalone color header | Not measured: a design question | Yes, with the boundary in [Why a color header](#why-a-color-header) |
+| Compatibility names in ysp/gfx.h | Not measured | Aliases only during the extraction, never in a release ([Extraction from ysp/gfx.h](#extraction-from-yspgfxh)) |
+| The black in CIELAB, CIELUV, Oklab | Not measured | Absolute XYZ, black included. ysp/gfx.h's OKLAB paint has the black term too |
+| D65 sources by default | Not measured | Relative luminance, no adaptation (ysp/gfx.h's video choice), printed by `ycol_ctx_describe()` so every session logs it |
+| A cone space from CIE 1931 XYZ when there are no spectra (a fixed least-squares 3 x 3 to SS2 LMS) | A DKL L-M axis made through it at mid-gray, checked with the true spectra of a typical CRT and an Apple Studio Display (colour-science): an S-cone leak of 7 to 16 percent of the L-M modulation ([No cone space from XYZ](#no-cone-space-from-xyz)) | Refused. Datasheet spectra are allowed with the flag `YCOL_CAL_SPECTRA_NOMINAL`, set by `ycol_cal_set_spectra_nominal()` and shown in every describe line |
+| Participant luminance | Not measured | As designed ([Participant luminance](#participant-luminance)). Oklab never takes it |
+| CIE 2006 age model; Smith-Pokorny and Judd-Vos fundamentals | Not measured | Left out, with the reason, under LIMITS in the manual |
+| Display P3 and Rec. 2020 | Not measured | Source spaces like sRGB, through the same code path (primaries, white, transfer) |
+| Space names in strings | Not measured | "cielab", "cielch", "cieluv", "cielchuv", to keep them apart from CSS `lab()`, which has a D50 white |
+| Python color type | Not measured | A namedtuple |
+| Color tweens | `examples/color/bench.c`: a DKL direction 22 to 27 ns a call (MSVC), an OkLCh gamut ring of 360 hues 0.8 to 1.0 ms, on the Iris Xe laptop ([Cost](#cost)) | The answer was to measure the conversions with the bench; every bar is met |
+| Gamut tolerance `eps` of 1e-9 (double round-off) | A nominal sRGB calibration put an sRGB primary "OUT by 8.3e-08". The float-storage bound is 7.2 u (sRGB), 5.8 u (Display P3) and 4.7 u (BT.2020), u = 2^-24; the test measures at most 0.9 u at the corners and 1.4 u for #ff8800 ([Gamut](#gamut)) | `eps` = 2^-20 = 16 u, fixed |
+| Ottosson's printed 10-digit inverse of Oklab's M2 | 2.4e-7 from the exact inverse in linear RGB; round trip 2.6e-7 against 6.1e-15 ([Round trips](#round-trips)) | The header inverts M2 exactly. ysp/gfx.h's shader keeps the printed inverse, inside its paint tolerance |
+| CSS Color 4 gamut mapping | Not measured: its last step is a clip within a JND | Not offered ([Gamut](#gamut)) |
+| A choice of gamma models (BrainardLabToolbox) | Not measured | One monotone cubic, stated, rebuilt from the readings ([Compared with other toolboxes](#compared-with-other-toolboxes)) |
+| `ycol_ctx_init()` with a caller buffer for the message | Not measured | `ycol_ctx_open()`: the message and code in the context, readers keep their reports ([Open, close and the context's message](#open-close-and-the-contexts-message-v020)) |
+| `values` after `offset` in `ycol_param`, or `offset` moved to the end | Not measured | After `offset`: a reader by field name does not see the order ([Enum values in the parameter table](#enum-values-in-the-parameter-table-v030)) |
+| `ycol_michelson()`: one call or two; light from the readings' Y or the XYZ matrix; photometric Y or the participant's luminance | Against the xyY path, within 1.1e-16 | One call, the readings' Y, photometric Y ([Michelson contrast in light](#michelson-contrast-in-light-v040)) |
 
 ## The model
 

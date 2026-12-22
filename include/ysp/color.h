@@ -280,8 +280,9 @@
  *   datasheet and flags them SPECTRA_NOMINAL. Both flags appear in every
  *   describe line.
  *   The raw calls ycol_cal_lms(), _dir_cone(), _dkl_matrix(), _dir_dkl(),
- *   ycol_dkl_from_sph() and ycol_max_contrast() are ysp/gfx.h v0.3's,
- *   kept bit for bit for it. New code uses the context.
+ *   ycol_dkl_from_sph() and ycol_max_contrast() take float, as ysp/gfx.h's
+ *   stimuli hold it, and their bits do not change (docs/color.md,
+ *   "Extraction from ysp/gfx.h"). New code uses the context.
  *
  *   ---------------------------------------------------------------------
  *   OBSERVERS
@@ -343,21 +344,41 @@
  *   COST
  *   ---------------------------------------------------------------------
  *   ycol_ctx_open() checks the calibration's CRC (62 KB) and, for SS10,
- *   integrates 441 nm of spectra: a setup call. A conversion is a few
- *   3 x 3 products and, for the uniform spaces, cube roots or
- *   trigonometry: 5 to 75 ns a call (STATUS; examples/color/bench.c
- *   measures them on your machine).
+ *   integrates 441 nm of spectra: a setup call, under 1 ms. A conversion
+ *   is a few 3 x 3 products and, for the uniform spaces, cube roots or
+ *   trigonometry: about 5 to 75 ns a call with MSVC /O2, and about 110 ns
+ *   for DEVICE to RGB (a binary search in the CLUT). MinGW's pow and cbrt
+ *   are 2 to 5 times slower (docs/color.md, "Cost"). examples/color/bench.c
+ *   measures them on your machine.
  *
  *   ---------------------------------------------------------------------
- *   LEFT OUT
+ *   PARAMETERS
  *   ---------------------------------------------------------------------
- *   ICC profiles, color appearance models (CIECAM02, CAM16), color
- *   difference formulas, reflectances and spectral rendering, named
+ *   ycol_desc_params(&n) gives a row for each ycol_ctx_desc field that a
+ *   definition or a designer sets: background[0] to [2], cones, adapt,
+ *   white[0] to [2] and src_white_Y. The pointers (cal, lum) are not in
+ *   it. Each row has the shape that every ysp table shares
+ *   (docs/conventions.md, the "Parameter tables" bullet): name, type,
+ *   min, max, def (the value a zero field means), unit, doc and values.
+ *   An enum row's values gives its C enum's names and values
+ *   ("ss2=0,ss10=1"); the other rows have NULL. ycol_param also has
+ *   offset, the field's offset in ycol_ctx_desc, between doc and values.
+ *   ycol_spaces(&n) gives each space's name, components, units and usual
+ *   range, for a picker.
+ *
+ *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   No number in this header is a measurement of light. Every check is
+ *   arithmetic against published values and reference code
+ *   (docs/color.md, "Verification").
+ *   Left out: ICC profiles, color appearance models (CIECAM02, CAM16),
+ *   color difference formulas, reflectances and spectral rendering, named
  *   colors. The CIE 2006 age and field-size model (it needs lens and
  *   macular templates and a set of parameters per participant) and the
- *   Smith-Pokorny and Judd-Vos fundamentals (older work only): out of
- *   v0.1. The CIE 1964 10 degree XYZ (it needs spectra and its color
- *   matching functions). A cone space from XYZ alone (see MODEL).
+ *   Smith-Pokorny and Judd-Vos fundamentals (older work only). The CIE
+ *   1964 10 degree XYZ (it needs spectra and its color matching
+ *   functions). A cone space from XYZ alone (see MODEL).
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -365,93 +386,6 @@
  *   Link libm on Linux. Define YCOL_API to override the default `extern`
  *   linkage; -DYCOL_API=static needs a translation unit that calls
  *   every function, or -Wno-unused-function.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.4.1 - ycol__nan() returns C99's NAN, as ysp/eye.h and ysp/quest.h
- *          do, in place of a volatile 0.0 / 0.0 that clang's
- *          -Wunsequenced-volatile refused under emscripten. No change in
- *          behavior.
- *   v0.4.0 - ycol_michelson() and ycol_shown (MICHELSON): a Michelson
- *          contrast in light as ysp/gfx.h's contrast along a direction,
- *          the largest one in gamut, the output codes of the peak and the
- *          trough, and the Michelson contrast of their light. Closes gap
- *          G5 of docs/experiment_format.md. Nothing else changed.
- *   v0.3.0 - PARAMETERS: ycol_param gains a last field, values, after
- *          offset: for an enum row the C enum's names and values
- *          ("ss2=0,ss10=1"), NULL for every other row. cones and adapt
- *          list them; the doc text no longer does. The first seven
- *          fields are the shared row shape of every ysp table; offset
- *          sits between doc and values, which a reader by field name does
- *          not see. No conversion changed.
- *   v0.2.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          ycol_ctx_init(cx, d, err, cap) is bool ycol_ctx_open(cx, d):
- *          the message is in the context (ycol_ctx_error()) and the code
- *          in cx->status. ycol_ctx_close() is new; it has nothing to
- *          release. ycol_ctx_set_background() writes the message and
- *          cx->status when it fails. The calls that take a const context
- *          (the conversions, the gamut calls, ycol_ctx_describe()) read
- *          it only and keep their error reports, so threads can share a
- *          context. The calibration and lum records keep init, load,
- *          save, derive and check with a caller buffer. USAGE builds as
- *          C99 and C++17. No conversion changed.
- *   v0.1.0 - first version. The calibration (ycol_cal, the .yspcal
- *          file) is ysp/gfx.h v0.4's ygfx_cal, field for field and byte
- *          for byte, with its code; ysp/gfx.h v0.5 uses this header
- *          (docs/color.md). The gamut tolerance is 2^-20, the
- *          precision of the calibration's float storage (GAMUT). New: the
- *          context, the color
- *          values, the conversions, the gamut calls, the 10 degree cone
- *          fundamentals, the participant luminance record (ycol_lum,
- *          the .ysplum file) and nominal spectra.
- *
- *   STATUS: v0.4.1: as v0.4.0 (one function's form only).
- *   STATUS: v0.4.0: the checks below pass unchanged, and test_michelson
- *   checks ycol_michelson() (docs/color.md, "Michelson contrast").
- *   v0.2.0: the v0.1.0 checks below pass unchanged, and the test
- *   checks the context's message, code and close. v0.1.0: built and run with MSVC 19.44 (/W4 /WX, the default
- *   C dialect and C++17), MinGW-w64 gcc 14.3 (C99, C11, C++17) and gcc
- *   11.4 on Linux under ASan and UBSan; the value macros as C++20 on MSVC
- *   and g++. tests/adapt/color_test.c checks:
- *   - the calibration against published values, as ysp/gfx.h v0.3 did:
- *     IEC 61966-2-1's sRGB matrix within 3.9e-5, the CLUT of an sRGB
- *     transfer within 1.3e-3 (17 levels) and 3.6e-5 (64), RGB to LMS, the
- *     DKL matrix and its axes within 7e-8 (relative) of Psychtoolbox's
- *     ComputeDKL_M in MATLAB R2023a; the 10 degree table against CVRL's
- *     rows through colour-science;
- *   - the conversions against colour-science 0.4.7
- *     (tests/compare/color_refs.py): XYZ, xyY, Oklab, Display P3 and Rec.
- *     2020 within 4e-16, CIELAB and CIELUV within 9e-14, the polar forms
- *     within 1.4e-12 (3.3e-10 for the hue of a near-gray), Bradford 1e-16;
- *   - round trips through every space on three contexts, 20000 colors
- *     each: within 1.4e-13 (DKL spherical) and 8.4e-15 for the rest;
- *   - gamut edges, max_scale against a bisection (1.1e-15), the rings,
- *     every map method on 2000 colors (results in gamut, L and h kept
- *     within 3.3e-16 and 2.3e-12 degrees), device codes through the CLUT
- *     and back (0 of 3840 differ), rounding at 0.002 of a code;
- *   - the luminance fit on a synthetic observer (the weights' direction
- *     within 1e-15), every refusal, the parameter tables.
- *   Before ysp/gfx.h v0.5 took its calibration from this header, a build
- *   of the test with ysp/gfx.h v0.4 beside it compared the two codes bit
- *   for bit: 52 calibrations (struct, file bytes, check), 2100 raw calls,
- *   PAINT's matrices and forward conversions, the video primaries; equal.
- *   After the move, ysp_gfx's test gives the same readback hashes.
- *   A calibration from float literals hashes to the same bits on all three
- *   compilers. 32 deliberate faults in the header, 32 caught.
- *   Against Psychtoolbox in MATLAB R2023a (tests/compare/color_ptb.m,
- *   through the MEX binding): ComputeDKL_M within 6.2e-16 with the
- *   standard and a participant's luminance; LMSToMacBoyn within 1.2e-7
- *   (its fitted luminance weights against the published ones);
- *   SensorToPrimary within 1.5e-8 and SensorToSettings's out-of-gamut
- *   flags equal on 500 colors; MaximizeGamutContrast within 7.3e-16.
- *   Cost (examples/color/bench.c, MSVC 19.44 /O2, the Iris Xe laptop,
- *   power source not recorded): a
- *   DKL direction 22 to 27 ns a call, CIELAB and Oklab from RGB 40 to 44
- *   ns, an OkLCh gamut ring of 360 hues 0.8 to 1.0 ms, a context 0.6 to
- *   0.8 ms; MinGW's pow and cbrt are 2 to 5 times slower.
- *   What is NOT done here: no number is a measurement of light.
- *   docs/color.md has the tables.
  */
 #ifndef YSP_COLOR_H_INCLUDED
 #define YSP_COLOR_H_INCLUDED
@@ -568,7 +502,8 @@ YCOL_API int  ycol_cal_nominal(ycol_cal* c, const float xy[4][2], float white_Y,
 /* One line for the log: flags, readings, white error, CRC. */
 YCOL_API int  ycol_cal_describe(const ycol_cal* c, char* buf, size_t cap);
 
-/* The raw layer: ysp/gfx.h v0.3's calls, bit for bit. bg, cc, dkl and dir
+/* The raw layer: the calls ysp/gfx.h's calibration had, bit for bit, so
+ * that its stimuli and pixel checks keep their values. bg, cc, dkl and dir
  * in float as ysp/gfx.h's stimuli hold them. */
 YCOL_API int   ycol_cal_lms(const ycol_cal* c, const float rgb[3], double lms[3]);
 YCOL_API int   ycol_cal_dir_cone(const ycol_cal* c, const float bg[3], const float cc[3], float dir[3]);
@@ -989,7 +924,7 @@ typedef struct ycol_param {
     const char* unit;
     const char* doc;
     uint32_t    offset;          /* in ycol_ctx_desc                            */
-    const char* values;          /* v0.3, "enum": "name=value" pairs joined by
+    const char* values;          /* "enum": "name=value" pairs joined by
                                   * ',', in value order; NULL otherwise. After
                                   * offset, so the shared row shape's fields
                                   * are name to doc and values                */
@@ -1779,7 +1714,7 @@ YCOL_API float ycol_max_contrast(const float bg[3], const float dir[3]) {
     return best;
 }
 
-/* --- v0.1: what ysp/gfx.h v0.3 did not have ------------------------------ */
+/* --- helpers, cone fundamentals, nominal spectra, describe ------------------ */
 
 #define YCOL__PI 3.14159265358979323846
 #define YCOL__D2R (YCOL__PI / 180.0)
@@ -2129,8 +2064,9 @@ YCOL_API bool ycol_ctx_open(ycol_ctx* cx, const ycol_ctx_desc* d) {
         double xn[9], yw, bk[3];
         if (d->white[1] > 0.0) memcpy(cx->white_xyz, d->white, sizeof cx->white_xyz);
         else for (k = 0; k < 3; k++) cx->white_xyz[k] = m[k * 3] + m[k * 3 + 1] + m[k * 3 + 2] + cx->black_xyz[k];
-        /* Oklab: ysp/gfx.h v0.3's matrices when the black is 0 and the white
-         * the display's; the black and an explicit white are new. */
+        /* Oklab: the same matrices as ysp/gfx.h's OKLAB paint when the black
+         * is 0 and the white is the display's; the black term and an explicit
+         * white are what an absolute XYZ needs. */
         yw = cx->white_xyz[1];
         for (k = 0; k < 9; k++) xn[k] = m[k] / yw;
         for (k = 0; k < 3; k++) bk[k] = cx->black_xyz[k] / yw;
