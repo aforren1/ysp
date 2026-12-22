@@ -2,7 +2,7 @@
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
- *   11.2, decided 2026-10-09): "ysp-rig 1", JSON in one canonical form,
+ *   11.2): "ysp-rig 1", JSON in one canonical form,
  *   in the user's config folder. Load it with errors that name the field,
  *   check every loopback file it names by SHA-256, give a role's desc for
  *   ysp/device.h and open the instance, give the viewing geometry and
@@ -51,23 +51,22 @@
  *               A-Z a-z 0-9 _ . - (the ydev_roles name)         required
  *     display   { onset_offset_s, latency, calibration: { file, sha256 } }
  *     view      { distance_mm, width_mm, width_px }, all required
- *               (v0.5.0, VIEWING GEOMETRY)
+ *               (VIEWING GEOMETRY)
  *     signals   { NAME: signal, ... }, at most 16; NAME as a role's
- *               (v0.6.0, SIGNALS)
- *     audio     { device }, device required (v0.13.0, OUTPUTS)
- *     monitor   { name, bounds }, one or both (v0.13.0, OUTPUTS)
+ *               (SIGNALS)
+ *     audio     { device }, device required (OUTPUTS)
+ *     monitor   { name, bounds }, one or both (OUTPUTS)
  *   A role:
  *     family    a ysp/box.h family name: xid, line, photo, triggerbox,
  *               biosemi, mmbts, lines, parallel; or lsl, a Lab
  *               Streaming Layer stream (ysp/net.h); or eyelink,
- *               pupil_neon, pupil_core (v0.7.0), mouse, webcam
- *               (v0.8.0), an eye tracker (ysp/eye.h); or dpx, a VPixx
- *               device (ysp/dpx.h, v0.7.0)
+ *               pupil_neon, pupil_core, mouse, webcam, an eye tracker
+ *               (ysp/eye.h); or dpx, a VPixx device (ysp/dpx.h)
  *                                                              required
  *     key       the match key (ysp/device.h, MATCH KEYS; for lsl,
  *               ysp/net.h's "lsl:<name>:<type>:<source_id>:<hostname>",
  *               with %XX decoded no field holding a control byte or both
- *               quotes (v0.10.0); the others in OTHER HEADERS' FAMILIES;
+ *               quotes; the others in OTHER HEADERS' FAMILIES;
  *               KEYS AND QUOTES)
  *                                                              required
  *     options   { baud, latched, ftdi_latency_s, buttons }: baud 1 to
@@ -84,13 +83,13 @@
  *     bounds    an input's stamp minus event: { n, lo_s, hi_s, date,
  *               sha256 }, all required, lo <= hi
  *   display.onset_offset_s is desc.onset_offset_ns of ysp/screen.h, -1 to
- *   1 s, required; display.latency (v0.4.0) is the photodiode run it came
+ *   1 s, required; display.latency is the photodiode run it came
  *   from, light minus flip onset, in a role latency's shape.
  *   sha256 names the loopback's own result file, kept beside the profile
  *   in loopback/<sha256>.txt (yrig_store_loopback() puts it there), 64
  *   lowercase hex digits. display.calibration.file is a plain file name in
  *   the rig folder (a .yspcal), no separator, not starting with '.'.
- *   KEYS AND QUOTES (v0.10.1). The load and yrig_bind() take the same
+ *   KEYS AND QUOTES. The load and yrig_bind() take the same
  *   keys, by family. No key holds a raw control byte or invalid UTF-8:
  *   the reader refuses them in every string. An lsl key's fields, %XX decoded, hold no
  *   control byte and not both quotes, because ysp/net.h puts them in an
@@ -113,20 +112,15 @@
  *   button map, no view, no signals, device "any", an unset late_s, a
  *   per_count of equal lanes as one number). The profile's hash,
  *   yrig_hash(), is the SHA-256 of these bytes, so it does not change with
- *   the whitespace or number spelling of a hand edit. A profile without
- *   view has the bytes, and so the hash, that v0.4.0 gave it; adding or
- *   changing view changes the hash, as it changes every size in degrees.
- *   A profile without signals has the bytes that v0.5.2 gave it, and a
- *   profile with no eyelink, pupil_neon, pupil_core or dpx role the bytes
- *   that v0.6.0 gave it, and one with no mouse or webcam role the bytes
- *   that v0.7.0 gave it. edf true is the default and is left out, so a
- *   profile without "edf": false has the bytes that v0.8.0 gave it. A
- *   profile with no eye signal has the bytes that v0.11.1 gave it. A
- *   profile without audio and monitor has the bytes, and so the hash,
- *   that v0.12.0 gave it.
+ *   the whitespace or number spelling of a hand edit. Because a default is
+ *   left out, a block, family or option that a profile does not use is not
+ *   in its bytes: a field added to the format does not change the hash of
+ *   a profile without it (view, signals, the eye and dpx families, edf
+ *   true, an eye signal, audio and monitor). Adding or changing view
+ *   changes the hash, as it changes every size in degrees.
  *
  *   ---------------------------------------------------------------------
- *   OTHER HEADERS' FAMILIES (v0.7.0)
+ *   OTHER HEADERS' FAMILIES
  *   ---------------------------------------------------------------------
  *   An eye tracker of ysp/eye.h or a VPixx device of ysp/dpx.h is a role
  *   as a serial box is, with the family that names the backend. This
@@ -145,9 +139,9 @@
  *                 the address ends FAILED)
  *     pupil_core  key "pupil_core:<host>:<port>": Pupil Capture's host
  *                 and Pupil Remote's port (50020)
- *     mouse       key "mouse:" (v0.8.0): ysp/eye.h's mouse emulation,
+ *     mouse       key "mouse:": ysp/eye.h's mouse emulation,
  *                 for a rig with no tracker (a desk); it names no device
- *     webcam      key "webcam:" or "webcam:<camera name>" (v0.8.0): the
+ *     webcam      key "webcam:" or "webcam:<camera name>": the
  *                 camera the program opens and feeds to ysp/eye.h's
  *                 webcam backend, by SDL_GetCameraName()'s name (a
  *                 camera's index can change between boots); "" is the
@@ -177,14 +171,14 @@
  *                   at most 1; unset, the backend's
  *     tcp           pupil_neon: RTP over the RTSP connection, for a
  *                   network that blocks UDP (desc.neon_tcp)
- *     edf           eyelink (v0.9.0): false when the program must not
+ *     edf           eyelink: false when the program must not
  *                   open a data file (an EDF) on the Host PC, as for a
  *                   tracker that another program records with and whose
  *                   file that program manages; true or unset, it may
  *                   open one. Not a desc field: ysp/eye.h opens a file
  *                   only at yeye_file_open(), so the program reads
  *                   yrig_role.eye.edf_off (GLUE)
- *     commands      eyelink, pupil_core (v0.11.0): a list of 1 to 16
+ *     commands      eyelink, pupil_core: a list of 1 to 16
  *                   commands that ysp/eye.h sends at every connect, in
  *                   the list's order (desc.commands; docs/eye.md,
  *                   "Connect commands"). Each is 1 to 240 bytes with no
@@ -193,7 +187,7 @@
  *                   HV9"); at most 1023 bytes with a newline between
  *                   each two.
  *                   yrig_bind() to another family clears it
- *     restore       eyelink (v0.11.0): a list of 1 to 16 variable names,
+ *     restore       eyelink: a list of 1 to 16 variable names,
  *                   each 1 to 63 of A-Z a-z 0-9 _, that ysp/eye.h reads
  *                   at the first connect and writes back at yeye_close()
  *                   (desc.eyelink_restore; docs/eye.md, "Save and
@@ -239,15 +233,15 @@
  *   an emulation. A webcam's bounds are a sample's t minus the light
  *   change the camera saw.
  *   pulse_s of a dpx role is desc.trigger_width_ns, 100 ns to
- *   4.294967295 s (ydpx_out_pulse()'s range; ydpx_open() refuses another
- *   from ysp/dpx.h v0.2.0). A bind to dpx from another family drops the
+ *   4.294967295 s (ydpx_out_pulse()'s range; ydpx_open() refuses
+ *   another). A bind to dpx from another family drops the
  *   buttons and a pulse outside that range. latency and bounds
  *   keep their shapes and loopback files: an eye tracker's latency is a
  *   mark's (the tracker's time of a yeye_mark() minus its t_ns), its
  *   bounds a sample's t minus the light change the camera saw; a dpx
  *   role's latency is a DOUT output's write to edge, its bounds a DIN
- *   event's t minus the TTL edge (docs/devices_spec.md 12). No device run
- *   has made one yet. What stays the experiment's: calibration targets,
+ *   event's t minus the TTL edge (docs/devices_spec.md 12). What stays
+ *   the experiment's: calibration targets,
  *   screen_w and screen_h, gaze events, the stream, desc.map, the
  *   sequencer program, the video mode and the CLUT (the display's
  *   calibration has the CLUT). A path to the vendor library is not in the
@@ -280,9 +274,9 @@
  *   scale: the rig's part of an adapter (docs/devices_spec.md 11.2, "The
  *   signal block"; gap G18). A raw_mouse signal is not a ysp/device.h
  *   role: a raw mouse comes through ysp/screen.h's desc.raw_mice and has
- *   no match key. An eye signal reads a role of roles (v0.12.0).
+ *   no match key. An eye signal reads a role of roles.
  *     adapter    "raw_mouse", a raw mouse's counts, integrated; "eye", an
- *                eye tracker role's gaze (v0.12.0)             required
+ *                eye tracker role's gaze                       required
  *     units      the adapter's: "display_px", "display_cm",
  *                "display_deg", "workspace_cm", "device"; for eye,
  *                "display_px" or "device" only                  required
@@ -307,8 +301,8 @@
  *   signal has no scale: display_px is the tracker's screen coordinates
  *   set to the display's mode (ysp/eye.h's desc.screen_w and screen_h),
  *   which EyeLink, the mouse emulation and the webcam give
- *   (yeye_info.units YEYE_UNITS_SCREEN_PX; the player opens no webcam
- *   yet); Pupil gaze is in the scene camera's units, so its signal
+ *   (yeye_info.units YEYE_UNITS_SCREEN_PX; the player opens no
+ *   webcam); Pupil gaze is in the scene camera's units, so its signal
  *   states "device". yrig_eye_name() names YRIG_EYE_*. yrig_remove()
  *   refuses a role that an eye signal
  *   reads, and yrig_bind() refuses to bind it to a family that is not an
@@ -321,7 +315,7 @@
  *   reads, checks and writes the block only.
  *
  *   ---------------------------------------------------------------------
- *   OUTPUTS (v0.13.0)
+ *   OUTPUTS
  *   ---------------------------------------------------------------------
  *   audio and monitor say which sound device and which display the
  *   program opens on this rig. Without them a program takes the OS's
@@ -350,7 +344,7 @@
  *   gives the one on $DISPLAY's (yscr_find_display()). This header
  *   reads, checks and writes both, and opens nothing: the program gives
  *   audio.device to yau_desc.device and finds the monitor with ysp/screen.h's
- *   yscr_find_display() (ysp/screen.h v0.23.0). yrig_set_audio() and
+ *   yscr_find_display() (ysp/screen.h 0.23.0 or later). yrig_set_audio() and
  *   yrig_set_monitor() change them with the load's checks.
  *
  *   ---------------------------------------------------------------------
@@ -436,7 +430,7 @@
  *   yrig_bind() sets a role's family and key (a binder by activity, the
  *   designer's Run view; YRIG_ERR_ARG for a key the load refuses, KEYS
  *   AND QUOTES), clears its latency and bounds, which belonged to
- *   the old device, and clears the options the new family refuses;
+ *   the device it replaces, and clears the options the new family refuses;
  *   yrig_save() writes it. yrig_set_option(p, role, name, value, err,
  *   cap) sets one option of a role (the options above and in OTHER
  *   HEADERS' FAMILIES): value is JSON text, a bare word is a string
@@ -451,27 +445,28 @@
  *   every family above.
  *
  *   ---------------------------------------------------------------------
- *   GLUE (v0.7.0)
+ *   GLUE
  *   ---------------------------------------------------------------------
- *   Include ysp/eye.h or ysp/dpx.h before this header, or this header
- *   again after them, and these static inline functions are defined:
+ *   Include ysp/eye.h (0.4.0 or later) or ysp/dpx.h before this header, or
+ *   this header again after them, and these static inline functions are
+ *   defined:
  *     yrig_eye_desc(p, role, &d, err, cap)   fills a yeye_desc's backend,
  *         address, port, role, clock, max_width_ns (when set), neon_tcp
  *         and serial (a Neon key's, else NULL: ysp/eye.h checks it at
  *         every connect and ends FAILED on another unit); address, role
  *         and serial point into p (yeye_open() copies them). It parses
  *         r->key again (yrig_eye_key()) and refuses a key that is bad or
- *         no longer matches r->eye: change a key with yrig_bind(). For
+ *         does not match r->eye: change a key with yrig_bind(). For
  *         mouse and webcam the address is NULL and the port 0;
  *         desc.mouse and desc.cam stay the caller's. An eyelink role's
  *         edf option has no desc field: a program that opens the
  *         tracker's file reads r->eye.edf_off and opens none when it
- *         is true (v0.9.0). commands and restore (v0.11.0) point into
+ *         is true. commands and restore point into
  *         p (desc.commands, desc.eyelink_restore), NULL when the role
- *         does not state them; with ysp/eye.h before v0.8.0 a role that
- *         states one is refused
- *     yrig_eye_cam_desc(p, role, &c, err, cap)   a webcam role only
- *         (v0.8.0): fills a yeye_cam_desc's max_w and max_h, threads,
+ *         does not state them; they need ysp/eye.h 0.8.0 or later, and
+ *         with an older one a role that states one is refused
+ *     yrig_eye_cam_desc(p, role, &c, err, cap)   a webcam role only:
+ *         fills a yeye_cam_desc's max_w and max_h, threads,
  *         workers and cpus when the role states them, and ppd from
  *         yrig_ppd() when the profile has view; the caller sets
  *         d.cam = &c. The camera to open is r->eye.camera, at
@@ -498,189 +493,15 @@
  *   sink, ring, stream, lib, screen_w, ...).
  *
  *   ---------------------------------------------------------------------
- *   CHANGELOG
+ *   LIMITS
  *   ---------------------------------------------------------------------
- *   v0.13.0 - OUTPUTS: the top-level keys audio ({ device }) and monitor
- *          ({ name, bounds }), the sound device and the display that the
- *          program opens; yrig_set_audio() and yrig_set_monitor().
- *          yrig_profile grows at its end (audio, monitor): 113,824
- *          bytes, was 113,480 (GCC 12, x86-64). A profile without them
- *          writes and hashes as in v0.12.0; a v0.12.0 reader refuses
- *          them (an unknown key).
- *   v0.12.0 - The signal adapter "eye" (SIGNALS): a gaze signal role read
- *          from an eye tracker role of roles, with role and eye
- *          ("left", "right", "both") and units display_px or device; no
- *          per_count, bounds or device. YRIG_ADAPTER_EYE, YRIG_EYE_*,
- *          yrig_eye_name(). yrig_signal grows at its end (role[32],
- *          eye): yrig_profile is 113,480 bytes, was 112,840 (GCC 12,
- *          x86-64). yrig_remove() refuses a role an eye signal reads;
- *          yrig_bind() refuses to bind it to a family that is not an eye
- *          tracker. A profile with no eye signal keeps its bytes and its
- *          hash.
- *   v0.11.1 - yrig_eye_desc() sets ysp/eye.h v0.8.0's desc.eyelink_restore
- *          (v0.7.0's name is gone), so the lists need ysp/eye.h v0.8.0;
- *          with an older eye.h a role that states one is refused, as
- *          before v0.7.0. The option keeps its name, restore: it is on
- *          an eyelink role. No layout or format change.
- *   v0.11.0 - The options commands (eyelink, pupil_core) and restore
- *          (eyelink): lists of strings that yrig_eye_desc() gives to
- *          ysp/eye.h v0.7.0's desc.commands and desc.restore. The load
- *          refuses what yeye_open() would (count, length, characters).
- *          yrig_eye grows at its end (commands[1024], restore[512]):
- *          yrig_profile is 112,840 bytes, was 63,688 (GCC 12, x86-64).
- *          yrig_bind() to another family clears commands, and to a
- *          family other than eyelink clears restore. A profile without
- *          these options writes and hashes as in v0.10.1; a v0.10.1
- *          reader refuses them (an unknown key).
- *   v0.10.1 - yrig_bind() takes a ' in a key of a ysp/box.h family, dpx
- *          or webcam, as the load does. v0.10.0 refused it, so a profile
- *          that loaded did not bind again, and a device whose serial
- *          number holds a ' (ydev_port_key() writes it as it is) did not
- *          bind. yrig_bind() refuses a raw control byte and invalid UTF-8
- *          in any key, as the load does: v0.10.0 took a control byte in
- *          a box or dpx key and invalid UTF-8 in any key, and the profile
- *          it wrote did not load. The load takes the keys it took
- *          (KEYS AND QUOTES). yrig_bind() of a role with max_width_s to
- *          mouse or webcam clears it, as for the other families that
- *          refuse it: v0.8.0 to v0.10.0 kept it, and the profile written
- *          did not load.
- *   v0.10.0 - An lsl key follows ysp/net.h 0.4.0's rule (MATCH KEYS,
- *          escapes): %XX decoded, no field may hold a control byte or
- *          both quotes (' and "). A field with one ' is taken: net.h puts
- *          it in double quotes. The load and yrig_bind() refused any '
- *          in the raw key, which missed %27 once net.h decodes it, and
- *          refused stream names that net.h now resolves. A profile with
- *          a ' in an lsl key loads here and not in v0.9.0; one with a
- *          decoded control byte or both quotes in a field loaded in
- *          v0.9.0 and does not here. Other families' keys: unchanged.
- *   v0.9.0 - The eyelink option edf: false says that the program opens
- *          no EDF on the Host PC (a tracker shared with a program that
- *          manages its own file). yrig_eye grows at its end (edf_off);
- *          yrig_bind() clears it at a bind to another family. A profile
- *          without "edf": false writes and hashes as in v0.8.0; a v0.8.0
- *          reader refuses the option (an unknown key).
- *   v0.8.0 - Families mouse and webcam, ysp/eye.h's mouse emulation and
- *          webcam backend: keys "mouse:" and "webcam:[<camera name>]",
- *          the webcam's options camera_size, threads, workers and cpus,
- *          refused on every other family; no pulse_s, no latency, and no
- *          bounds for the mouse. yrig_eye_desc() fills their backend;
- *          new yrig_eye_cam_desc() fills a yeye_cam_desc. Neither is
- *          tier 1; a mouse role keeps YIN_TIER_SIM. yrig_eye grows at its
- *          end (camera, cam_w, cam_h, threads, workers, cpus). The eye
- *          glue needs ysp/eye.h v0.4.0 (was v0.2.0). A profile without
- *          these families writes and hashes as in v0.7.0; a v0.7.0
- *          reader refuses them (an unknown family).
- *   v0.7.0 - Families eyelink, pupil_neon, pupil_core (ysp/eye.h) and dpx
- *          (ysp/dpx.h): their keys, options and refusals (OTHER HEADERS'
- *          FAMILIES), the tier rule counts their device clocks, GLUE
- *          fills their descs (yrig_eye_desc(), yrig_dpx_desc(),
- *          yrig_dpx_setup(); a Neon key's optional serial goes to
- *          yeye_desc.serial, ysp/eye.h v0.2.0).
- *          yrig_family_name(), yrig_family_id(), yrig_eye_key(),
- *          yrig_set_option().
- *          yrig_role grows (eye, dpx). A profile without these families
- *          writes and hashes as in v0.6.0; a v0.6.0 reader refuses them
- *          (an unknown family, an unknown option).
- *   v0.6.0 - signals: one adapter per signal role (SIGNALS; yrig_signal,
- *          yrig_find_signal(), yrig_add_signal(), yrig_remove_signal(),
- *          yrig_units_factor(), yrig_units_name(), yrig_adapter_name()).
- *          yrig_profile grows (n_signals, signal[]). A profile without
- *          signals writes and hashes as in v0.5.2; a v0.5.2 reader refuses
- *          signals (an unknown key). Gap G18 of docs/experiment_format.md,
- *          the profile's part.
- *   v0.5.2 - macOS: a save's temporary file gets fcntl(F_FULLFSYNC) before
- *          the rename, and fsync() only when the volume refuses it.
- *          fsync() alone left it in the drive's write cache, so a power
- *          cut after the rename could leave a profile that does not load.
- *          POSIX: the folder is synced after the rename (F_FULLFSYNC, then
- *          fsync(), on macOS), as ysp/dataset.h does, so a power cut after
- *          the save returned cannot bring the old profile back. No API
- *          change.
- *   v0.5.1 - Held files. yrig_save_file(), yrig_save() and
- *          yrig_store_loopback() try the rename 5 times, 10 ms apart, when
- *          another program has the file open (ERROR_ACCESS_DENIED,
- *          ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION), as
- *          ysp/dataset.h does: under ctest -j 4 a save failed in about 1
- *          run of 150 with ERROR_ACCESS_DENIED. The message names the step
- *          that failed and the OS error. Files open shared as in
- *          ysp/dataset.h, a reader denying no one: MSVC builds used
- *          _wfopen_s, which denied every other open, so a load failed
- *          while another program had the profile open. No API change.
- *   v0.5.0 - view: the viewing geometry (distance_mm, width_mm, width_px;
- *          yrig_view, VIEWING GEOMETRY) and yrig_ppd(). A profile without
- *          view writes and hashes as in v0.4.0; a v0.4.0 reader refuses
- *          view (an unknown key). Closes gap G2 of
- *          docs/experiment_format.md.
- *   v0.4.0 - display.latency: the photodiode run behind onset_offset_s,
- *          checked at load like a role's latency (yrig_display.latency).
- *          yrig_read_loopback() reads the three LOOPBACK FILES formats:
- *          the new "ysp-in-bounds 1" (examples/rigfile/bounds.c) and
- *          "ysp-display-onset 1" (examples/rigfile/onset.c) beside
- *          "ysp-out-latency 1"; yrig_loopback.offset_ns. Bounds files, like
- *          the display's file, are now compared with the profile's summary
- *          (DIFFERS), and a file of the wrong kind DIFFERS. Profiles of
- *          v0.3.0 load unchanged; a v0.3.0 reader refuses display.latency.
- *   v0.3.0 - The ysp conventions (README.md, Conventions); breaks the API.
- *          yrig_start(dev, p, role, base, err, cap) is
- *          bool yrig_open_device(dev, p, role, base): it opens a device,
- *          so its message is the device's, in ydev_error(dev), also for
- *          a role the profile refuses before the open. On ysp/device.h
- *          v0.3.0, which copies the key and the role: the profile need
- *          not outlive the instance any more. Nothing else changed.
- *   v0.2.0 - Family "lsl": a role bound to a Lab Streaming Layer stream
- *          (ysp/net.h), keyed "lsl:<name>:<type>:<source_id>:<hostname>",
- *          with no serial options and no pulse_s; YRIG_FAMILY_LSL;
- *          yrig_desc() and yrig_start() refuse it, naming ysp/net.h;
- *          yrig_source_role(), the tier rule by role name, for instances
- *          that are not ysp/device.h's. The file format is unchanged.
- *   v0.1.0 - first version: the "ysp-rig 1" format, load, check, write,
- *          hash, bind, store a loopback result.
- *
- *   STATUS: v0.12.0, 2026-12-16 (docs/device.md, "The eye adapter"):
- *   tests/adapt/rigfile_test.c on Linux (GCC 12): the block's load,
- *   refusals, write, hash, bind and remove rules. The player 0.19.0 reads
- *   it (docs/player.md, "Gaze roles on a rig"): --sim, and a real window
- *   on the mouse emulation; no tracker attached.
- *   STATUS: v0.11.0, 2026-12-16 (docs/device.md, "Connect commands
- *   and restore lists"): tests/adapt/rigfile_test.c and
- *   rigfile_eye_test.c on Linux (GCC 12): the lists' load, refusals,
- *   write, bind and set_option, and yrig_eye_desc() to yeye_open().
- *   STATUS: v0.10.1, 2026-12-16 (docs/device.md, "One key rule for the
- *   load and the bind"): tests/adapt/rigfile_test.c on Linux (GCC 12), as
- *   C, C++17 and under ASan and UBSan: each family's keys with ', %27 and
- *   none through the load and yrig_bind(); json_fuzz target 2 rebinds
- *   every role it loads (9,500,000 inputs, no report).
- *   STATUS: v0.10.0, 2026-12-16 (docs/device.md, "lsl keys with
- *   escapes"): tests/adapt/rigfile_test.c on Linux (GCC 12): the rule at
- *   the load and at yrig_bind(), refusals and keys taken.
- *   STATUS: v0.9.0, 2026-12-15 (docs/device.md, "The tracker's file"):
- *   tests/adapt/rigfile_test.c on Linux (GCC 12); the player 0.18.0
- *   reads the option (tests/player/devices_test.c). No tracker attached.
- *   STATUS: v0.8.0, 2026-12-14 (docs/device.md, "The mouse and the
- *   webcam"): tests/adapt/rigfile_test.c on Linux (GCC 12);
- *   tests/adapt/rigfile_eye_test.c opens a mouse role on ysp/eye.h and
- *   passes a webcam role's descs through yeye_open()'s checks. No camera
- *   was attached.
- *   STATUS: v0.7.0, 2026-12-13 (docs/device.md, "Eye trackers and VPixx
- *   devices"): tests/adapt/rigfile_test.c on Linux (GCC 12), the GLUE
- *   against ysp/dpx.h's fake libdpx; no tracker or VPixx device attached,
- *   and no player reads these families yet.
- *   STATUS: v0.6.0, 2026-11-16 (docs/device.md, "The signal adapters"):
- *   tests/adapt/rigfile_test.c on Linux (GCC 12), Release and ASan with
- *   UBSan. The player (0.13.0) reads them: docs/player.md, "Signal roles
- *   on a rig".
- *   STATUS: v0.5.2, 2026-11-04 (docs/device.md, "F_FULLFSYNC on
- *   macOS"): an Apple M2 Mac mini, macOS 27.0.1, Apple clang 21, APFS;
- *   tests/adapt/rigfile_test.c counts one F_FULLFSYNC on the file and one
- *   on the folder a save, and saves through fsync() on a volume that
- *   refuses it. Release, ASan and UBSan.
- *   No power cut was made.
- *   STATUS: v0.5.1, 2026-10-27 (docs/device.md, "A held profile"):
- *   tests/adapt/rigfile_test.c holds the profile without
- *   FILE_SHARE_DELETE during a save and lets go during another; 4 copies
- *   at a time, 1200 runs each with MSVC and MinGW-w64.
- *   STATUS: v0.5.0, 2026-10-21. docs/device.md ("The rig profile") has the
- *   how-to, the reference and the test counts.
+ *   Not verified on a device: no eye tracker, VPixx device or camera was
+ *   attached to the tests. The GLUE's descs go through yeye_open()'s
+ *   checks (a mouse role opens the emulation) and, for dpx, ysp/dpx.h's
+ *   fake libdpx. No loopback file for an eye tracker or dpx role has been
+ *   made. The macOS save's F_FULLFSYNC is counted in the test; no power
+ *   cut was made. This header opens no sound device and no display:
+ *   OUTPUTS only names them.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -719,15 +540,15 @@ extern "C" {
  * no ysp/box.h number can take them. "lsl", a Lab Streaming Layer stream
  * (ysp/net.h); "eyelink", "pupil_neon", "pupil_core", "mouse", "webcam",
  * an eye tracker (ysp/eye.h's backends, named as yeye_backend_name() names
- * them); "dpx", a VPixx device (ysp/dpx.h). mouse and webcam came after
- * dpx (v0.8.0), so the older numbers stay. */
+ * them); "dpx", a VPixx device (ysp/dpx.h). A family added later takes the
+ * next number, so no family's number moves. */
 #define YRIG_FAMILY_LSL         64
 #define YRIG_FAMILY_EYELINK     65
 #define YRIG_FAMILY_PUPIL_NEON  66
 #define YRIG_FAMILY_PUPIL_CORE  67
 #define YRIG_FAMILY_DPX         68
-#define YRIG_FAMILY_MOUSE       69   /* v0.8.0: ysp/eye.h's mouse emulation */
-#define YRIG_FAMILY_WEBCAM      70   /* v0.8.0: ysp/eye.h's webcam backend  */
+#define YRIG_FAMILY_MOUSE       69   /* ysp/eye.h's mouse emulation */
+#define YRIG_FAMILY_WEBCAM      70   /* ysp/eye.h's webcam backend  */
 
 /* An eye tracker's clock option: ysp/eye.h's YEYE_CLOCK_* numbers. */
 #define YRIG_CLOCK_BRACKET 0
@@ -764,7 +585,7 @@ extern "C" {
 
 /* A signal's adapter, units and device (SIGNALS); 0 is none. */
 #define YRIG_ADAPTER_RAW_MOUSE   1
-#define YRIG_ADAPTER_EYE         2   /* v0.12.0: an eye tracker role's gaze */
+#define YRIG_ADAPTER_EYE         2   /* an eye tracker role's gaze */
 #define YRIG_UNITS_DISPLAY_PX    1
 #define YRIG_UNITS_DISPLAY_CM    2
 #define YRIG_UNITS_DISPLAY_DEG   3
@@ -772,7 +593,7 @@ extern "C" {
 #define YRIG_UNITS_DEVICE        5
 #define YRIG_DEVICE_ANY          0
 #define YRIG_DEVICE_CLICK        1
-/* An eye signal's eye (v0.12.0): ysp/input.h's YIN_EYE_* code plus 1, so
+/* An eye signal's eye: ysp/input.h's YIN_EYE_* code plus 1, so
  * 0 stays "none" as for the other ids. */
 #define YRIG_EYE_LEFT            1
 #define YRIG_EYE_RIGHT           2
@@ -797,7 +618,7 @@ typedef struct yrig_button {
     char name[32];
 } yrig_button;
 
-/* An eye tracker's part of a role (v0.7.0, OTHER HEADERS' FAMILIES). */
+/* An eye tracker's part of a role (OTHER HEADERS' FAMILIES). */
 typedef struct yrig_eye {
     char     host[64];           /* from the key, without brackets; "" for
                                   * mouse and webcam                         */
@@ -806,7 +627,7 @@ typedef struct yrig_eye {
     int      clock;              /* YRIG_CLOCK_*: eyelink                     */
     int64_t  max_width_ns;       /* -1 = the backend's                        */
     bool     tcp;                /* pupil_neon                                */
-    /* v0.8.0, webcam only; 0 and "" elsewhere and when not stated */
+    /* webcam only; 0 and "" elsewhere and when not stated */
     char     camera[128];        /* from the key: the camera's name; "" = the
                                   * first camera the program finds           */
     int32_t  cam_w, cam_h;       /* options.camera_size, px                   */
@@ -814,16 +635,16 @@ typedef struct yrig_eye {
     int32_t  workers;            /* options.workers                           */
     uint64_t cpus[16];           /* options.cpus: CPU c at bit c % 64 of
                                   * cpus[c / 64], as yeye_cam_desc.cpus      */
-    /* v0.9.0, eyelink only; false elsewhere. Zero is the default, so a
+    /* eyelink only; false elsewhere. Zero is the default, so a
      * role made by memset opens a file as an unset option does */
     bool     edf_off;            /* options.edf false: no file on the Host PC */
-    /* v0.11.0: the lists as yeye_desc.commands and .eyelink_restore take
+    /* the lists as yeye_desc.commands and .eyelink_restore take
      * them, one line each, joined by '\n'; "" = the option is not stated */
     char     commands[1024];     /* options.commands: eyelink, pupil_core     */
     char     restore[512];       /* options.restore: eyelink                  */
 } yrig_eye;
 
-/* A VPixx device's part of a role (v0.7.0). */
+/* A VPixx device's part of a role. */
 typedef struct yrig_dpx {
     char     model[24];          /* ydpx_model_name() of the I/O device; "" = any */
     bool     din_set;            /* the three masks hold                      */
@@ -846,21 +667,21 @@ typedef struct yrig_role {
     yrig_button   buttons[YRIG_MAX_BUTTONS];
     yrig_loopback latency;       /* an output: write to edge                 */
     yrig_loopback bounds;        /* an input: stamp minus event              */
-    yrig_eye      eye;           /* eyelink, pupil_neon, pupil_core (v0.7.0),
-                                  * mouse, webcam (v0.8.0)                   */
-    yrig_dpx      dpx;           /* dpx (v0.7.0)                             */
+    yrig_eye      eye;           /* eyelink, pupil_neon, pupil_core, mouse,
+                                  * webcam                                   */
+    yrig_dpx      dpx;           /* dpx                                      */
 } yrig_role;
 
 typedef struct yrig_display {
     bool     set;
     int64_t  onset_offset_ns;
-    yrig_loopback latency;       /* the photodiode run (v0.4.0)              */
+    yrig_loopback latency;       /* the photodiode run                       */
     char     calibration[64];    /* a file in the rig folder; "" = none      */
     char     calibration_sha256[65];
     int      check;              /* the calibration file's                   */
 } yrig_display;
 
-/* The viewing geometry (v0.5.0): what degrees of visual angle are on this
+/* The viewing geometry: what degrees of visual angle are on this
  * rig. width_px is the pixel count across width_mm, so the pixel pitch
  * holds for a window as for the full screen. */
 typedef struct yrig_view {
@@ -870,7 +691,7 @@ typedef struct yrig_view {
     int32_t  width_px;           /* the pixels across width_mm                */
 } yrig_view;
 
-/* One signal role's adapter (v0.6.0, SIGNALS). */
+/* One signal role's adapter (SIGNALS). */
 typedef struct yrig_signal {
     char     name[32];
     int      adapter;            /* YRIG_ADAPTER_*                            */
@@ -880,19 +701,19 @@ typedef struct yrig_signal {
     bool     bounded;            /* lo and hi hold                            */
     double   lo[2], hi[2];
     int64_t  late_ns;            /* -1 = not stated: the program's default    */
-    /* v0.12.0, adapter eye only; "" and 0 for raw_mouse */
+    /* adapter eye only; "" and 0 for raw_mouse */
     char     role[32];           /* the eye tracker's role in roles           */
     int      eye;                /* YRIG_EYE_*                                */
 } yrig_signal;
 
-/* The sound device the program plays to (v0.13.0, OUTPUTS): ysp/audio.h's
+/* The sound device the program plays to (OUTPUTS): ysp/audio.h's
  * desc.device, an id or a part of a name only one device has. */
 typedef struct yrig_audio {
     bool     set;
     char     device[256];
 } yrig_audio;
 
-/* The display the program opens (v0.13.0, OUTPUTS): every field given
+/* The display the program opens (OUTPUTS): every field given
  * must match one display of ysp/screen.h's list, and only one. */
 typedef struct yrig_monitor {
     bool     set;
@@ -907,14 +728,14 @@ typedef struct yrig_profile {
     int          n_roles;
     yrig_role    role[YRIG_MAX_ROLES];
     yrig_display display;
-    yrig_view    view;           /* v0.5.0                                    */
-    int          n_signals;      /* v0.6.0                                    */
+    yrig_view    view;
+    int          n_signals;
     yrig_signal  signal[YRIG_MAX_SIGNALS];
     char         dir[512];       /* the folder of loopback/; "" = none       */
     int          n_notes;
     char         notes[YRIG_MAX_NOTES][160];   /* what the checks found      */
-    yrig_audio   audio;          /* v0.13.0, OUTPUTS                          */
-    yrig_monitor monitor;        /* v0.13.0, OUTPUTS                          */
+    yrig_audio   audio;          /* OUTPUTS                                   */
+    yrig_monitor monitor;        /* OUTPUTS                                   */
 } yrig_profile;
 
 YRIG_API const char* yrig_version(void);
@@ -958,15 +779,15 @@ YRIG_API bool yrig_remove(yrig_profile* p, const char* role);
 YRIG_API int  yrig_bind(yrig_profile* p, const char* role, int family, const char* key);
 /* Sets option name of role to value, JSON text ("sdk" may go unquoted;
  * null removes the option), with the reader's checks and messages; a
- * refused value changes nothing (v0.7.0). */
+ * refused value changes nothing. */
 YRIG_API int  yrig_set_option(yrig_profile* p, const char* role, const char* name, const char* value, char* err, size_t cap);
 /* Pixels per degree of visual angle at the screen's center, from view;
  * 0 when the profile has none (VIEWING GEOMETRY). */
 YRIG_API double yrig_ppd(const yrig_profile* p);
-/* Sets audio.device (OUTPUTS, v0.13.0) with the load's checks; NULL or ""
+/* Sets audio.device (OUTPUTS) with the load's checks; NULL or ""
  * removes it. YRIG_ERR_ARG for a refused value, which changes nothing. */
 YRIG_API int  yrig_set_audio(yrig_profile* p, const char* device, char* err, size_t cap);
-/* Sets monitor (OUTPUTS, v0.13.0): name (NULL or "" for none) and bounds
+/* Sets monitor (OUTPUTS): name (NULL or "" for none) and bounds
  * (x, y, w, h, or NULL for none), with the load's checks; neither removes
  * it. YRIG_ERR_ARG for a refused value, which changes nothing. */
 YRIG_API int  yrig_set_monitor(yrig_profile* p, const char* name, const int32_t* bounds, char* err, size_t cap);
@@ -1120,7 +941,7 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
      * sample: an address can move to another phone on the rig's network */
     d->serial = r->eye.serial[0] ? r->eye.serial : NULL;
 #if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 8
-    /* v0.11.0: NULL when not stated, so a desc reused from another role's
+    /* NULL when not stated, so a desc reused from another role's
      * open does not carry its commands over */
     d->commands = r->eye.commands[0] ? r->eye.commands : NULL;
     d->eyelink_restore = r->eye.restore[0] ? r->eye.restore : NULL;
@@ -1182,7 +1003,7 @@ static inline int yrig_dpx_desc(const yrig_profile* p, const char* role, ydpx_de
         return YRIG_ERR_ARG;
     }
     /* a width set in memory skips the load's check; ydpx_open() refuses it
-     * from ysp/dpx.h v0.2.0, but this message names the field */
+     * too, but this message names the field */
     if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) {
         if (err && cap) snprintf(err, cap, "roles.%s.pulse_s: a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)", r->name);
         return YRIG_ERR_FORMAT;
@@ -1612,9 +1433,9 @@ static bool yrig__wide(const char* s, wchar_t* w, int cap) {
     return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, cap) > 0;
 }
 /* 0, or the errno of the failure. A read denies no one and a write denies
- * other writers, as ysp/dataset.h opens its files. _wfopen_s (MSVC builds
- * until v0.5.1) denied every other open, so a load failed while another
- * program, or a second rig program loading the profile, had it open. */
+ * other writers, as ysp/dataset.h opens its files. _wfopen_s denies every
+ * other open, so a load would fail while another program, or a second rig
+ * program loading the profile, had it open. */
 static int yrig__wopen(const wchar_t* w, const wchar_t* mode, FILE** f) {
     *f = _wfsopen(w, mode, mode[0] == L'r' ? _SH_DENYNO : _SH_DENYWR);
     return *f ? 0 : errno;
@@ -1622,9 +1443,8 @@ static int yrig__wopen(const wchar_t* w, const wchar_t* mode, FILE** f) {
 
 /* MoveFileExW of tmp over path; 0 or the Windows error. A program that
  * has either file open without FILE_SHARE_DELETE (a virus scanner, an
- * indexer) makes it fail for a moment: 9 of 1200 runs of
- * tests/adapt/rigfile_test.c, 4 at a time, saw ERROR_ACCESS_DENIED
- * (2026-10-27). 5 tries, 10 ms apart, as ysp/dataset.h does. */
+ * indexer) makes it fail for a moment (docs/device.md, "A held profile").
+ * 5 tries, 10 ms apart, as ysp/dataset.h does. */
 static unsigned long yrig__replace(const wchar_t* wt, const wchar_t* w) {
     int tries;
     DWORD e = 0;
@@ -2093,8 +1913,8 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     if (YRIG__EYE(ro->family_id) && yjs_get(o, "pulse_s"))
         return yrig__bad(r, yjs_get(o, "pulse_s"), f, "family %s has no pulse", ro->family);
     if ((rc = yrig__secs(r, o, "pulse_s", f, &ro->pulse_ns, 1, (int64_t)10000000000LL, false)) != YRIG_OK) return rc;
-    /* checked here too, though ydpx_open() refuses it from ysp/dpx.h
-     * v0.2.0: the load names the field and the line */
+    /* checked here too, though ydpx_open() refuses it: the load names
+     * the field and the line */
     if (ro->family_id == YRIG_FAMILY_DPX && ro->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(ro->pulse_ns))
         return yrig__bad(r, yjs_get(o, "pulse_s"), f, "a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)");
     opt = yjs_get(o, "options");
@@ -2415,7 +2235,7 @@ static int yrig__signal_only(yrig__rd* r, const yjs_value* o, const yrig_signal*
 }
 
 /* An eye signal's role: a role of roles bound to an eye tracker, read
- * before signals (v0.12.0). */
+ * before signals. */
 static bool yrig__eye_role_ok(const yrig_profile* p, const char* role) {
     const yrig_role* ro = yrig_find(p, role);
     return ro && YRIG__EYE(ro->family_id);
@@ -2900,14 +2720,14 @@ static yjs_value* yrig__json(yjs_arena* a, const yrig_profile* p) {
             for (k = 0; ok && k < ro->n_buttons; k++) ok = yrig__set_str(a, b, ro->buttons[k].code, ro->buttons[k].name);
             if (ok) ok = yjs_set(a, opt, "buttons", b) == YJS_OK;
         }
-        /* v0.7.0's options, defaults left out; the read-back in
+        /* the eye and dpx options, defaults left out; the read-back in
          * yrig__bytes() refuses one on a family that has none */
         if (ok && ro->eye.clock == YRIG_CLOCK_SDK) ok = yrig__set_str(a, opt, "clock", "sdk");
         if (ok && ro->eye.max_width_ns >= 0) ok = yrig__set_secs(a, opt, "max_width_s", ro->eye.max_width_ns);
         if (ok && ro->eye.tcp) ok = yjs_set(a, opt, "tcp", yjs_new(a, YJS_TRUE)) == YJS_OK;
-        /* v0.9.0: true is the default, left out */
+        /* true is the default, left out */
         if (ok && ro->eye.edf_off) ok = yjs_set(a, opt, "edf", yjs_new(a, YJS_FALSE)) == YJS_OK;
-        /* v0.11.0: one string a line, empty lines left out as ysp/eye.h
+        /* one string a line, empty lines left out as ysp/eye.h
          * does */
         if (ok && ro->eye.commands[0]) ok = yrig__set_lines(a, opt, "commands", ro->eye.commands);
         if (ok && ro->eye.restore[0]) ok = yrig__set_lines(a, opt, "restore", ro->eye.restore);
@@ -2925,7 +2745,7 @@ static yjs_value* yrig__json(yjs_arena* a, const yrig_profile* p) {
         }
         if (ok && ro->dpx.rear) ok = yjs_set(a, opt, "rear", yjs_new(a, YJS_TRUE)) == YJS_OK;
         if (ok && ro->dpx.ceiling) ok = yjs_set(a, opt, "ceiling", yjs_new(a, YJS_TRUE)) == YJS_OK;
-        /* v0.8.0's webcam options; one dimension set alone is written so
+        /* the webcam options; one dimension set alone is written so
          * that the read-back refuses it */
         if (ok && (ro->eye.cam_w || ro->eye.cam_h)) {
             yjs_value* wh = yjs_new(a, YJS_ARRAY);
@@ -3121,7 +2941,7 @@ YRIG_API yrig_role* yrig_add(yrig_profile* p, const char* role) {
     return r;
 }
 
-/* Whether an eye signal reads the role (v0.12.0). */
+/* Whether an eye signal reads the role. */
 static bool yrig__eye_signal_reads(const yrig_profile* p, const char* role) {
     int i;
     for (i = 0; i < p->n_signals && i < YRIG_MAX_SIGNALS; i++)
@@ -3160,7 +2980,7 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     if (family == YRIG_FAMILY_DPX && strlen(key) >= 80) return YRIG_ERR_ARG;
     r = yrig_find(p, role);
     /* an eye signal reads an eye tracker's gaze: the bound profile must
-     * load (v0.12.0) */
+     * load */
     if (r && !YRIG__EYE(family) && yrig__eye_signal_reads(p, role)) return YRIG_ERR_FORMAT;
     if (!r && p->n_roles >= YRIG_MAX_ROLES) return YRIG_ERR_FULL;
     if (!r && !(r = yrig_add(p, role))) return YRIG_ERR_ARG;
@@ -3171,7 +2991,7 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
         if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) r->pulse_ns = -1;
     }
     /* commands are in the tracker's own language: another family's mean
-     * nothing to it (v0.11.0) */
+     * nothing to it */
     if (family != r->family_id) r->eye.commands[0] = '\0';
     fname = yrig_family_name(family);
     yrig__copy(r->family, sizeof r->family, fname, strlen(fname));
@@ -3190,8 +3010,8 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     memcpy(r->eye.serial, serial, sizeof serial);
     r->eye.port = port;
     if (family != YRIG_FAMILY_EYELINK) r->eye.clock = YRIG_CLOCK_BRACKET;
-    /* the mouse and the webcam have no BRACKET pairs to bound (v0.10.1:
-     * kept, the profile written did not load) */
+    /* the mouse and the webcam have no BRACKET pairs to bound, and the
+     * load refuses the option on them */
     if (family != YRIG_FAMILY_EYELINK && family != YRIG_FAMILY_PUPIL_NEON && family != YRIG_FAMILY_PUPIL_CORE) r->eye.max_width_ns = -1;
     if (family != YRIG_FAMILY_PUPIL_NEON) r->eye.tcp = false;
     if (family != YRIG_FAMILY_EYELINK) r->eye.edf_off = false;
