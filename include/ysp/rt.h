@@ -229,7 +229,8 @@
  *   yrt_sleep_until().
  *
  *   Cost on the real clock: yrt_now_ns() and the waits test one flag
- *   first. See docs/rt.md, "Virtual clock", for the measurement.
+ *   first. See docs/rt.md, "Virtual clock: cost on the real clock", for
+ *   the measurement.
  *
  *   ---------------------------------------------------------------------
  *   SCHEDULING

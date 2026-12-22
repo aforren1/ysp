@@ -3992,8 +3992,8 @@ static void on_row_reenter(void* u, const ysig_row* r) {
     (void)u; (void)r;
     if (g_reent_ok < 0) g_reent_ok = ysig_arm(g_reent_g, 1, 1 * MS) ? 1 : 0;
 }
-/* The semantics of an arm in the past (docs/sig.md), its own examples: the
- * second review's r11, r11b, r14, r15, and rule 3's cancels, the pinned
+/* The semantics of an arm in the past (docs/sig.md), its own examples
+ * (r11, r11b, r14, r15), rule 3's cancels, the pinned
  * count, final-only rows and derived events, and the images' 64 hits. */
 static int g_sp_rows;
 static int64_t g_sp_row_t[64];
@@ -4163,7 +4163,7 @@ static void test_arm_spec(void) {
         CHECK(g.wt->n == 1);   /* that input shares no node with it */
         if (what == 0) CHECK(ysig_disarm(&g, 1));
         else CHECK(ysig_set(&g, 1, YSIG_DETECT_LEVEL, 100));
-        /* v0.7.0: a plain disarm is at N (70 ms, the ruling): it lets the
+        /* a plain disarm is at N (70 ms, "The cancel, by key"): it lets the
          * arm in first. A set is at N(F(c)), 40 ms (only device 1 reaches
          * the detect): before the arm's 60 ms, it lets nothing in, and the
          * arm still waits ("The time of a call") */
@@ -4387,8 +4387,8 @@ static void test_arm_spec2(void) {
 #undef SP_OPEN
 }
 
-/* The independent oracle's reproducers (2026-11-13, the reviewer, from
- * the text): H1, H2, H4 to H8 and S1, one case each. */
+/* The independent oracle's reproducers (2026-11-13, written from
+ * docs/sig.md): H1, H2, H4 to H8 and S1, one case each. */
 static uint64_t g_rp_ar[(8u << 20) / 8];
 static ysig_graph g_rp;
 static int g_rp_rows, g_rp_ooo, g_rp_crows;
@@ -4571,8 +4571,8 @@ static int ex_open(ysig_node* n, int K) {
  * ms not yet, and e is armed at 25 ms. The bimanual definition's entry
  * (t_v2_two_hands). 0.6.1 made G (e's group) at its place, "pending" until
  * L came. v0.7.0 classes a group by its own footprint: N(F(G)) is rh's
- * 20 ms, so G is ahead and waits for rh's next sample (docs/sig.md, "Late
- * input": "pending groups no longer arise"). rh9: rh's 20 ms value meets
+ * 20 ms, so G is ahead and waits for rh's next sample (docs/sig.md,
+ * "Pending groups"). rh9: rh's 20 ms value meets
  * e's test; calls: the window's log (0: the default) */
 static void pg_open(int rh9, int calls) {
     ysig_node n[4];
@@ -6641,7 +6641,7 @@ static void test_u(void) {
     }
 }
 
-/* v0.7.0, late input (docs/sig.md, "Late input"): a call goes into R by
+/* Late input (docs/sig.md, "Late input"): a call goes into R by
  * its key, and a late one runs the window again. */
 static int64_t g_lt_hit[8];
 static int lt_hits(void) {
@@ -6657,8 +6657,8 @@ static void lt_det_open(double hold_s, int K) {
     n[1].p[YSIG_DETECT_START] = 1; n[1].p[YSIG_DETECT_REPEAT] = 1; n[1].p[YSIG_DETECT_HOLD] = hold_s; n[1].history = 64;
     (void)rp_open(n, 2, K, 0, false, false);
 }
-/* R1 and R2 (the coordinator's rulings of 2026-11-15, docs/sig.md "Late
- * input"): a frame, a settle and a state call at one time go by call
+/* R1 and R2 (ruling 5, docs/sig.md "Late input",
+ * "Rulings"): a frame, a settle and a state call at one time go by call
  * order; a frame or a settle lets in the waiting groups at or before its
  * onset; L(G) can be a frame at tau; a plain disarm placed in a group's
  * gap counts the group (condition 4). Each case with a control. A detect
@@ -7435,7 +7435,7 @@ static void test_v2_n_tau(void) {
         CHECK(st.arm_unverified == v && st.late_far == 0 && st.late_full == 0 && st.late_off == 0);
     }
 }
-/* The oracle's case 899 family (the coordinator, 2026-11-15): a past
+/* The oracle's case 899 family: a past
  * group's set meets an arm that waits at an earlier time. Under S1' the
  * past group's calls let in at its tau, so R makes d right before the
  * set, inside the group's block (H13); a graph with no window makes the
@@ -7686,7 +7686,7 @@ static void test_v2_two_untils(void) {
         CHECK(st.late_hits_voided == 0 && st.arm_hits_retracted == 0);
     }
 }
-/* The coordinator's ruling on the oracle's case 812 (seed 20261124,
+/* The oracle's case 812 (seed 20261124,
  * OFF=l): an open gap's late state calls take their place by key when the
  * gap ends, and a void they cause is counted then, not at the call. D
  * holds 5 ms from 10 (device 1); ysig_disarm_at(D, 30) meets the hold: a
@@ -7969,7 +7969,7 @@ static void test_late(void) {
     int v, k;
     g_where = "late input";
     /* a late report goes to its place: the crossing moves from 15 to 13 ms
-     * (the coordinator's ruling of 2026-11-15: the voided 15 ms hit counts
+     * (docs/sig.md, "When R cannot be met": the voided 15 ms hit counts
      * in late_hits_voided, a guard stop; the oracle's case 763 of seed
      * 20261115, reduced). The control: a late report that changes no hit
      * handed out counts nothing */
@@ -8291,7 +8291,7 @@ static void test_arm_int64_min(void) {
     }
 }
 
-/* v0.7.0: ysig_detected_to(), ysig_derived_to() (docs/sig.md, "Holding
+/* ysig_detected_to(), ysig_derived_to() (docs/sig.md, "Holding
  * hits and derived events"): one case per sentence, each with a control */
 static int hd_to(int64_t t, int cap) {
     ysig_hit h[8];
@@ -8704,8 +8704,8 @@ static void test_v2_n_tau_image(void) {
     }
 }
 
-/* Condition 4 at a past group's place (mutant 315; the coordinator's
- * text gap of 2026-11-15). H = [arm h at 12] waits; device 6 at 12 (h's
+/* Condition 4 at a past group's place (mutant 315; docs/sig.md, "When
+ * the header tests"). H = [arm h at 12] waits; device 6 at 12 (h's
  * input, at tau, not later) makes N(H) = 12, so 2 does not count H.
  * Device 5 (x, and T = sum(d, device 5)) runs to 20.5, so G = [arm d at
  * 13] is past; S = sum(d, h): D(d) meets F(H), and G's arm lets H into
@@ -9204,7 +9204,7 @@ static void test_v2_closure_key_arm(void) {
     }
 }
 
-/* H1 (the final review, 2026-11-16; the reviewer's bar.c): a raw mouse's
+/* H1 (docs/sig.md, "Per device"; the reviewer's bar.c): a raw mouse's
  * count stamped before the last barrier goes into its integrator, with no
  * run again, and counts late_barrier; any other input before the barrier
  * is dropped (the control: a pen's first report, taken without the
@@ -9303,7 +9303,7 @@ static void test_v2_bar_counts(void) {
 }
 
 
-/* H1's origin by key (the third review of bdb8ff1; the reviewer's rc.c
+/* H1's origin by key (docs/sig.md, "Per device"; the reviewer's rc.c
  * and rc2.c): a recenter's origin is its key in R, max(N(F), the last
  * barrier), not the time the caller passed. rc.c: counts at 10 and 20, a
  * recenter passed 12 (key 20), a late count at 15. R puts it before the

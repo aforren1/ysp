@@ -1181,7 +1181,7 @@ ysp/sig.h's window (4 frames, 1,024 calls, 16,384 ring writes; a
 response's end can be final two frames after its time). An arm at a
 state's entry time before input already fed runs the graph again from a
 checkpoint with the arm where it would have been made (sig.md, "An arm in
-the past"), so a hold that a frame's hit started and that ends before the
+the past: the semantics"), so a hold that a frame's hit started and that ends before the
 frame's onset is a hit at the arm's call and the next state starts on
 that frame (the model's `refound-in-frame`), and a response's chain whose
 next sample came 1 ns later arms on the hand at the response's time (the
@@ -2662,7 +2662,7 @@ profile build (`linux-trace-ring`, `--profile`, 8 trials) splits the
 frame's p50: the poll (the bridge's 67 events, routed) 39 us, the graph
 feed (`sig.samples`, 33 samples into the template's graph) 67 us, the
 draw 10 us. Without the trace control the feed is 61 us. The feed is
-about 2 us a sample. docs/sig.md's "Cost" table gives 3.35 us for 33
+about 2 us a sample. docs/sig.md's "The fixation check: cost" table gives 3.35 us for 33
 samples through a lowpass at latency 0 and 24.0 us at 10 ms: the
 player's frame starts about a period after the newest sample, so each
 sample is a late call, and this graph has more nodes. Not measured: a
