@@ -744,7 +744,8 @@ shown late, or a residual of some microseconds), that press can become
 EARLY: the result has `YRSP_R_ENDED_EARLY` and no response. With a
 deadline that is a timeout. With no deadline (`duration_ns` 0) nothing
 else ends the window, so the trial has no response although the format
-promised one ([player.md](player.md), "A window with no deadline").
+promised one ([player.md, "Explanation: a window with no deadline, and the
+wait for the flip record"](player.md#explanation-a-window-with-no-deadline-and-the-wait-for-the-flip-record)).
 
 The cost: every press fed before the landing frame's record waits for
 it, whatever its class, so the window ends at the record's arrival, one
