@@ -328,7 +328,7 @@ why = "The body is given to GL as a C string."
 find = '    if (b[s + len] != 0) return 0;'
 replace = ''
 
-# --- the open's result and the message claim ---------------------------------------------------------
+# --- the open's result and the message claim --------------------------------
 
 [[mutant]]
 id = "conv-01"
@@ -413,7 +413,7 @@ find = "!(x[0] > 0 && x[0] <= 1.7976931348623157e308)"
 replace = "!(x[0] >= 0 && x[0] <= 1.7976931348623157e308)"
 
 
-# --- ypak_verify_entry(): one entry, whatever the policy ---------------------------------------------------
+# --- ypak_verify_entry(): one entry, whatever the policy --------------------
 
 [[mutant]]
 id = "ve-01"

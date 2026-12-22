@@ -444,25 +444,25 @@ was made. Rows are not deleted.
 | Space names in strings | Not measured | "cielab", "cielch", "cieluv", "cielchuv", to keep them apart from CSS `lab()`, which has a D50 white |
 | Python color type | Not measured | A namedtuple |
 | Color tweens | `examples/color/bench.c`: a DKL direction 22 to 27 ns a call (MSVC), an OkLCh gamut ring of 360 hues 0.8 to 1.0 ms, on the Iris Xe laptop ([Cost](#cost)) | The answer was to measure the conversions with the bench; every bar is met |
-| Gamut tolerance `eps` of 1e-9 (double round-off) | A nominal sRGB calibration put an sRGB primary "OUT by 8.3e-08". The float-storage bound is 7.2 u (sRGB), 5.8 u (Display P3) and 4.7 u (BT.2020), u = 2^-24; the test measures at most 0.9 u at the corners and 1.4 u for #ff8800 ([Gamut](#gamut)) | `eps` = 2^-20 = 16 u, fixed |
-| Ottosson's printed 10-digit inverse of Oklab's M2 | 2.4e-7 from the exact inverse in linear RGB; round trip 2.6e-7 against 6.1e-15 ([Round trips](#round-trips)) | The header inverts M2 exactly. ysp/gfx.h's shader keeps the printed inverse, inside its paint tolerance |
+| Gamut tolerance `eps` of 1e-9 (double round-off) | A nominal sRGB calibration put an sRGB primary "OUT by 8.3e-08". The float-storage bound is 7.2 u (sRGB), 5.8 u (Display P3) and 4.7 u (BT.2020), u = 2^-24; the test measures at most 0.9 u at the corners and 1.4 u for #ff8800 (arithmetic, deterministic; machine not recorded; [Gamut](#gamut)) | `eps` = 2^-20 = 16 u, fixed |
+| Ottosson's printed 10-digit inverse of Oklab's M2 | 2.4e-7 from the exact inverse in linear RGB; round trip 2.6e-7 against 6.1e-15 (arithmetic; machine not recorded; [Round trips](#round-trips)) | The header inverts M2 exactly. ysp/gfx.h's shader keeps the printed inverse, inside its paint tolerance |
 | CSS Color 4 gamut mapping | Not measured: its last step is a clip within a JND | Not offered ([Gamut](#gamut)) |
 | A choice of gamma models (BrainardLabToolbox) | Not measured | One monotone cubic, stated, rebuilt from the readings ([Compared with other toolboxes](#compared-with-other-toolboxes)) |
 | `ycol_ctx_init()` with a caller buffer for the message | Not measured | `ycol_ctx_open()`: the message and code in the context, readers keep their reports ([Open, close and the context's message](#open-close-and-the-contexts-message)) |
 | `values` after `offset` in `ycol_param`, or `offset` moved to the end | Not measured | After `offset`: a reader by field name does not see the order ([Enum values in the parameter table](#enum-values-in-the-parameter-table)) |
-| `ycol_michelson()`: one call or two; light from the readings' Y or the XYZ matrix; photometric Y or the participant's luminance | Against the xyY path, within 1.1e-16 | One call, the readings' Y, photometric Y ([Michelson contrast in light](#michelson-contrast-in-light)) |
-| ysp/gfx.h's OKLAB paint without the black term | An OKLAB gradient on a calibration whose black is 0.5 cd/m2 under a white of about 80 cd/m2 moves by 5.20e-3 of full scale without it (the laptop's Iris Xe, WARP and SwiftShader, 2026-10-06; [The extraction: ysp/gfx.h's readback](#the-extraction-yspgfxhs-readback)) | The black term in the CPU form and the shader; it changes no pixel on a calibration whose black has no light |
+| `ycol_michelson()`: one call or two; light from the readings' Y or the XYZ matrix; photometric Y or the participant's luminance | Against the xyY path, within 1.1e-16 (MinGW-w64 gcc 16.1 and MSVC 19.44 on the laptop, 2026-10-21) | One call, the readings' Y, photometric Y ([Michelson contrast in light](#michelson-contrast-in-light)) |
+| ysp/gfx.h's OKLAB paint without the black term | An OKLAB gradient on a calibration whose black is 0.5 cd/m2 under a white of about 80 cd/m2 moves by 5.20e-3 of full scale without it (the laptop's Iris Xe, WARP and SwiftShader; date not recorded; [The extraction: ysp/gfx.h's readback](#the-extraction-yspgfxhs-readback)) | The black term in the CPU form and the shader; it changes no pixel on a calibration whose black has no light |
 
 ### Decisions: Michelson contrast in light
 
 | Option | Measured | Decision |
 |---|---|---|
 | One call or two | Not measured: the caller needs every number on every trial (the stimulus takes `scene`, the method takes `shown`, the row takes the codes), and they share the luminance row and the codes | One, `ycol_michelson(cx, m, dir, bits, &r)`, with every number in `ycol_shown`. A second call for gfx's contrast back to light is `scene * gain`, which the result holds |
-| Light from the readings' Y, or from the context's XYZ matrix | With chromaticities, the two agree: the call against the xyY path within 1.1e-16 ([Michelson contrast: checks](#michelson-contrast-checks)) | Y of the readings: each gun's level-1 reading less the black's, and the black's. A photometer gives Y only, and the XYZ matrix needs chromaticities, so a contrast study on a luminance meter's calibration would be refused for no reason |
+| Light from the readings' Y, or from the context's XYZ matrix | With chromaticities, the two agree: the call against the xyY path within 1.1e-16 (MinGW-w64 gcc 16.1 and MSVC 19.44 on the laptop, 2026-10-21; [Michelson contrast: checks](#michelson-contrast-checks)) | Y of the readings: each gun's level-1 reading less the black's, and the black's. A photometer gives Y only, and the XYZ matrix needs chromaticities, so a contrast study on a luminance meter's calibration would be refused for no reason |
 | Photometric Y, or the context's `lum` record | Not measured: Michelson contrast is CIE photometry | Photometric Y. A participant's luminance (flicker photometry) sets the DKL isoluminant plane; it is not a contrast in cd/m2 |
 | The direction's form | Not measured: a convention | `dir` in linear RGB per unit contrast, all 0 meaning the background, as ysp/gfx.h's `dir`: the same field means the same thing in both headers. A colored grating's luminance contrast comes from the same call; a direction with no luminance is refused, not divided by 0 |
 | Past the gamut: clip, or report | Not measured: the header's rule is report, never clip | `max` is the largest Michelson contrast with both extremes in the cube; past it, `scene` is not clipped and `gamut` (`ycol_to_dir()`'s check of bg + scene dir and bg - scene dir) says by how much; `shown` is what the output stage's clamp gives. The display does clip, so a method that hears `shown` sees the ceiling |
-| The codes: the drawn pixel, or the nominal extremes | Not measured: the output stage's arithmetic is checked against ysp/gfx.h | `ycol_output_code()` of the nominal peak and trough, dither NONE, at `bits` (8 to 16). An RGBA16F scene rounds a value first, and a gabor's drawn extremes sit at or inside the nominal ones (its envelope, the pixel grid); the manual says so instead of modelling a pixel the caller did not name |
+| The codes: the drawn pixel, or the nominal extremes | Not measured: the output stage's arithmetic is checked against ysp/gfx.h | `ycol_output_code()` of the nominal peak and trough, dither NONE, at `bits` (8 to 16). An RGBA16F scene rounds a value first, and a gabor's drawn extremes sit at or inside the nominal ones (its envelope, the pixel grid); the manual says so instead of modeling a pixel the caller did not name |
 | A negative contrast | Not measured: ysp/gfx.h's contrast takes a sign, and a method may step through 0 | The opposite phase: the codes swap and `shown` is negated, exactly |
 
 ### Decisions: the bindings' enums
@@ -559,7 +559,7 @@ Tolerance: 1e-12.
 
 `test_color_gfx` built ysp/gfx.h's static calibration functions, from
 before they moved here, beside this header, and compared them (the
-laptop, 2026-10-06). The check was removed when ysp/gfx.h stopped having
+laptop; date not recorded). The check was removed when ysp/gfx.h stopped having
 its own calibration code.
 
 | Check | Measured |
@@ -578,7 +578,7 @@ ysp_gfx's full test on the Iris Xe (ANGLE D3D11), WARP and SwiftShader
 with a harness that folds every `ygfx_read_scene`, `_read_output` and
 `_read_target` result into an FNV-1a hash, and the compile checks, the
 video test and the color test with MSVC 19.44 (`/W4 /WX`) and MinGW gcc
-14.3 (C99, C11, C++17). The laptop, 2026-10-06.
+14.3 (C99, C11, C++17). The laptop; date not recorded.
 
 | Step | What changed | Result |
 |---|---|---|
@@ -691,11 +691,11 @@ Warnings as errors (MSVC `/W4 /WX`; gcc `-Wall -Wextra -Wpedantic
 
 | Toolchain | Builds | Runs | Date |
 |---|---|---|---|
-| MSVC 19.44 (VS 2022), CMake and Ninja, the whole tree, SDL3 3.4.0 | every target | ctest passes (ysp_gfx's GL test excluded there; it ran on the three renderers above) | 2026-10-06 |
-| MSVC 19.44, `cl` | the test in the default C dialect, the gfx test | pass | 2026-10-06 |
+| MSVC 19.44 (VS 2022), CMake and Ninja, the whole tree, SDL3 3.4.0 | every target | ctest passes (ysp_gfx's GL test excluded there; it ran on the three renderers above) | not recorded |
+| MSVC 19.44, `cl` | the test in the default C dialect, the gfx test | pass | not recorded |
 | MSVC 19.44 `/W4 /WX`; MinGW-w64 gcc `-std=c99` and `-std=c++17 -pedantic` | the test, and USAGE as C99 and C++17 | pass | 2026-10-10 |
-| MinGW-w64 gcc 14.3 | compile checks C99, C11, C++17, the macros as C++20, the test with `-DYCOL_API=static`, both examples, ysp_gfx's and ysp_video's compile checks and tests, gfx_gallery | pass; color_convert exits 0 | 2026-10-06 |
-| gcc 11.4 (WSL2), ASan and UBSan | the test, the gfx test | pass, no report | 2026-10-06 |
+| MinGW-w64 gcc 14.3 | compile checks C99, C11, C++17, the macros as C++20, the test with `-DYCOL_API=static`, both examples, ysp_gfx's and ysp_video's compile checks and tests, gfx_gallery | pass; color_convert exits 0 | not recorded |
+| gcc 11.4 (WSL2), ASan and UBSan | the test, the gfx test | pass, no report | not recorded |
 | gcc 13.3 (WSL2, Ubuntu 24.04) | the test at -O2 and under ASan and UBSan | pass, no report | 2026-10-06 |
 | gcc 13.3 and clang 18.1 (Ubuntu 24.04 container, the CI jobs' flags) | every target, ctest | pass | 2026-10-06 |
 | MinGW-w64 gcc 16.2 (MSYS2 MINGW64) | the MinGW CI job: every compile check and test | pass | 2026-10-06 |

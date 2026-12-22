@@ -378,25 +378,25 @@ was made. Rows are not deleted.
 | One core for overlaps, alpha and strokes | Not measured. The sweep removes overlaps, feeds the rasterizer, and strokes need it | A sweep over pieces monotone in x and y, with algebraic crossings ([The sweep](#the-sweep)) |
 | Overlap removal | Not measured. It makes exact-area coverage exact for every glyph and lets ysp/gfx.h trust the RESOLVED flag | `yol_resolve()`, on by default for curve sets (`keep_overlaps` turns it off) |
 | RESOLVED flag | Not measured. ysp/gfx.h does not verify it | Glyph flag bit 2 (`YGFX_CSET_RESOLVED`), set on every glyph the builder resolves, never with `keep_overlaps` |
-| Exact alpha by a direct exact sweep at each size | Resolve once, then accumulate: equal to the direct sweep to 3.8e-13 of full scale on 25,000 glyphs, and 3 to 4 times cheaper per size | Resolve once, then closed-form signed-area accumulation per pixel cell ([Exact alpha](#exact-alpha)) |
-| Stroke fold by half bands alone (the text probe's) | 186 wrong pixel centers on 30 of 400 random curves, against 0 with evolute elements | Nehab (2020): evolute elements where the curvature radius is below the half width ([Strokes](#strokes)) |
-| Cubics by a fitted conversion | Cut Source Han Sans JP's curves by 16 percent at best, under the 20 percent bar, and built sets 1.4 to 11 times slower ([A fitted cubic conversion, tried and deleted](#a-fitted-cubic-conversion-tried-and-deleted)) | Deleted. A uniform split with a proven bound |
+| Exact alpha by a direct exact sweep at each size | Resolve once, then accumulate: equal to the direct sweep to 3.8e-13 of full scale on 25,000 glyphs, and 3 to 4 times cheaper per size (machine not recorded) | Resolve once, then closed-form signed-area accumulation per pixel cell ([Exact alpha](#exact-alpha)) |
+| Stroke fold by half bands alone (the text probe's) | 186 wrong pixel centers on 30 of 400 random curves, against 0 with evolute elements (the test's exact references; deterministic, machine not recorded) | Nehab (2020): evolute elements where the curvature radius is below the half width ([Strokes](#strokes)) |
+| Cubics by a fitted conversion | Cut Source Han Sans JP's curves by 16 percent at best, under the 20 percent bar, and built sets 1.4 to 11 times slower (the laptop, gcc, under the lock; [A fitted cubic conversion, tried and deleted](#a-fitted-cubic-conversion-tried-and-deleted)) | Deleted. A uniform split with a proven bound |
 | No-pack layout | Not measured. Real text needs shaping, kerning and bidi: Skribidi | cmap and hmtx lookups only; examples/outline/font.c lays out a Latin label by advances |
 | Variable font instances | Not measured. gvar is about 300 lines, for when an experiment needs it | The default instance; an instance is refused by name |
 | New error code | Not measured. -11 is ysp/video.h's NOT_IMPLEMENTED | `YOL_ERR_NUMERIC` = -12 |
 | SVG subset | Not measured | Built after the font path, the tests, the bars and the stroke knobs ([SVG subset](#svg-subset)) |
 | Round joins and caps as whole disks | Sectors and band end lines through the segment's ends: 2.8 to 4.6 times fewer positions and crossings in the sweep; Segoe UI strokes 500 to 531 us a glyph down to 271 to 279 us (gcc, the Iris Xe laptop on AC, [Strokes, 0.08 em, round joins](#strokes-008-em-round-joins)) | The sector of the disk that no band covers, and band end lines split at the segment's ends. Exact for the round stroke |
-| Stroke knobs: every adjacent pair tested every strip, 64-quadratic disks, no cancelling | Segoe UI 1517 us a glyph, YaHei 8.7 ms; with each pair's crossings once, disks sized to the tolerance and exact reverse edges cancelled, 474 us and 2.3 ms (same section) | All three kept |
-| Sweep order kept from strip to strip (Bentley-Ottmann, binary-search placement) | More positions on Latin strokes, 1.2 to 1.3 times slower there, and no faster on CJK (same section) | Deleted. The pieces are sorted in each strip |
-| TrueType placement as fontTools has it (no shift) | Skribidi positions glyphs with HarfBuzz, which follows the TrueType rasterizer's phantom points. With the shift, every glyph of Arial (4651) and Times New Roman (4731) gives HarfBuzz 14.6.0's segments bit for bit ([Placement against HarfBuzz](#placement-against-harfbuzz); docs/layout_probe.md 4.1) | HarfBuzz's rule: the outline moves in x by the hmtx left side bearing minus the glyf xMin, or by the USE_MY_METRICS component's difference; CFF never moves |
-| The extremum copied into a piece's neighbors; a clamp of each run's control point | No test or mutant could see either ([The sweep](#the-sweep)) | Deleted |
-| Which x two neighbors on a strip's bottom line take when they meet | On 100 grids: out-of-order pairs only, 92 with the wrong area (worst 0.19); also pairs in order within \|dx/dy\| eps_y, 37 wrong (worst 1.2e-9); only pairs within \|dx/dy\| eps_y, 54 refused; the kept rule, none refused, area within 2.8e-16 ([The reconciling](#the-reconciling)) | Any inversion, and pairs within the x uncertainty, meet; the piece that goes on keeps its x, else the one with the smaller uncertainty |
+| Stroke knobs: every adjacent pair tested every strip, 64-quadratic disks, no cancelling | Segoe UI 1517 us a glyph, YaHei 8.7 ms; with each pair's crossings once, disks sized to the tolerance and exact reverse edges cancelled, 474 us and 2.3 ms (the laptop, gcc, AC, under the lock; same section) | All three kept |
+| Sweep order kept from strip to strip (Bentley-Ottmann, binary-search placement) | More positions on Latin strokes, 1.2 to 1.3 times slower there, and no faster on CJK (the laptop, gcc, AC, under the lock; same section) | Deleted. The pieces are sorted in each strip |
+| TrueType placement as fontTools has it (no shift) | Skribidi positions glyphs with HarfBuzz, which follows the TrueType rasterizer's phantom points. With the shift, every glyph of Arial (4651) and Times New Roman (4731) gives HarfBuzz 14.6.0's segments bit for bit (MinGW gcc 16.1 on the laptop and gcc 11.4 in its WSL2, 2026-10-07; [Placement against HarfBuzz](#placement-against-harfbuzz); docs/layout_probe.md 4.1) | HarfBuzz's rule: the outline moves in x by the hmtx left side bearing minus the glyf xMin, or by the USE_MY_METRICS component's difference; CFF never moves |
+| The extremum copied into a piece's neighbors; a clamp of each run's control point | Not measured: no test or mutant could see either ([The sweep](#the-sweep)) | Deleted |
+| Which x two neighbors on a strip's bottom line take when they meet | On 100 grids: out-of-order pairs only, 92 with the wrong area (worst 0.19); also pairs in order within \|dx/dy\| eps_y, 37 wrong (worst 1.2e-9); only pairs within \|dx/dy\| eps_y, 54 refused; the kept rule, none refused, area within 2.8e-16 (machine not recorded; [The reconciling](#the-reconciling)) | Any inversion, and pairs within the x uncertainty, meet; the piece that goes on keeps its x, else the one with the smaller uncertainty |
 | Both x uncertainties for every adjacent pair | Stroking every Segoe UI glyph: 7.9 million pairs a font, strokes 12 to 21 percent slower than with no reconciling; with a bound per piece (`yol__xt()`), 0.53 million pairs and 2 to 12 percent (MinGW gcc 16.1 -O2, the Windows 11 laptop on AC, [Cost of the x reconciling](#cost-of-the-x-reconciling)) | A bound per piece, computed once |
-| A pragma for gcc 11.4's `-Wmaybe-uninitialized` on a CFF DICT operand | Only gcc 11.4 at -O1 warns; MinGW gcc 16.1 and clang 11 do not ([gcc 11 at -O1: the warning](#gcc-11-at--o1-the-warning)) | No pragma: the number reader writes 0 first, one store a number |
+| A pragma for gcc 11.4's `-Wmaybe-uninitialized` on a CFF DICT operand | Only gcc 11.4 at -O1 warns; MinGW gcc 16.1 and clang 11 do not (the laptop and its WSL2; [gcc 11 at -O1: the warning](#gcc-11-at--o1-the-warning)) | No pragma: the number reader writes 0 first, one store a number |
 | `values` after `offset` in `yol_param`, or `offset` moved to the end | Not measured. A reader by field name does not see the order | After `offset` ([Enum values in the parameter tables](#enum-values-in-the-parameter-tables)) |
-| The phase-1 design's timings | Taken on battery, under load, without the lock | Void; the tables of [Cost](#cost) replace them |
-| Fix the resolve for edges a few ulps from horizontal, or blame the caller's casts | With the start rounded to float and the other corners not, the test glyph fails the same way under gcc 11.4 -O0 and -O2 and clang 11.1 -O3 (the laptop's WSL2, 2026-10-11) | The header's fault: the path is valid. `yol__order_xb()` reconciles the xs on each strip's bottom line ([Edges a few ulps from horizontal](#edges-a-few-ulps-from-horizontal)) |
-| Set the feature-test macro in ysp/outline.h, which needs none of it | Without it, `test_gfx` does not compile with gcc 11.4 or clang 11 under `-std=c11` (the laptop's WSL2, Ubuntu 22.04, 2026-10-11) | Set it, as ysp/rt.h, ysp/trials.h and ysp/pack.h do ([The feature-test macro](#the-feature-test-macro)) |
+| The phase-1 design's timings | Not measured under the lock: they were taken on battery, under load | Void; the tables of [Cost](#cost) replace them |
+| Fix the resolve for edges a few ulps from horizontal, or blame the caller's casts | With the start rounded to float and the other corners not, the test glyph fails the same way under gcc 11.4 -O0 and -O2 and clang 11.1 -O3 (the laptop's WSL2; git dates the change 2026-10-11) | The header's fault: the path is valid. `yol__order_xb()` reconciles the xs on each strip's bottom line ([Edges a few ulps from horizontal](#edges-a-few-ulps-from-horizontal)) |
+| Set the feature-test macro in ysp/outline.h, which needs none of it | Without it, `test_gfx` does not compile with gcc 11.4 or clang 11 under `-std=c11` (the laptop's WSL2, Ubuntu 22.04; git dates the change 2026-10-11) | Set it, as ysp/rt.h, ysp/trials.h and ysp/pack.h do ([The feature-test macro](#the-feature-test-macro)) |
 | A generic message for a call that fails without one: a wrapper, or a message at each return | Not measured: the wrapper costs one compare per call; snprintf runs only on failure | A wrapper on each public call that writes "<call>: <code's text>" only when the call wrote nothing ([Open, close and messages](#open-close-and-messages)) |
 | Paint records for color glyphs: a second texture, or texels in the set's own texel texture | Not measured: a second texture needs a second sampler for each run | Texels that no glyph references, appended by `yol_cset_add_texels()`; the format version is 1 ([Texels no glyph references](#texels-no-glyph-references)) |
 
@@ -409,7 +409,11 @@ measurement lock taken by the shared guard (no compiler or test process,
 CPU load at most 20 percent), rows interleaved, the median of 3 rounds;
 `examples/outline/bench.c`; 2026-10-07. Two numbers are gcc 16.1 -O2 and
 MSVC 19.44 /O2, in that order, run one after the other. A row of an
-earlier build says what that build did differently.
+earlier build says what that build did differently. Every table here
+comes from a build without the x reconciling
+([The reconciling](#the-reconciling)); with it, strokes are 2 to 12
+percent slower, and the set rows stay within their run-to-run spread of
+about 10 percent ([Cost of the x reconciling](#cost-of-the-x-reconciling)).
 
 #### Curve sets
 
@@ -516,13 +520,12 @@ font; a bound per piece, computed once (`yol__xt()`: a monotone
 quadratic's |dx/dy| is largest at an end), leaves 0.53 million.
 
 `examples/outline/bench.c`, MinGW-w64 gcc 16.1 -O2, the laptop on AC
-under the guard, 3 rounds a run, runs interleaved, us a glyph,
-2026-10-11. "Earlier build": the build before the reconciling. "Off": the
+under the guard, 3 rounds a run, runs interleaved, us a glyph; git
+dates the change 2026-10-11. "Earlier build": the build before the reconciling. "Off": the
 build with it, the reconciling disabled.
 
 | Row | Earlier build | With the reconciling | Off |
 |---|---|---|---|
-
 | Segoe UI set, resolved | 22.9, 22.9 | 24.1, 24.5 | 35.7, 22.9 |
 | Nirmala UI set, resolved | 84.8, 92.5 | 94.5, 103.4 | 90.9, 87.1 |
 | Microsoft YaHei set, resolved | 57.6, 60.9 | 62.0, 63.1 | 58.7, 60.3 |
@@ -540,7 +543,8 @@ pair, the strokes are 12 to 21 percent slower (Segoe UI 336, 351; YaHei
 ### Edges a few ulps from horizontal: the rules tried
 
 Which x two neighbors take when they meet on a strip's bottom line, on
-the test's 100 grids (the laptop's WSL2, gcc 11.4, 2026-10-11):
+the test's 100 grids (machine not recorded; git dates the change
+2026-10-11):
 
 | Tried | Result on the 100 grids |
 |---|---|
@@ -555,7 +559,8 @@ On Ubuntu 22.04's gcc 11.4 (the laptop's WSL2, the `linux` preset,
 Release, -O3), `test_gfx` failed on a build without the reconciling:
 "outline.h set: resolve: the boundary does not close at (0.27,
 -0.64999998271465298)". clang 11.1 on the same machine, MSVC 19.44,
-MinGW-w64 gcc 16.1 and CI's gcc passed. 2026-10-11.
+MinGW-w64 gcc 16.1 and CI's gcc passed. Git dates the change
+2026-10-11.
 
 Measured, with the test's glyph set alone in a small program
 (`resolve` of the 12 test glyphs, as `cs_ol_build()` builds them):
@@ -593,7 +598,7 @@ clang 11.1 -O3.
 The compile checks and `outline_test.c` did not build with Ubuntu
 22.04's gcc 11.4 at -O1 with the CI warning set (`-Wall -Wextra
 -Wpedantic -Wshadow -Wfloat-conversion -Werror`), before the reader
-wrote 0 first (2026-10-22):
+wrote 0 first (git dates the change 2026-10-22):
 
     include/ysp/outline.h:1465:21: error: 'v' may be used uninitialized
     in this function [-Werror=maybe-uninitialized]
@@ -676,6 +681,6 @@ does not move them.
 | MinGW-w64 gcc 16.1 `-Wall -Wextra -Wpedantic -Wshadow -Werror`, C99, C11 and C++17 | the test passes | 2026-10-07 |
 | gcc 11.4 (WSL2) under ASan and UBSan | the test passes, no report (12 s) | 2026-10-07 |
 | MSVC 19.44 `/W4 /WX`; MinGW-w64 gcc `-std=c99` and `-std=c++17 -pedantic` | the test, and USAGE, with the open, close and messages | 2026-10-10 |
-| gcc 11.4 (WSL2), the whole tree, Debug with `-O1` | builds and passes ctest | 2026-10-22 |
+| gcc 11.4 (WSL2), the whole tree, Debug with `-O1` | builds and passes ctest | 2026-10-22 (from git) |
 
 The test takes 8 s (Release).

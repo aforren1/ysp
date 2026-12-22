@@ -14,7 +14,8 @@
 #
 # MOVIE is PsychoPy's psychopy/demos/coder/stimuli/jwpIntro.mp4 (the clip
 # of docs/pack.md, "Readers against other readers"). The tool adds
-# info=0 for libx265 and -flags +bitexact -dct int -idct simple for mpeg1video itself (2026-10-20);
+# info=0 for libx265 and -flags +bitexact -dct int -idct simple for
+# mpeg1video itself;
 # libx264 rebuilds the same only on a CPU with the same SIMD path.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

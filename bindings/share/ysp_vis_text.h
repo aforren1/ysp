@@ -28,7 +28,7 @@
  * MEMORY. Making fonts and texts, and laying out (a change of text, size,
  * width, ...), allocate: setup, between frames. Drawing a text allocates
  * nothing; a layout of the same text again grows nothing in the glue
- * (Skribidi allocates inside each layout: docs/layout.md, Cost).
+ * (Skribidi allocates inside each layout: docs/layout.md, Costs).
  *
  * Public domain / MIT-0, as the headers.
  */

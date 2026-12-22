@@ -313,16 +313,16 @@ decision. Rows are not deleted.
 | A geometric lifetime (Psychtoolbox's `f_kill`) | Not measured: it is defined per update, not per second, so a dropped frame or another refresh rate changes the lifetime | Not built. The manual says how to approximate DotDemo (a fixed lifetime of 1 / f_kill frames under CLOCK_FRAMES has the same mean, not the same distribution) |
 | The generator | Not measured: frozen noise across coherence levels is an experimental need (reverse correlation and motion energy analyses reuse a noise sequence) | Counter-based: Philox4x32-10 ([The generator](#the-generator)) |
 | A float-state variant | Not measured: the integer core is decided on portability ([Why the state is integers](#why-the-state-is-integers)) | Not built |
-| Faster Philox: four chains interleaved, or SSE2 with four lanes | 10,000 calls: 132 us and 80 us against 83 us one call at a time (MSVC), SSE2 106 against 101 us (gcc); no gain past the run-to-run spread. The laptop, AC, median of 400 runs, 2026-10-06 ([The generator: cost](#the-generator-cost)) | Removed |
-| Wraps that are not density-preserving: p -> -p, re-entry at a uniform point of the edge, half the chord | The density test (chi-square at p = 1e-7; WRAP over 36 configurations gives 0.42 to 0.79 of the critical value, MinGW gcc 16.1 -O2) fails each one ([Edges and density](#edges-and-density), [The test's statistics](#the-tests-statistics)) | Rejected |
-| The sine and cosine of a DIRECTION noise dot: kept (8 bytes a dot) or computed on each update | 10,000 dots of SAME DIRECTION, 176 and 189 us computed, 136 us kept (MSVC, the laptop, interleaved runs, 2026-10-06; [Cost](#cost)) | Kept |
+| Faster Philox: four chains interleaved, or SSE2 with four lanes | 10,000 calls: 132 us and 80 us against 83 us one call at a time (MSVC), SSE2 106 against 101 us (gcc); no gain past the run-to-run spread. The laptop, AC, median of 400 runs; date not recorded ([The generator: cost](#the-generator-cost)) | Removed |
+| Wraps that are not density-preserving: p -> -p, re-entry at a uniform point of the edge, half the chord | The density test (chi-square at p = 1e-7; WRAP over 36 configurations gives 0.42 to 0.79 of the critical value, MinGW gcc 16.1 -O2 on the laptop) fails each one ([Edges and density](#edges-and-density), [The test's statistics](#the-tests-statistics)) | Rejected |
+| The sine and cosine of a DIRECTION noise dot: kept (8 bytes a dot) or computed on each update | 10,000 dots of SAME DIRECTION, 176 and 189 us computed, 136 us kept (MSVC, the laptop, interleaved runs; date not recorded; [Cost](#cost)) | Kept |
 | Copy a radix digit that every candidate shares | LL at 10,000 dots, 479 to 591 us with the copy (session A), 275 to 314 us without (session B) (MSVC, the laptop, 2026-10-06; [Cost](#cost)) | Not copied |
-| The lifetime as float seconds or int64 ns | A float 0.3 s gives L = 300,000,012 ns. 0 of 19,500 lives were off the frame count with either form (MinGW gcc 16.1, 2026-10-10; [Lifetimes on the frame grid](#lifetimes-on-the-frame-grid)), so the rules and digests are the same for the same L | `lifetime_ns` ([Lifetime in ns, open and messages](#lifetime-in-ns-open-and-messages)) |
+| The lifetime as float seconds or int64 ns | A float 0.3 s gives L = 300,000,012 ns. 0 of 19,500 lives were off the frame count with either form (MinGW gcc 16.1, the laptop, 2026-10-10; [Lifetimes on the frame grid](#lifetimes-on-the-frame-grid)), so the rules and digests are the same for the same L | `lifetime_ns` ([Lifetime in ns, open and messages](#lifetime-in-ns-open-and-messages)) |
 | `yrdk_out.age_s` as int64 ns or float seconds | Not measured: an `int64_t` per dot would double the per-dot stream to the GPU, and a shader has no 64-bit integers | Float seconds, the one time of the header that is not `int64_t` ns; its name says the unit |
 | MN's edge: dotsX's re-entry on a random point of one edge, or WRAP | Not measured: WRAP keeps the density uniform ([Edges and density](#edges-and-density)) | MN keeps dotsX's algorithm (Bernoulli, POSITION noise, 3 sets) with WRAP |
-| REPLOT, which is not density-preserving | A gradient of almost 3 to 1 along the motion at coherence 0.5 ([REPLOT's density profile](#replots-density-profile)) | Kept, to replicate PsychoPy and Psychtoolbox |
+| REPLOT, which is not density-preserving | A gradient of almost 3 to 1 along the motion at coherence 0.5 (MinGW gcc 16.1 -O2, the laptop, fixed seeds; [REPLOT's density profile](#replots-density-profile)) | Kept, to replicate PsychoPy and Psychtoolbox |
 | Times in the bindings: integer ns or seconds | Not measured: every binding takes seconds (docs/bindings.md), and a replay is exact only if each ns is | Seconds, with the exact ns beside them in the step rows; 2^23 s and over refused |
-| Seconds to ns: `llround(t * 1e9)`, or the exact product rounded with `fma()` | `llround(t * 1e9)` missed by 1 ns on 626 of 20,000 random ns between 2^51 and 2^52 (26 to 52 days) and on none between 10^14 and 10^15 (machine not recorded) | The exact product, with `fma()` |
+| Seconds to ns: `llround(t * 1e9)`, or the exact product rounded with `fma()` | `llround(t * 1e9)` missed by 1 ns on 626 of 20,000 random ns between 2^51 and 2^52 (26 to 52 days) and on none between 10^14 and 10^15 (the laptop; date not recorded) | The exact product, with `fma()` |
 | Flat constants (`MN`, `RECT`, `NOISE_WALK`, `CLOCK_FRAMES`, `EV_SIGNAL`, ...; MEX `'constants'`'s fields of the same names) and a name-or-number form of each enum argument | Not measured: one spelling per argument ([bindings.md](bindings.md), "One way: enums") | Not kept. One class per set (Python), one lower-case name (MEX) |
 
 ## Measurements
@@ -403,7 +403,8 @@ says how often a frame is late.
 
 ### The generator: cost
 
-Per 32-bit word (`rdk_bench`, session A, the laptop on AC, 2026-10-06):
+Per 32-bit word (`rdk_bench`, one session, the laptop on AC; date not
+recorded):
 
 | Generator | MSVC 19.44 /O2 | MinGW gcc 16.1 -O2 |
 |---|---|---|
@@ -411,7 +412,7 @@ Per 32-bit word (`rdk_bench`, session A, the laptop on AC, 2026-10-06):
 | squares32, one word | 3.6 ns | 2.1 ns |
 
 Two faster forms of Philox (10,000 calls, median of 400 runs, AC, the
-lock held, 2026-10-06):
+lock held; the laptop; date not recorded):
 
 | Form | MSVC | gcc |
 |---|---|---|
@@ -486,7 +487,7 @@ frame count in every case, with either form (MinGW gcc 16.1, the laptop,
 `bindings/python/ysp_rdk/tests/test_rdk.py`, on the platforms in
 [Platforms](#platforms):
 
-| Check | Result (Windows, Linux) |
+| Check | Result |
 |---|---|
 | the 8 golden digests, by updates in Python and by `replay()` and `trajectory()` | equal to the C test's and `rdk_ref.py`'s |
 | a trial logged by the C header (`tests/c_trial.bin`, written by `tests/make_c_trial.c`; LL, a rect, a lifetime, changing coherence, direction and negative speed, jittered onsets and a drop; MSVC and MinGW write the same bytes) replayed by `trajectory()` | x, y, direction and signal equal bit for bit on all 150 updates; the digest equal |
@@ -494,6 +495,10 @@ frame count in every case, with either form (MinGW gcc 16.1, the laptop,
 | seconds in, ns out: 6,584 ns values from 0 to 2^23 s, near 10^14 ns among them, given as `ns / 1e9`; a live run logged and replayed at 10^9 and 10^14 ns | every ns exact; the same digest and positions; `Field.last.ns` equal to the time given |
 | frozen noise, coherence 0.2 and 0.55, three noise rules | the signal sets nested; a dot that is noise in both lands on the same point (POSITION) or takes the same direction (WALK, DIRECTION) |
 | snapshot and restore, outputs, the enum classes and their refusals, the refusals | as the header |
+
+The Linux desktop run (CPython 3.12, gcc 12, 2026-12-14) covers every
+row. The Windows run (CPython 3.14.3, MSVC, 2026-10-11) covers every row
+but the enum classes and their refusals.
 
 ### The MEX test
 
@@ -508,16 +513,20 @@ frame count in every case, with either form (MinGW gcc 16.1, the laptop,
 | an enum as a number, an unknown name, a name in any case; `'constants'` | refused (`ysp_rdk:arg`); the same field; `Event` only |
 | `functionSignatures.json` | its 21 commands exist; the `'set'` names are the ones the MEX takes |
 
+The Linux desktop run (MATLAB R2024a with gcc and Octave 7.3,
+2026-12-14) covers every row. The Windows run (MATLAB R2023a and Octave
+10.1, 2026-10-25) covers the first four rows only.
+
 ### Platforms
 
 Warnings as errors throughout.
 
 | Toolchain | What | Result | Date |
 |---|---|---|---|
-| MSVC 19.44 `/W4 /WX`: the default C dialect, C11 and C++17, the test as C++17 | the header, `rdk_test.c` | golden digests equal | 2026-10-06 |
-| MinGW-w64 gcc 16.1 `-Wall -Wextra -Wpedantic -Wshadow`: C99, C11, C++17, the test as C++17 | the header, `rdk_test.c` | golden digests equal | 2026-10-06 |
-| WSL gcc 11.4: C99, C11, C++17; the test under ASan and UBSan, at -O2, -O3 -march=native and -Ofast -march=native | the header, `rdk_test.c` | the same digests | 2026-10-06 |
-| `tests/compare/rdk_ref.py` | the Python model | the same digests | 2026-10-06 |
+| MSVC 19.44 `/W4 /WX`: the default C dialect, C11 and C++17, the test as C++17 | the header, `rdk_test.c` | golden digests equal | not recorded |
+| MinGW-w64 gcc 16.1 `-Wall -Wextra -Wpedantic -Wshadow`: C99, C11, C++17, the test as C++17 | the header, `rdk_test.c` | golden digests equal | not recorded |
+| WSL gcc 11.4: C99, C11, C++17; the test under ASan and UBSan, at -O2, -O3 -march=native and -Ofast -march=native | the header, `rdk_test.c` | the same digests | not recorded |
+| `tests/compare/rdk_ref.py` | the Python model | the same digests | not recorded |
 | MinGW-w64 gcc 16.1 and MSVC 19.44 | `rdk_test.c` with close and the messages; `tests/make_c_trial.c` writes the committed `tests/c_trial.bin`; the USAGE blocks as C99 and C++17 | pass; the same bytes | 2026-10-10 |
 | `ysp-rdk`, CPython 3.12, gcc 12, the Linux desktop | `test_rdk.py`; the stub checked by stubtest | pass | 2026-12-14 |
 | `ysp-rdk`, CPython 3.14.3, MSVC, Windows | `test_rdk.py` with times in seconds | pass | 2026-10-11 |

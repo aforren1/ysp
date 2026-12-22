@@ -212,7 +212,8 @@ byte-by-byte loads ("Measurements").
 
 MSVC compiles the byte-by-byte 64-bit load as eight loads, which the pack
 reader found first (docs/pack.md, "Decisions: the container and the
-reader"). So under `_MSC_VER` the loads are `memcpy`: `yvid_xxh64()` on 1 GiB in memory runs at 11.87 and 14.11 GB/s
+reader"). So under `_MSC_VER` the loads are `memcpy`: `yvid_xxh64()` on
+1 GiB in memory runs at 11.87 and 14.11 GB/s
 against 5.93 and 6.32 GB/s with byte loads (medians of 9, two interleaved
 rounds, the measurement lock, MSVC 19.44 `/O2`); MinGW gcc 16.1 `-O2`
 runs at 13.04 to 13.64 GB/s with either code. The hashes are the same

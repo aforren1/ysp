@@ -96,7 +96,7 @@ ctest --test-dir build -R layout
 
 ## Pinning and update policy
 
-From layout_probe.md 7:
+Adapted from the policy that layout_probe.md 7 proposes:
 
 1. Skribidi's sources at a commit, the bidi fix as a named patch file, no
    FetchContent, the same build on MSVC, MinGW and emcc.
@@ -769,6 +769,20 @@ a glyph as a damaged font.
 
 ## Known issues
 
+### Faults the local patches fix
+
+- Emoji dropped without a trace (no emoji font: no glyph 0, `n_missing`
+  0): [Patch 0004](#patch-0004-a-run-whose-family-has-no-font).
+- A right-to-left override before Devanagari (clusters out of order, an
+  assert or a cluster with no text):
+  [Patch 0007](#patch-0007-cluster-values-out-of-order).
+- A line-end space of an RTL run kept inside the line, and early line
+  breaks: [Patch 0002](#patch-0002-rule-l1-per-line).
+- Faults of the editor on empty texts and at a text's ends:
+  [Patch 0008](#patch-0008-the-editor-at-its-texts-edges).
+- End past the LF on each line but the first:
+  [Patch 0009](#patch-0009-end-on-each-line-but-the-first).
+
 ### At a soft wrap, the caret after End counts as on the next line
 
 This is the same in each paragraph, with or without patch 0009. On a
@@ -864,10 +878,10 @@ Measurements section has the full runs.
 | Fall back for Common and Inherited codepoints only, or for every cluster none of the script's fonts has | With and without patch 0003, all 492 layouts with no glyph 0 are byte-identical (the Linux desktop, its fonts, 2026-11-18; [Patch 0003: outputs that changed](#patch-0003-outputs-that-changed)) | Every such cluster. A letter the script's font lacks (a rare letter, a font made for a test) is the same fault: glyph 0 while a font in the list has it. Browsers fall back for any character. The pack tool's message can then say "no font in the list maps" and be true |
 | The unit of a fallback: the codepoint, or the grapheme cluster | Not measured: shaped in another font than its base, a mark is placed without the base | The grapheme cluster, else the codepoint. If the base is in the run's font and only a fallback font has the mark, the whole cluster moves to that font (the run is split at the cluster's start). If no font has the whole cluster, the codepoint alone moves, as Skribidi does between two fonts of one script |
 | Where to split a fallback run | Not measured: a fallback run that keeps the script run's script, direction and bidi level leaves bidi reordering and the cluster map unchanged | At the cluster's ends, inside the script run and the bidi run. Digits in RTL text have their own bidi level and run; punctuation at level 1 (", " in "שלום 12:30, 4.5%") is shaped RTL in the fallback font, so HarfBuzz mirrors what needs it |
-| Line metrics: the script's font, or each run's own font | In `test_layout`'s written fonts, a line that uses the fallback font has 90 and 30 units against the script font's 80 and 20 | Each run's own font, as Skribidi does unpatched: a line takes the extremes of its runs' fonts, as browsers do for `line-height: normal`. A line that uses no fallback keeps its metrics. Noto Sans and Noto Sans Hebrew have the same metrics, so Hebrew text with Latin digits does not move |
+| Line metrics: the script's font, or each run's own font | Not measured: the metrics of `test_layout`'s written fonts give a line that uses the fallback font 90 and 30 units against the script font's 80 and 20 | Each run's own font, as Skribidi does unpatched: a line takes the extremes of its runs' fonts, as browsers do for `line-height: normal`. A line that uses no fallback keeps its metrics. Noto Sans and Noto Sans Hebrew have the same metrics, so Hebrew text with Latin digits does not move |
 | Baseline: shared, or per font | Not measured: one baseline is what a reader expects in one line | Shared: every run sits on the layout's baseline (alphabetic by default); the fallback run's baseline set is the fallback font's for the run's script |
 | The fallback helper inlined into the font split loop, or out of line | Inlined, the DejaVu Sans paragraph took 0.4 to 0.7 us (0.5 to 0.8 %) more in every pair; out of line, within the run-to-run spread (the Linux desktop, gcc 12.2 `-O3`, pinned to P-core CPU 4, 2026-11-18; [The fallback's cost](#the-fallbacks-cost)) | Out of line, and a lookup only for codepoints the script's fonts lack |
-| The glue lists glyph-0 characters inside its conversion loop, or in a second pass | Inside the loop: 1 % of the DejaVu Sans paragraph (same conditions) | A second pass, only when a glyph is 0 |
+| The glue lists glyph-0 characters inside its conversion loop, or in a second pass | Inside the loop: 1 % of the DejaVu Sans paragraph (the Linux desktop, gcc 12.2 `-O3`, pinned to P-core CPU 4, 2026-11-18) | A second pass, only when a glyph is 0 |
 | Where a run whose family has no font goes (patch 0004) | Not measured: unpatched, Skribidi skips the run and the text vanishes with no glyph 0 | In the other family (emoji runs in the text family, text runs in the emoji family); the fallback looks in the run's family, then the other; in each, the first font in the order added wins, so the result depends on the list only |
 
 ### Decisions: emoji and color glyphs
@@ -875,7 +889,7 @@ Measurements section has the full runs.
 | Option | Measured | Decision |
 |---|---|---|
 | Color glyph forms: COLR, CBDT, sbix, SVG | Not measured here: [emoji_colr_survey.md](emoji_colr_survey.md), "Decisions" | COLR fonts go in Skribidi's emoji family and are flattened into layers; a font whose color glyphs are CBDT, sbix or SVG with no COLR is refused by name, with the advice to use Twemoji |
-| The default emoji font | Twemoji Mozilla v0.7.0: 3,689 color glyphs, 0 refused, 33,179 layers, no layer glyph of its own, and the smallest pack of the fonts measured (pack.md, "Color glyphs: packs") | Twemoji Mozilla v0.7.0, fetched by `tools/fetch_twemoji.py` and checked by SHA-256; not in the repository, which keeps third-party binaries out. Nothing picks it without being asked |
+| The default emoji font | Twemoji Mozilla v0.7.0: 3,689 color glyphs, 0 refused, 33,179 layers, no layer glyph of its own, and the smallest pack of the fonts measured (the Linux desktop, gcc 12.2, 2026-11-18; pack.md, "Color glyphs: the fonts" and "Color glyphs: packs") | Twemoji Mozilla v0.7.0, fetched by `tools/fetch_twemoji.py` and checked by SHA-256; not in the repository, which keeps third-party binaries out. Nothing picks it without being asked |
 | Blend layers in linear light, or in sRGB-encoded values as browsers do | Not measured: translucent layers and the antialiased edges between layers differ from Chrome and Firefox; opaque interiors and the stops' own colors match | Linear light, as everything in `ysp/gfx.h` |
 
 ### Decisions: the editor and its patches
@@ -897,7 +911,8 @@ alone on a quiet machine.
 
 ### Costs
 
-`tests/layout/layout_bench.c` (target `layout_bench`), patched Skribidi,
+`tests/layout/layout_bench.c` (target `layout_bench`), Skribidi with
+patch 0001 only (no other local patch),
 on the probe's laptop (i7-1360P, AC), under the shared measurement lock at
 11 % load, 2026-10-07. Medians of 3 interleaved rounds, each the median of
 at least 0.3 s of calls; microseconds per call. "Layout" is one
@@ -1016,7 +1031,9 @@ The corpus and its Chromium reference follow the probe's method
 - `tests/layout/corpus_ref.txt`: Edge 154.0.4258.62, each item's font hash,
   glyph ids in visual order and positions in font units.
 
-Result, patched Skribidi, the same on MSVC, MinGW and emcc (node):
+Result, Skribidi with patch 0001 only (no other local patch), the same
+on MSVC, MinGW and emcc (node); `test_layout` part 3 checks the same
+result with all nine patches:
 
 | Item | Font | Glyphs | Ids | d, font units |
 |---|---|---|---|---|
@@ -1183,8 +1200,10 @@ On the Linux desktop, gcc 12, HarfBuzz 14.6.0, 2026-11-18:
 
 ### Platforms
 
-On the laptop, 2026-10-07: MSVC 19.44 (`/W4 /WX`), MinGW-w64 gcc 16.1
-(`-Wall -Wextra -Wpedantic -Wshadow -Werror`) and emcc 6.0.10 (Docker
-`emscripten/emsdk:6.0.10`, the test under node). The test passes on all
-three, with the same corpus result.
+| Machine and toolchain | What ran | Result | Date |
+|---|---|---|---|
+| The laptop: MSVC 19.44 (`/W4 /WX`), MinGW-w64 gcc 16.1 (`-Wall -Wextra -Wpedantic -Wshadow -Werror`), emcc 6.0.10 (Docker `emscripten/emsdk:6.0.10`, under node) | `test_layout` with patch 0001 | pass on all three, the same corpus result | 2026-10-07 |
+| MSVC 19.44 and MinGW gcc 16.1 (the laptop), Linux gcc 13.3 (machine not recorded), emcc 6.0.10 | `test_layout` with patches 0001 and 0002 (the editing checks) on all four; Skribidi's own unit tests on all but emcc | pass, the same result on each | not recorded |
+| The Linux desktop: gcc 12.2, Release, the Debian Noto fonts | `test_layout`, `test_layout_editor`, the fuzz seeds | pass | 2026-11-18 and 2026-11-19 |
+| The Linux desktop: gcc 12.2, the sanitizers tree (Debug, ASan and UBSan, `setarch -R`) | `test_layout_editor`, `layout_fuzz`, `colr_fuzz` | pass, no report | 2026-11-18 and 2026-11-19 |
 
