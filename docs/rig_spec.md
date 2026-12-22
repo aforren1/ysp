@@ -1329,7 +1329,7 @@ Details, versions and measurements per header are in
 | 1. `ysp/rt.h` | Done, v0.11.0 (macOS: the clock is `mach_absolute_time()`; Linux: SCHED_FIFO under an `rtprio` grant; v0.11.0: `yrt_real_sleep_until()`, a wait on the real counter while the clock is virtual). |
 | 2. `ysp/timeline.h` | Done for now, v0.9.1. Since v0.4.0: trigger channels (`ytl_trigger_ch()`), parameter tables for the ops and the desc, `ytl_seq_at()` (v0.8.2), periodic segments and slot values for frequency tagging (`ytl_periodic()`, `ytl_value_at()`, v0.9.0). |
 | 3. `ysp/screen.h` | v0.21.0. On Windows: DXGI_FLIP and COMPOSITION, the window thread (on by default for native Windows), flip records, the abort and the panic, the web backend (v0.7.0). On Linux X11: GLX with OML target vblanks and Present events (GLX_OML, v0.17.0, section 16.4); one X screen per process; raw mice (v0.18.0) and the kernel's key times (v0.19.0) from evdev. macOS: METAL (v0.11.0 to v0.16.1: tier 2 for a shown flip from the probe's timing session, the period from CADisplayLink, variable refresh and macOS older than 14 refused, NSEvent.timestamp for keys and buttons, the panic, raw mice, the gamma table, the code risk; docs/screen_macos_probe.md). The extension phase in the flip record (v0.20.0); PROPixx sub-frames (v0.21.0). Wayland is a stub. No photodiode run. |
-| 4. `ysp/audio.h` | v0.9.1 (documentation only after v0.9.0). On WASAPI: onsets from a fit of device positions, tier 2, streams, WAV, capture. On CoreAudio (v0.8.0, one Mac, 2026-11-05): reports from the HAL's render time stamps, hog mode, the driver stack in the describe line; tier 3; timed on the built-in speakers and HDMI (docs/audio.md, "CoreAudio (v0.8.0)"; the HDMI claim ends at the link). On Linux: ALSA exclusive on a card's hw: device (AUTO there) and PulseAudio, output and capture, tier 3. No line-in run. |
+| 4. `ysp/audio.h` | v0.9.1 (documentation only after v0.9.0). On WASAPI: onsets from a fit of device positions, tier 2, streams, WAV, capture. On CoreAudio (v0.8.0, one Mac, 2026-11-05): reports from the HAL's render time stamps, hog mode, the driver stack in the describe line; tier 3; timed on the built-in speakers and HDMI (docs/audio.md, "CoreAudio"; the HDMI claim ends at the link). On Linux: ALSA exclusive on a card's hw: device (AUTO there) and PulseAudio, output and capture, tier 3. No line-in run. |
 | 5. `ysp/gfx.h` | v0.23.1: stimuli, curve runs (text and artwork), batched text runs, parameter tables, frame capture, centimeters as units (v0.20.0), bottom-up imports for a renderer extension (v0.21.0), color glyphs (v0.22.0), PROPixx sub-frames with M16 and C48 output (v0.23.0). Open items in docs/gfx.md "Next". |
 | 6. `ysp/video.h` | v0.8.0: Media Foundation, AVFoundation with VideoToolbox (macOS; decode, open and seek timed on an M2), FFmpeg on Linux (opt-in: VAAPI or software, loaded at run time) and pl_mpeg, the soundtrack on audio streams, UTF-8 paths, error codes. On Linux X11 it runs on GLX_OML. Not built: capture. |
 | Also built | `ysp/outline.h` v0.5.0, `ysp/rdk.h` v0.3.1, `ysp/color.h` v0.4.1, `ysp/trials.h` v0.8.1, `ysp/table.h` v0.3.1, `ysp/dataset.h` v0.4.0, `ysp/json.h` v0.2.1, `ysp/stair.h` v0.3.0, `ysp/quest.h` v0.7.0, `ysp/aep.h` v0.17.0, `ysp/pack.h` v0.5.0 (pack formats 1 and 2) and the pack tool v0.11.0. The device headers of docs/devices_spec.md: `ysp/input.h` v0.7.0, `ysp/response.h` v0.9.0, `ysp/box.h` v0.3.1, `ysp/device.h` v0.6.0, `ysp/rigfile.h` v0.10.0, `ysp/serial.h` v0.7.1, `ysp/parallel.h` v0.4.1, `ysp/net.h` v0.4.0, `ysp/eye.h` v0.6.4 (EyeLink, Pupil Labs Neon and Core, a webcam, a mouse emulation; no tracker or camera run) and `ysp/dpx.h` v0.2.0 (VPixx; no device run). The signal path of docs/signal_spec.md: `ysp/sig.h` v0.8.1. The experiment format (docs/experiment_format.md): version 1 with its gaps G1 to G13 closed, and version 2 (part 3, D21 to D41); `ysp/experiment.h` v0.5.3 reads both. |
@@ -1570,9 +1570,8 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   "CoreAudio"): the AudioUnit takes the device's rate and format, so the
   same strict open holds; miniaudio has no exclusive mode there, and
   ysp/audio.h 0.8.0 takes hog mode itself. ALSA, PulseAudio: not run.
-  Answered in part later (docs/audio.md, "Linux: first runs
-  (2026-10-12)", "Linux: ALSA exclusive (v0.9.0)" and "AUTO on Linux
-  (v0.9.0)"): the strict open on both, and exclusive mode on a card's
+  Answered in part later (docs/audio.md, "Linux: PulseAudio", "Linux:
+  ALSA exclusive" and "AUTO on Linux"): the strict open on both, and exclusive mode on a card's
   hw: device.
 - Whether SDL_GPU gains a browser backend, which would make it a
   candidate second implementation behind the `ysp/gfx.h` interface.
@@ -1633,8 +1632,8 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   dedicated audio interface (USB class compliant, PCIe, or ASIO opt-in,
   section 12).
   Done in part later: exclusive mode under ALSA on the Linux desktop
-  (docs/audio.md, "Linux: ALSA exclusive (v0.9.0)"), the driver stack in
-  the describe line on CoreAudio ("CoreAudio (v0.8.0)"), and audio
+  (docs/audio.md, "Linux: ALSA exclusive"), the driver stack in
+  the describe line on CoreAudio ("CoreAudio"), and audio
   capture (v0.5.0). The loopback-cable runs are not done.
   Deferred (2026-10-09): on the development laptop, switch
   the controller to Microsoft's inbox HD Audio driver (128 to 480

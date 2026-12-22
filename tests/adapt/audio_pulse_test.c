@@ -8,7 +8,7 @@
  *
  *   1. A 16-bit project at the default sink's rate opens on
  *      YAU_BACKEND_PULSE (a float project is refused where the sink runs
- *      s16, docs/audio.md "Linux: first runs"). The sink's rate is the
+ *      s16, docs/audio.md "The sink's sample format"). The sink's rate is the
  *      one it runs now: PulseAudio moves an idle sink between its default
  *      and alternate rates (44100, 48000 here), so a fixed rate failed
  *      the open after another program's stream had moved it.
