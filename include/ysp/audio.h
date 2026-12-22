@@ -1,4 +1,4 @@
-/* ysp/audio.h - v0.10.2 - public domain single-header audio library
+/* ysp/audio.h - v0.10.3 - public domain single-header audio library
  *
  *   Sound at a time on the ysp/rt.h clock. A buffer is played with
  *   yau_play_at(buf, t); the header plans its first sample on the device
@@ -355,14 +355,24 @@
  *   miniaudio device gets no format, no rate and no channel count, except
  *   where a backend must name one the device has of its own (BACKENDS):
  *   ALSA exclusive asks for 32-bit samples for a project of 24 bits or
- *   more, a Web output asks for the project's rate and channels in float
- *   (the browser converts unseen), and an ALSA exclusive input of its own
- *   asks for the desc's rate (CAPTURE). Given no rate, miniaudio's ALSA
- *   open asks for 48000 Hz (YAU_BACKEND_ALSA). It then refuses, with
- *   a message that names what the device gave, unless the device rate is
- *   the project rate, the channel count is the project's, the channel map
- *   is desc.format.map (when given), and the device resolution is at
- *   least the project's (float counts as 24 bits). There is no fallback.
+ *   more and for the project's rate (a card's hw: device offers several
+ *   rates of its own, and ALSA does not resample there), a Web output
+ *   asks for the project's rate and channels in float (the browser
+ *   converts unseen), and an ALSA exclusive input of its own asks for the
+ *   desc's rate (CAPTURE). Given no rate, as in ALSA shared mode,
+ *   miniaudio's ALSA open asks for 48000 Hz (YAU_BACKEND_ALSA). It then
+ *   refuses, with a message that names what the device gave, unless the
+ *   device rate is the project rate, the channel count is the project's,
+ *   the channel map is desc.format.map (when given), and the device
+ *   resolution is at least the project's (float counts as 24 bits). There
+ *   is no fallback.
+ *
+ *   A known limit: ALSA shared mode through a sound server's plugin
+ *   (ALSA's "default" on a desktop) takes any rate, and the server can
+ *   convert it to the sink's rate where the header cannot see it.
+ *   STRICT OPEN checks the plugin's rate, not the sink's, so it does not
+ *   hold there. AUTO (ALSA exclusive) and YAU_BACKEND_PULSE run at the
+ *   device's own rate.
  *
  *   On Windows the device rate is the endpoint's Default Format in the
  *   Sound control panel, in shared AND in exclusive mode: miniaudio opens
@@ -722,7 +732,9 @@
  *   with the output on a card's hw: device (AUTO, or ALSA exclusive) and
  *   the input on the same card (one converter clock): the capture desc's
  *   device, else the card's first input. Six periods per buffer and four
- *   of silence written before the start (DUPLEX START, BACKENDS).
+ *   of silence written before the start (DUPLEX START, BACKENDS). Both
+ *   halves run at the output's rate: yau_open() refuses a capture desc
+ *   at another rate before it opens the device.
  *   PulseAudio and ALSA's "default" are refused. The capture desc's
  *   keep_sound_server counts as yau_desc's: either keeps the card's
  *   sound server.
@@ -813,10 +825,20 @@
  *     frames handed over less snd_pcm_status()'s delay, at its timestamp).
  *     desc.device must name it (an id like ":0,0" or "hw:0,0"); open()
  *     refuses without one (AUTO excepted), because miniaudio would take
- *     "default". The output, shared or exclusive, asks for no rate, so
- *     miniaudio's ALSA open asks for 48000 Hz and ALSA picks the nearest
- *     rate the device offers: STRICT OPEN refuses a project at a rate
- *     other than the one the device gave.
+ *     "default". The rate: exclusive asks for the project's, and ALSA
+ *     gives it when the card offers it (hw:0,0 here: 44100 and 48000 Hz)
+ *     or the nearest it offers, with no resampling, which STRICT OPEN
+ *     refuses ("The card does not offer the project rate"). Shared asks
+ *     for none, so miniaudio's ALSA open asks for 48000 Hz and ALSA picks
+ *     the nearest rate the device offers. PulseAudio's plugin (the
+ *     "default" here) takes any rate. With the sink idle, PulseAudio
+ *     moved the sink to the stream's 48000 Hz (an idle sink moves only to
+ *     its default or alternate rate, 44100 or 48000 here); with another
+ *     stream holding it at 44100 Hz, the 48000 Hz stream opened and
+ *     PulseAudio converted it unseen (STRICT OPEN, the known limit).
+ *     Asked for the project rate, the plugin would open every rate the
+ *     same way, so shared mode does not ask. For the device's own rate,
+ *     use AUTO or YAU_BACKEND_PULSE.
  *     A sound server holds the card on a desktop: when the open
  *     says busy, open() suspends PulseAudio's sinks and sources on that
  *     card (their alsa.card property; Psychtoolbox's PsychPortAudio
@@ -911,8 +933,9 @@
  *     here). An input of its own asks for 32 bits for a desc of 24 bits
  *     or more (16 for YAU_S16), the desc's channel count when given and
  *     the desc's rate; the output asks for 32 bits alike (none for
- *     YAU_S16) and for no rate, and a DUPLEX input runs at the output's
- *     rate. ALSA exclusive needs a
+ *     YAU_S16) and for the project's rate, and a DUPLEX input runs at the
+ *     output's rate (a capture desc at another rate is refused). ALSA
+ *     exclusive needs a
  *     card's device in desc.device, as the output. Positions: the frames
  *     handed over, this block included, plus snd_pcm_status()'s delay
  *     (the frames recorded and not yet read, with the controller's FIFO)
@@ -1232,8 +1255,8 @@
 
 #define YAU_VERSION_MAJOR 0
 #define YAU_VERSION_MINOR 10
-#define YAU_VERSION_PATCH 2
-#define YAU_VERSION_STRING "0.10.2"
+#define YAU_VERSION_PATCH 3
+#define YAU_VERSION_STRING "0.10.3"
 
 #include "ysp/rt.h"
 
@@ -3786,6 +3809,8 @@ static int  yau__ma_cap_config(struct yau__ma* m, const yau_device_open* in, ma_
                                size_t err_cap);
 static int  yau__ma_cap_post(struct yau__ma* m, char* err, size_t err_cap);
 static void yau__ma_cap_in(struct yau__ma* m, ma_device* d, const void* in, ma_uint32 n);
+/* STRICT OPEN's rate advice, defined with yau_open() below */
+static const char* yau__rate_why(yau_backend b, int input, int duplex, int excl);
 
 #if defined(MA_SUPPORT_WASAPI)
 /* IAudioClock and the IAudioClient slot that hands it out, declared here so
@@ -5523,7 +5548,13 @@ static int yau__ma_open(void* ctx, const yau_device_open* in, yau_device_caps* c
      * project of 24 bits or more asks for 32, still the device's own */
     if (m->backend == ma_backend_alsa && excl && in->format->sample != YAU_S16) dc.playback.format = ma_format_s32;
     dc.playback.channels = is_null ? in->format->channels : 0;
-    dc.sampleRate = is_null ? in->format->rate : 0;
+    /* Given no rate, miniaudio's ALSA open asks for 48000 Hz and takes the
+     * nearest the PCM offers. A hw: PCM's rates are the card's own, and
+     * miniaudio turns ALSA's resampling off, so asking for the project's
+     * converts nothing and a card that offers it opens at it. A shared PCM
+     * ("default") can be a sound server's plugin that converts to any rate
+     * unseen, so it is asked for none, as on the other backends. */
+    dc.sampleRate = is_null || (m->backend == ma_backend_alsa && excl) ? in->format->rate : 0;
 #if defined(MA_HAS_WEBAUDIO)
     /* A browser shows no device format: the AudioContext runs at the rate
      * it is asked for and converts to the device's own unseen (BACKENDS,
@@ -5615,6 +5646,13 @@ static int yau__ma_open(void* ctx, const yau_device_open* in, yau_device_caps* c
         caps->name[k] = 0;
     }
     yau__ma_open_names(&m->ctx, &m->dev, 0, caps->id, sizeof caps->id, caps->name, sizeof caps->name);
+    /* the open asked for the project rate (above): the card's nearest is a
+     * rate refusal with its advice, not the converter's */
+    if (m->backend == ma_backend_alsa && excl && m->dev.sampleRate != m->dev.playback.internalSampleRate) {
+        snprintf(err, err_cap, "ysp_audio: device '%s' runs at %u Hz; the project is %u Hz. %s", caps->name,
+                 (unsigned)caps->rate, (unsigned)in->format->rate, yau__rate_why(YAU_BACKEND_ALSA, 0, m->cap != NULL, 1));
+        return YAU_ERR_FORMAT;
+    }
     if (!m->dev.playback.converter.isPassthrough || m->dev.playback.format != m->dev.playback.internalFormat
         || m->dev.sampleRate != m->dev.playback.internalSampleRate
         || m->dev.playback.channels != m->dev.playback.internalChannels) {
@@ -6130,6 +6168,16 @@ static int yau__mac_caps(ma_device* d, int is_null, yau_device_caps* caps, char*
     memcpy(caps->name, d->capture.name, k);
     caps->name[k] = 0;
     yau__ma_open_names(d->pContext, d, 1, caps->id, sizeof caps->id, caps->name, sizeof caps->name);
+    /* An ALSA hw: open asks for a rate, and a card that does not offer it
+     * gives the nearest: a rate refusal (STRICT OPEN) with its advice, not
+     * the converter's */
+    if (d->pContext->backend == ma_backend_alsa && d->capture.shareMode == ma_share_mode_exclusive
+        && d->sampleRate != d->capture.internalSampleRate) {
+        snprintf(err, err_cap, "ysp_audio: input '%s' runs at %u Hz; the project is %u Hz. %s", caps->name,
+                 (unsigned)caps->rate, (unsigned)d->sampleRate,
+                 yau__rate_why(YAU_BACKEND_ALSA, 1, d->type == ma_device_type_duplex, 1));
+        return YAU_ERR_FORMAT;
+    }
     if (!d->capture.converter.isPassthrough || d->capture.format != d->capture.internalFormat
         || d->sampleRate != d->capture.internalSampleRate || d->capture.channels != d->capture.internalChannels) {
         snprintf(err, err_cap, "ysp_audio: miniaudio would convert between input '%s' and the program; the "
@@ -7339,12 +7387,19 @@ static const char* yau__rate_why(yau_backend b, int input, int duplex, int excl)
     case YAU_BACKEND_COREAUDIO:
         return "On macOS the rate is the device's own. Set it in Audio MIDI Setup or change the project rate.";
     case YAU_BACKEND_ALSA:
-        /* miniaudio asks for its default of 48000 Hz unless the open names
-         * a rate, and only an exclusive input of its own names one */
-        return input && !duplex && excl
-            ? "The card does not offer the project rate through ALSA. Change the project rate."
-            : "The ALSA open asks for 48000 Hz and ALSA picks the nearest rate the device offers. "
-              "Change the project rate.";
+        /* An exclusive (hw:) open asks for the project rate, and a DUPLEX
+         * device is always hw:, whatever its capture desc says. Its input
+         * is asked for the output's rate, which yau_open() made the
+         * capture desc's: a refusal there is the card's capture side. A
+         * shared open asks for none, so miniaudio asks for 48000 Hz; a
+         * sound server's plugin takes that and converts it unseen, so the
+         * advice is not to change the project rate to it. */
+        if (!excl && !duplex)
+            return "The ALSA open asks for 48000 Hz; a sound server's plugin takes any rate and converts it "
+                   "unseen. Use AUTO (ALSA exclusive) or YAU_BACKEND_PULSE, which run at the device's own rate.";
+        return input && duplex
+            ? "The card does not record at the project rate through ALSA. Change the project rate."
+            : "The card does not offer the project rate through ALSA. Change the project rate.";
     case YAU_BACKEND_PULSE:
         return input ? "Through PulseAudio the rate is the source's. Set default-sample-rate in PulseAudio's "
                        "daemon.conf or change the project rate."
@@ -7400,6 +7455,18 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
     if (d.capture && (d.backend == YAU_BACKEND_CUSTOM || yau__cap_desc(d.capture, d.capture_desc) < 0)) {
         yau__err(au, "%s", d.backend == YAU_BACKEND_CUSTOM ? "ysp_audio: desc.capture (DUPLEX) needs a miniaudio "
                  "backend; a CUSTOM device records through its own yau_capture" : d.capture->error);
+        return false;
+    }
+    /* A DUPLEX device runs both halves at the output's rate on every
+     * backend that opens one (a converter between them is refused), so
+     * another capture rate is refused here, before the open suspends a
+     * sound server. Not where the open refuses DUPLEX itself (PulseAudio,
+     * ALSA shared): that refusal is the one to fix first. */
+    if (d.capture && d.capture->desc.format.rate != d.format.rate && d.backend != YAU_BACKEND_PULSE
+        && !(YAU__LINUX && d.backend == YAU_BACKEND_ALSA && !d.exclusive)) {
+        yau__err(au, "ysp_audio: a DUPLEX input runs at the output's rate, %u Hz; the capture desc asks for %u Hz%s. "
+                 "Give the capture desc the output's rate", (unsigned)d.format.rate,
+                 (unsigned)d.capture->desc.format.rate, d.capture_desc->format.rate ? "" : " (0 is 48000)");
         return false;
     }
     au->desc = d;

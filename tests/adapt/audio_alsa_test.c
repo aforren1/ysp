@@ -21,6 +21,14 @@
  *      devices share a name; this machine has "HDA Intel PCH, HDMI 1"
  *      twice).
  *   3. "hw:0,0" and ":0,0" name the same device.
+ *   3b. The rate: exclusive asks for the project's. A rate the card offers
+ *      other than 48000 Hz (YAU_ALSA_TEST_RATE, default 44100) opens at
+ *      it; 12345 Hz, which no card offers, is refused with the rate advice
+ *      (not as a conversion), for the output and for an input of its own
+ *      on the same device (skipped where it has no input). Where PulseAudio
+ *      runs and ALSA's "default" is a plugin, shared mode asks for no
+ *      rate: a 16-bit project at that rate is refused at 48000 Hz, with
+ *      advice that names YAU_BACKEND_PULSE (skipped at 48000 Hz).
  *   4. Exclusive at 64-frame periods for 10 s: the position source is
  *      ALSA's status, no underrun or halt, the fit's spread under 50 us,
  *      the drift within 100 ppm, and the frame written last plays after
@@ -68,11 +76,38 @@
 #include <time.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
+#include <dlfcn.h>
 
 static int g_failures = 0;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "audio_alsa_test: FAIL line %d: %s\n", __LINE__, #c); g_failures++; } } while (0)
 
 static yau_device_entry g_list[128];
+
+/* Whether ALSA's "default" playback PCM is a sound server's plugin (an
+ * ioplug, as PulseAudio's and PipeWire's are). Opened only, with no
+ * hw_params: no stream reaches the server. */
+static int default_is_plugin(void) {
+    void* so = dlopen("libasound.so.2", RTLD_NOW);
+    int (*op)(void**, const char*, int, int);
+    int (*cl)(void*);
+    int (*ty)(void*);
+    const char* (*tn)(int);
+    void* pcm = NULL;
+    int yes = 0;
+    if (!so) return 0;
+    *(void**)&op = dlsym(so, "snd_pcm_open");
+    *(void**)&cl = dlsym(so, "snd_pcm_close");
+    *(void**)&ty = dlsym(so, "snd_pcm_type");
+    *(void**)&tn = dlsym(so, "snd_pcm_type_name");
+    /* stream 0 is playback; mode 1 is SND_PCM_NONBLOCK */
+    if (op && cl && ty && tn && op(&pcm, "default", 0, 1) == 0) {
+        const char* name = tn(ty(pcm));
+        yes = name && strcmp(name, "IOPLUG") == 0;
+        cl(pcm);
+    }
+    dlclose(so);
+    return yes;
+}
 
 /* Part 5's child: AUTO's playback (or, with "c", capture) device and why,
  * under this process's environment. */
@@ -774,6 +809,65 @@ int main(int argc, char** argv) {
     d.period = 0;
     CHECK(yau_open(&au, &d));
     if (yau_is_open(&au)) yau_close(&au);
+    /* 3b */
+    {
+        static yau_capture cap;
+        yau_capture_desc cd;
+        const char* rs = getenv("YAU_ALSA_TEST_RATE");
+        unsigned rate = rs && rs[0] ? (unsigned)atoi(rs) : 44100u;
+        d.device = dev;
+        d.format.rate = rate;
+        if (yau_open(&au, &d)) {
+            yau_get_caps(&au, &c);
+            printf("exclusive at %u Hz: open at %u Hz\n", rate, (unsigned)c.rate);
+            CHECK(c.rate == rate);
+            yau_close(&au);
+        } else {
+            fprintf(stderr, "audio_alsa_test: FAIL exclusive at %u Hz (set YAU_ALSA_TEST_RATE to a rate the card "
+                            "offers other than 48000): %s\n", rate, yau_error(&au));
+            g_failures++;
+        }
+        d.format.rate = 12345;
+        CHECK(!yau_open(&au, &d));
+        printf("exclusive at 12345 Hz: %s\n", yau_error(&au));
+        CHECK(strstr(yau_error(&au), "runs at") != NULL);
+        CHECK(strstr(yau_error(&au), "does not offer the project rate") != NULL);
+        if (yau_is_open(&au)) yau_close(&au);
+        d.format.rate = 0;
+        memset(&cd, 0, sizeof cd);
+        cd.backend = YAU_BACKEND_ALSA;
+        cd.exclusive = true;
+        cd.device = dev;
+        cd.format.rate = 12345;
+        if (yau_capture_open(&cap, &cd)) {
+            CHECK(!"an input at 12345 Hz opened");
+            yau_capture_close(&cap);
+        } else if (strstr(yau_capture_error(&cap), "runs at") || strstr(yau_capture_error(&cap), "convert")) {
+            printf("input at 12345 Hz: %s\n", yau_capture_error(&cap));
+            CHECK(strstr(yau_capture_error(&cap), "does not offer the project rate") != NULL);
+        } else {
+            printf("input at 12345 Hz: SKIP (%s)\n", yau_capture_error(&cap));
+        }
+        /* the plugin takes any rate it is asked for (docs/audio.md,
+         * "Measured: the ALSA rate"), so only an open that asks for none
+         * is refused; at 48000 Hz, the rate it asks for, it opens */
+        if (rate == 48000 || access("/usr/bin/pactl", X_OK) != 0 || system("pactl info > /dev/null 2>&1") != 0
+            || !default_is_plugin()) {
+            printf("shared at %u Hz: SKIP (the rate is 48000 Hz, or ALSA's default is not a sound server's plugin)\n",
+                   rate);
+        } else {
+            yau_desc sd;
+            memset(&sd, 0, sizeof sd);
+            sd.backend = YAU_BACKEND_ALSA;
+            sd.format.sample = YAU_S16;
+            sd.format.rate = rate;
+            CHECK(!yau_open(&au, &sd));
+            printf("shared at %u Hz: %s\n", rate, yau_error(&au));
+            CHECK(strstr(yau_error(&au), "runs at 48000 Hz") != NULL);
+            CHECK(strstr(yau_error(&au), "YAU_BACKEND_PULSE") != NULL);
+            if (yau_is_open(&au)) yau_close(&au);
+        }
+    }
     /* 5 */
     part5();
     if (g_failures) return 1;

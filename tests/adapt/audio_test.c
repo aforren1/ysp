@@ -1430,6 +1430,42 @@ static void test_strict_open(void) {
     d.backend = YAU_BACKEND_WASAPI;
     CHECK(!yau_open(&g_au, &d));   /* YAU_NO_MINIAUDIO */
     CHECK(!yau_open(&g_au, NULL));
+#if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 3)
+    {   /* DUPLEX: a capture desc at another rate than the output's is
+         * refused before any device opens (here none can: YAU_NO_MINIAUDIO) */
+        static yau_capture cap;
+        yau_capture_desc cd;
+        memset(&d, 0, sizeof d);
+        memset(&cd, 0, sizeof cd);
+        d.backend = YAU_BACKEND_NULL;
+        d.format.rate = 44100;
+        d.capture = &cap;
+        d.capture_desc = &cd;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK(strstr(yau_error(&g_au), "DUPLEX input runs at the output's rate, 44100 Hz; the capture desc asks "
+                                       "for 48000 Hz") != NULL);
+        CHECK(strstr(yau_error(&g_au), "(0 is 48000)") != NULL);
+        cd.format.rate = 96000;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK(strstr(yau_error(&g_au), "asks for 96000 Hz. Give") != NULL);
+        /* where the open refuses DUPLEX itself, that refusal comes first
+         * (here, with no miniaudio, the build's) */
+        d.backend = YAU_BACKEND_PULSE;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK(strstr(yau_error(&g_au), "DUPLEX input runs") == NULL);
+        d.backend = YAU_BACKEND_ALSA;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK((strstr(yau_error(&g_au), "DUPLEX input runs") == NULL) == (YAU__LINUX != 0));
+        d.exclusive = true;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK(strstr(yau_error(&g_au), "DUPLEX input runs") != NULL);
+        d.exclusive = false;
+        d.backend = YAU_BACKEND_NULL;
+        cd.format.rate = 44100;
+        CHECK(!yau_open(&g_au, &d));
+        CHECK(strstr(yau_error(&g_au), "DUPLEX") == NULL && strstr(yau_error(&g_au), "YAU_NO_MINIAUDIO") != NULL);
+    }
+#endif
 }
 
 #if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 2)
@@ -1453,12 +1489,20 @@ static void test_rate_advice(void) {
     CHECK(strstr(yau__rate_why(YAU_BACKEND_WASAPI, 1, 0, 0), "in exclusive mode too") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_COREAUDIO, 0, 0, 0), "Audio MIDI Setup") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_COREAUDIO, 1, 0, 0), "Audio MIDI Setup") != NULL);
-    /* ALSA: only an exclusive input of its own is asked for the project
-     * rate; the output and a DUPLEX input take miniaudio's 48000 Hz */
-    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 1), "48000 Hz") != NULL);
+    /* ALSA: an exclusive (hw:) open asks for the project rate, and a
+     * DUPLEX device is hw: whatever the capture desc's exclusive says. A
+     * shared one takes miniaudio's 48000 Hz, which a sound server's plugin
+     * converts unseen: the advice names the paths that do not. */
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 0), "48000 Hz") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 0), "YAU_BACKEND_PULSE") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 0), "Change the project rate") == NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 0, 0), "48000 Hz") != NULL);
-    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 1, 1), "48000 Hz") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 1), "does not offer the project rate") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 1, 1), "does not offer the project rate") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 0, 1, 0), "does not offer the project rate") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 0, 1), "does not offer the project rate") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 1, 1), "does not record at the project rate") != NULL);
+    CHECK(strstr(yau__rate_why(YAU_BACKEND_ALSA, 1, 1, 0), "does not record at the project rate") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 0, 0, 0), "the sink's") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 1, 0, 0), "the source's") != NULL);
     CHECK(strstr(yau__rate_why(YAU_BACKEND_PULSE, 0, 0, 0), "default-sample-rate in PulseAudio's daemon.conf") != NULL);
@@ -1476,8 +1520,8 @@ static void test_rate_advice(void) {
 #elif defined(__EMSCRIPTEN__)
     CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_WEB, 0, 0, 0));
 #else
-    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_ALSA, 0, 0, 0));
-    /* AUTO on Linux opens an input exclusive */
+    /* AUTO on Linux opens ALSA exclusive */
+    CHECK(yau__rate_why(YAU_BACKEND_AUTO, 0, 0, 0) == yau__rate_why(YAU_BACKEND_ALSA, 0, 0, YAU__LINUX));
     CHECK(yau__rate_why(YAU_BACKEND_AUTO, 1, 0, 0) == yau__rate_why(YAU_BACKEND_ALSA, 1, 0, YAU__LINUX));
 #endif
     for (i = 0; i < sizeof all / sizeof all[0]; i++)

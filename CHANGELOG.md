@@ -5,6 +5,14 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-22: audio.h 0.10.3
+
+- ALSA exclusive output (AUTO on Linux) asks for the project rate: a rate
+  the card offers opens; one it lacks is refused with the rate advice.
+- A DUPLEX capture desc at another rate than the output's is refused
+  before the device opens. ALSA shared mode's refusal names AUTO and
+  YAU_BACKEND_PULSE.
+
 ## 2026-12-22: audio.h 0.10.2
 
 - The refusal of a device rate that is not the project's gives advice for

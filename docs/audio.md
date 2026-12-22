@@ -1701,11 +1701,41 @@ On ALSA in exclusive mode:
   confused the halt rule was not worked out.
 - A failed open names `pasuspender`.
 
-The rate, in shared and in exclusive mode: the output asks for none, so
-miniaudio's ALSA open asks for its default of 48000 Hz and ALSA picks the
-nearest rate the device offers. The strict open refuses a project at a
-rate other than the one the device gave, and its message says so. An
-exclusive input of its own asks for the desc's rate.
+The rate. In exclusive mode the output asks for the project rate, as an
+exclusive input of its own asks for the desc's. miniaudio turns ALSA's
+resampling off (`snd_pcm_hw_params_set_rate_resample(pcm, params, 0)`)
+and takes the rate `snd_pcm_hw_params_set_rate_near()` gives, so a `hw:`
+PCM opens at the project rate when the card offers it and at the nearest
+rate it offers when not. Nothing converts: the strict open refuses the
+nearest rate, and its message says that the card does not offer the
+project rate. On `hw:0,0` here the output offers 44100 and 48000 Hz: a
+44100 Hz project opens at 44100 Hz, and 22050 Hz gets 44100 Hz and is
+refused ([Measured: the ALSA rate](#measured-the-alsa-rate)).
+
+In shared mode the open asks for no rate, so miniaudio's ALSA open asks
+for its default of 48000 Hz and ALSA picks the nearest rate the device
+offers. On the Linux desktop `"default"` is PulseAudio's plugin, which
+offers every rate from 1 to 384000 Hz with resampling off. What
+PulseAudio does with the stream depends on the sink and the rate. An
+idle sink moves only to its `default-sample-rate` or
+`alternate-sample-rate` (44100 and 48000 Hz here): with the sink idle,
+PulseAudio moved the sink and the card to the stream's 48000 Hz, and
+nothing converted. With another stream holding the sink at 44100 Hz, the
+48000 Hz stream opened and PulseAudio converted it to 44100 Hz. The
+strict open sees only the plugin's rate, so it cannot see that
+conversion: this is a known limit of ALSA shared mode through a sound
+server (the header's PROJECT FORMAT). Asked for the project rate, the
+plugin opened 22050 Hz on an idle sink at 44100 Hz, which did not move,
+and PulseAudio converted it. So shared mode does not ask, and its
+refusal names AUTO and `YAU_BACKEND_PULSE`, which run at the device's
+own rate, instead of a project rate to change to
+([Measured: the ALSA rate](#measured-the-alsa-rate)).
+
+DUPLEX runs both halves at the output's rate on every backend: a
+converter between them is refused. So `yau_open()` refuses a capture
+desc at another rate before it opens the device, and the sound server
+is not suspended for this refusal. Where the open refuses DUPLEX itself
+(PulseAudio, ALSA shared), that refusal comes first, whatever the rate.
 
 On Linux the device thread also takes ysp/rt.h's ladder at its first
 callback (SCHED_FIFO 1 under the rtprio grant of 50): miniaudio's
@@ -2576,6 +2606,8 @@ linked sections.
 | An HDA link-synchronized audio stamp for ALSA capture | Linux desktop, 64 frames: 0.04 us sd from its line idle, but the loaded run gave stamps 10^15 ns off, and it needs a `CLOCK_MONOTONIC_RAW` mapping on every read ([The ALSA position](#the-alsa-position)) | Not used; the status stamp |
 | The late-blocks loss rule on a device with reports | Linux desktop, ALSA duplex: blocks without a report, a pipeline late (10 ms), counted as a loss of 485 to 505 frames in each of 4 runs ([Duplex on ALSA](#duplex-on-alsa)) | Only a device with no reports runs it |
 | The first ALSA duplex callback after a restart held like any full callback | A simulation through `yau__alc_pos` with a fake PCM, 50 ms lost: 512 frames (960-frame periods) and 1024 frames (1024) numbered from before the loss ([Duplex on ALSA](#duplex-on-alsa)) | It reports at once |
+| ALSA exclusive output asks for no rate (miniaudio's 48000 Hz) or for the project rate | Linux desktop, `hw:0,0` offers 44100 and 48000 Hz: a 44100 Hz project got 48000 Hz and was refused with no rate asked, and opened at 44100 Hz with the project rate asked; 48000 Hz opened either way. Resampling is off on the `hw:` PCM, so a rate the card lacks gets its nearest and the strict open refuses it ([Measured: the ALSA rate](#measured-the-alsa-rate)) | Exclusive asks for the project rate |
+| ALSA shared output asks for the project rate | Linux desktop, ALSA's `"default"` is PulseAudio's plugin (1 to 384000 Hz): a build that asked opened 22050 Hz on a sink at 44100 Hz, PulseAudio converting unseen. Without the ask, a 48000 Hz stream also opened on a sink held at 44100 Hz and was converted ([Measured: the ALSA rate](#measured-the-alsa-rate)) | Shared asks for none; the refusal names AUTO and `YAU_BACKEND_PULSE`; the conversion is a known limit in STRICT OPEN |
 | PulseAudio duplex, and duplex across two cards | Not measured: miniaudio's PulseAudio duplex ring hands silence when it runs empty and drops frames when it is full; two cards are two clocks, and the queue would run out or grow ([Duplex on ALSA](#duplex-on-alsa)) | Both refused |
 | Refuse AUTO on a machine with more than one card | Not measured: most desktops have an HDMI codec beside the analog one, so AUTO would fail on nearly every machine ([AUTO's card](#autos-card)) | AUTO's card rule, with the card's source in the describe line |
 | A second device listing for the name at open | Linux desktop, the lookup alone, 5 opens: 6.95 to 7.41 ms (AUTO) and 12.18 to 12.32 ms (AUTO, `desc.device` `:0,0`) against 0.00 ms from the pick's list ([The device opened](#the-device-opened)) | The pick's list, in the same miniaudio context |
@@ -3619,6 +3651,55 @@ The drift's sign is the header's convention (the ysp_rt clock against the
 device's); the probe's +3.8 ppm is the other way round. In 10 s of
 silence (`test_audio_pulse`) the frame written last played 9.3 ms after
 the call.
+
+### Measured: the ALSA rate
+
+The Linux desktop (Dell Precision 3680, i5-14500, Debian 12, kernel
+6.11.5 liquorix, PulseAudio 17.0 with its sink at s16le, 2 channels,
+44100 Hz, the Intel HDA codec ALC3246, miniaudio 0.11.25, gcc 12.2),
+2026-12-22, one open at a time, nothing else measuring. A scratch
+program opened AUTO and ALSA exclusive on `hw:0,0` at each rate and
+printed the rate the device gave (`caps.rate` and the PCM's
+`/proc/asound/card0/pcm0p/sub0/hw_params`). At 44100 and 48000 Hz,
+AUTO and ALSA exclusive gave the same rates.
+
+| Project rate | Exclusive output asks for no rate (48000 Hz) | Exclusive output asks for the project rate |
+|---|---|---|
+| 44100 Hz | 48000 Hz, refused | 44100 Hz, open |
+| 48000 Hz | 48000 Hz, open | 48000 Hz, open |
+| 8000, 16000, 22050, 32000 Hz | not run | 44100 Hz, refused |
+| 88200, 96000, 192000 Hz | not run | 48000 Hz, refused |
+
+So the output of `hw:0,0` offers 44100 and 48000 Hz, the rates the codec
+lists for its analog outputs in `/proc/asound/card0/codec#0`. DUPLEX
+asking for the project rate: 44100 Hz with a capture desc at 44100 and
+48000 Hz with one at 48000 opened, both PCMs at that rate; a capture
+desc at the other rate was refused. An exclusive input of its own at
+22050 Hz got 44100 Hz and was refused; at 44100 Hz it opened.
+
+ALSA's `"default"` here is PulseAudio's plugin (`type pulse`, from
+`/usr/share/alsa/pulse-alsa.conf`). Opened for playback with no stream
+and resampling off, as miniaudio sets it, its rate range was 1 to 384000
+Hz, and 8000, 22050, 44100, 48000 and 96000 Hz each tested as offered.
+
+ALSA shared mode through that plugin, 2026-12-22, the same machine, a
+16-bit project (the sink's s16le; a float project is refused for its
+resolution), PulseAudio's `daemon.conf` at its defaults
+(`default-sample-rate` 44100, `alternate-sample-rate` 48000,
+`avoid-resampling` no). "Busy" is `paplay --volume=0` of a 44100 Hz
+silent file, started 1.5 s before the open. The sink's rate is `pactl
+list sinks` (Sample Specification), the card's is
+`/proc/asound/card0/pcm0p/sub0/hw_params`, both read 1 s after the open:
+
+| Sink before the open | Shared ALSA open asks for | Open gave | Sink and card while open |
+|---|---|---|---|
+| Idle at 44100 Hz | none (48000 Hz), project 48000 | 48000 Hz, open | 48000 Hz: the sink moved, no conversion |
+| Idle at 48000 Hz | none (48000 Hz), project 44100 | 48000 Hz, refused | not open |
+| Busy at 44100 Hz | none (48000 Hz), project 48000 | 48000 Hz, open | 44100 Hz: PulseAudio converts 48000 to 44100 |
+| Busy at 44100 Hz | none (48000 Hz), project 44100 | 48000 Hz, refused | not open |
+| Idle at 48000 Hz | 44100 Hz (a build that asks) | 44100 Hz, open | 44100 Hz: the sink moved |
+| Idle at 44100 Hz | 22050 Hz (a build that asks) | 22050 Hz, open | 44100 Hz: PulseAudio converts 22050 to 44100 |
+| Busy at 44100 Hz | 44100 Hz (a build that asks) | 44100 Hz, open | 44100 Hz |
 
 ### Measured: capture on Linux
 
