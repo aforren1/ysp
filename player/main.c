@@ -24,7 +24,7 @@
  * the signal roles, a CSV of t_s,role,x,y[,arr_s] (each a raw mouse's counts, t_s
  * from the first frame's onset; arr_s when the report reaches the player,
  * t_s when left out); --sim-gain ROLE=UNITS is each role's
- * adapter scale per count (the rig profile has no adapter block, G18);
+ * adapter scale per count, in place of the rig profile's adapter;
  * --test-draws FILE writes every leaf's trials and variables without
  * running a frame (tests: the C programs take the player's draws).
  * --sim-hz HZ: the simulated display's rate (default 60), its period

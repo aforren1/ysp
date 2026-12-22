@@ -310,9 +310,9 @@ static void case_refusals(void) {
     printf("  refused (%d %s): %s\n", r.object, r.object_name ? r.object_name : "", r.message);
     pl_close(&P);
     free(e);
-    /* a string participant: the load ended the process (0.13.2, pl_fields_init
-     * read p->leaves before they were set); now it loads, and refuses
-     * '@participant' in a node's rules by the node */
+    /* a string participant: the load must not read p->leaves before they
+     * are set (pl_fields_init); it loads, and refuses '@participant' in a
+     * node's rules by the node */
     e = edit(def, "\"devices\":", "\"session\": { \"fields\": { \"participant\": { \"type\": \"string\", \"required\": true } } },\n  \"devices\":", NULL);
     CHECK(e && run_check(k, e, &r) == PL_CHECK_OK, "a string participant: status %d: %s", r.status, r.message ? r.message : "");
     pl_close(&P);
@@ -367,9 +367,8 @@ typedef struct ro_case {
 
 /* Refusals of a real run that come only from the definition, the pack and
  * the check's stand-ins: pl_check() gives each, with the message the
- * command line prints (0.14.0 said OK to each; "rule, keyboard" is the
- * control). The pack's definition is ypak's canonical text: the edits
- * match it. */
+ * command line prints ("rule, keyboard" is the control). The pack's
+ * definition is ypak's canonical text: the edits match it. */
 #define TRIG_MAP "\"code\": {\n            \"by\": \"$response\",\n            \"map\": {\n              \"left\": 101,\n              \"right\": 102\n            }\n          }"
 static void case_run_only(void) {
     static const ro_case cases[] = {
@@ -404,7 +403,7 @@ static void case_run_only(void) {
         { "trace streams", "visuomotor", { "\"path\": {" },
           { "\"Path\": { \"control\": \"trace\", \"of\": [\"hand\"] },\n        \"path\": {" },
           PL_CHECK_REFUSED, PL_OBJ_TEMPLATE, "reach", "the stream 'path': ysp_dataset: yds_stream: 'path' is taken by 'Path' (names differ in more than case)" },
-        /* two eye roles (player 0.20.0): each takes <role> and
+        /* two eye roles: each takes <role> and
          * <role>_clocks, and the check keeps every name it saw, so the
          * clocks' names must outlive the call that made them */
         { "two eye roles", "oddball", { "\"light\": {" },

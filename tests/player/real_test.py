@@ -17,7 +17,7 @@ Cases (--only takes one name):
                             is a TriggerBox on a pty pair: the bytes read
                             are the codes events.csv says went out, and
                             session.json and the device_text rows name
-                            its port (player 0.23.0).
+                            its port.
   oddball_offset            oddball with display.onset_offset_s
                             12.345679 ms in its rig profile: session.json
                             names it, each flip record's onset is a
@@ -34,7 +34,7 @@ Cases (--only takes one name):
   box_error                 oddball with an error (--max-seconds 4)
                             and no tracker: exit 1, the TriggerBox's
                             device_text rows and device_ring_lost still
-                            written (player 0.23.0)
+                            written
   abort                     Shift+Esc in the middle: exit 3, the rows of
                             the finished trials, session.json "aborted",
                             the mode and the gamma ramp back
@@ -75,7 +75,7 @@ Cases (--only takes one name):
                             copied; then devices_error; then
                             devices_badopen
   devices_resp              the second part of devices only
-  devices_error             a part of devices only (player 0.21.0): an
+  devices_error             a part of devices only: an
                             error (--max-seconds 6) ends the session,
                             exit 1; the early end still copies the
                             tracker's file, writes devices_end with the
@@ -258,7 +258,7 @@ class Pointer:
     buttons, no touch): no acceleration. X's map from its range to the
     screen is not the identity on every desktop (here x went 2 px a count),
     so calibrate() measures it with XQueryPointer. Its middle button held
-    is the mouse emulation's lost track (player 0.19.0)."""
+    is the mouse emulation's lost track."""
 
     def __init__(self, name, w, h):
         self.map = [(1.0, 0.0), (1.0, 0.0)]   # screen = a * count + b, per axis
@@ -738,7 +738,7 @@ def check_data(name, sim_dir, d, plan, sent, frm, duration, min_rt):
 
 
 def check_identity(name, d, role, port):
-    """Player 0.23.0: session.json names the box's port and which device it
+    """session.json names the box's port and which device it
     is; a pty by its port: name is not a listed port, so the identity is
     empty. events.csv keeps the box's TEXT records as device_text rows:
     the role, then the port it opened."""
@@ -752,7 +752,7 @@ def check_identity(name, d, role, port):
 
 
 def check_onset_offset(name, d, offset_ns):
-    """The rig profile's display.onset_offset_s (player 0.20.0) in every
+    """The rig profile's display.onset_offset_s in every
     onset of a real run: session.json names it; each flip record with the
     OS's time of its vblank has onset_s minus the offset on GLX_OML's UST,
     whole microseconds (onset_ns mod 1000 is the offset's); each code at
@@ -910,8 +910,8 @@ def oddball_variant(ctx, tag, edit):
 def case_noafter(ctx):
     """oddball with no `after`: the trial ends on the frame of the response,
     so the frame loop's code is written in the trial's last frame and its
-    device record comes after the trial ended. The row must still count it
-    (a review's finding, 2026-11-10)."""
+    device record comes after the trial ended. The row must still count
+    it."""
     print("== noafter", flush=True)
 
     def edit(dd):
@@ -937,10 +937,10 @@ def case_noafter(ctx):
 
 
 def case_box_error(ctx):
-    """Player 0.23.0: oddball with its TriggerBox on a pty and an error
+    """oddball with its TriggerBox on a pty and an error
     (--max-seconds 4) that ends the session, with no tracker: exit 1, and
     the early end still drains the ring into events.csv and writes
-    device_ring_lost (before, only a session with a tracker did)."""
+    device_ring_lost, as a session with a tracker does."""
     print("== box_error", flush=True)
     pack, dd = build_pack(ctx, "oddball")
     frm, duration, min_rt = the_response(dd)
@@ -961,7 +961,7 @@ def case_box_error(ctx):
         with open(os.path.join(d, "session.json")) as f:
             sj = json.load(f)
         check(sj.get("device_ring_lost") == 0, "box_error: session.json device_ring_lost %s" % sj.get("device_ring_lost"))
-        # the box's whole texts lost, from the skipped text numbers (the review of d64f4df3)
+        # the box's whole texts lost, from the skipped text numbers
         end = {r["role"]: r for r in sj.get("devices_end", [])}
         check(end.get("trig", {}).get("texts_lost") == 0, "box_error: session.json devices_end %s" % sj.get("devices_end"))
         check_identity("box_error", d, "trig", pty.a)
@@ -970,12 +970,12 @@ def case_box_error(ctx):
 
 
 def case_dpx_error(ctx):
-    """Player 0.23.0: oddball with its response on the fake VPixx role, no
+    """oddball with its response on the fake VPixx role, no
     tracker and no box, and an error (--max-seconds 4) that ends the
     session: exit 1, and the early end still drains the ring into
     events.csv (the fake's press rows and the codes' out rows) and writes
-    devices_end and device_ring_lost (before the review of 559aaa51, only
-    a session with a box or a tracker did)."""
+    devices_end and device_ring_lost, as a session with a box or a
+    tracker does."""
     print("== dpx_error", flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
@@ -1077,8 +1077,8 @@ def line_edit(dd):
 
 def case_rule2(ctx):
     """A LINE board's rule and a template on the same role with no response
-    trigger, whose trials come first: none of its presses may send a code
-    (a review's finding, 2026-11-10)."""
+    trigger, whose trials come first: none of its presses may send a
+    code."""
     print("== rule2", flush=True)
 
     def edit(dd):
@@ -1162,7 +1162,7 @@ def case_maxfires(ctx):
     """Two templates on a LINE role with the same codes, one that ends on
     its response and one that keeps the window for 2: the rule's fires a
     trial differ, and ysp/device.h sets them once, so the start is refused
-    naming both (review 2, 2026-11-10)."""
+    naming both."""
     print("== maxfires", flush=True)
 
     def edit(dd):
@@ -1207,7 +1207,7 @@ def case_maxfires(ctx):
 
 def case_fewer(ctx):
     """Two templates on a LINE role whose rules differ in their choices:
-    refused at the start, naming both (a review's finding, 2026-11-10)."""
+    refused at the start, naming both."""
     print("== fewer", flush=True)
 
     def edit(dd):
@@ -1323,7 +1323,7 @@ def case_rule(ctx):
 
 
 def check_edf(name, d, dev, end, out):
-    """The EyeLink role's file (0.18.0): opened under its Y name, copied to
+    """The EyeLink role's file: opened under its Y name, copied to
     eye.edf with no .part left, its bytes and SHA-256 in devices_end. The
     fake's file is 4096 bytes of (i * 7) & 255."""
     want = hashlib.sha256(bytes((i * 7) & 255 for i in range(4096))).hexdigest()
@@ -1341,12 +1341,12 @@ def check_edf(name, d, dev, end, out):
 
 
 def check_eye_log(name, d, end):
-    """The tracker's log (player 0.20.0): ysp/eye.h's records as rows. The
+    """The tracker's log: ysp/eye.h's records as rows. The
     connect's SAVE and CONNECT records with their texts, the close's
     RESTORE (after the file's copy), the file's operations, the state and
     record changes; CLOCKS once a second in streams/eye_clocks.csv;
     commands_failed and eyelink_mode in devices_end; every eye_text row
-    whole and texts_lost 0 (player 0.24.0)."""
+    whole and texts_lost 0."""
     ev = [e for e in read_csv(os.path.join(d, "events.csv")) if e["kind"].startswith("eye_") and e["role"] == "eye"]
     # each command row and the text rows of the role up to its next row;
     # the replies are the fake's (eyelink_last_message(), eyelink_read_reply())
@@ -1377,7 +1377,7 @@ def check_eye_log(name, d, end):
     span = float(st[-1]["t_s"]) - float(st[0]["t_s"]) if len(st) > 1 else 0.0
     check(len(cl) >= int(span) - 1 and all(r["bracket_pairs"] != "" for r in cl),
           "%s: streams/eye_clocks.csv has %d rows over %.1f s of samples" % (name, len(cl), span))
-    # player 0.24.0: ysp/eye.h 0.11.0's numbered texts, all whole, none
+    # ysp/eye.h's numbered texts, all whole, none
     # lost. flags 4 with texts_lost 0 is a number that came late from a
     # second writer (docs/player.md, "Text numbers"): the fake EyeLink's
     # texts come from one thread at a time, but the check does not rely on it
@@ -1401,9 +1401,9 @@ def case_devices(ctx, abort_after=None, alloc=False, fail_s=None):
     with the role's device index; the tracker's file is in the data set.
     With abort_after (devices_abort): Shift+Esc in that trial, exit 3, and
     the file is still copied. With alloc (alloc_devices): the real run
-    through player_alloc_test, so the tracker's log rows (player 0.20.0)
+    through player_alloc_test, so the tracker's log rows
     are written with no heap call on the frame thread. With fail_s
-    (devices_error, player 0.21.0): an error ends the session after fail_s
+    (devices_error): an error ends the session after fail_s
     seconds (--max-seconds), exit 1, and the early end still writes
     devices_end, then closes the tracker before the data set: the
     tracker's file copied, and its log complete to the RESTORE rows and the
@@ -1427,7 +1427,7 @@ def case_devices(ctx, abort_after=None, alloc=False, fail_s=None):
     with open(rig) as f:
         prof = json.load(f)
     prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
-    # connect commands and a restore list (player 0.20.0's tracker log): the
+    # connect commands and a restore list (the tracker log): the
     # fake refuses a command that starts with "bad" and does not know
     # no_such_variable
     prof["roles"]["eye"] = {"family": "eyelink", "key": "eyelink:100.1.1.1",
@@ -1546,7 +1546,7 @@ def case_devices_resp(ctx, offset_ns=0):
     landing, the plan. GLX_OML's onsets are whole microseconds (UST) and
     the plan is the vsync model's, so the two differ by the model's error:
     -0.84 to +1.16 us over 4 runs of 16 trials on the i5-14500 desktop
-    (2026-12-17), and the old 1 us check against the landing failed one
+    (2026-12-17), and a 1 us check against the landing failed one
     trial in 2 of those runs. Both columns carry exact ns, so the check
     is exact. A second, coarse check does not use the flip record: the
     onset is within half a frame of the planned landing, so a wrong frame
@@ -1555,7 +1555,7 @@ def case_devices_resp(ctx, offset_ns=0):
     the press) of that trial. The fake's period is set to its 700 ms
     default (YSP_FAKE_PRESS_EVERY_MS), so each window holds one press.
 
-    With offset_ns (devices_resp_offset, player 0.20.0): the rig profile's
+    With offset_ns (devices_resp_offset): the rig profile's
     display.onset_offset_s. The fake's presses keep their own clock, as a
     participant's do, while every onset moves to the light: each onset is
     the flip's UST plus the offset (its ns mod 1000 are the offset's), and
@@ -1666,12 +1666,12 @@ def case_devices_badopen(ctx, runs=5):
     fails after SDL's video is up (GLX_OML refuses swap interval 0). The
     fake VPixx device opens before the screen, and with its button pressed
     every 4 ms (YSP_FAKE_PRESS_EVERY_MS) its reader pushes into the input
-    bridge while the open fails and SDL quits (ysp/screen.h 0.22.0's
+    bridge while the open fails and SDL quits (ysp/screen.h's
     gate). Counted once with a temporary counter in the header: 56 to 71
     pushes got in during each open, and 11 or 12 were refused CLOSED.
     Each run: exit 1 with the screen's message, in under 20 s. The race
-    itself is too narrow to show here: 60 runs with screen.h 0.21.0 and
-    a press every 1 ms all ended with exit 1. test_screen_glx part 5
+    itself is too narrow to show here: 60 runs with a screen.h without the
+    gate and a press every 1 ms all ended with exit 1. test_screen_glx part 5
     checks the gate's wait itself."""
     name = "devices_badopen"
     print("== %s" % name, flush=True)
@@ -1834,7 +1834,7 @@ def sig_pack(ctx):
 
 def case_livecap(ctx):
     """A poll with more raw mouse samples than its buffer holds stops the
-    session (0.13.2; 0.13.0 dropped the counts and only counted them):
+    session; it does not drop the counts and go on. Here:
     --test-live-cap 16, two mice bound by click, then 200 reports of the
     left mouse within one frame."""
     print("== livecap", flush=True)
@@ -1945,7 +1945,7 @@ def case_signals(ctx):
         mb.click()
         check(wait_for("signal role 'right': mouse"), "signals: the second mouse binds right: %s" % "".join(lines)[-400:])
         # 3 scroll reports, one from each mouse and one more: the wheel's
-        # own count, not a tablet's (0.13.0 counted them as absolute)
+        # own count, not a tablet's (not counted as absolute)
         for m in (ma, mb, mb):
             m.wheel(1)
             time.sleep(0.02)
@@ -2269,7 +2269,7 @@ def case_gaze_cost(ctx, name):
 
 
 def rig_devices(ctx, run, pack, env):
-    """The rig profile's monitor and audio.device (player 0.22.0): the
+    """The rig profile's monitor and audio.device: the
     display and the sound device the profile names are the ones the run
     uses, session.json says so, and one the machine does not have is
     refused by the profile's field before a data folder exists."""
@@ -2313,8 +2313,8 @@ def rig_devices(ctx, run, pack, env):
     # a display on another X screen (this desktop: two X screens, one
     # monitor each): refused by name from DISPLAY's screen, before a data
     # folder; with DISPLAY set to the screen the message names, it runs
-    # the list in the refusal says each display's X screen (screen.h
-    # 0.23.0); a display with another name on DISPLAY's own screen would
+    # the list in the refusal says each display's X screen (screen.h);
+    # a display with another name on DISPLAY's own screen would
     # open from here, so only one on another X screen is taken
     others = re.findall(r"'([^']+)' at -?\d+,-?\d+ \d+x\d+(?: \(primary\))?(?: on (\S+?))?;", msg_none)
     here_x = dsp.get("x_display")

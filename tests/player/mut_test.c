@@ -368,7 +368,7 @@ static int run_shapes(void) {
     char cmd[4096], self[1024];
     const char* repo = getenv("YPL_REPO");
     const char* bin = getenv("YPL_BIN");
-    /* YPL_HZ: the simulated display's rate (a mutant's env); some 0.12.0
+    /* YPL_HZ: the simulated display's rate (a mutant's env); some late-input
      * rules show only at 500 Hz, where a frame is shorter than the lateness */
     const char* hz = getenv("YPL_HZ");
     /* YPL_ONLY: one case of player_test.py (a mutant's env), so a mutant
@@ -407,7 +407,7 @@ static void case_out_queue(void) {
 }
 
 /* A version 2 definition with an `until` on a control loads on --sim (the
- * player 0.3.0 lowers it); a real run with no rig profile refuses its
+ * player lowers it); a real run with no rig profile refuses its
  * signal role, which takes its adapter from the profile (G18). */
 static void case_v2(void) {
     const char* d = "{\"format\":\"ysp-experiment\",\"version\":2,\"roles\":{\"hand\":{\"type\":\"position2d\",\"units\":\"display_px\"}},"
@@ -440,10 +440,10 @@ static void case_v2(void) {
     pl_close(&P);
 }
 
-/* A role of family parallel (0.21.0): a real run opens the port of its key
+/* A role of family parallel: a real run opens the port of its key
  * through ysp/parallel.h. With no port there, the role does not start (its
- * reader's open fails), after the 3 s wait; before 0.21.0 the open was
- * refused at once for a missing transport. Outputs open before the screen,
+ * reader's open fails), after the 3 s wait; the open is not refused at
+ * once for a missing transport. Outputs open before the screen,
  * so the build without SDL reaches it. On the real clock: the device's
  * reader thread waits on it, and no thread here drives a virtual one. */
 static void case_parallel(void) {

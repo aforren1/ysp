@@ -441,7 +441,7 @@ static size_t seed(int which, uint8_t* o, size_t cap) {
         }
         return n;
     }
-    /* t == 9: a Core fixation near the int64 edge (the review's overflow),
+    /* t == 9: a Core fixation near the int64 edge (an overflow there),
      * a gaze datum, or an RTP time and a Neon payload */
     if (v % 3 == 2) {
         static const size_t lens[] = { 9, 65, 105, 60, 12, 20 };

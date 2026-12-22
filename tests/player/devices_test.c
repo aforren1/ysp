@@ -16,20 +16,20 @@
  * rows' output counts, streams/<role>.csv) runs in a real window
  * (tests/player/real_test.py, case devices).
  *
- * The close's gate (0.19.0): a sink's push into the input bridge stops
+ * The close's gate: a sink's push into the input bridge stops
  * when the gate is off, and the close waits for a push in progress up to
  * PL_GATE_WAIT_NS (gate_cases(), and a held box push through
  * pl_xdev_quiet()).
  *
- * The tracker's file (0.18.0): the EyeLink role opens one on the Host PC
+ * The tracker's file: the EyeLink role opens one on the Host PC
  * with a name from the time, before its recording; the end copies it into
  * the data set's folder with its size and SHA-256 (the main run, whose
  * link was lost, so the file is not complete), and edf_cases() runs four
  * more sessions: a whole one, the rig's "edf": false, a transfer that
- * fails, and an early end through pl_close() with a data set open (from
- * 0.21.0 with the close's log rows in events.csv).
+ * fails, and an early end through pl_close() with a data set open (with
+ * the close's log rows in events.csv).
  *
- * A box's identity and log (0.23.0, box_cases()): session.json's port,
+ * A box's identity and log (box_cases()): session.json's port,
  * port key, serial number, location and pin of a box role, and its TEXT
  * records joined into device_text rows, from a ysp/device.h instance on
  * a pseudo-terminal (Linux) and from made records.
@@ -413,7 +413,7 @@ static void edf_cases(void) {
 
     /* an early end (an error in the run): pl_close() still copies the
      * file, with the recording on, and puts devices_end in session.json.
-     * From 0.21.0 it also closes the tracker before the data set, after
+     * It also closes the tracker before the data set, after
      * devices_end, and writes the close's log rows: the RESTORE and the
      * closed state (edf_early_log()) */
     {
@@ -481,7 +481,7 @@ static void edf_cases(void) {
         }
     }
 
-    /* the early end's close (0.21.0) with a push in progress into the
+    /* the early end's close with a push in progress into the
      * bridge: it waits PL_GATE_WAIT_NS, then leaves the tracker open, as
      * yeye_close() would join a reader stuck in that push, and the screen's
      * close (pl_xdev_quiet()) does not wait for it again; with the push
@@ -518,7 +518,7 @@ static void edf_cases(void) {
     }
 }
 
-/* --- the tracker's log (0.20.0) --------------------------------------------- */
+/* --- the tracker's log ---------------------------------------------------- */
 
 /* Every record in the role's ring so far through pl_xdev_log(), as the
  * frame loop's drain gives it: the inputs and marks are the drain's. */
@@ -724,7 +724,7 @@ static void log_cases(void) {
     CHECK(arr && arr->n == 1);
     if (arr && arr->n == 1) {
         CHECK(json_int(yjs_at(arr, 0), "commands_failed") == 1);
-        CHECK(json_int(yjs_at(arr, 0), "texts_lost") == 0);   /* 0.24.0 */
+        CHECK(json_int(yjs_at(arr, 0), "texts_lost") == 0);
         CHECK(json_int(yjs_at(arr, 0), "eyelink_mode") == YEYE_EL_MODE_RECORD);   /* the fake's mode while it records */
         CHECK(strcmp(json_str(yjs_at(arr, 0), "state"), "running") == 0);
     }
@@ -884,7 +884,7 @@ static void log_cases(void) {
         CHECK(strcmp(json_str(yjs_at(yjs_get(yds_session(&p->ds), "devices_end"), 0), "role"), "eye") == 0);
     }
     {
-        /* a full ring (0.20.0): the drain counts what it refused, from
+        /* a full ring: the drain counts what it refused, from
          * the LOSS record that heads its next output */
         yrt_event e;
         memset(&e, 0, sizeof e);
@@ -1006,7 +1006,7 @@ static void log_cases(void) {
     }
 }
 
-/* --- a box's log and identity (0.23.0) ----------------------------------- */
+/* --- a box's log and identity ------------------------------------------ */
 
 /* Each made box's next text number, as device.h's instance keeps it. */
 static unsigned char g_box_no[8];
@@ -1382,7 +1382,7 @@ static void box_cases(void) {
             CHECK(strcmp(json_str(xs->u.items[1], "role"), "trig") == 0 && json_int(xs->u.items[1], "texts_lost") == 1);
         }
         /* written before the close's drain, as pl_run() does; a text the
-         * drain finds lost whole (25) counts after it (0.24.0) */
+         * drain finds lost whole (25) counts after it */
         CHECK(xs && yds_session_set(&p->ds, "devices_end", xs) == 0);
         yjs_arena_free(&a3);
         CHECK(box_rec(&p->ring, 4, t + 220, "pin closing", 26, 0) == 0);
@@ -1508,7 +1508,7 @@ static void box_cases(void) {
     }
 }
 
-/* --- the early end's session fields (0.23.0) ----------------------------- */
+/* --- the early end's session fields ------------------------------------ */
 
 static pl_player g_p5;
 static ydev_device g_box_close;   /* never started: its records are made */
@@ -1619,7 +1619,7 @@ static void close_cases(void) {
 }
 
 #if defined(PL_DEVICES_MUT)
-/* --- a listed USB port through the seam (0.23.0) --------------------------- */
+/* --- a listed USB port through the seam ---------------------------------- */
 
 static yser_port_info g_list[4];
 static int g_nlist = -1;   /* -1: the OS's listing */
@@ -1660,7 +1660,7 @@ static unsigned char g_ring4[YRT_RING_BYTES(1024)];
  * its first open (refused), then one (it runs: port, key and pin), then,
  * LOST, only another board that matches the key and not the pin (refused
  * again). session.json's row while it runs; then pl_close()'s early end
- * with no tracker writes the rows (0.23.0) and device_ring_lost. */
+ * with no tracker writes the rows and device_ring_lost. */
 static void seam_cases(void) {
     static const ytr_col cols[] = { YTR_COL_TEXT("participant", "1") };
     static const char* const fam[] = { "line" };
@@ -1903,7 +1903,7 @@ int main(void) {
     CHECK(vpx->x && vpx->device > 0 && ydpx_state((ydpx_dev*)pl_xdev_instance(vpx)) == YDPX_RUNNING);
     CHECK(eye->x && eye->device > 0 && eye->device != vpx->device);
     CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(eye)) == YEYE_CLOSED);
-    /* the rig's display onset offset (0.20.0) comes out of a VPixx
+    /* the rig's display onset offset comes out of a VPixx
      * channel's: its write still starts half a period before the vblank */
     p->onset_offset_ns = 5000000;
     tv = pl_xdev_trigger(p, vpx);
@@ -2073,7 +2073,7 @@ int main(void) {
         while (yrt_now_ns() < end && !(yeye_newest((yeye_tracker*)pl_xdev_instance(mouse), &s) && (s.flags & YEYE_LEFT) && s.x[0] == 123.0f))
             yrt_sleep_ns(YRT_MS(2));
         CHECK((s.flags & YEYE_LEFT) && s.x[0] == 123.0f && s.y[0] == 45.0f);
-        /* no gaze role reads it (0.19.0): the right button held is a
+        /* no gaze role reads it: the right button held is a
          * response, not a blink, so the gaze goes on */
         m.type = YIN_PRESS;
         m.control = 3;
@@ -2122,7 +2122,7 @@ int main(void) {
         }
         yjs_arena_free(&a);
     }
-    /* the close's quiet (0.19.0): a box reader held inside a push; the
+    /* the close's quiet: a box reader held inside a push; the
      * quiet waits PL_GATE_WAIT_NS for it, then goes on */
     {
         int64_t t0 = yrt_now_ns(), dt;

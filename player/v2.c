@@ -21,7 +21,7 @@
 #define V2_HITQ 64
 #define V2_TRACE_ROWS 65536      /* a sample trace's rows in one trial      */
 /* a frame trace's rows that wait for records: the rows' bound, the test
- * delay of 8 frames and margin, and never fewer than 0.3.0's 64 */
+ * delay of 8 frames and margin, and never fewer than 64 */
 #define V2_FRAME_WAIT(p) (((p)->out_wait_frames + 12) * 2 > 64 ? ((p)->out_wait_frames + 12) * 2 : 64)
 #define V2_STATE_ROWS 64         /* state rows waiting for their record     */
 #define V2_HISTORY 4096          /* D38's ring for a value read at a time   */
@@ -257,15 +257,15 @@ struct pl_v2 {
     int64_t* state_recf; int64_t* state_rec;
     int64_t end_frame, end_recf, end_rec;
     int64_t events_end_rel, resp_bt;   /* from the trial's base            */
-    /* 0.12.0, the wait for complete input (docs/player.md, "Explanation:
+    /* The wait for complete input (docs/player.md, "Explanation:
      * late input"): per signal role, whether it reaches a detect or an
      * emit; any such role with a lateness bound above 0 (late) */
     bool* feeds; bool late;
     int64_t g_used;            /* the horizon of the drain before the latest
-                                * take (N1)                                */
+                                * take                                     */
     int64_t dr_n, dr_g;        /* hit drains so far; the latest's horizon   */
     int64_t take_dr;           /* dr_n at the latest take                   */
-    /* R5 (i): every take at one time, not only the latest: a hit at that
+    /* Every take at one time, not only the latest: a hit at that
      * time of an exit earlier in a left state's list would have won by
      * rule 4, so it came late. A chain of takes at one time leaves several
      * states, and the latest alone misses the earlier ones' exits. Per
@@ -281,8 +281,7 @@ struct pl_v2 {
     int64_t g_der;             /* the horizon of the last derived drain     */
     int64_t arm_min;           /* the earliest state call placed since then
                                 * (an arm, a disarm_at, a recenter): an
-                                * event before it is no such call's (N1,
-                                * R5 (ii))                                */
+                                * event before it is no such call's      */
     int64_t lag_max;           /* the trial's largest; YTR_MISSING_NS none */
     bool resp_pend, resp_pend_responded;   /* a key response's end later */
     int64_t resp_pend_t;       /* than the horizon waits for it            */
@@ -314,18 +313,18 @@ typedef struct pl_v2_session {
     yin_event* batch; int batch_cap;   /* a poll's samples, one ysig_feed_n() */
     int n_sample_rows;
     bool* reads;               /* pl_v2_reads()'s scratch, one per stimulus */
-    /* 0.12.0: per signal role, its lateness bound B (ns), the newest stamp
+    /* Per signal role, its lateness bound B (ns), the newest stamp
      * fed this trial S (INT64_MIN none), reports fed at or before the
      * role's complete-to time (late_beyond_bound) */
     int64_t* bnd; int64_t* newest; int64_t* beyond;
     int64_t bnd_max;
-    int64_t beyond_take;       /* hits and events after a take (N1)         */
+    int64_t beyond_take;       /* hits and events after a take              */
     int64_t poll, plim;        /* the last whole feed's poll time and limit */
     bool polled;
     int64_t lag_n, lag_max; double lag_sum;   /* session.json exit_lag    */
-    pl_v2* flush_pend;         /* a trial's end whose flush waits (C2)      */
+    pl_v2* flush_pend;         /* a trial's end whose flush waits           */
     /* G18 (devices_spec.md 11.2, "The signal block"): per signal role, the
-     * adapter the rig profile gives, lowered (pl_v2_rig_signals()) */
+     * adapter the rig profile gives, lowered (v2_rig_signals()) */
     struct v2_sig {
         const yrig_signal* sg; /* NULL: --sim's adapter (--sim-gain)        */
         double factor;         /* the profile's units to the role's         */
@@ -340,7 +339,7 @@ typedef struct pl_v2_session {
         bool optional_unbound; /* required false and no signal: no input     */
         int64_t late_max;      /* the largest P' - t of a sample (P' the     */
         int64_t fed;           /* poll before the one that read it)          */
-        /* 0.19.0: the eye adapter (devices_spec.md 11.2): a tracker's gaze
+        /* The eye adapter (devices_spec.md 11.2): a tracker's gaze
          * events, one eye's or a sample's mean of both */
         bool eye;
         int code;              /* the graph's source code: YIN_EYE_*          */
@@ -1581,7 +1580,7 @@ static int v2_samples_load(pl_player* p) {
     return v2_samples_late(p, arrivals);
 }
 
-/* 0.12.0: the roles that reach a detect or an emit (a control's or a
+/* The roles that reach a detect or an emit (a control's or a
  * movement's), and whether one of them has a lateness bound above 0: the
  * template's horizon G is the least complete-to time over them */
 static int v2_feeds(pl_player* p, pl_v2* v) {
@@ -1613,8 +1612,8 @@ static int v2_feeds(pl_player* p, pl_v2* v) {
 
 /* The horizon G: input is complete to it for every role that feeds the
  * template's controls and movements (docs/player.md, "Terms"). Per role,
- * not per device: right only while a role has one device, as in --sim
- * and while a real run binds no signal role (the final review's L4).
+ * not per device: a role with device "any" (several mice) takes no claim
+ * from its newest stamp (below).
  * C = max(S - 1, min(L, P - B)): every report
  * stamped at or before P - B reached a poll by P, and a device's stamps
  * do not go back. P and L are the last whole feed's: a poll fed in
@@ -1631,9 +1630,9 @@ static int64_t v2_horizon(const pl_player* p, const pl_v2* v) {
         if (c > S->plim) c = S->plim;
         /* device "any": a mouse not heard from yet can send a report
          * stamped before another mouse's newest and still be within its
-         * bound, so no newest stamp raises the claim (docs/player.md, L4).
+         * bound, so no newest stamp raises the claim.
          * An eye: ysp/eye.h maps a device clock by a fit that moves, so a
-         * later sample's stamp can come before an earlier one's (0.19.0) */
+         * later sample's stamp can come before an earlier one's */
         if (!(S->sig && (S->sig[r].any || S->sig[r].eye)) && S->newest[r] != INT64_MIN && S->newest[r] - 1 > c) c = S->newest[r] - 1;
         /* an eye's sample held for its other eye (both) is not fed yet */
         if (S->sig && S->sig[r].pend && S->sig[r].pend_ev.t - 1 < c) c = S->sig[r].pend_ev.t - 1;
@@ -1662,13 +1661,13 @@ static int64_t v2_horizon_all(const pl_player* p) {
     return g;
 }
 
-/* What a drain hands out: up to G when the template waits; else all, as
- * 0.11.0 (every bound 0: nothing waits) */
+/* What a drain hands out: up to G when the template waits; else all
+ * (every bound 0: nothing waits) */
 static int64_t v2_drain_to(const pl_player* p, const pl_v2* v) {
     return v->late ? v2_horizon(p, v) : INT64_MAX;
 }
 
-/* N1 (docs/player.md): a hit of an arm made before a take, or a derived
+/* A hit of an arm made before a take, or a derived
  * event no arm since the last drain explains, at or before a horizon the
  * player already used: a report came later than its role's bound, and
  * the take may be wrong. Counted in late_beyond_bound; the guard stops. */
@@ -1681,19 +1680,19 @@ static int v2_beyond(pl_player* p, const pl_v2* v, const char* what, int64_t t, 
 }
 
 /* The --sim adapter of each signal role: a raw mouse's counts integrated
- * at --sim-gain units per count (3.19 item 3; G18 has no rig block). */
-/* sig.h's window in input time (catchup_ns): the lateness it absorbs. The
- * rig profile has no measured input lateness for a signal role (it has no
- * adapter block, G18), so 50 ms, the user's default (2026-11-15): a 16 ms
- * FTDI timer, a 20 ms LSL offset and a 60 Hz frame (docs/sig.md, "The
- * window in time"). With a measured lateness, larger when it needs (below). */
+ * at --sim-gain units per count (3.19 item 3; v2_rig_signals() says when
+ * it applies). */
+/* sig.h's window in input time (catchup_ns): the lateness it absorbs. At
+ * least 50 ms, the default: a 16 ms FTDI timer, a 20 ms LSL offset and a
+ * 60 Hz frame (docs/sig.md, "The window in time"). Larger when the roles'
+ * lateness bounds need it (below). */
 static int64_t v2_catchup_ns(const pl_player* p) {
-    /* 0.12.0: an exit taken at the horizon arms the next state at the
+    /* An exit taken at the horizon arms the next state at the
      * exit's time, up to max B plus two frames before the newest input, and
      * the newest input can be up to catchup_ns / 8 plus a frame past the
      * newest checkpoint (sig.h takes one each catchup_ns / 8): the window
      * keeps about 7/8 of catchup_ns, so max B plus three frames, times 8/7
-     * (docs/player.md; the coordinator's R4, 2026-11-15) */
+     * (docs/player.md) */
     int64_t per = p->caps.period_ns > 0 ? p->caps.period_ns : 16666667;
     int64_t b = p->v2s ? ((p->v2s->bnd_max + 3 * per) * 8 + 6) / 7 : 0;
     return b > V2_CATCHUP_NS ? b : V2_CATCHUP_NS;
@@ -1739,7 +1738,7 @@ static void v2_window_size(pl_player* p, const pl_v2* v, int* calls, int* writes
     }
     free(in_d);
     c = reps * roles + frames * V2_WINDOW_FRAME_CALLS;
-    if (c < 1024) c = 1024;   /* 0.10.0's, the floor */
+    if (c < 1024) c = 1024;   /* the floor */
     {
         /* sig.h's queues hold YSIG_QUEUE_CAP + catchup_calls. Between two
          * drains a detect or an emit queues at most one hit or event an
@@ -1748,7 +1747,7 @@ static void v2_window_size(pl_player* p, const pl_v2* v, int* calls, int* writes
          * gives from max B plus two periods back (an exit's arm reaches
          * that far), at V2_WINDOW_HZ. With this size neither queue fills at
          * any bound, 0 too, so hits_lost and derived_lost stop the guard
-         * at any bound (M2; the final review's L5) */
+         * at any bound */
         int64_t q = 0, b = p->v2s ? p->v2s->bnd_max : 0;
         int64_t each = YSIG_QUEUE_CAP + 1 + (V2_WINDOW_HZ * (b + 2 * per) + 999999999) / 1000000000;
         for (i = 0; i < v->nn; i++) q += (v->nodes[i].op == YSIG_OP_DETECT || v->nodes[i].op == YSIG_OP_EMIT) ? each : 0;
@@ -1968,7 +1967,7 @@ static int v2_binds(pl_player* p, pl_v2* v) {
  * at 1 kHz, 60 s): 0 idle, 1.6 ms with a busy loop on each of the 20
  * cores, 15 ms at twice that. 4 ms: the loaded case and a margin. */
 #define V2_RAW_MOUSE_LATE_NS 4000000LL
-/* ysp/eye.h's mouse emulation (0.19.0): a sample leaves on the reader's
+/* ysp/eye.h's mouse emulation: a sample leaves on the reader's
  * 0.5 ms step and crosses the input bridge to the next poll. late_seen_s
  * 0.46 to 0.49 ms at 1 and 2 kHz (real_test.py gaze, i5-14500, 60 Hz,
  * idle desktop); 4 ms, as the raw mouse's, leaves the loaded case room. */
@@ -2039,7 +2038,7 @@ int pl_v2_sigrole_check(pl_player* p, const yexp_sigrole* r, char* msg, size_t c
     return 0;
 }
 
-/* An eye signal's tracker is a device role of the definition (0.19.0): the
+/* An eye signal's tracker is a device role of the definition: the
  * player opens a device for a role the definition lists, and that role
  * gets the tracker's stream, its file and its marks, so the signal reads
  * the role, not a device of its own. Before a device or the screen opens. */
@@ -2325,11 +2324,11 @@ int pl_v2_load(pl_player* p) {
             d->channels = &S->dummy;   /* the real ones after every template's count */
             d->on_row = v2_on_row;
             d->user = v;
-            /* ysig/sig.h 0.6.0: an arm at a state's entry time, after the
+            /* ysp/sig.h: an arm at a state's entry time, after the
              * input the frame fed, runs the graph again from a checkpoint
-             * (3.11 rules 2 and 4); 0.7.0 places a late report at its time
+             * (3.11 rules 2 and 4), and places a late report at its time
              * the same way. The window is catchup_ns of input time in 8
-             * images (sig.md, the coordinator's ruling 3), whatever the
+             * images (docs/sig.md, "The window in time"), whatever the
              * display's rate. The logs hold the window's input at the
              * fastest raw mouse (docs/signal_spec.md: 125 to 8000 Hz) on
              * every role, and at least two: a full log clears the window,
@@ -2759,16 +2758,16 @@ static bool v2_if_true(pl_player* p, pl_v2* v, const v2_exit* x) {
 
 static int v2_take(pl_player* p, pl_v2* v, const v2_exit* x, int64_t t, const yscr_frame* f, bool hit);
 
-/* sig.h 0.6.0: an arm before input the graph had runs it again from a
- * checkpoint; 0.7.0 places a late report or state call at its time the
+/* sig.h: an arm before input the graph had runs it again from a
+ * checkpoint, and places a late report or state call at its time the
  * same way. The player takes changes in time order and arms at a take's
  * time t, so a run again changes only what is after t: the re-armed
  * detect's earlier arm's hits (superseded, and dropped here by arm_gen)
  * and the hit at t that ended that arm. A hit of another detect, a row
  * or a derived event that it changes is one the player may have acted on
  * or written; a fallback or a shape outside the verified ones is not the
- * reference order's result: an internal guard (docs/player.md, "An arm in
- * the past"). Summed over every graph: each takes every sample, and an
+ * reference order's result: an internal guard (docs/player.md, "Explanation:
+ * how version 2 lowers"). Summed over every graph: each takes every sample, and an
  * adapter keeps its state across templates. Not late_frames (a drawn
  * frame, the input's own lateness) or late_barrier (a report of a trial
  * that ended, dropped in R too). */
@@ -2795,8 +2794,7 @@ static int v2_guard(pl_player* p, const pl_v2* v, const char* what, const char* 
         c[11] += st.late_unverified;
         c[12] += st.late_hits_voided;
         /* a hit or event that found sig.h's queue full: lost. The queues
-         * are sized so this does not happen at any bound (v2_window_size(),
-         * M2, L5) */
+         * are sized so this does not happen at any bound (v2_window_size()) */
         c[13] += st.hits_lost;
         c[14] += st.derived_lost;
     }
@@ -2914,7 +2912,7 @@ static void v2_resp_arm(pl_player* p, pl_v2* v, int64_t t) {
      * (3.13), which can land before the movements' from (a stimulus at
      * the trial's first frame, a hold later): give it back, else the
      * window never got an onset again and a state that waits on the
-     * response never ended (0.11.0 too) */
+     * response never ended */
     {
         yrsp_onset plan = c->plan, on = c->onset;
         int had_plan = c->have_plan, had_onset = c->have_onset, rec_in = c->record_in;
@@ -2987,13 +2985,12 @@ int pl_v2_events_response(pl_player* p, int64_t bt) {
 }
 
 /* The state left at t: each control its exits armed, made or waiting, is
- * disarmed at t (sig.h 0.7.0, ysig_disarm_at()). An arm at or before t is
+ * disarmed at t (sig.h, ysig_disarm_at()). An arm at or before t is
  * made and ended at t, so what the reference order gives by the exit time
  * stands; a waiting arm later than t is cancelled, not made later for a
  * state that ended. The next state's arms of the same control are at t or
- * later, after the disarm by call order, so it does not end them (the
- * shape 0.10.0's ca9bc48 fixed by disarming only the arms ahead of the
- * input). A one-hit control's output stands (a freeze_at latch keeps its
+ * later, after the disarm by call order, so it does not end them. A
+ * one-hit control's output stands (a freeze_at latch keeps its
  * value). */
 static int v2_disarm_state(pl_player* p, pl_v2* v, int64_t t) {
     int k;
@@ -3001,7 +2998,7 @@ static int v2_disarm_state(pl_player* p, pl_v2* v, int64_t t) {
         int node = v->st_armed[k];
         if (!ysig_disarm_at(&v->g, node, t)) { pl_fail(p, "template '%s': cannot disarm node %d", v->def->name, node); return -1; }
         v->dis_t[node] = t;
-        if (t < v->arm_min) v->arm_min = t;   /* R5 (ii): a state call placed */
+        if (t < v->arm_min) v->arm_min = t;   /* a state call placed */
     }
     v->n_st_armed = 0;
     /* a disarm placed before calls already made runs the window again */
@@ -3231,7 +3228,7 @@ static bool v2_from_due(pl_player* p, const pl_v2* v) {
 
 /* An exit (or a steps' end) taken at t on frame f: its lag (the poll's
  * time, the frame's onset in --sim, minus t: trials.csv
- * exit_lag_max_s, session.json exit_lag), and the horizon it used (N1) */
+ * exit_lag_max_s, session.json exit_lag), and the horizon it used */
 static void v2_took(pl_player* p, pl_v2* v, int64_t t, const yscr_frame* f, int k) {
     pl_v2_session* S = p->v2s;
     int64_t lag = f->onset - t;
@@ -3357,7 +3354,7 @@ static int v2_ctl_of_hit(pl_v2* v, int node) {
 /* The hits drained: their times, the collector's arm, and an exit (rule 4:
  * the earliest pending time, then the list order; an after_s time is
  * pending once a hit is at or after it). */
-/* A timed exit's time (D20 rule 2; F41, decided 2026-11-13, "clamp to
+/* A timed exit's time (D20 rule 2; F41, "clamp to
  * entry"): the later of the entry frame's onset plus the duration and the
  * entry time. The lead rule can put a between-frames entry's frame before
  * the entry, so the onset plus a short duration can fall before it. The
@@ -3407,24 +3404,24 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
              * arm's time), so it is that arm's generation */
             if (h[i].t < v->arm_t[h[i].node] || (h[i].t == v->arm_t[h[i].node] && !v->det_now[h[i].node])) hg[i]--;
             if (ci < 0) continue;
-            /* N1 and R5 (i) name a report later than its bound: only a
+            /* The checks below name a report later than its bound: only a
              * template that waits has one. With every bound 0 nothing
              * waits, and a hit at a take's time that comes out later (an
              * arm ahead of the input, the lead rule's early take) loses by
-             * rule 4 as in 0.11.0 (R6); the check stopped the model's
-             * harness, 500 Hz, no lateness, seed 100619 (9109ecd on) */
+             * rule 4; the check would stop the model's
+             * harness, 500 Hz, no lateness, seed 100619 */
             if (!v->late) {
             } else if (h[i].t < v->g_used) {
                 /* strictly before: a hit at a take's own time that a chain
                  * of takes at that time had not drained lost by rule 4's
-                 * list order, as in 0.11.0, not by lateness */
-                /* N1: its arm was made before the take that used g_used. A
+                 * list order, not by lateness */
+                /* Its arm was made before the take that used g_used. A
                  * hit at the latest arm's time can be that arm's (an entry
                  * arm met at once): taken as its, so no false stop */
                 int64_t tk = h[i].t >= v->arm_t[h[i].node] ? v->arm_tk[h[i].node] : v->arm_tk_prev[h[i].node];
                 if (tk < v->take_dr) return v2_beyond(p, v, "a hit", h[i].t, v->g_used);
             } else if (h[i].t == v->ch_t) {
-                /* R5 (i): at a take's own time, a hit of an arm that take
+                /* At a take's own time, a hit of an arm that take
                  * followed whose exit comes earlier in the left state's
                  * list than the one taken would have won by rule 4: it came
                  * late. Each take of the chain at that time, not only the
@@ -3513,7 +3510,7 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
 static int v2_feed(pl_player* p, const yscr_frame* f, int64_t limit);
 /* The timed exits and step ends due before `limit` (strictly), within the
  * frame's window; v2_timed() takes every one the window reaches. */
-/* F40 (decided 2026-11-12): a timed exit is never taken on its state's
+/* F40: a timed exit is never taken on its state's
  * entry frame, so every cycle advances the clock; an until's timeout
  * counts the wait's own entry frame (rule 9 makes it a state). The exit
  * keeps its time and lands on the next frame. */
@@ -3563,7 +3560,7 @@ static int v2_timed_to(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t limi
             }
         }
         {
-            /* 0.12.0: with a late role, a timed candidate waits for the
+            /* With a late role, a timed candidate waits for the
              * horizon, as a hit does: no hit at or before it can come */
             int64_t g = v->has_graph && v->late ? v2_horizon(p, v) : INT64_MAX;
             int64_t tn = v->steps_pending && v->steps_end <= wend && v->steps_end <= bt && v->steps_end <= g ? v->steps_end
@@ -3799,7 +3796,7 @@ int pl_v2_frame_input(pl_player* p, const yscr_frame* f) {
 }
 
 /* A part of a poll's samples through every graph: one ysig_feed_n() each
- * (sig.h 0.7.0 places a late one at its time, with one run again at the
+ * (sig.h places a late one at its time, with one run again at the
  * part's end), then the active graph's hits, taken by time (v2_hits()),
  * and its derived events, each one earlier than a hit's arm of the
  * collector before that arm (v2_resp_arm()). Format 3.11 rule 4 feeds each
@@ -3833,7 +3830,7 @@ static int v2_feed_part(pl_player* p, pl_v2* v, const yscr_frame* f, int n) {
              * harness, 500 Hz, 20 ms late, seed 100308: a hit of the ended
              * trial's control handed out between trials, past the horizon).
              * So hand out only what is final: up to the horizon over every
-             * role. Every bound 0: all, as 0.11.0 */
+             * role. Every bound 0: all */
             ysig_hit h[V2_HITQ];
             yin_event der[64];
             int64_t ga = S->bnd_max > 0 ? v2_horizon_all(p) : INT64_MAX;
@@ -3851,8 +3848,8 @@ static int v2_feed_part(pl_player* p, pl_v2* v, const yscr_frame* f, int n) {
  * with no ysig_frame() to take checkpoints, its logs filled: a late
  * report then fell back (late_full), and the guard, which sums every
  * graph, stopped the session (the bimanual example, two hands at 500
- * reports a second, 2 and 3 ms late, in --sim as on real mice: v0.12.0
- * too). After the barrier a late count goes into its integrator (sig.h's
+ * reports a second, 2 and 3 ms late, in --sim as on real mice).
+ * After the barrier a late count goes into its integrator (sig.h's
  * H1), exact: with no bounds a sum, and bounds only with one mouse a
  * role (device any with bounds is refused). Not a graph whose trial's flush waits (it reads
  * its signal columns and rows) or whose frame trace rows wait for their
@@ -4041,8 +4038,8 @@ static void v2_click(pl_player* p, const yin_event* e, const char* name) {
     S->prompted = -1;
 }
 
-/* A bound mouse removed: its role waits for a click (the user's decision,
- * 2026-11-16), asked at once; no trial starts until it comes, and the
+/* A bound mouse removed: its role waits for a click,
+ * asked at once; no trial starts until it comes, and the
  * trial in progress gets no input from the role meanwhile. */
 static void v2_mouse_removed(pl_player* p, uint32_t dev, int64_t t) {
     pl_v2_session* S = p->v2s;
@@ -4392,8 +4389,8 @@ static int v2_frame_row_write(pl_player* p, const v2_frow* fr, int64_t onset, bo
 
 /* A frame row reads its values once the input is complete to the time it
  * reads: with a bound above 0 a late report up to that time can still come
- * (0.12.0; the rows read 10 ms of stale values at 500 Hz before). Every
- * bound 0: at its record, as 0.11.0 */
+ * (read at its record, a row at 500 Hz read 10 ms of stale values). Every
+ * bound 0: at its record */
 static bool v2_frow_ready(const pl_player* p, const v2_frow* fr) {
     const pl_v2_session* S = p->v2s;
     return S->bnd_max <= 0 || v2_horizon_all(p) >= (fr->rec_have ? fr->rec_t : fr->planned);
@@ -4583,7 +4580,7 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
         } else if (v2_item(p, s->point, 0, &x, P_NUM) < 0 || v2_item(p, s->point, 1, &y, P_NUM) < 0) return -1;
         for (ti = 0; ti < S->n_t; ti++) {
             if (S->t[ti] && S->t[ti]->has_graph && !ysig_recenter(&S->t[ti]->g, s->target.index, x, y, e->onset)) S->recenter_skipped++;
-            if (S->t[ti] && e->onset < S->t[ti]->arm_min) S->t[ti]->arm_min = e->onset;   /* R5 (ii) */
+            if (S->t[ti] && e->onset < S->t[ti]->arm_min) S->t[ti]->arm_min = e->onset;   /* a state call placed */
         }
         if (v->arm_wait >= 0 && e->id == v->arm_wait_id && v->cur == v->arm_wait) {
             /* the until after a recenter arms at the call (3.12) */
@@ -4709,7 +4706,7 @@ int pl_v2_response(pl_player* p, const yrsp_result* r, const yscr_frame* f) {
     }
     if (v->cur < 0) return 0;
     if (v->has_graph && v->late) {
-        /* 0.12.0: the response's end is a candidate at its time, taken once
+        /* The response's end is a candidate at its time, taken once
          * the input is complete to it (docs/player.md, "The response
          * window"); until then it waits, and pl_v2_frame_timed() asks */
         if (v2_feed(p, f, t) < 0) return -1;
@@ -5085,7 +5082,7 @@ int pl_v2_column(pl_player* p, pl_row* r, int col, const yexp_value* f, pl_val* 
          * with it. Read now, the input is complete only to G, and a report
          * between G and the onset is not in it (60 Hz, 10 ms late, a step
          * 5 ms before the end frame: 0 against 100 on time). Every bound
-         * 0: read now, as 0.11.0 */
+         * 0: read now */
         struct pl_v2_row* x = r->v2;
         int lanes = 1, n = v2_name_node(p, v, f->str, &lanes);
         if (n < 0) return -1;
@@ -5500,7 +5497,7 @@ static yjs_value* v2_sigroles_json(pl_player* p, yjs_arena* a) {
             yjs_set(a, o, "adapter", yjs_new_stringz(a, yrig_adapter_name(sg->adapter)));
             if (g->eye) {
                 /* the tracker's role and eye; the display's center that the
-                 * tracker's px are taken from (0.19.0) */
+                 * tracker's px are taken from */
                 yjs_value* c = yjs_new(a, YJS_ARRAY);
                 yjs_push(a, c, yjs_new_double(a, g->cx));
                 yjs_push(a, c, yjs_new_double(a, g->cy));
@@ -5621,10 +5618,10 @@ int pl_v2_session_json(pl_player* p, yjs_arena* a, yjs_value* s) {
     return 0;
 }
 
-/* sig.h 0.6.0's window, summed over the templates' graphs (stats outlive
+/* sig.h's window, summed over the templates' graphs (stats outlive
  * a reset): the arms run again, the arms that fell back to the newest
  * value (inexact), and what a run again changed after the player had it;
- * 0.7.0's late calls (LATE INPUT). Version 2 only, so version 1's
+ * the late calls (sig.h, LATE INPUT). Version 2 only, so version 1's
  * session.json keeps its bytes. */
 int pl_v2_arm_counts(pl_player* p, int64_t c[PL_ARM_COUNTS]) {
     pl_v2_session* S = p->v2s;
@@ -5715,7 +5712,7 @@ int pl_v2_session_end(pl_player* p, yjs_arena* a) {
         fprintf(stderr, "ysp_player: %lld late reports fell back (inexact; session.json sig_arms)\n", (long long)(c[12] + c[13] + c[15]));
     if (yds_session_set(&p->ds, "sig_arms", o) < 0) return -1;
     {
-        /* 0.12.0: the exits' lag (docs/player.md, "What the data shows"),
+        /* The exits' lag (docs/player.md, "What the data shows"),
          * and the reports later than their role's bound */
         pl_v2_session* S = p->v2s;
         yjs_value* l = yjs_new(a, YJS_OBJECT);
