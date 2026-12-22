@@ -334,7 +334,7 @@ static void part5(void) {
                 CHECK(f != NULL);
                 snprintf(text, sizeof text, pcm[e], other, miss);
                 if (f) { fprintf(f, "defaults.pcm.card 0\n%s", text); fclose(f); }
-                snprintf(env2, sizeof env2, "%s ALSA_PCM_DEVICE=%s", env, dv[e]);
+                snprintf(env2, sizeof env2, "%s ALSA_PCM_DEVICE=%.15s", env, dv[e]);
                 run_child(env2, "--auto", line, sizeof line);
                 printf("  %.*s with ALSA_PCM_DEVICE=%s, no server: %s\n", (int)strcspn(text, "\n"), text, dv[e], line);
                 if (e == 0) snprintf(want_e, sizeof want_e, ":%d,%d ", other, d1);
