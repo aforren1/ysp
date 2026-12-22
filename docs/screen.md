@@ -2083,8 +2083,8 @@ start and came back; the depth followed it both ways, with no drop.
 
 ### Early flips lower the depth (DXGI_FLIP)
 
-The video worker ran this policy in 39 runs (docs/video.md, "Rerun: the
-early flips"), scanout as reference. In a window in the foreground the
+The video worker ran this policy in 39 runs (docs/video.md, "Early flips
+in the composed window"), scanout as reference. In a window in the foreground the
 system moved the window from the composed path to an overlay plane 1.7
 to 1.9 s after open; presents then showed at depth 1, but
 `GetFrameStatisticsMedia` reported "composed" for 5 more flips, so the
@@ -6153,8 +6153,8 @@ display has none.
 - Early flips on DXGI_FLIP when a window leaves the composed path (found
   by the ysp_video worker, 2026-10-06; cause found 2026-10-09; partly
   fixed in v0.4.4 and v0.5.0, below). ysp/video.h's runs, done again on
-  v0.4.3 with the scanout as reference (docs/video.md, "Rerun: the early
-  flips"): not the grid. At 1.7 to 1.9 s
+  v0.4.3 with the scanout as reference (docs/video.md, "Early flips in
+  the composed window"): not the grid. At 1.7 to 1.9 s
   the system moves a foreground window from the composed path to an
   overlay plane; presents then show at depth 1, but
   `GetFrameStatisticsMedia` reports the composed path for 5 more flips,

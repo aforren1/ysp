@@ -258,7 +258,7 @@
  *        burst at its planned frame in WASAPI's own loopback capture, and
  *        the capture against the record 67 us p99 from its median idle and
  *        20 us under load in one run (docs/audio.md, "Scheduling
- *        accuracy (M4)")
+ *        accuracy")
  *     3  unconfirmed (no report past the frame), or a path no loopback
  *        checked (WASAPI exclusive, which the loopback capture cannot see;
  *        CoreAudio, confirmed by the HAL's time stamps but with no
@@ -3477,7 +3477,7 @@ YAU_API void yau_render(void* host, void* out, int32_t frames, const yau_tick* t
          * callbacks, and the points between, a queue ahead of the
          * position, put the fit about 8 ms early: every later report read
          * as late, a false halt each 0.9 s (measured; docs/audio.md,
-         * "Linux: a position from PulseAudio"). */
+         * "Linux: PulseAudio"). */
         yau__feed(au, W, now_t);
     }
     YRT_PLOT("yau queued frames", have_pos ? (double)(W - pw) : 0.0);
@@ -4055,7 +4055,7 @@ static void yau__ma_gate(yau__ma* m, ma_device* d) {
 
 #if defined(MA_SUPPORT_PULSEAUDIO)
 /* PulseAudio's stream timing info as a position report (docs/audio.md,
- * "Linux: a position from PulseAudio"): the bytes the server has read from
+ * "Linux: PulseAudio"): the bytes the server has read from
  * the stream, less the sink's latency, is the frame playing at the reply's
  * timestamp. Measured: 2.1 us sd from a straight line over 60 s, 0.9 us
  * with every core busy, against 457 us for callback times. The request is

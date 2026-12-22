@@ -486,8 +486,8 @@ static int Audio_init(PyObject* self, PyObject* args, PyObject* kw) {
     if (au_enum_arg(YAB_BACKEND, backend, "backend", &b) < 0 || au_enum_arg(YAB_SAMPLE, sample, "sample", &smp) < 0 ||
         au_enum_arg(YAB_TIER, tier, "min_tier", &min_tier) < 0)
         return -1;
-    /* desc.min_tier is 1 to 3, 0 off: off is leaving it out, not UNKNOWN (docs/audio.md, "Enum values in
-     * the parameter table"). */
+    /* desc.min_tier is 1 to 3, 0 off: off is leaving it out, not UNKNOWN (docs/audio.md, "The
+     * parameter table"). */
     if (tier && (min_tier < YAU_TIER_1 || min_tier > YAU_TIER_3)) {
         PyErr_SetString(AuArgumentError, "min_tier: Tier.T1, T2 or T3; leave it out for off");
         return -1;

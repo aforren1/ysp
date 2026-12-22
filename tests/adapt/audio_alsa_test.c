@@ -425,7 +425,7 @@ static void undo_null_sink(void) {
  * sinks unloaded, the default sink set back. A handler on every thread
  * cannot do this: audio.h's and miniaudio's threads take signals too, and
  * exit() from two threads at once split the atexit() handlers, which left
- * the sinks suspended (docs/audio.md, "Tests and mutations"). */
+ * the sinks suspended (docs/audio.md, "The ALSA test's guard"). */
 static char g_guard_sink[256];
 static struct { char name[200]; int sink; } g_awake[64];
 static int g_n_awake;
