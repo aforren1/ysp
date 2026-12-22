@@ -28,7 +28,8 @@ import sys
 
 NS = 1_000_000_000
 
-# The simulated display (player.md "--sim"; ysp/screen.h BACKEND_SIM).
+# The simulated display (docs/player.md, "A 500 Hz display on `--sim`";
+# ysp/screen.h BACKEND_SIM).
 # GAP: player.md's allowed sections give "60 Hz" only. Measured on --sim
 # (probe 1, player 0.6.0 at 9cb7e2e): frame k's onset is 1000 s + (k + 7) x
 # 16,666,667 ns, frame 0 the first trial's first frame.
