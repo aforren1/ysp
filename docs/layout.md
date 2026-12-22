@@ -1204,6 +1204,6 @@ On the Linux desktop, gcc 12, HarfBuzz 14.6.0, 2026-11-18:
 |---|---|---|---|
 | The laptop: MSVC 19.44 (`/W4 /WX`), MinGW-w64 gcc 16.1 (`-Wall -Wextra -Wpedantic -Wshadow -Werror`), emcc 6.0.10 (Docker `emscripten/emsdk:6.0.10`, under node) | `test_layout` with patch 0001 | pass on all three, the same corpus result | 2026-10-07 |
 | MSVC 19.44 and MinGW gcc 16.1 (the laptop), Linux gcc 13.3 (machine not recorded), emcc 6.0.10 | `test_layout` with patches 0001 and 0002 (the editing checks) on all four; Skribidi's own unit tests on all but emcc | pass, the same result on each | not recorded |
-| The Linux desktop: gcc 12.2, Release, the Debian Noto fonts | `test_layout`, `test_layout_editor`, the fuzz seeds | pass | 2026-11-18 and 2026-11-19 |
+| The Linux desktop: gcc 12.2, Release, the Debian Noto fonts | `test_layout`, `test_layout_editor` | pass | 2026-11-18 and 2026-11-19 |
 | The Linux desktop: gcc 12.2, the sanitizers tree (Debug, ASan and UBSan, `setarch -R`) | `test_layout_editor`, `layout_fuzz`, `colr_fuzz` | pass, no report | 2026-11-18 and 2026-11-19 |
 
