@@ -133,9 +133,11 @@ I/O, the onset queue, and the pending trailing byte, armed with the
 deadline it is due at. Every writer-role write takes the mutex; a user write
 disarms the pending byte, calls `yrt_worker_cancel` and writes; and the
 callback takes the mutex, writes the queued onsets, arms the trailing byte,
-and writes only what is still armed and due. The callback is the one place
-that submits the trailing deadline, always under the state lock, so the
-last submit always matches the state it was computed from.
+and writes only what is still armed and due. Two places submit the
+trailing deadline, both under the state lock: the callback, and
+`yser_drain()` or `yser_send_break()` when they write the queued onsets
+on the caller's thread and keep the trailing byte armed. So the last
+submit always matches the state it was computed from.
 
 The arm flag plus the deadline is the token, and it is checked at write time
 rather than carried from submit time, because a `yrt_job_fn` receives the
@@ -958,7 +960,7 @@ every measured row. "The Windows laptop" is Windows 11, Intel Core
 i7-1360P, with the board on `usbser.sys`; "the Linux desktop" is Debian
 12, Intel Core i5-14500, with the board on `cdc_acm`.
 
-### The dependency and the API
+### Decisions: the dependency and the API
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -968,7 +970,7 @@ i7-1360P, with the board on `usbser.sys`; "the Linux desktop" is Debian
 | A microsecond clock of the header's own (`yser_now_us()`) | Not measured: a second name for one clock in a second unit mixes units in a log | None; callers bracket a write with `yrt_now_ns()` |
 | Return codes, or a message from every call | Not measured: two threads formatting into one 256-byte buffer is a data race under C11 | Every call but `yser_open()` returns a code and never writes the message ([Return codes everywhere, a message only from yser_open](#return-codes-everywhere-a-message-only-from-yser_open)) |
 
-### Waits and the clock
+### Decisions: waits and the clock
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -981,7 +983,7 @@ i7-1360P, with the board on `usbser.sys`; "the Linux desktop" is Debian
 | The write's clock | Not measured: an older clock can only give one more wait, which returns at once when there is no room | The clock at the start, then after each wait for room. A clock from before some successful writes is older, never newer |
 | The cost of the clock order | Not measured: the count of clock reads is that of the clock-after order | `YSER_READ_ALL`: one clock read per read. The write: one clock read per wait for room; a write that the buffer takes at once reads no clock after the start |
 
-### Pulses
+### Decisions: pulses
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -994,7 +996,7 @@ i7-1360P, with the board on `usbser.sys`; "the Linux desktop" is Debian
 | A close with a pending trailing byte: bound by `write_timeout_ns`, or by a fixed time | Not measured: a trigger sender may set `write_timeout_ns` to seconds or infinite; a healthy device takes the byte in microseconds ([Async pulse](#async-pulse)) | A fixed 50 ms |
 | A width near `INT64_MAX` | Not measured: the plain sum overflowed and wrote `off` at once (`tests/adapt/device_test.c` on a simulated trigger box) ([A pulse without end](#a-pulse-without-end)) | Saturate: hold `on` until the next write |
 
-### RTS and the driver
+### Decisions: RTS and the driver
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1006,7 +1008,7 @@ i7-1360P, with the board on `usbser.sys`; "the Linux desktop" is Debian
 | Expose it | Not measured: a log of trigger timing must say which driver carried it; the flag says why an RTS call costs a DTR request | `yser_port.driver`, `yser_port.rts_via_dtr`, `yser_port_info.driver`; the bindings' `Port.driver`, `Port.rts_via_dtr` and `'info'` |
 | Linux and macOS | M2 Mac mini: `AppleUSBACMData` sent an RTS change by itself, 0 of 1600 RTS pulses missed ([macOS with the Teensy 4.0 echo board](#macos-with-the-teensy-40-echo-board)). Linux not measured: `cdc_acm` sends SET_CONTROL_LINE_STATE with both bits for every modem-line ioctl (`acm_tty_tiocmset` in `drivers/usb/class/cdc-acm.c`) | `""` and false |
 
-### Exclusive mode
+### Decisions: exclusive mode
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1020,13 +1022,6 @@ i7-1360P, with the board on `usbser.sys`; "the Linux desktop" is Debian
 | The release of `TIOCEXCL` | As "Release of exclusive mode" | `yser_close()` calls `ioctl(TIOCNXCL)` before it closes the descriptor; a failed `yser_open()` does the same. The handle that set the mode clears it, so a port that closed is free again |
 | Which handle clears | Not measured: on macOS a refused `flock()` means that another handle holds the port, and that handle's mode must stay | Only a handle that set the mode: `yser_port.exclusive` is true after `TIOCEXCL` (and on macOS the `flock()`) succeeded |
 | Linux `TIOCGEXCL` instead of a field | Not measured: it reads the tty's flag, so a handle without `exclusive` would clear the mode of another handle | Not used |
-
-### Version steps
-
-| Option | Measured | Decision |
-|---|---|---|
-| The clock order of the timed loops | Not measured: no API or layout change | Patch |
-| `yser_port.exclusive` | Not measured: a new field of `yser_port`, which `ysp/device.h` embeds. It fills former padding: on arm64 the size (528 bytes) and the offsets of `sched`, `driver` and `error` stay | Minor |
 
 ## Measurements
 
@@ -1172,6 +1167,7 @@ stands from it
   not on a trial's path.
 - serialport is 20 times slower than ysp at the median and has a tail near
   15 ms, in every run.
+
 Conditions: 2026-10-11 07:39 to 07:51, the machine of the run above
 (Windows 11 10.0.26200, Intel Core i7-1360P, AC power, the shared guard
 waited for a quiet machine), MATLAB R2023a Update 6 in `-batch` mode,
@@ -1652,6 +1648,156 @@ What the Linux runs show:
 - pyserial's write takes 38 to 60 us, 4 to 6 times ysp's and the raw
   `write`, and returns 5.7 to 8.3 us before the board reads the bytes
   (ysp's and IOPort's return 40 to 45 us before). Not investigated.
+
+#### macOS with the Teensy 4.0 echo board
+
+The Windows measurements of this document, repeated on a Mac with the same
+board: the functional checks and the round trips here, the pulses in
+[Pulses on macOS](#pulses-on-macos). [macOS on a pseudo-terminal
+pair](#macos-on-a-pseudo-terminal-pair) has the runs without a device.
+
+Conditions: 2026-11-05, 13:15 to 13:46 EST. An Apple M2 Mac mini (Mac14,3,
+4 P-cores and 4 E-cores), macOS 27.0.1 (26A434), AC power. Apple clang 21
+(Command Line Tools), `-O2`. MATLAB R2026b Update 1 in `-batch` mode, with
+`ysp_serial.mexmaca64` built from this tree. In this session ysp/rt.h's
+wait on a normal thread had no critical timer ([The wait on a normal
+thread](#the-wait-on-a-normal-thread)); [Pulses on
+macOS](#pulses-on-macos) ran again with it, the same afternoon. The
+board: the Teensy 4.0 of the Windows runs, `firmware/ysp_echo` version 2 (not flashed again; it
+answered `V ysp-echo 2 teensy b l g`), Teensyduino `bcdDevice` 0x0279, on
+a USB port of the Mac (not on a hub), high speed, Apple's
+`AppleUSBACMData` driver, `/dev/cu.usbmodem75925601`. Every program ran at
+normal priority, from a shell, as the Windows runs did. The other work on
+the machine was stopped before the run. One command ran everything:
+
+```sh
+sh tests/compare/serial_macos.sh
+```
+
+That script (30 min 24 s) records the load average and the five busiest
+processes before each step. The 1-minute load was 1.07 to 2.27 before
+each step, except `pulse_bench` run 1, at 2.75: the bench's own MATLAB
+step had held one core at 100 % in its poll loops just before, and no
+other process was above 15 % of a core. That run counts as high load
+(more than twice the quiet machine's 1.3), so its numbers are not pooled
+into the results. The
+summaries and conditions are in
+`tests/compare/serial_bench/results/2026-11-05-teensy40-macos/` and
+`tests/compare/serial_pulse/results/2026-11-05-teensy40-macos/`.
+
+The Windows numbers in the comparisons are from the same board on another
+machine (Windows 11, Intel Core i7-1360P laptop; [Results with the
+Teensy 4.0 echo board](#results-with-the-teensy-40-echo-board), [Windows:
+a session under load](#windows-a-session-under-load)). A difference
+between the two can come from the OS and its driver, from the machine, or from the
+conditions of the run. The text below says which of these the data can
+separate.
+
+##### Functional checks
+
+`tests/compare/serial_pulse/board_check.c` checks the port and every
+output path against the board, without timing. All checks passed, also
+built with ASan and UBSan and with ThreadSanitizer (no reports):
+
+| Check | Result |
+|---|---|
+| Enumeration | `yser_list_ports()` lists the port; `yser_find_ports()` with the name finds it. No vid, pid or serial number on macOS, as [Enumeration, per platform](#enumeration-per-platform) says; `driver` is `""` |
+| Echo | 500 `e <seq>` exchanges, every answer with the right length, sequence number and stamp order |
+| DTR and RTS | `yser_set_dtr()` and `yser_set_rts()`: the board reports every change with both bits right. RTS reaches the board by itself: `AppleUSBACMData` sends the change, so the second request that `usbser.sys` needs ([RTS on usbser.sys](#rts-on-usbsersys)) is not necessary here |
+| Bytes and pulses | `yser_write_byte()`, `yser_pulse()` and `yser_pulse_async()` (also with a zero width): the board stamps every byte, in order |
+| Exclusive | A second exclusive open fails. On this driver `TIOCEXCL` refuses it already (`open()` gives `EBUSY`), also for an opener without `exclusive`; on a pseudo-terminal it did not ([Exclusive on macOS](#exclusive-on-macos)) |
+| A nonstandard rate | `IOSSIOSPEED` accepts 250000 baud on this port (USB CDC ignores the rate) |
+| ysp/device.h, its own serial transport | A TriggerBox (`ydev_out_set()`, `ydev_out_pulse()`) reaches the board as bytes; a LINES device's codes 1, 0, 2, 0, 3, 0 and an RTS pulse reach it as DTR and RTS. The transport's read is left out so that the check can read the board on a second handle; open, write, lines and close are the header's |
+
+##### Round trip and stream in C: the termios floor
+
+`tests/compare/serial_bench/raw_posix.c` is the POSIX sibling of
+`raw_win32.c`: the same exchanges, metrics and clock fit. It has three
+floor modes (a blocking descriptor with `VTIME`, `select()`, `kevent()`)
+and one mode through ysp/serial.h (`ysp_c`), plus a `poll()` mode for
+Linux. Its stream probes were 0 to 1 ms apart, so every stream fit below
+had no slope ([Stream fits of the raw
+floors](#stream-fits-of-the-raw-floors)). Two runs, the second in the
+reverse mode order; each cell gives run 1, run 2. 1000 round trips per
+cell, no failure; 10000 stream lines per cell, none missed. Microseconds.
+The one-way times are good to the fit's bound, 36 to 55 us.
+
+| Mode | RTT median | RTT p99 | Write call median | Host to board | Board to host, median / p99 | Stream latency, median / p99 | CPU % |
+|---|---|---|---|---|---|---|---|
+| block | 122.1, 124.7 | 147.5, 150.8 | 4.3, 6.8 | 61.5, 66.3 | 60.7, 58.2 / 79.9, 81.3 | 83.5, 73.7 / 184.6, 164.3 | 1.2, 1.2 |
+| select | 124.1, 124.2 | 148.5, 148.6 | 6.6, 6.6 | 67.2, 64.1 | 57.1, 61.3 / 76.3, 78.8 | 80.4, 81.4 / 172.1, 183.6 | 1.6, 1.6 |
+| kqueue | 125.4, 124.3 | 150.8, 154.8 | 6.7, 6.7 | 62.0, 60.6 | 63.1, 63.6 / 82.8, 84.2 | 84.5, 78.9 / 171.3, 168.3 | 1.5, 1.5 |
+| ysp_c (ysp/serial.h) | 134.6, 131.5 | 157.9, 156.8 | 13.6, 13.5 | 62.7, 64.3 | 71.5, 67.8 / 86.6, 83.9 | 83.5, 78.3 / 176.4, 169.4 | 1.6, 1.6 |
+
+The bytes-available query (`FIONREAD`, or `yser_available()`) costs 0.8 to
+1.0 us median. The largest stream latency was 11.1 ms (block, run 1, one
+line); every other cell stayed under 0.51 ms.
+
+- **ysp/serial.h is at the floor.** Its round trip is 7 to 12 us longer at
+  the median than the `select()` floor and 7 to 9 us at p99. The write call
+  is 7 us longer (13.5 against 6.6 us): with the async worker alive, a
+  write takes the worker's lock and cancels a pending trailing byte (see
+  [Async pulse](#async-pulse)). The stream latency is the floor's.
+- **The three waits are the same** within the run-to-run spread, so
+  `select()`, which ysp/serial.h uses, costs nothing against `kevent()`.
+- **Against Windows** (the raw Win32 floor: RTT 167 to 229 us median, 303
+  to 399 us p99; stream 121 to 155 us median, 269 to 394 us p99): the macOS
+  floor is 45 to 105 us shorter at the median and about half at p99. Most
+  of it is the write. On `usbser.sys` a write returns after the board has
+  read the command (128 to 170 us); on `AppleUSBACMData` it returns when
+  the driver has the bytes (4 to 7 us), and the board reads the command
+  about 60 us later. That is a property of the driver, not of the run: it
+  is the same in every mode and both runs. The rest (host to board 60 to
+  67 us against 78 to 104 us; board to host 57 to 64 us against 71 to
+  128 us) mixes the driver, the host controller and the machine, which
+  this data cannot separate. The spread between opens is not: on Windows
+  the median of one open moved by 100 to 150 us ([Audit](#audit-is-the-comparison-fair),
+  difference 7). Here the median of a mode moved by at most 3 us between
+  the two runs, and the three floor modes agree within 4 us.
+
+##### Round trip and stream in MATLAB
+
+`serial_bench.m` with `ysp_serial` and `serialport`, two runs (run 1:
+serialport, then ysp; run 2: the reverse). IOPort did not run: Psychtoolbox
+is not installed on this Mac. Each cell gives run 1, run 2. No failure, no
+missed line. Microseconds.
+
+| API | Read | RTT median | RTT p99 | Host to board | Board to host, median / p99 |
+|---|---|---|---|---|---|
+| ysp | blocking | 132.5, 131.8 | 153.7, 159.2 | 64.0, 63.8 | 68.2, 68.2 / 87.9, 87.0 |
+| ysp | poll | 109.6, 110.1 | 131.1, 131.4 | 57.3, 56.5 | 52.2, 52.4 / 71.8, 72.0 |
+| serialport | blocking | 775.5, 737.2 | 1453, 1499 | 117.3, 125.5 | 653.8, 609.9 / 1289, 1295 |
+| serialport | poll | 737.0, 742.1 | 1248, 1247 | 127.5, 125.8 | 611.2, 616.2 / 1125, 1130 |
+
+| API | Stream mode | Latency median | Latency p99 | Max | CPU, % of one core |
+|---|---|---|---|---|---|
+| ysp | blocking read per line | 93.6, 99.3 | 189.4, 188.9 | 3271, 3353 | 5.3, 5.0 |
+| ysp | poll loop | 62.1, 71.9 | 162.1, 160.1 | 235, 188 | 100.3, 100.2 |
+| ysp | async reader, its stamp | 90.1, 90.0 | 119.0, 118.5 | 147, 196 | 3.2, 3.3 |
+| serialport | blocking read per line | 679.3, 669.7 | 1301, 1300 | 2025, 1976 | 103.9, 104.0 |
+| serialport | poll loop | 720.2, 741.5 | 1333, 1352 | 1646, 1705 | 101.6, 101.5 |
+| serialport | callback, `evt.AbsTime` | 939.2, 931.5 | 1659, 1658 | 6555, 7434 | 77.7, 75.0 |
+
+Call costs, median (p99): write of 1 to 512 bytes, ysp 9.2 to 9.5 (9.6 to
+15.2), serialport 65 to 68 (80 to 682); read with nothing waiting, ysp 1.9
+to 2.3 (5.3 to 6.8); bytes available, ysp 1.7 to 2.0, serialport 9.2 to
+10.4; a write beside the running async reader, ysp 15.7 to 15.9 (47 to
+73); open, ysp 1252 to 1279 us, serialport 12.0 to 12.2 ms; port list, ysp
+61 us, serialport 220 to 228 us.
+
+- **The MEX binding adds nothing measurable to the C path:** its blocking
+  round trip (132 us) equals `ysp_c`'s (132 to 135 us). Its poll loop is
+  shorter (110 us) because the thread never sleeps.
+- **serialport is 5.6 to 5.9 times ysp's round trip** (737 to 776 against 132 us
+  median) and uses a whole core in every stream mode. On Windows it was 20
+  times, with a 15 ms p99; here its p99 is 1.2 to 1.5 ms. Its callback
+  mode is again the slowest reader.
+- **Against Windows, ysp:** round trip 132 against 172 to 292 us median,
+  p99 154 to 159 against 279 to 424 us; async stamp 90 against 152 us
+  median, 119 against 350 to 380 us p99. The round-trip part is the write
+  of the floor above. A blocking read per line had a single latency of
+  3.3 ms in each run, against 1.1 ms on Windows; its p99 stayed under
+  0.19 ms.
 
 #### Stream fits of the raw floors
 
@@ -2159,6 +2305,119 @@ the board stamps both edges.
   tail](#the-dtr-call-tail)) is not here: the longest DTR or RTS call
   took 90 us in 8000.
 
+#### Pulses on macOS
+
+`pulse_bench.c` and `device_pulse.c` build on POSIX; the raw modes use
+`write()` and `ioctl(TIOCMBIS / TIOCMBIC)`. Seven modes, widths 1, 2, 5 and
+10 ms, the method of [How the bench measures](#how-the-bench-measures),
+with ysp/rt.h's critical timer on macOS ([The wait on a normal
+thread](#the-wait-on-a-normal-thread)):
+`sh tests/compare/serial_macos.sh skip=raw,matlab`, 2026-11-05
+14:21 to 14:45 EST, the Mac, board, port and build flags of [macOS with
+the Teensy 4.0 echo board](#macos-with-the-teensy-40-echo-board). The
+1-minute load was 1.16 to 1.54 before each step, so both runs are pooled.
+Spotlight's `corespotlightd` was at 39 % of a core before the second
+device run. 400 pulses per cell (two runs, 200 each, opposite orders).
+Missed: 0 of 11200 (and 0 of 2400 in ysp/device.h). The fit's bound was
+57 to 82 us. Summaries:
+`tests/compare/serial_pulse/results/2026-11-05-teensy40-macos-rt0101/`.
+
+Width error, median (p5 / p99), microseconds. For ysp_pulse, "was"
+gives its median in the session's earlier run without the critical timer
+(run 2, 13:15 to 13:46):
+
+| Mode | 1 ms | 2 ms | 5 ms | 10 ms | Max |
+|---|---|---|---|---|---|
+| ysp_pulse | -31 (-102 / +23) | -13 (-92 / +30), was +672 | -7 (-63 / +37), was +2186 | -12 (-74 / +35), was +2242 | +87 |
+| ysp_pulse_async | -13 (-85 / +4) | -14 (-98 / +9) | -9 (-63 / +19) | -10 (-69 / +42) | +84 |
+| ysp_dtr (from the return) | +148 (+132 / +262) | +148 (+131 / +242) | +150 (+133 / +252) | +149 (+134 / +294) | +415 |
+| ysp_rts (from the return) | +150 (+131 / +280) | +150 (+132 / +235) | +150 (+134 / +302) | +149 (+133 / +266) | +4618 |
+| raw_byte (from the return) | +10 (-22 / +25) | +10 (-21 / +25) | +10 (-44 / +96) | +12 (-26 / +47) | +189 |
+| raw_dtr (from the return) | +152 (+133 / +247) | +151 (+132 / +289) | +152 (+132 / +271) | +147 (+132 / +308) | +6898 |
+| raw_rts (from the return) | +150 (+132 / +242) | +148 (+131 / +266) | +152 (+134 / +248) | +149 (+132 / +248) | +564 |
+
+Onset, median (p99): byte 76 us (192) raw and 89 us (208) through
+`yser_pulse()`, 104 us (242) through `yser_pulse_async()`; DTR and RTS 83
+us (172 to 239). Call, median (p99): `yser_pulse()` 21 us (63) without the
+width, `yser_pulse_async()` 6.4 us (63), a DTR or RTS call 157 to 159 us
+(312 to 380).
+
+- **No quarter-to-half overshoot.** `yser_pulse()` is -31 to
+  -7 us at the median, p99 at most +37 us, and every mode whose wait the
+  bench makes on its own thread follows it.
+- **What is left in the line modes is the line call.** The bench's own
+  DTR and RTS modes time the width from the return of the onset call,
+  which takes 157 to 159 us; the board sees each change about 83 us after
+  its call starts. So the width is the call's duration too long: +147 to
+  +152 us. ysp/device.h times the width from the start of the leading
+  write, and its LINES pulses are -10 to -8 us (docs/device.md). The byte
+  write returns in 21 us, so raw_byte is +10 to +12 us. Without the
+  critical timer the same line modes were +378 to +2433 us.
+- **The line call has a rare tail:** 3 of 12,800 DTR and RTS calls took
+  more than 1 ms (the longest 2975 and 4191 us), in both runs, in the raw
+  and the ysp modes alike. The two largest width errors (+4618 and
+  +6898 us) are in the cells of those calls. On Windows, 0.12 to 0.19 %
+  of these calls did on a quiet machine ([The DTR call
+  tail](#the-dtr-call-tail)); here 0.02 %.
+- **A `yser_pulse()` byte arrives 13 us after a raw `write()` byte** (89
+  against 76 us median onset). The worker's lock on the write path
+  ([Async pulse](#async-pulse)) is a likely part of that; it was not
+  traced.
+
+#### The wait on a normal thread
+
+In the session's first pulse run, without a critical timer, every width
+timed on the caller's thread was too long by a quarter to a half of its
+sleep: `yser_pulse()` +0.7, +2.2 and +2.2 ms at 2, 5 and 10 ms (median,
+run 2), +4.7 ms at 10 ms in run 1. It was the same for bytes, DTR and
+RTS, and for the raw modes, in which the bench waits itself, so the port
+and ysp/serial.h were not the cause. At 1 ms, `yser_pulse()` sleeps about
+0.77 ms (its deadline counts from the start of the onset write), and the
+excess of that sleep fell mostly inside the 200 us spin window: -18.5 us
+median, but +213 and +238 us at p95 and p99. `yser_pulse_async()`, whose
+worker runs at `YRT_POLICY_TIME_CONSTRAINT`, was -17 to -14 us median.
+The cause is the wait.
+
+`tests/compare/serial_pulse/wait_leeway.c` measures the wait alone,
+without a port: 100 waits of each width on the main thread, at its default
+scheduling (QoS class `USER_INTERACTIVE`, 0x21). The same session and
+conditions, after the bench (1-minute load 1.21 to 1.25). Lateness (wake
+minus deadline), median (max), microseconds:
+
+| Wait | 1 ms | 2 ms | 5 ms | 10 ms |
+|---|---|---|---|---|
+| `yrt_sleep_until()`, no spin | 266 (291) | 516 (539) | 1267 (1295) | 2517 (2548) |
+| `yrt_sleep_until()`, 200 us spin (the default) | 15.4 (29) | 266 (302) | 1017 (1040) | 2268 (2293) |
+| `mach_wait_until()` | 263 (284) | 514 (542) | 1266 (1289) | 2516 (2605) |
+| `nanosleep()` after `QOS_CLASS_USER_INTERACTIVE` | 265 (435) | 514 (522) | 1267 (1306) | 2520 (2568) |
+| `kevent()` timer, `NOTE_CRITICAL`, absolute | 33.9 (66) | 35.8 (312) | 35.4 (77) | 37.8 (9281) |
+
+Here a wait of a normal thread wakes a quarter of its length late, with
+almost no spread. `nanosleep()` and `mach_wait_until()` agree; the thread's QoS
+class does not change it, and neither does the latency tier 0 of
+`taskpolicy -l 0` (2516 us at 10 ms). This matches Darwin's timer
+coalescing, in which the kernel gives a timer of an unprivileged thread a leeway proportional
+to its interval. A spin window covers only its own length, so the default
+200 us spin covers a wait up to about 1 ms. A timer flagged
+`NOTE_CRITICAL` wakes 34 to 38 us late at the median at every length.
+On that normal thread, one wait in 400 was 9.3 ms late. A
+`TIME_CONSTRAINT` thread is not coalesced: in [docs/rt.md](rt.md) such a
+thread's 2 ms `nanosleep()` woke 10 to 16 us late, and the async worker's
+widths above agree. In the bench the excess was half of the sleep in most
+cells of 1 to 5 ms and a quarter in most cells of 10 ms. In four cells
+the two runs had different levels: raw_dtr and raw_rts at 5 ms, +2391 and
++2384 us in run 1 against +1183 and +1185 us in run 2; ysp_dtr and
+ysp_pulse at 10 ms, +4878 and +4682 us in run 1 against +2433 and +2242 us
+in run 2. This program saw a quarter at every
+length. What sets the level for a given wait is not known.
+
+So on macOS, ysp/rt.h's wait on a caller's thread uses the critical
+timer. Without it, `yser_pulse()` and every `yrt_sleep_until()` or
+`yrt_sleep_ns()` on a caller's thread were late by a quarter of the wait
+or more; docs/rt.md's macOS runs on elevated threads did not show it.
+docs/rt.md, "The wait on macOS", has the comparison on three kinds of
+thread and the design, and [Pulses on macOS](#pulses-on-macos) the pulses with it.
+
 #### What explains the differences
 
 These explain [the width from the write's
@@ -2303,8 +2562,7 @@ opens and none for the ten RTS changes.
 
 These hold for a USB CDC device on Windows `usbser.sys`; an FTDI or other
 bridge has its own driver and latency timer, and a trigger box adds its own
-delay. On macOS, see [macOS with the Teensy 4.0 echo
-board](#macos-with-the-teensy-40-echo-board): use ysp/rt.h 0.10.1 or
+delay. On macOS, see [Pulses on macOS](#pulses-on-macos): use ysp/rt.h 0.10.1 or
 later there. Without its critical timer a width timed on the caller's
 thread (`yser_pulse()`) was a quarter to a half of its sleep too long;
 with it, -31 to -7 us at the median.
@@ -2342,8 +2600,8 @@ with it, -31 to -7 us at the median.
 
 Not run: MATLAB (the `ysp_serial` MEX pulse, IOPort `Write` with
 `WaitSecs`) and an FTDI bridge. Linux ran in C ([Pulses on
-Linux](#pulses-on-linux)) and macOS in C ([macOS with the Teensy 4.0 echo
-board](#macos-with-the-teensy-40-echo-board)).
+Linux](#pulses-on-linux)) and macOS in C ([Pulses on
+macOS](#pulses-on-macos)).
 To run the bench (the
 Python half needs pyserial and ysp-serial 0.5.0.2 or later):
 
@@ -2358,262 +2616,6 @@ python tests\compare\serial_pulse\pulse_stats.py out
 `device_pulse.c` runs ysp/device.h's host-timed pulses the same way
 (docs/device.md), and `call_tail.py out` gives the share of DTR, RTS and
 byte calls over 1 and 2 ms ([The DTR call tail](#the-dtr-call-tail)).
-
-### macOS with the Teensy 4.0 echo board
-
-The Windows measurements of this document, repeated on a Mac with the same
-board. [macOS on a pseudo-terminal pair](#macos-on-a-pseudo-terminal-pair)
-has the runs without a device.
-
-Conditions: 2026-11-05, 13:15 to 13:46 EST. An Apple M2 Mac mini (Mac14,3,
-4 P-cores and 4 E-cores), macOS 27.0.1 (26A434), AC power. Apple clang 21
-(Command Line Tools), `-O2`. MATLAB R2026b Update 1 in `-batch` mode, with
-`ysp_serial.mexmaca64` built from this tree. In this session ysp/rt.h's
-wait on a normal thread had no critical timer ([The wait on a normal
-thread](#the-wait-on-a-normal-thread)); [Pulses](#pulses) ran again with
-it, the same afternoon. The board: the Teensy 4.0 of
-the Windows runs, `firmware/ysp_echo` version 2 (not flashed again; it
-answered `V ysp-echo 2 teensy b l g`), Teensyduino `bcdDevice` 0x0279, on
-a USB port of the Mac (not on a hub), high speed, Apple's
-`AppleUSBACMData` driver, `/dev/cu.usbmodem75925601`. Every program ran at
-normal priority, from a shell, as the Windows runs did. The other work on
-the machine was stopped before the run. One command ran everything:
-
-```sh
-sh tests/compare/serial_macos.sh
-```
-
-That script (30 min 24 s) records the load average and the five busiest
-processes before each step. The 1-minute load was 1.07 to 2.27 before
-each step, except `pulse_bench` run 1, at 2.75: the bench's own MATLAB
-step had held one core at 100 % in its poll loops just before, and no
-other process was above 15 % of a core. That run counts as high load
-(more than twice the quiet machine's 1.3), so its numbers are not pooled
-into the results. The
-summaries and conditions are in
-`tests/compare/serial_bench/results/2026-11-05-teensy40-macos/` and
-`tests/compare/serial_pulse/results/2026-11-05-teensy40-macos/`.
-
-The Windows numbers in the comparisons are from the same board on another
-machine (Windows 11, Intel Core i7-1360P laptop; [Results with the
-Teensy 4.0 echo board](#results-with-the-teensy-40-echo-board), [Windows:
-a session under load](#windows-a-session-under-load)). A difference
-between the two can come from the OS and its driver, from the machine, or from the
-conditions of the run. The text below says which of these the data can
-separate.
-
-#### Functional checks
-
-`tests/compare/serial_pulse/board_check.c` checks the port and every
-output path against the board, without timing. All checks passed, also
-built with ASan and UBSan and with ThreadSanitizer (no reports):
-
-| Check | Result |
-|---|---|
-| Enumeration | `yser_list_ports()` lists the port; `yser_find_ports()` with the name finds it. No vid, pid or serial number on macOS, as [Enumeration, per platform](#enumeration-per-platform) says; `driver` is `""` |
-| Echo | 500 `e <seq>` exchanges, every answer with the right length, sequence number and stamp order |
-| DTR and RTS | `yser_set_dtr()` and `yser_set_rts()`: the board reports every change with both bits right. RTS reaches the board by itself: `AppleUSBACMData` sends the change, so the second request that `usbser.sys` needs ([RTS on usbser.sys](#rts-on-usbsersys)) is not necessary here |
-| Bytes and pulses | `yser_write_byte()`, `yser_pulse()` and `yser_pulse_async()` (also with a zero width): the board stamps every byte, in order |
-| Exclusive | A second exclusive open fails. On this driver `TIOCEXCL` refuses it already (`open()` gives `EBUSY`), also for an opener without `exclusive`; on a pseudo-terminal it did not ([Exclusive on macOS](#exclusive-on-macos)) |
-| A nonstandard rate | `IOSSIOSPEED` accepts 250000 baud on this port (USB CDC ignores the rate) |
-| ysp/device.h, its own serial transport | A TriggerBox (`ydev_out_set()`, `ydev_out_pulse()`) reaches the board as bytes; a LINES device's codes 1, 0, 2, 0, 3, 0 and an RTS pulse reach it as DTR and RTS. The transport's read is left out so that the check can read the board on a second handle; open, write, lines and close are the header's |
-
-#### Round trip and stream in C: the termios floor
-
-`tests/compare/serial_bench/raw_posix.c` is the POSIX sibling of
-`raw_win32.c`: the same exchanges, metrics and clock fit. It has three
-floor modes (a blocking descriptor with `VTIME`, `select()`, `kevent()`)
-and one mode through ysp/serial.h (`ysp_c`), plus a `poll()` mode for
-Linux. Its stream probes were 0 to 1 ms apart, so every stream fit below
-had no slope ([Stream fits of the raw
-floors](#stream-fits-of-the-raw-floors)). Two runs, the second in the
-reverse mode order; each cell gives run 1, run 2. 1000 round trips per
-cell, no failure; 10000 stream lines per cell, none missed. Microseconds.
-The one-way times are good to the fit's bound, 36 to 55 us.
-
-| Mode | RTT median | RTT p99 | Write call median | Host to board | Board to host, median / p99 | Stream latency, median / p99 | CPU % |
-|---|---|---|---|---|---|---|---|
-| block | 122.1, 124.7 | 147.5, 150.8 | 4.3, 6.8 | 61.5, 66.3 | 60.7, 58.2 / 79.9, 81.3 | 83.5, 73.7 / 184.6, 164.3 | 1.2, 1.2 |
-| select | 124.1, 124.2 | 148.5, 148.6 | 6.6, 6.6 | 67.2, 64.1 | 57.1, 61.3 / 76.3, 78.8 | 80.4, 81.4 / 172.1, 183.6 | 1.6, 1.6 |
-| kqueue | 125.4, 124.3 | 150.8, 154.8 | 6.7, 6.7 | 62.0, 60.6 | 63.1, 63.6 / 82.8, 84.2 | 84.5, 78.9 / 171.3, 168.3 | 1.5, 1.5 |
-| ysp_c (ysp/serial.h) | 134.6, 131.5 | 157.9, 156.8 | 13.6, 13.5 | 62.7, 64.3 | 71.5, 67.8 / 86.6, 83.9 | 83.5, 78.3 / 176.4, 169.4 | 1.6, 1.6 |
-
-The bytes-available query (`FIONREAD`, or `yser_available()`) costs 0.8 to
-1.0 us median. The largest stream latency was 11.1 ms (block, run 1, one
-line); every other cell stayed under 0.51 ms.
-
-- **ysp/serial.h is at the floor.** Its round trip is 7 to 12 us longer at
-  the median than the `select()` floor and 7 to 9 us at p99. The write call
-  is 7 us longer (13.5 against 6.6 us): with the async worker alive, a
-  write takes the worker's lock and cancels a pending trailing byte (see
-  [Async pulse](#async-pulse)). The stream latency is the floor's.
-- **The three waits are the same** within the run-to-run spread, so
-  `select()`, which ysp/serial.h uses, costs nothing against `kevent()`.
-- **Against Windows** (the raw Win32 floor: RTT 167 to 229 us median, 303
-  to 399 us p99; stream 121 to 155 us median, 269 to 394 us p99): the macOS
-  floor is 45 to 105 us shorter at the median and about half at p99. Most
-  of it is the write. On `usbser.sys` a write returns after the board has
-  read the command (128 to 170 us); on `AppleUSBACMData` it returns when
-  the driver has the bytes (4 to 7 us), and the board reads the command
-  about 60 us later. That is a property of the driver, not of the run: it
-  is the same in every mode and both runs. The rest (host to board 60 to
-  67 us against 78 to 104 us; board to host 57 to 64 us against 71 to
-  128 us) mixes the driver, the host controller and the machine, which
-  this data cannot separate. The spread between opens is not: on Windows
-  the median of one open moved by 100 to 150 us ([Audit](#audit-is-the-comparison-fair),
-  difference 7). Here the median of a mode moved by at most 3 us between
-  the two runs, and the three floor modes agree within 4 us.
-
-#### Round trip and stream in MATLAB
-
-`serial_bench.m` with `ysp_serial` and `serialport`, two runs (run 1:
-serialport, then ysp; run 2: the reverse). IOPort did not run: Psychtoolbox
-is not installed on this Mac. Each cell gives run 1, run 2. No failure, no
-missed line. Microseconds.
-
-| API | Read | RTT median | RTT p99 | Host to board | Board to host, median / p99 |
-|---|---|---|---|---|---|
-| ysp | blocking | 132.5, 131.8 | 153.7, 159.2 | 64.0, 63.8 | 68.2, 68.2 / 87.9, 87.0 |
-| ysp | poll | 109.6, 110.1 | 131.1, 131.4 | 57.3, 56.5 | 52.2, 52.4 / 71.8, 72.0 |
-| serialport | blocking | 775.5, 737.2 | 1453, 1499 | 117.3, 125.5 | 653.8, 609.9 / 1289, 1295 |
-| serialport | poll | 737.0, 742.1 | 1248, 1247 | 127.5, 125.8 | 611.2, 616.2 / 1125, 1130 |
-
-| API | Stream mode | Latency median | Latency p99 | Max | CPU, % of one core |
-|---|---|---|---|---|---|
-| ysp | blocking read per line | 93.6, 99.3 | 189.4, 188.9 | 3271, 3353 | 5.3, 5.0 |
-| ysp | poll loop | 62.1, 71.9 | 162.1, 160.1 | 235, 188 | 100.3, 100.2 |
-| ysp | async reader, its stamp | 90.1, 90.0 | 119.0, 118.5 | 147, 196 | 3.2, 3.3 |
-| serialport | blocking read per line | 679.3, 669.7 | 1301, 1300 | 2025, 1976 | 103.9, 104.0 |
-| serialport | poll loop | 720.2, 741.5 | 1333, 1352 | 1646, 1705 | 101.6, 101.5 |
-| serialport | callback, `evt.AbsTime` | 939.2, 931.5 | 1659, 1658 | 6555, 7434 | 77.7, 75.0 |
-
-Call costs, median (p99): write of 1 to 512 bytes, ysp 9.2 to 9.5 (9.6 to
-15.2), serialport 65 to 68 (80 to 682); read with nothing waiting, ysp 1.9
-to 2.3 (5.3 to 6.8); bytes available, ysp 1.7 to 2.0, serialport 9.2 to
-10.4; a write beside the running async reader, ysp 15.7 to 15.9 (47 to
-73); open, ysp 1252 to 1279 us, serialport 12.0 to 12.2 ms; port list, ysp
-61 us, serialport 220 to 228 us.
-
-- **The MEX binding adds nothing measurable to the C path:** its blocking
-  round trip (132 us) equals `ysp_c`'s (132 to 135 us). Its poll loop is
-  shorter (110 us) because the thread never sleeps.
-- **serialport is 5.6 to 5.9 times ysp's round trip** (737 to 776 against 132 us
-  median) and uses a whole core in every stream mode. On Windows it was 20
-  times, with a 15 ms p99; here its p99 is 1.2 to 1.5 ms. Its callback
-  mode is again the slowest reader.
-- **Against Windows, ysp:** round trip 132 against 172 to 292 us median,
-  p99 154 to 159 against 279 to 424 us; async stamp 90 against 152 us
-  median, 119 against 350 to 380 us p99. The round-trip part is the write
-  of the floor above. A blocking read per line had a single latency of
-  3.3 ms in each run, against 1.1 ms on Windows; its p99 stayed under
-  0.19 ms.
-
-#### Pulses
-
-`pulse_bench.c` and `device_pulse.c` build on POSIX; the raw modes use
-`write()` and `ioctl(TIOCMBIS / TIOCMBIC)`. Seven modes, widths 1, 2, 5 and
-10 ms, the method of [How the bench measures](#how-the-bench-measures),
-with ysp/rt.h's critical timer on macOS ([The wait on a normal
-thread](#the-wait-on-a-normal-thread)):
-`sh tests/compare/serial_macos.sh skip=raw,matlab`, 2026-11-05
-14:21 to 14:45 EST, the same Mac, board, port and build flags. The
-1-minute load was 1.16 to 1.54 before each step, so both runs are pooled.
-Spotlight's `corespotlightd` was at 39 % of a core before the second
-device run. 400 pulses per cell (two runs, 200 each, opposite orders).
-Missed: 0 of 11200 (and 0 of 2400 in ysp/device.h). The fit's bound was
-57 to 82 us. Summaries:
-`tests/compare/serial_pulse/results/2026-11-05-teensy40-macos-rt0101/`.
-
-Width error, median (p5 / p99), microseconds. For ysp_pulse, "was"
-gives its median in the session's earlier run without the critical timer
-(run 2, 13:15 to 13:46):
-
-| Mode | 1 ms | 2 ms | 5 ms | 10 ms | Max |
-|---|---|---|---|---|---|
-| ysp_pulse | -31 (-102 / +23) | -13 (-92 / +30), was +672 | -7 (-63 / +37), was +2186 | -12 (-74 / +35), was +2242 | +87 |
-| ysp_pulse_async | -13 (-85 / +4) | -14 (-98 / +9) | -9 (-63 / +19) | -10 (-69 / +42) | +84 |
-| ysp_dtr (from the return) | +148 (+132 / +262) | +148 (+131 / +242) | +150 (+133 / +252) | +149 (+134 / +294) | +415 |
-| ysp_rts (from the return) | +150 (+131 / +280) | +150 (+132 / +235) | +150 (+134 / +302) | +149 (+133 / +266) | +4618 |
-| raw_byte (from the return) | +10 (-22 / +25) | +10 (-21 / +25) | +10 (-44 / +96) | +12 (-26 / +47) | +189 |
-| raw_dtr (from the return) | +152 (+133 / +247) | +151 (+132 / +289) | +152 (+132 / +271) | +147 (+132 / +308) | +6898 |
-| raw_rts (from the return) | +150 (+132 / +242) | +148 (+131 / +266) | +152 (+134 / +248) | +149 (+132 / +248) | +564 |
-
-Onset, median (p99): byte 76 us (192) raw and 89 us (208) through
-`yser_pulse()`, 104 us (242) through `yser_pulse_async()`; DTR and RTS 83
-us (172 to 239). Call, median (p99): `yser_pulse()` 21 us (63) without the
-width, `yser_pulse_async()` 6.4 us (63), a DTR or RTS call 157 to 159 us
-(312 to 380).
-
-- **No quarter-to-half overshoot.** `yser_pulse()` is -31 to
-  -7 us at the median, p99 at most +37 us, and every mode whose wait the
-  bench makes on its own thread follows it.
-- **What is left in the line modes is the line call.** The bench's own
-  DTR and RTS modes time the width from the return of the onset call,
-  which takes 157 to 159 us; the board sees each change about 83 us after
-  its call starts. So the width is the call's duration too long: +147 to
-  +152 us. ysp/device.h times the width from the start of the leading
-  write, and its LINES pulses are -10 to -8 us (docs/device.md). The byte
-  write returns in 21 us, so raw_byte is +10 to +12 us. Without the
-  critical timer the same line modes were +378 to +2433 us.
-- **The line call has a rare tail:** 3 of 12,800 DTR and RTS calls took
-  more than 1 ms (the longest 2975 and 4191 us), in both runs, in the raw
-  and the ysp modes alike. The two largest width errors (+4618 and
-  +6898 us) are in the cells of those calls. On Windows, 0.12 to 0.19 % of these calls did on a quiet
-  machine ([The DTR call tail](#the-dtr-call-tail)); here 0.02 %.
-
-#### The wait on a normal thread
-
-In the session's first pulse run, without a critical timer, every width
-timed on the caller's thread was too long by a quarter to a half of its
-sleep: `yser_pulse()` +0.7, +2.2 and +2.2 ms at 2, 5 and 10 ms (median,
-run 2), +4.7 ms at 10 ms in run 1. It was the same for bytes, DTR and
-RTS, and for the raw modes, in which the bench waits itself, so the port
-and ysp/serial.h were not the cause. At 1 ms, `yser_pulse()` sleeps about
-0.77 ms (its deadline counts from the start of the onset write), and the
-excess of that sleep fell mostly inside the 200 us spin window: -18.5 us
-median, but +213 and +238 us at p95 and p99. `yser_pulse_async()`, whose
-worker runs at `YRT_POLICY_TIME_CONSTRAINT`, was -17 to -14 us median.
-The cause is the wait.
-
-`tests/compare/serial_pulse/wait_leeway.c` measures the wait alone,
-without a port: 100 waits of each width on the main thread, at its default
-scheduling (QoS class `USER_INTERACTIVE`, 0x21). The same session and
-conditions, after the bench (1-minute load 1.21 to 1.25). Lateness (wake
-minus deadline), median (max), microseconds:
-
-| Wait | 1 ms | 2 ms | 5 ms | 10 ms |
-|---|---|---|---|---|
-| `yrt_sleep_until()`, no spin | 266 (291) | 516 (539) | 1267 (1295) | 2517 (2548) |
-| `yrt_sleep_until()`, 200 us spin (the default) | 15.4 (29) | 266 (302) | 1017 (1040) | 2268 (2293) |
-| `mach_wait_until()` | 263 (284) | 514 (542) | 1266 (1289) | 2516 (2605) |
-| `nanosleep()` after `QOS_CLASS_USER_INTERACTIVE` | 265 (435) | 514 (522) | 1267 (1306) | 2520 (2568) |
-| `kevent()` timer, `NOTE_CRITICAL`, absolute | 33.9 (66) | 35.8 (312) | 35.4 (77) | 37.8 (9281) |
-
-Here a wait of a normal thread wakes a quarter of its length late, with
-almost no spread. `nanosleep()` and `mach_wait_until()` agree; the thread's QoS
-class does not change it, and neither does the latency tier 0 of
-`taskpolicy -l 0` (2516 us at 10 ms). This matches Darwin's timer
-coalescing, in which the kernel gives a timer of an unprivileged thread a leeway proportional
-to its interval. A spin window covers only its own length, so the default
-200 us spin covers a wait up to about 1 ms. A timer flagged
-`NOTE_CRITICAL` wakes 34 to 38 us late at the median at every length.
-On that normal thread, one wait in 400 was 9.3 ms late. A
-`TIME_CONSTRAINT` thread is not coalesced: in [docs/rt.md](rt.md) such a
-thread's 2 ms `nanosleep()` woke 10 to 16 us late, and the async worker's
-widths above agree. In the bench the excess was half of the sleep in most
-cells of 1 to 5 ms and a quarter in most cells of 10 ms. In four cells
-the two runs had different levels: raw_dtr and raw_rts at 5 ms, +2391 and
-+2384 us in run 1 against +1183 and +1185 us in run 2; ysp_dtr and
-ysp_pulse at 10 ms, +4878 and +4682 us in run 1 against +2433 and +2242 us
-in run 2. This program saw a quarter at every
-length. What sets the level for a given wait is not known.
-
-So on macOS, ysp/rt.h's wait on a caller's thread uses the critical
-timer. Without it, `yser_pulse()` and every `yrt_sleep_until()` or
-`yrt_sleep_ns()` on a caller's thread were late by a quarter of the wait
-or more; docs/rt.md's macOS runs on elevated threads did not show it.
-docs/rt.md, "The wait on macOS", has the comparison on three kinds of
-thread and the design, and [Pulses](#pulses) the pulses with it.
 
 ### macOS on a pseudo-terminal pair
 
@@ -2700,6 +2702,11 @@ about a real port:
 - The Windows backend's paths that no device here reaches: a VCP driver
   that never completes a pending `ReadFile` after an unplug, and the read's
   resume after its own purge.
+- The compile check (`tests/compile/serial.c`, which `serial.cpp` builds
+  as C++17) names all 21 public functions in a typed table, which checks
+  each signature, but calls only 9 of them, on a closed handle. It should
+  call every public function once, so that `extern "C"` and
+  const-correctness are exercised at the call too.
 
 ## Deferred
 

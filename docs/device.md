@@ -584,7 +584,7 @@ sink).
    The load's checks refuse a bad value before the write and name the
    field (exit 1). `edf false` tells the program not to open
    the tracker's EDF file; without it, the player opens one and copies it
-   into the data set (docs/player.md, "The tracker's file").
+   into the data set (docs/player.md, "The tracker's file (EyeLink)").
    `commands` (`eyelink` and `pupil_core`) are the settings that
    the tracker needs for the whole session. `ysp/eye.h` sends them at
    every connect, a reconnect too (docs/eye.md, "Connect commands").
@@ -1009,7 +1009,7 @@ notes and the tiers. The packages' READMEs
 ([ysp.device](../bindings/python/ysp_device/README.md),
 [ysp.rigfile](../bindings/python/ysp_rigfile/README.md),
 [MEX](../bindings/mex/README.md#ysp_device-and-ysp_rigfile)) are the
-reference. The design choices are in [Decisions, Bindings](#bindings-1).
+reference. The design choices are in [Decisions: bindings](#decisions-bindings).
 
 ### What is bound
 
@@ -1038,7 +1038,7 @@ One table, in groups by topic. "Measured" gives the number behind a
 decision, with its machine and conditions, or why none was measured. The
 Decision column gives the choice and its reason.
 
-### The reader thread and the clock fit
+### Decisions: the reader thread and the clock fit
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1047,18 +1047,18 @@ Decision column gives the choice and its reason.
 | The reader's policy | Not measured: a correctness rule (an observed fault, [rt.md](rt.md#inherited-policy)) | On POSIX the reader starts SCHED_OTHER and elevates itself unless `desc.no_elevate`. Made with default attributes it inherits its creator's policy: a `no_elevate` reader opened by an elevated frame thread ran SCHED_FIFO. On a kernel without RT throttling inherited FIFO threads froze a machine |
 | The fit | Not measured: follows from ysp/rt.h's modes | BRACKET mode for every family: frames the device sends on its own are pairs of width 0, answers to timer queries have the round trip as width. BRACKET is LATE plus a width bound, so both kinds of pair go into one fit |
 | Timer queries | Not measured: a fit needs pairs | Every 100 ms; LINE `q <seq>`, XID `_e5`; none for the photodiode frame. The fit needs pairs between a box's rare presses (docs/rt.md) |
-| Bracket bound | XID answers wait in the FTDI chip's latency timer, 16 ms by default | 1.3 ms for LINE (native USB); 20 ms for XID. A 1.3 ms bound would refuse every XID answer. The lower envelope of the bracket ends still finds the least late ones |
+| Bracket bound | Not measured: XID answers wait in the FTDI chip's latency timer, whose documented default is 16 ms | 1.3 ms for LINE (native USB); 20 ms for XID. A 1.3 ms bound would refuse every XID answer. The lower envelope of the bracket ends still finds the least late ones |
 | XID's 1 ms between bytes | Not measured: no box on hand | Kept, as pyxid2 does; the bracket starts before the last byte. The box answers after the last byte, so the gap is not in the bracket |
 | Identify | Not measured: a protocol rule | XID `_c1` must answer `_xid0` (another mode is switched with `c10`, logged), then `_d2`, `_d3`, `_d4`; LINE `i` must answer an `I` line; asked three times, 500 ms each. A wrong device at the key fails before the session (FAILED, not retried). Three tries cover a board that resets when its port opens |
 | Silence | Not measured: driver behavior from docs/serial.md | LOST after 2 s with no byte. Some USB-serial drivers never fail a read after an unplug (docs/serial.md). Syncs and query answers keep a live device talking |
 | Reconnect | Not measured: a correctness rule | Every 1 s by key; each open starts a new fit; a GAP record gives the last byte before and the time it ran again. A device's clock can reset on power-up |
-| `unc_us` | Simulated XID box behind a 16 ms latency timer: the answers' spread 15.5 ms, the map's error about 1 ms | The device's tick plus the widest bracket the map rests on; without brackets, the fit's spread. Rejected: the spread as `unc_us`, which gave 16 ms per event |
+| `unc_us` | `device_test.c`'s simulated XID box behind a 16 ms latency timer, virtual clock, the i7-1360P laptop (Windows 11 and WSL2; [The input path on simulated boards](#the-input-path-on-simulated-boards)): the answers' spread 15.5 ms, the map's error about 1 ms | The device's tick plus the widest bracket the map rests on; without brackets, the fit's spread. Rejected: the spread as `unc_us`, which gave 16 ms per event |
 | A map past the read time | Not measured: a correctness rule | Clamped to the read time and counted (`clamped`). An event cannot happen after it arrived; such a map is fit error or a board bug |
 | Kind | Not measured: an API rule | 0 = the family's: BOX for XID and LINE, SYNC for the photodiode frame. `desc.kind` 0 would otherwise be KEYBOARD, which no box is |
 | The bridge | Not measured: a dependency rule | The caller's sink; the example uses `yscr_push_input()`. `ysp/screen.h` stays out of this header; a logger or a test is another sink |
 | Source tier | Not measured: no loopback has checked a device on this layer (devices_spec 12) | UNKNOWN from `ydev_source()`. A rig profile gives tier 1 to an input whose bounds file checks (`yrig_source()`) |
 
-### Outputs
+### Decisions: outputs
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1071,7 +1071,7 @@ Decision column gives the choice and its reason.
 | `desc.min_hold_ns` | Not measured: a correctness rule | 0 is 0.25 ms (`YSER_DEFAULT_MIN_HOLD_NS`) for every family but `YBOX_PARALLEL`, where 0 is none; the serial transport passes it to `yser_desc.min_hold_ns`. The hold keeps a width shorter than a stalled leading write from becoming no pulse at the device. An `outb` does not wait in a USB queue, so the parallel port keeps its width unless the caller asks for a hold |
 | A trigger channel's width | Not measured: follows from the rule | Its start is taken on the screen's trigger worker, right before that worker's write. The worker's wake delays the pulse and does not shorten it |
 | Device-timed families and the rule | Not measured: no host deadline | XID (`mp`, `mh`), the line board (`p <code> <us>`), BioSemi and the MMBT-S at P do not use it: the device times the end |
-| XID writes | `mp` and `mh` at 1 ms per byte would delay the edge by 9 ms | Output commands in one write; queries still 1 ms per byte. Cedrus's command page: "XID 2 devices ... eliminates the need for an inter-byte delay". Queries keep pyxid2's gap until a box shows it is not needed |
+| XID writes | Not measured: computed, 1 ms per byte. `mp` and `mh` would delay the edge by 9 ms | Output commands in one write; queries still 1 ms per byte. Cedrus's command page: "XID 2 devices ... eliminates the need for an inter-byte delay". Queries keep pyxid2's gap until a box shows it is not needed |
 | XID width | Not measured: a protocol rule | `mp` is sent only when the width changes; unknown after each open. The box keeps its width, so a set after a pulse must send `mp 0` first (Cedrus: with 0, `mh` holds) |
 | `xid_width_ms` | Not measured: a protocol unit | Kept, in the handle. It is the XID protocol's own unit (`mp` takes whole ms), state the encoder compares with, not a time the caller writes |
 | Writes and queries | Not measured: a correctness rule | One output lock serializes them. Two writers on one byte stream: an `_e5` between `mh` and its bytes would corrupt both. The cost: an output on an XID instance with queries can wait up to 2 ms (`desc.probe_ns < 0` turns queries off) |
@@ -1085,12 +1085,10 @@ Decision column gives the choice and its reason.
 | Roles | Not measured: an API rule | `ydev_roles`, a table of 32 names the caller owns; `desc.roles` with `desc.device` 0 gives the index. The index is `yin_event.device` and the records' `aux`, so the data file joins by role. A role keeps its index across a restart. No global state |
 | MMBT-S switch | Not measured: the switch cannot be read (the open-source driver's notes) | `desc.latched` says S; the default is P |
 
-### Open, close and waits
+### Decisions: open, close and waits
 
 | Option | Measured | Decision |
 |---|---|---|
-| The first output (summary) | Not measured: an observed fault | `ydev_wait_running()` before it; an output while OPENING returns `YDEV_ERR_STATE`. An output right after the open, while the device was OPENING, lost the first EEG trigger of a session with an unchecked code |
-| Key and role storage (summary) | Not measured: a correctness rule | Copied into the handle (`YDEV_KEY_MAX` 160, `YDEV_ROLE_MAX` 32); longer fails the open. The reader reads the key again at every reconnect; a key in the caller's stack buffer would be gone by then |
 | The clock rule | Not measured: a correctness rule | Read the clock, then look. The timeout comes from the clock read before the look. A stall after the look then moves only the next clock read. The next look sees a state that became final in the stall. ysp/eye.h has the same rule |
 | Names | Not measured: an API convention | `ydev_open()` and `ydev_close()` (README.md, Conventions). The call takes a desc and fills a handle with a thread, a lock and a connection: that is an open in every header. start and stop are for an activity on an open handle |
 | The first output | Not measured: an observed fault | `ydev_wait_running(dev, timeout_ns)` before it: `YDEV_RUNNING`, `YDEV_ERR_TIMEOUT`, or `YDEV_ERR_STATE` when the instance ends FAILED or CLOSED; the reason in `ydev_error()`. An output while OPENING returns `YDEV_ERR_STATE`. A pulse right after the open, while the device was OPENING, returned that, nobody checked it, and the first EEG trigger of a session was lost. Each example had its own wait loop; one call replaces them |
@@ -1105,14 +1103,14 @@ Decision column gives the choice and its reason.
 | Identify's try | Not measured: a correctness rule | Ends when a gather finds nothing, or when the clock before the gather was at or past the try's end. A stall after bytes that were not the answer ended the try without a look for the answer |
 | Silence | Not measured: a correctness rule | SILENT when no byte came for `silent_ns` before the start of an empty read. The clock after the read included a stall, so a device that sent in the stall was LOST. LOST comes up to one read timeout later (20 ms by default) |
 | The Python binding's wait | Not measured: an observed fault | `wait_running()` waits in 50 ms slices and takes the GIL back after each; it picks the last slice by the clock before the slice. A clock read after the slice counts the wait for the GIL: a thread that held the GIL past the wait's end made it return `False` for a device that ran meanwhile. `ysp-eye` does the same |
-| The cost of the clock reads | A clock read is tens of ns; a read waits up to 20 ms | With `silent_ns` on, one more clock read per reader read that returns bytes (none more per empty read); one more per identify gather |
+| The cost of the clock reads | Not measured for this choice: a clock read is tens of ns (12.1 to 12.3 ns on the Linux desktop, i5-14500, in docs/rt.md, "A wait on the real counter"); a read waits up to 20 ms (`read_timeout_ns`) | With `silent_ns` on, one more clock read per reader read that returns bytes (none more per empty read); one more per identify gather |
 | A FAILED device: message, state and stats | Not measured: an observed fault (CI, Windows, the Python binding's 50 ms slices) | Written in one hold of the lock; a wait's message goes by the published state; no second reason field. A wait between the reader's message and its state wrote TIMEOUT over the reason |
 | The reader at FAILED | Not measured: a correctness rule | Writes its message and the published state (`snap.state`) in one hold of the lock, after the FAILED record. A wait sees the reason and FAILED together, or neither |
 | The wait's message at FAILED | Not measured: a correctness rule | Goes by the published state, read under the lock when the message is written, not by the state of the wait's look. A wait that ends after FAILED returns `YDEV_ERR_STATE` and keeps the reason, also on its TIMEOUT path. A wait that looked before FAILED and wrote its message after it put TIMEOUT over the reason. The device is FAILED when the wait returns, so `YDEV_ERR_STATE` is the state the caller then sees |
 | A field for the reason | Not measured: no gain to weigh | Not added. The one hold makes `err` correct; a second 640-byte field changes `ydev_device`'s layout (a minor version) for no gain |
 | The FAILED snapshot | Not measured: a reader preempted between two steps shows it | The reader copies its whole stats (`dev->snap = dev->st`, the fit read first) in the hold of the lock that writes the message. The stats then agree with the message and the state. Publishing only the state left `ydev_get_stats()` with the stats of the last publish: before the first one, an empty `port_key` while `ydev_error()` named the port |
 
-### Times without end
+### Decisions: times without end
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1126,7 +1124,7 @@ Decision column gives the choice and its reason.
 | XID's width: (width + 0.5 ms) / 1 ms | Not measured: a correctness rule | Capped at 4294967 ms before the sum, the most `mp` carries. A plain sum gave 1 ms (MSVC) |
 | A device-timed width in the OUT record: (width + 500 ns) rounded to us | Not measured: a correctness rule | A width the wire refuses (over 2^32 us) is kept as asked. A plain sum gave a negative width in the record of a refused pulse |
 
-### Match key escapes
+### Decisions: match key escapes
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1142,7 +1140,7 @@ Decision column gives the choice and its reason.
 | A key longer than its buffer | Not measured: a correctness rule | Refused: -1 and an empty string. A cut key names another device or none. The longest key is 300 characters (`YDEV_PORT_KEY_MAX` 301 with the NUL): a 63-byte serial number and a 31-byte location, each byte escaped. A key above 159 cannot be a `desc.key` or a rig profile's key (`YDEV_KEY_MAX` keeps the handle's layout). The serial transport matches with a buffer of `YDEV_PORT_KEY_MAX`, so a shorter pattern still finds such a device |
 | A field without its NUL | Not measured: a correctness rule | Read to its array's size minus 1. `YDEV_PORT_KEY_MAX` rests on that bound. A plain `%s` read past the array |
 
-### Parallel keys and open reasons
+### Decisions: parallel keys and open reasons
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1157,7 +1155,7 @@ Decision column gives the choice and its reason.
 | Which reasons | Not measured: a usability rule | Serial: the `yser_open()` error (the port and the OS's text), "no listed serial port matches the key (N listed)", "the key port: names no port". Parallel: the `ypar_open()` error, or the key's refusal. Any transport: "the port failed during identify" when the port opened and then failed. Each is a different fix for the user: a missing module or group, a typed key, an unplugged board |
 | Buffers for the open's reason | Not measured: sized by the longest message | `err` and `open_err` hold the longest message whole (a 31-character role, a 127-character reason); a test checks it. An ambiguous key's reason lists ports, so `open_err` is 512 bytes and `err` 640 (Which port, below) |
 
-### Which port
+### Decisions: which port
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1170,7 +1168,7 @@ Decision column gives the choice and its reason.
 | What the pin cannot tell | Not measured: a limit of the listing | A board without a serial number that moves to another socket in mid-session is not taken again until a close and an open. A board with the same constant serial number (a CP210x's default `0001`) swapped in after a loss is taken without a message. The location is that board's only identity. The serial number is the only identity that a listing gives for a board in another socket, so two boards that share it look the same |
 | A key with a pin that matches two ports | Not measured: a usability rule | Refused: "the device that ran first (`<pin>`) matches N listed ports: unplug the others, or close and open the instance: ...". Only boards that share a serial number get here. In mid-session a new key does not help, because the instance keeps its key and its pin |
 | Another board that matches the key | Not measured: a correctness rule | Not opened. The reason says "the device that ran first (pin) is not listed; other ports match the key, not taken: ...". A silent switch puts another device's events under the role. The reason tells the user what the instance sees |
-| Two instances, one port | Two `yser_open()` calls with one desc both succeeded on a pseudo-terminal without `exclusive` | `yser_desc.exclusive` on every open. In one process, a list of held ports refuses a second instance before the OS is asked, with the holder's role in the reason. Two roles with one key would each read part of the bytes. `exclusive` is `TIOCEXCL` on Linux and macOS, with `flock()` on macOS (docs/serial.md); a Windows port is always exclusive, so there the second open failed with "Access is denied" and retried for ever. Root on Linux passes `TIOCEXCL`. The OS's text does not name the role |
+| Two instances, one port | A pseudo-terminal pair, machine not recorded: two `yser_open()` calls with one desc both succeeded without `exclusive` | `yser_desc.exclusive` on every open. In one process, a list of held ports refuses a second instance before the OS is asked, with the holder's role in the reason. Two roles with one key would each read part of the bytes. `exclusive` is `TIOCEXCL` on Linux and macOS, with `flock()` on macOS (docs/serial.md); a Windows port is always exclusive, so there the second open failed with "Access is denied" and retried for ever. Root on Linux passes `TIOCEXCL`. The OS's text does not name the role |
 | Another program holds the port | Not measured: a usability rule | On Linux and macOS, an open that fails with `EBUSY` (`TIOCEXCL`) or, on macOS, `EWOULDBLOCK` (the `flock()`) adds "the port is held by another program (a serial monitor, an uploader) or handle: close it" to the OS's text, and is logged as a refusal. "Device or resource busy" does not say what to do. `errno` is read right after `yser_open()` returns, and is cleared before it. Windows gives "Access is denied" without a hint: that text also comes for other faults |
 | A wrapped transport that closes the port itself | Not measured: an observed fault | The serial transport's open releases a hold that the instance still has. The instance opens only without a connection, so a hold at that time is stale. A wrapper whose close called `yser_close()` otherwise went LOST and then found the port "held by role" itself at each retry |
 | Where the held list lives | Not measured: no allocation, no limit | Static in the implementation, behind its own lock (a pthread mutex, an SRWLOCK on Windows). An instance leaves it when its port closes. Each instance links itself. Each copy of the implementation has its own list (`ysp.rigfile`'s copy never opens a device); the OS's exclusive covers the rest |
@@ -1181,7 +1179,7 @@ Decision column gives the choice and its reason.
 | The stats' copy each step: the whole `ydev_stats` (1120 bytes), or its first 192 bytes | `examples/device/bench.c`, Linux desktop (i5-14500), quiet: the part would save 8 to 10 ns a step on a P-core and 32 ns on an E-core ([The stats' copy each step](#the-stats-copy-each-step)) | The whole, under the instance's lock. The strings change only at an open, so a copy of the first 192 bytes would do at each step. A step comes with each read, so a device that sends 1000 bytes a second costs at most about 32 us a second of the reader thread, not of the frame loop. A flag that each writer of the strings must set is not worth that |
 | Buffers | `open_err` and `err` add 3,152 bytes to `ydev_device` (GCC 12, x86-64) | `open_err` 512 bytes, `err` 640. An ambiguous key's reason lists ports. The instance's size is under TEXT records |
 
-### TEXT records
+### Decisions: TEXT records
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1195,15 +1193,15 @@ Decision column gives the choice and its reason.
 | `mark` records | Not measured: a format rule | 34 characters each, no number. They come from the caller's thread between the reader's records, and the OUT record before them ties them to their write |
 | The instance's size | `ydev_device` 64,776 bytes (GCC 12.2, x86-64) | `ydev_device` grows by `text_no`, 8 bytes |
 
-### Response rules
+### Decisions: response rules
 
 | Option | Measured | Decision |
 |---|---|---|
 | A response's code: from the frame loop, a callback, or a rule on the reader thread | `response_lag.c`, in-process devices, Windows 11, i7-1360P, 2026-10-21. Press to write start through the frame loop at 60 Hz: p50 8.7 ms, max 16.7 ms. Through the rule: p50 5.2 us, max 38.7 us ([Response rules: the lag](#response-rules-the-lag)) | A rule (data, checked at open), written on the reader thread, not handed to a worker. A worker would add its wake, most of `ydev_out_pulse()`'s 5.3 to 8.7 us p50. Atomics would save about 100 ns beside a 0.4 ms USB write |
 | A callback or a rule | Not measured: a design rule | A rule: choices with a code each, a window, a fire count; armed by the frame thread, tried by the reader thread. A rule is data that the player lowers from the definition and `ydev_rule_open()` checks. A callback is user code on an elevated thread that holds the device's next read. A program that needs more calls `ydev_rule_input()` from a sink of its own |
 | Where it lives | Not measured: a dependency rule | `ysp/device.h`; the glue to the collector (`yrsp_rule_*`) in `ysp/response.h`, outside its include guard. `ysp/response.h` is pure computation (no threads, no OS calls); the rule needs a lock and writes to an output. `ysp/device.h` has the reader thread, the output's lock and the records. The glue reads the collector's state, so the collector's header owns it, as `ysp/device.h` owns its `ysp/screen.h` glue |
-| Where it runs | `yscr_push_input()` 1.9 to 2.6 us | On the reader thread, after the event's time is mapped and before the sink. The sink only queues; the code is the write that the gap is about |
-| Write on the reader or hand it to a worker | Most of `ydev_out_pulse()`'s 5.3 to 8.7 us (p50) was the worker's wake ([Outputs on a fake transport](#outputs-on-a-fake-transport)) | On the reader. A worker adds its wake. The reader's next read waits for the write (about 0.4 ms over USB); the events keep their device times |
+| Where it runs | `yscr_push_input()` 1.9 to 2.6 us with a 320 x 200 window, on AC, under the timing guard of the Windows development machine (docs/screen.md, "The input bridge") | On the reader thread, after the event's time is mapped and before the sink. The sink only queues; the code is the write that the gap is about |
+| Write on the reader or hand it to a worker | Windows 11, i7-1360P, a fake transport: most of `ydev_out_pulse()`'s 5.3 to 8.7 us (p50) was the worker's wake ([Outputs on a fake transport](#outputs-on-a-fake-transport)) | On the reader. A worker adds its wake. The reader's next read waits for the write (about 0.4 ms over USB); the events keep their device times |
 | The lock | Not measured: atomics would save about 100 ns beside a 0.4 ms USB write | One lock per rule. The fire is claimed under it; the write is made outside it, under the output's lock. No lock is taken inside another, so the rule cannot deadlock with the screen's trigger worker or the frame loop's own writes. The fire count stays exact with two producers (a box and a sink of your own) |
 | Which time | Not measured: a correctness rule | The event's t (the device's mapped time), against `[from, until)`. The collector classifies a press by its t; the same comparison gives the same class. A report read late keeps its time |
 | Which presses | Not measured: a convention | A PRESS without REPEAT; the first choice that matches; at most `max_fires` per arm (0 = 1). jsPsych's default: the first response ends the trial. ysp/response.h's R1. R2 (a press of a control already down) is not repeated: a box sends no repeats, and the fire count bounds the codes |
@@ -1213,7 +1211,7 @@ Decision column gives the choice and its reason.
 | Info for the frame thread | Not measured: a data rule | `ydev_rule_get()`: the arm's fire count, the last fire's press, code, result and write times; a write that ends after a re-arm does not touch the new arm's info. The data row needs the code and its lag; a late write belongs to the trial before |
 | Keys and raw mice | Not measured: not hooked | Not hooked. SDL's raw keyboard thread and the raw-mouse reader are `ysp/screen.h`'s. A keyboard is not a response box (ysp/screen.h, INPUT) |
 
-### Parameter tables
+### Decisions: parameter tables
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1226,7 +1224,7 @@ Decision column gives the choice and its reason.
 | Not in the tables | Not measured: an API rule | `device`, `sink`, `ring`, `transport`, `manual`, `now`, `roles`. The program sets them, not a profile or a role. LSL roles (`family lsl` in the rig profile) are ysp/net.h's |
 | Upper bounds | Not measured: a range for the designer | Times to 1e6 s; `pulse_ns` to 10 s (the rig profile's bound), 9 ms on BioSemi; `baud` to 10,000,000 (the profile's bound). A range for the designer's input, not a limit that `ydev_open()` enforces |
 
-### The rig profile file
+### Decisions: the rig profile file
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1245,7 +1243,7 @@ Decision column gives the choice and its reason.
 | LSL streams | Not measured: a format rule | Family `lsl` (`YRIG_FAMILY_LSL`, 64: no `ysp/box.h` number), key `lsl:<name>:<type>:<source_id>:<hostname>` (the rule in [Keys in the rig profile](#keys-in-the-rig-profile)); no `baud`, `ftdi_latency_s`, `latched` or `pulse_s`; `yrig_desc()` and `yrig_open_device()` refuse it and name `ysp/net.h`; `yrig_source_role()` gives the tier rule by role name, and counts `lsl` as a device clock. A rig profile names a stream as it names a port. The file format did not change for it. `ysp/rigfile.h` does not include `ysp/net.h`: the player passes the role's key to the inlet |
 | Opening a role's device | Not measured: an API rule | `bool yrig_open_device(dev, p, role, base)`, the message in `ydev_error(dev)`. It opens a ysp/device.h handle, so its message belongs where every open's message is (README.md, Conventions). A role the profile refuses (missing, unbound, lsl) writes its message there before the open, so the caller reads one place. `yrig_init()` stays an init; `yrig_load*()` and `yrig_save*()` stay load and save with a caller buffer: they fill a plain struct from a file |
 
-### Saving the profile
+### Decisions: saving the profile
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1258,25 +1256,25 @@ Decision column gives the choice and its reason.
 | The folder after the rename | Not measured: no power cut was made | Synced on POSIX (`F_FULLFSYNC`, then `fsync()`, on macOS), as ysp/dataset.h does; a failure there does not fail the save. Without it a power cut after `yrig_save()` returned can bring the old profile back. A file system that cannot sync a folder (`EINVAL`) has nothing to sync |
 | A test's way in | Not measured: a test seam | `YRIG__FULLFSYNC(fd)`. The test counts the calls and makes the volume refuse |
 
-### The rig profile tools
+### Decisions: the rig profile tools
 
 | Option | Measured | Decision |
 |---|---|---|
 | The bounds' reference | Not measured: no capture path has had a loopback check | A second line board (`firmware/ysp_line/`): its output pin drives the input, and its "O" report, mapped by its own bracket fit, is the event's time. devices_spec 12 proposes the line-in capture. Its times are tier 3 (ysp/audio.h), and a capture's fixed delay would go into every bound. The board stamps its pin change in its interrupt, on native USB. Its own error stays in the result: the file states its fit's widest bracket and spread |
-| lo and hi | `rigfile_bounds --sim`: the raw range missed the truth in the first run (truth -57.5 to +59.8 us, raw -106.2 to +34.7 us). "Late by 0 to the bracket" (d - 1 us to d + bracket + 1 us) missed it in 2 of 60 runs, by 1.0 and 5.1 us; the map was early by up to 65 us. Widened on both sides: truth inside in 160 of 160 runs ([The bounds tool on simulated boards](#the-bounds-tool-on-simulated-boards)) | Each difference widened on both sides by the widest bracket the reference's map rested on at that change, plus 1 us (the board's tick); lo the least, hi the most; not percentiles. The file says `bounds_method reference-bracket` and keeps the raw range. The reference's own error is in every difference, so the raw range need not contain the truth. The map also rests on the board's syncs, pairs of width 0 whose delivery no bracket bounds. A bound that leaves out 1% of events is not a bound |
+| lo and hi | `rigfile_bounds --sim`, two simulated boards on a virtual clock, the i7-1360P laptop (Windows 11 and WSL2): the raw range missed the truth in the first run (truth -57.5 to +59.8 us, raw -106.2 to +34.7 us). "Late by 0 to the bracket" (d - 1 us to d + bracket + 1 us) missed it in 2 of 60 runs, by 1.0 and 5.1 us; the map was early by up to 65 us. Widened on both sides: truth inside in 160 of 160 runs ([The bounds tool on simulated boards](#the-bounds-tool-on-simulated-boards)) | Each difference widened on both sides by the widest bracket the reference's map rested on at that change, plus 1 us (the board's tick); lo the least, hi the most; not percentiles. The file says `bounds_method reference-bracket` and keeps the raw range. The reference's own error is in every difference, so the raw range need not contain the truth. The map also rests on the board's syncs, pairs of width 0 whose delivery no bracket bounds. A bound that leaves out 1% of events is not a bound |
 | Matching | Not measured: a correctness rule | Both changes of each pulse (20 ms by default), each to the first press or release within half a width; any other event of the input fails the run. Both polarities are checked. An extra event means a wrong wire or a bouncing contact, and a bound from such a run is not one |
 | When `--store` writes | Not measured: a policy | Only when at least 90% of the changes matched and nothing was extra. A profile is evidence; a failed run must not replace a good one |
 | Families | Not measured: a tier rule | `xid`, `line`, `photo` (ysp/device.h with a device clock); `lsl` is open. Tier 1 is for a device clock; an LSL inlet is ysp/net.h's and needs its own run loop |
 | The onset tool's input | Not measured: a format rule | The per-edge CSV that `photodiode_check --csv` and `screen_loopback` write (`frame,level,onset_ns,photodiode_ns,diff_us,path,flags`), read strictly; integer ns, not the rounded `diff_us`. It is what a photodiode run produces. The run must have `desc.onset_offset_ns` 0 (both programs leave it 0); the CSV does not say, so the how-to does |
-| The offset | One edge matched to the wrong flip moves a mean of 200 edges by 80 us at 60 Hz, and the median not at all | The median of light minus flip onset over both polarities. A stimulus change can go either way; the file keeps each polarity's median for a display whose rise and fall differ |
+| The offset | Not measured: computed. One edge matched to the wrong flip moves a mean of 200 edges by 80 us at 60 Hz, and the median not at all | The median of light minus flip onset over both polarities. A stimulus change can go either way; the file keeps each polarity's median for a display whose rise and fall differ |
 | Presentation paths | Not measured: no measurement shows that one offset fits both | One path per offset: a CSV with two is refused unless `--path N`. A composed frame goes through the compositor and an independent flip does not (docs/screen.md), so a mix is refused rather than averaged |
-| Minimum | A 600-frame run at 60 Hz gives about 200 edges | 100 edges (`--min-n`) |
+| Minimum | Not measured: computed. A 600-frame run at 60 Hz gives about 200 edges | 100 edges (`--min-n`) |
 | The file the profile names | Not measured: a format rule | The tool's own summary file (`ysp-display-onset 1`, `ysp-in-bounds 1`), with the samples and, for the onset, the CSV's SHA-256. As `device_out_latency` (11.2: "the tool's own file"); the CSV's hash ties the summary to the raw run |
 | Where the run goes in the profile | Not measured: a format rule | `display.latency`, in a role latency's shape; `display.onset_offset_s` must equal the file's `onset_offset_s`. 11.2 lists only `onset_offset_s` for the display; without the run's hash, the offset could not be checked as a role's latency is. An offset edited by hand with a genuine file gives DIFFERS |
 | Shared code | Not measured: a dependency rule | Only the readers of the two formats, in `ysp/rigfile.h` (`yrig_read_loopback()`); the statistics and the CSV parser stay in the tools. The player needs the readers for the DIFFERS check at load; it never computes a distribution |
 | Bounds files at load | Not measured: a correctness rule | Compared with the profile's summary like latency files; a file of another kind DIFFERS. A hand-edited bound would otherwise give tier 1 to a range nobody measured. A file with no format line is checked by hash only, so hand-made files keep their check |
 
-### The viewing geometry
+### Decisions: the viewing geometry
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1288,7 +1286,7 @@ Decision column gives the choice and its reason.
 | No view | Not measured: a policy | `yrig_ppd()` gives 0; the program decides. The 2AFC example falls back to nominal numbers (570 mm, 0.27 mm a pixel), flagged NOMINAL in its meta, as it does for the calibration; the definition has no fallback (experiment_format.md 2.14). An example must run on CI with no profile; a definition's degrees are a claim |
 | A full-screen mode of another width | Not measured: no rule fits every display | Not converted; the 2AFC example prints the ratio and flags MODE in its meta. The panel may scale, letterbox or center the image, so the user measures in the mode used |
 
-### The signal adapters
+### Decisions: the signal adapters
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1296,7 +1294,7 @@ Decision column gives the choice and its reason.
 | An adapter | Not measured: a design rule | A named preset (`raw_mouse`, `eye`), not a list of ysp/sig.h nodes. The rig says what the device is and its scale; the program owns the nodes (the `--sim` adapter's source and integrator). A node list in the profile would tie it to ysp/sig.h's node set |
 | `per_count` | Not measured: a format rule | One number for both lanes, or `[x, y]`; written as one number when the lanes are equal. A mouse is mostly isotropic; a y axis that points up is a negative y. One spelling per value keeps the hash stable under a hand edit |
 | Ranges | Not measured: a correctness rule | `per_count` not 0, magnitude at most 1e6; `bounds` magnitude at most 1e9, `lo` below `hi` in each lane; `late_s` 0 to 1 s. A 0 scale freezes the role; an overflow to infinity must not read as a scale; an empty range clamps the role to a point; a lateness above a second is a fault, not a rig |
-| `device` | Not measured: a correctness rule | `any` (default) or `click`; a `raw_mouse` signal with `any` must be the only `raw_mouse` signal. The spec first refused two `any`s only. `any` beside a `click` also takes the clicked mouse's counts, so one movement would drive two roles |
+| `device` | Not measured: a correctness rule | `any` (default) or `click`; a `raw_mouse` signal with `any` must be the only `raw_mouse` signal. Refusing only two `any`s is not enough: `any` beside a `click` also takes the clicked mouse's counts, so one movement would drive two roles |
 | No stable mouse key | Not measured: not built | None. A raw mouse has a session id and a 23-byte name, both unstable across a replug. The USB location is the stable key on each OS; it waits for unattended sessions |
 | Units | Not measured: arithmetic | `yrig_units_factor()`: 1 for the same units; display_px, display_cm and display_deg convert through `view` (`width_px / width_mm` px per mm, `yrig_ppd()` px per degree, at the center); `workspace_cm` and `device` convert to nothing. The profile already holds the only rig fact the conversion needs. A workspace cm is not a screen cm: that needs a gain the profile does not have |
 | The hash | Not measured: a compatibility rule | A profile without `signals` writes no `signals` bytes, so it keeps its hash; `"signals": {}` writes none. A data file's hash changes with the scale its positions came from |
@@ -1310,15 +1308,15 @@ Decision column gives the choice and its reason.
 | Remove and bind | Not measured: a correctness rule | `yrig_remove()` refuses the role an eye signal reads; `yrig_bind()` of it to a family that is not an eye tracker returns `YRIG_ERR_FORMAT`. A profile that the program changed must load again (json_fuzz target 2's rule) |
 | Storage of an eye signal | `yrig_signal` grows by `role[32]` and `eye`; `yrig_profile` 640 bytes larger (GCC 12, x86-64) | `yrig_signal` grows at its end: `role[32]`, `eye`. Fixed size, no allocation, as the rest of the profile |
 
-### Eye trackers, VPixx devices, the mouse and the webcam
+### Decisions: eye trackers, VPixx devices, the mouse and the webcam
 
 | Option | Measured | Decision |
 |---|---|---|
 | Family names | Not measured: a naming rule | `eyelink`, `pupil_neon`, `pupil_core`, `mouse`, `webcam` (`yeye_backend_name()`), and `dpx`. The name in the profile is the name in the tracker's log and the bindings' `backend` argument. One family per eye backend, because each backend has its own key shape and options |
 | The family values of the mouse and the webcam | Not measured: a compatibility rule | `YRIG_FAMILY_MOUSE` 69 and `YRIG_FAMILY_WEBCAM` 70. They follow `dpx` (68), so the other families' values do not move |
-| The match key of an eye tracker | Not measured: a correctness rule | The address: `eyelink:<IPv4>`, `pupil_neon:<host>:<port>[/<serial>]`, `pupil_core:<host>:<port>`. A Neon key's optional serial goes to `yeye_desc.serial`. The tracker reports its serial only after the connect, so the address finds it and the serial confirms it, as the dpx model check does. ysp/eye.h checks it after every connect, before a sample (docs/eye.md, "The expected unit"); a check after RUNNING ran once, so a reconnect to another unit went unchecked, and the profile has none. A phone's address can move to another phone on the rig's network. Only Neon reports a serial (the module serial); EyeLink's SDK has no call for one and Pupil Remote names no unit, so their keys refuse a serial that could never match. The serial follows a `/`, which no host or port holds. `ysp/eye.h`'s EyeLink backend takes no port (`desc.port` is Neon's and Core's), so its key has none |
+| The match key of an eye tracker | Not measured: a correctness rule | The address: `eyelink:<IPv4>`, `pupil_neon:<host>:<port>[/<serial>]`, `pupil_core:<host>:<port>`. A Neon key's optional serial goes to `yeye_desc.serial`. The tracker reports its serial only after the connect, so the address finds it and the serial confirms it, as the dpx model check does. ysp/eye.h checks it after every connect, before a sample (docs/eye.md, "Decisions", row "The expected unit"); a check after RUNNING ran once, so a reconnect to another unit went unchecked, and the profile has none. A phone's address can move to another phone on the rig's network. Only Neon reports a serial (the module serial); EyeLink's SDK has no call for one and Pupil Remote names no unit, so their keys refuse a serial that could never match. The serial follows a `/`, which no host or port holds. `ysp/eye.h`'s EyeLink backend takes no port (`desc.port` is Neon's and Core's), so its key has none |
 | The host's grammar | libeyelink_core 2.0.0.548's `set_eyelink_address()` (core_expt.h: "a dotted 4-digit IP address") refused a name, an IPv6 address, three or five parts, 256 and a trailing space, and took `01.2.3.4` in a base it does not document, measured on the Linux desktop | What each backend can use. `eyelink`: a dotted IPv4 address, no leading zero, so the key takes one spelling. `pupil_neon`: a name or an IPv4 address. `pupil_core`: those, or an IPv6 address in brackets that is not link-local. 1 to 63 bytes (`desc.address` is 64). `ysp/eye.h`'s Neon client writes the bare host into its HTTP `Host` header and RTSP URL, which an IPv6 address breaks. The Core client calls `getaddrinfo()` with `AF_UNSPEC`, so names and both families work, but a link-local address needs a zone. A key that the backend cannot use would fail at the session's start, not at the load |
-| The dpx pulse width | A 5 s pulse loaded and opened, then every pulse failed | 100 ns to 4.294967295 s; a bind to dpx drops a pulse outside it. `ydpx_out_pulse()` refuses other widths, and `ydpx_open()` does not check `trigger_width_ns`, and the screen's trigger channel drops that result |
+| The dpx pulse width | A review finding, machine not recorded: a 5 s pulse loaded and opened, then every pulse failed | 100 ns to 4.294967295 s; a bind to dpx drops a pulse outside it. `ydpx_out_pulse()` refuses other widths, and `ydpx_open()` does not check `trigger_width_ns`, and the screen's trigger channel drops that result |
 | An in-memory dpx pulse | Not measured: a correctness rule | `yrig_dpx_desc()` refuses a `pulse_ns` outside 100 ns to 4.294967295 s (`roles.<role>.pulse_s: ...`), the desc unchanged. The load checks the file's `pulse_s`, but a program can set `pulse_ns` in memory. `ydpx_open()` takes any width, and every pulse outside the range then fails |
 | dpx button codes | Not measured: a correctness rule | `1` to `16` (the DIN bit + 1, the event's `control`); a bind to dpx from another family drops the buttons. A code above 16 names no button. Another family's codes name other buttons |
 | The match key of a VPixx device | Not measured: one grammar | `ysp/dpx.h`'s key as it is: `dpx:` or `dpx:<serial>`, at most 79 bytes. `ydpx_open()` already checks the serial. A second grammar here would drift from it |
@@ -1363,7 +1361,7 @@ Decision column gives the choice and its reason.
 | The glue of `commands` and `restore` | Not measured: an API rule | `yrig_eye_desc()` sets `desc.commands` and `desc.eyelink_restore`, NULL when the role states none. Built against a `ysp/eye.h` without these fields, it refuses a role that states one. NULL, so a desc reused from another role's open does not keep that role's commands |
 | The option's name and the desc field | Not measured: a naming rule | The option is `restore`, and so is `yrig_eye.restore`; the glue sets `desc.eyelink_restore`. The bindings' desc follows the eye bindings: `desc()["eyelink_restore"]`, the MEX `'desc'` field `eyelink_restore`; `role()['eye']['restore']` and `info`'s `eye.restore` keep the option's name. The option sits on an `eyelink` role, so its name needs no backend. The desc is the eye binding's open arguments, which carry the backend in the name (docs/eye.md, "Decisions") |
 
-### Keys in the rig profile
+### Decisions: keys in the rig profile
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1382,7 +1380,7 @@ Decision column gives the choice and its reason.
 | `max_width_s` at a bind to `mouse` or `webcam` | Not measured: found by the fuzz check that a bound profile must load; a probe that bound a role of each family, with all its options, to every family found no other case | Cleared. `mouse` and `webcam` refuse the option: an `eyelink`, `pupil_neon` or `pupil_core` role with it, bound to either, wrote a profile that did not load |
 | The check | Not measured: a maintenance rule | The load's checks, in the same order, in `yrig_bind()`; no shared table. The family checks are shared (`yrig__key_family()`, `yrig__eye_key()`, `yrig__lsl_fields_ok()`). Only the `'` refusal and the reader's string check differed |
 
-### The sound device and the display
+### Decisions: the sound device and the display
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1395,7 +1393,7 @@ Decision column gives the choice and its reason.
 | Setters | Not measured: one set of checks | `yrig_set_audio()`, `yrig_set_monitor()`: the value goes through the reader, so a refusal has the load's message and changes nothing; `YRIG_ERR_ARG` for it. NULL (and "") removes. As `yrig_set_option()` |
 | Storage | `yrig_profile` 113,824 bytes (GCC 12, x86-64), 344 more | `yrig_profile` grows at its end: `audio` (`device[256]`), `monitor` (`name[64]`, bounds). Fixed size, no allocation |
 
-### Bindings
+### Decisions: bindings
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -1410,24 +1408,6 @@ Decision column gives the choice and its reason.
 | Integer arguments | Not measured: an observed fault (`I` and `PyLong_AsUnsignedLong` wrapped `2**32 + 5` to 5) | A bool, a float and a value out of range are refused for `device`, `baud`, `queue`, `max`, a code, a choice's `device`, `control` and `code`, `max_fires` and a `Sim` channel. A wrapped code is a wrong trigger in the recording |
 | Errors | Not measured: an API rule | `Error` with `args == (message, ErrorCode member)`; `Closed` for a closed handle; `wait_running()` returns `False` on a timeout. The output calls return a code and write no message (README.md, Conventions); the code is in the exception |
 | MEX versions | Not measured: as `ysp_serial` | `ysp_device` and `ysp_rigfile` have their own version numbers; the second output of `'version'` is the header's. The error id of an output call is the `ErrorCode` name (`ysp_device:timeout`). `'wait_running'` passes `Inf` as `INT64_MAX` |
-
-### Version steps
-
-| Option | Measured | Decision |
-|---|---|---|
-| Match key escapes | Not measured: a versioning rule | Minor. `ydev_port_key()` and `ydev_key_match()` are in the bindings' tables, and the key of some devices changes, so a rig profile key for such a device must be written again. A patch would let consumers take it without a check |
-| Parallel keys and open reasons | Not measured: a versioning rule | Minor. The struct's layout changes, and a key that an older version opened is refused |
-| The port choice | Not measured: a versioning rule | Minor. The struct's layout changes, and keys that an older version opened are refused: an ambiguous key, a second instance on one port, `serial:0000:0000::` |
-| TEXT record numbers | Not measured: a versioning rule | Minor. The record's format changes, and `ydev_device` grows by `text_no` |
-| A fix with no API or layout change (the clock before the look; a FAILED device's reason; a FAILED device's snapshot) | Not measured: a versioning rule | Patch. No API or layout change |
-| The eye tracker and VPixx families | Not measured: a versioning rule | Minor. `yrig_role` grows (`eye`, `dpx`), a layout change |
-| The mouse and the webcam | Not measured: a versioning rule | Minor. `yrig_eye` grows, a layout change; new families and a glue function |
-| The tracker's file | Not measured: a versioning rule | Minor. `yrig_eye` grows, a layout change that the bindings carry |
-| lsl keys with escapes | Not measured: a versioning rule | Minor. A profile with `'` in an lsl key loads, which an older reader refused; one with a decoded control byte or both quotes in a field loaded in an older reader and does not load here. `yrig_bind()` is in the bindings' tables |
-| One key rule for the load and the bind | Not measured: a versioning rule | Patch. No struct or signature changes. The load takes and refuses the same keys; `yrig_bind()` takes the keys the load takes. The bindings' bind message changes |
-| Connect commands and restore lists | Not measured: a versioning rule | Minor. `yrig_eye` grows, and the format takes two new options. A profile without them keeps its bytes and hash; a reader without them refuses them (an unknown key). The glue's `desc.eyelink_restore` was a patch: a code change only, no layout or format change |
-| The eye adapter | Not measured: a versioning rule | Minor. A struct grows and the format takes a new adapter. A profile with no eye signal keeps its bytes and hash; a reader without the adapter refuses `"adapter": "eye"` by name |
-| The sound device and the display | Not measured: a versioning rule | Minor. A struct grows and the format takes two keys. A profile without them keeps its bytes and hash; a reader without them refuses them by name |
 
 ## Measurements
 

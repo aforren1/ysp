@@ -604,7 +604,7 @@ role and what was found.
 
 Proposed in step 3; accepted on 2026-10-09. Built as
 `ysp/rigfile.h` v0.1.0 on `ysp/json.h` v0.1.0 (docs/device.md, "The rig
-profile"; docs/json.md). The format of the experiment definition is not
+profile file"; docs/json.md). The format of the experiment definition is not
 decided (rig_spec 6); the profile should use the same syntax.
 
 - **Fields.** `format` ("ysp-rig 1"); `rig` (a name); `written` (UTC);

@@ -341,9 +341,9 @@ would have to spell it some other way (`EEG_1`) that names no stream. The
 keys use the escapes of ysp/device.h, so every ysp key reads one way:
 `%` and two hex digits is one byte, and `ynet_key_format()` writes `%`,
 `:`, a space, control bytes and bytes above 0x7E of every field as `%XX`.
-A key without those bytes reads as it always did. [How-to: write a match
+The escapes do not change a key without those bytes. [How-to: write a match
 key by hand](#how-to-write-a-match-key-by-hand) shows the use, and
-[Decisions](#match-key-escapes-1) has each rule.
+[Decisions: match key escapes](#decisions-match-key-escapes) has each rule.
 
 The injection risk. liblsl builds the query `session_id='<id>' and
 <predicate>` and sends it to every outlet on the network, which
@@ -397,7 +397,7 @@ nothing was, and the decision. "The Windows laptop" is Windows 11 with
 Intel Iris Xe; "WSL2" runs on it; "the Linux desktop" is Debian 12,
 Intel Core i5-14500.
 
-### Design
+### Decisions: design
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -412,7 +412,7 @@ Intel Core i5-14500.
 | Reconnect | Not measured: The lifecycle and the gap must be in the log (devices_spec 4.7). liblsl's silent recovery hides both. A restarted outlet can be on another clock | liblsl's own recovery is off (`recover` 0). Lost error or silence: LOST, the inlet destroyed, resolved again every `retry_ns`; a GAP record when it runs again; both fits restart |
 | Silence | Not measured: A marker stream is silent by nature | LOST after `silent_ns` (1 s) without a sample for a regular stream; never for an irregular one (markers), which goes LOST only on liblsl's lost error |
 | Clock: local | Windows laptop and WSL2, real liblsl: a bracket pair takes 0.1 us (p50). Not measured as a promise: liblsl's clock is `std::chrono::steady_clock`; on Windows that is QPC as ysp_rt is, on Linux `CLOCK_MONOTONIC`, but neither is documented. A fit states its width | A BRACKET fit (`ysp/rt.h`) of `lsl_local_clock()` against the ysp_rt clock: the tightest of 8 brackets every second |
-| Clock: remote | A simulation of liblsl-like corrections (20 seeds, 60 s; [Remote fit](#remote-fit-least-squares-or-a-lower-envelope)): least squares beat a lower envelope of bracket ends by 1.7 to 3.0 times and the newest offset alone by 1.2 to 3.6 times (max error after 10 s). liblsl's offset is the midpoint of its best of several probes (`time_receiver.cpp`, "as in NTP"), off either way by the path's asymmetry | `lsl_time_correction_ex()` asked every second (liblsl answers from its cache and probes again on its own schedule); each new estimate is a pair of an UNBIASED (least squares) fit: the remote time, and the ysp_rt time of remote time plus offset; round trips over `max_unc_ns` (5 ms) refused. Rejected: the BRACKET fit. This is the XDF practice (raw stamps, offsets beside them, refit later) done online, with drift. No liblsl post-processing (`proc_clocksync`, `proc_dejitter`): the raw stamps and the offsets go in the log, so the analysis can refit |
+| Clock: remote | A simulation of liblsl-like corrections (machine not recorded; 20 seeds, 60 s; [Remote fit](#remote-fit-least-squares-or-a-lower-envelope)): least squares beat a lower envelope of bracket ends by 1.7 to 3.0 times and the newest offset alone by 1.2 to 3.6 times (max error after 10 s). liblsl's offset is the midpoint of its best of several probes (`time_receiver.cpp`, "as in NTP"), off either way by the path's asymmetry | `lsl_time_correction_ex()` asked every second (liblsl answers from its cache and probes again on its own schedule); each new estimate is a pair of an UNBIASED (least squares) fit: the remote time, and the ysp_rt time of remote time plus offset; round trips over `max_unc_ns` (5 ms) refused. Rejected: the BRACKET fit. This is the XDF practice (raw stamps, offsets beside them, refit later) done online, with drift. No liblsl post-processing (`proc_clocksync`, `proc_dejitter`): the raw stamps and the offsets go in the log, so the analysis can refit |
 | Event times | Not measured: As `ysp/device.h`: an event cannot happen after it arrived | The remote fit's map of the sample's stamp; before it has a pair, the local map of stamp plus the newest offset; clamped to the read time (counted) |
 | `unc_us` | Not measured: Half the round trip bounds an asymmetric path's error. A bound from the fits' own evidence, not a measurement | Half the newest round trip or the remote fit's spread, whichever is larger, plus the local fit's widest bracket; 65535 before any correction |
 | `ticks` | Not measured: The OFFSET records carry the whole stamps for an offline refit | The remote stamp in microseconds, low 32 bits, with `YIN_DEVTICKS` |
@@ -435,7 +435,7 @@ Intel Core i5-14500.
 | Silence: the clock after an empty pull, or before it | Not measured: A reader stalled after the pull made a sending stream LOST | Before it; LOST comes up to one pull timeout later |
 | A FAILED inlet: message, state and stats | Not measured: A wait that looked between the reader's message and its state wrote TIMEOUT over the reason, and the snapshot had no stream name ([A FAILED inlet](#a-failed-inlet)) | Written in one hold of the lock (`ynet__fail()`); a wait's message goes by the published state |
 
-### Open, close and units
+### Decisions: open, close and units
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -451,7 +451,7 @@ Intel Core i5-14500.
 | The maps | Not measured: the rounded value moves a mapped time by at most 0.5 ns, below the fit's own step (1 ns ticks) | The stamp plus `lsl_offset_ns * 1e-9` |
 | The stamps and `lsl_max_buflen` | Not measured: they are values on liblsl's clock and liblsl's own parameter (conventions.md keeps them as the exception) | Double seconds, liblsl's units |
 
-### TEXT records
+### Decisions: TEXT records
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -462,9 +462,9 @@ Intel Core i5-14500.
 | Text characters a record for "ambiguous" | Not measured: counted | 29; a fixed step of 34 lost 5 a record |
 | The step | Not measured: the next record starts where this one stopped; a reader that joins the records gets the text whole | What the record holds: 34 characters, or the room `"<what> "` leaves |
 | The cap of 34 | Not measured: the manual says "34 characters each" for "mark" and "in" records | Kept; those records keep their layout |
-| `snprintf` | gcc 15.2 (Ubuntu 26.04 arm64 container) reported the truncation as `-Wformat-truncation` in a Release build, which failed the `-Werror` build of `compile_net_c`, `compile_net_cxx` and `test_net` | Replaced by two `memcpy` calls |
+| `snprintf` | gcc 15.2 (Ubuntu 26.04) reported the truncation as `-Wformat-truncation` in a Release build, which failed the `-Werror` build of `compile_net_c`, `compile_net_cxx` and `test_net` | Replaced by two `memcpy` calls |
 
-### Times without end
+### Decisions: times without end
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -472,7 +472,7 @@ Intel Core i5-14500.
 | A resolve: now + `desc.retry_ns` (after a failed resolve, and after a loss) | Not measured: the plain sum gave a resolve at every poll | Saturate: never |
 | A correction: now + `desc.correct_ns` (at the open, and on the reader) | Not measured: the plain sum gave a correction at every poll | Saturate: the open's correction, then none |
 
-### Match key escapes
+### Decisions: match key escapes
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -496,7 +496,7 @@ Intel Core i5-14500.
 | Key buffer | Not measured: every key that the listing writes can be an inlet's key | `YNET_KEY_MAX` 668, for `desc.key`, the handles and `ynet_found.key`. The handles hold 428 bytes more than with 240 (an inlet is about 190 KB) |
 | A found field too long for `ynet_key` | Not measured: a cut name resolves no stream, or another one with that prefix | No key (empty), not a cut key |
 
-### The clock before the look
+### Decisions: the clock before the look
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -505,7 +505,7 @@ Intel Core i5-14500.
 | Silence | Not measured: the clock after the pull included a stall, so a stream that sent in the stall was LOST | A regular stream is SILENT when no sample came for `silent_ns` before the start of an empty pull. LOST comes up to one pull timeout later |
 | `ynet_resolve_all()` | Not measured: one liblsl call with the wait; no loop of its own | No clock of its own |
 
-### A FAILED inlet
+### Decisions: a FAILED inlet
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -513,15 +513,6 @@ Intel Core i5-14500.
 | The wait's message | Linux desktop, fake liblsl: a wait that looked before FAILED and wrote its message after it put TIMEOUT ("not running in time (state opening)") over the reason | Goes by the published state, read under the lock when the message is written. A wait that ends after FAILED returns `YNET_ERR_STATE` and keeps the reason, also on its TIMEOUT path |
 | The FAILED snapshot | Not measured: with only the state published, `ynet_inlet_stats()` gave FAILED with the stats of the last publish (no stream name, uid or resolve count) while `ynet_inlet_error()` named the stream | `ynet__fail()` refreshes the stats and copies them whole, with the clock origins, in the hold of the lock that writes the message; both wrong-stream paths call it. The stats agree with the message and the state |
 | The edge check | Not measured: a test of channel 3 of a 1-channel stream passes with `>` for `>=`, and did not check the message | A boundary test: an edge on channel 2 of a 2-channel stream is FAILED with "edge 0 reads channel 2 of 2", also through the wait; channel 1 runs |
-
-### Version steps
-
-| Option | Measured | Decision |
-|---|---|---|
-| Match key escapes | Not measured: `ynet_found`, `ynet_outlet` and `ynet_inlet` change size, a function is new, and the key of some streams changes | Minor |
-| The clock before the look | Not measured: no API or layout change | Patch |
-| A FAILED inlet's reason | Not measured: no API or layout change | Patch |
-| A FAILED inlet's snapshot | Not measured: no API or layout change | Patch |
 
 ## Measurements
 
@@ -572,7 +563,9 @@ On 2026-10-10, with the time correction in ns, one run of
 (Windows 11, MSVC 19.44 Release, under the measurement lock) gave offsets
 of -23.0 and -16.4 us, round trips of 100.0 and 92.9 us (one and two
 processes), and a mapping error of -35.1 to +6.9 us.
+
 ### Windows, the fake liblsl
+
 `test_net` (MSVC, Release), the reader thread at 10 kHz x 4 channels for
 10 s, three runs under the measurement lock: 100010 to 100040 samples, 0
 dropped, 0 gaps; reader 28 to 37 ns a sample with 10 samples a chunk
@@ -606,6 +599,7 @@ laptop and WSL2:
   gives LOST (SILENT); the outlet gone gives LOST (DISCONNECTED) at once;
   an outlet made again on a clock 5 s away runs with the new clock's map
   at the first sample.
+
 ### Remote fit: least squares or a lower envelope
 
 A simulation (a scratch program on `ysp/rt.h`'s fit, not in the

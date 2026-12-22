@@ -1,8 +1,8 @@
 /* wait_leeway.c - how late a timed wait wakes on macOS, by wait kind and by
  * the thread it runs on.
  *
- * pulse_bench on macOS (docs/serial.md, macOS with the Teensy 4.0 echo
- * board) found host-timed widths a quarter to a half of their sleep too long
+ * pulse_bench on macOS (docs/serial.md, "The wait on a normal thread")
+ * found host-timed widths a quarter to a half of their sleep too long
  * whenever the caller's own thread waited: Darwin coalesces the timers of
  * unprivileged threads. This program measures the waits alone, without a
  * port, so the fix in ysp/rt.h (v0.10.1) can be chosen and checked.

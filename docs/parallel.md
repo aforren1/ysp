@@ -258,7 +258,7 @@ No row here rests on a timing measurement: no port has been driven. The
 rows are choices between designs, with the case that decided each. "Not
 measured" says why the case decides it.
 
-### Ports and fields
+### Decisions: ports and fields
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -275,7 +275,7 @@ measured" says why the case decides it.
 | A 32-bit process on 64-bit Windows | Not measured: from Windows 8, the CfgMgr32 resource calls return `CR_CALL_NOT_IMPLEMENTED` under WOW64 | No base; the refusal says so (`IsWow64Process`) and asks for `desc.base_addr` |
 | The data direction at open | Not measured: a port left in reverse mode by a previous client tri-states the data pins, so every trigger floats | Forced to forward on every backend |
 
-### Calls and timing
+### Decisions: calls and timing
 
 | Option | Measured | Decision |
 |---|---|---|

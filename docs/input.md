@@ -309,7 +309,7 @@ for such events.
 Each row names the option, what was measured (with the machine) or why
 nothing was, and the decision.
 
-### The header and the event
+### Decisions: the header and the event
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -327,7 +327,7 @@ nothing was, and the decision.
 | Tilt in a pen event | Not measured: SDL sends tilt as an axis | An axis sample's `value`; `x`, `y` are the pen's position |
 | A pen event's `code` and the eraser | Not measured: `trial_copying` needs to know on every sample whether the pen draws and with which end | `code` is SDL's `pen_state`; `YIN_ERASER` on every pen event while the eraser end touched last |
 
-### Stamps and source entries
+### Decisions: stamps and source entries
 
 | Option | Measured | Decision |
 |---|---|---|
