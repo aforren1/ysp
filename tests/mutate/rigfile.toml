@@ -222,7 +222,7 @@ id = "rig-25"
 name = "any key for an lsl role"
 test = "rig"
 why = "A serial key on an lsl role would reach ysp/net.h as a key it cannot resolve: a failure at the session, not at load."
-note = "v0.10.0: the prefix check moved into yrig__lsl_fields_ok()."
+note = "The prefix check moved into yrig__lsl_fields_ok()."
 find = '''    if (strncmp(key, "lsl:", 4) != 0) return false;
     for (;;) {'''
 replace = '''    for (;;) {'''
@@ -333,7 +333,7 @@ replace = '''            if (0)'''
 id = "rig-38"
 name = "view is an unknown key"
 test = "rig"
-why = "v0.5.0: a profile with the geometry would be refused, so no program gets degrees from it."
+why = "A profile with the geometry would be refused, so no program gets degrees from it."
 find = '''    static const char* const keys[] = { "format", "rig", "written", "roles", "display", "view", "signals", "audio", "monitor", NULL };'''
 replace = '''    static const char* const keys[] = { "format", "rig", "written", "roles", "display", "signals", "audio", "monitor", NULL };'''
 
@@ -341,7 +341,7 @@ replace = '''    static const char* const keys[] = { "format", "rig", "written",
 id = "rig-39"
 name = "view not read"
 test = "rig"
-why = "v0.5.0: the geometry would load as absent, and a deg definition would run on nominal numbers."
+why = "The geometry would load as absent, and a deg definition would run on nominal numbers."
 find = '''    if (rc == YRIG_OK && (v = yjs_get(root, "view")) != NULL) rc = yrig__view(&r, v, &p->view);'''
 replace = '''    if (rc == YRIG_OK && (v = yjs_get(root, "view")) != NULL) rc = YRIG_OK;'''
 
@@ -349,7 +349,7 @@ replace = '''    if (rc == YRIG_OK && (v = yjs_get(root, "view")) != NULL) rc = 
 id = "rig-40"
 name = "view not written"
 test = "rig"
-why = "v0.5.0: a profile saved by a tool would lose its geometry, and its hash would not cover it."
+why = "A profile saved by a tool would lose its geometry, and its hash would not cover it."
 find = '''    if (ok && p->view.set) {'''
 replace = '''    if (ok && p->view.set && 0) {'''
 
@@ -357,7 +357,7 @@ replace = '''    if (ok && p->view.set && 0) {'''
 id = "rig-41"
 name = "a length of 0 mm"
 test = "rig"
-why = "v0.5.0: width_mm 0 divides by 0 in the pixels per degree."
+why = "width_mm 0 divides by 0 in the pixels per degree."
 find = '''    if (!(*out > 0.0 && *out <= 100000.0)) return yrig__bad'''
 replace = '''    if (!(*out >= 0.0 && *out <= 100000.0)) return yrig__bad'''
 
@@ -365,7 +365,7 @@ replace = '''    if (!(*out >= 0.0 && *out <= 100000.0)) return yrig__bad'''
 id = "rig-42"
 name = "width_px 0"
 test = "rig"
-why = "v0.5.0: a pitch from 0 pixels is no pitch."
+why = "A pitch from 0 pixels is no pitch."
 find = '''&px, 1, 100000, true)'''
 replace = '''&px, 0, 100000, true)'''
 
@@ -373,7 +373,7 @@ replace = '''&px, 0, 100000, true)'''
 id = "rig-43"
 name = "pixels per degree from the pitch upside down"
 test = "rig"
-why = "v0.5.0: mm per pixel where pixels per mm belongs gives every size in degrees wrong by the square of the pitch."
+why = "Mm per pixel where pixels per mm belongs gives every size in degrees wrong by the square of the pitch."
 find = '''    return (double)p->view.width_px / p->view.width_mm * p->view.distance_mm * tan('''
 replace = '''    return p->view.width_mm / (double)p->view.width_px * p->view.distance_mm * tan('''
 
@@ -381,7 +381,7 @@ replace = '''    return p->view.width_mm / (double)p->view.width_px * p->view.di
 id = "rig-44"
 name = "yrig_ppd() ignores set"
 test = "rig"
-why = "v0.5.0: a view a caller cleared would still give degrees."
+why = "A view a caller cleared would still give degrees."
 find = '''    if (!p || !p->view.set || !(p->view.width_mm > 0.0) || !(p->view.distance_mm > 0.0)'''
 replace = '''    if (!p || !(p->view.width_mm > 0.0) || !(p->view.distance_mm > 0.0)'''
 
@@ -389,7 +389,7 @@ replace = '''    if (!p || !(p->view.width_mm > 0.0) || !(p->view.distance_mm > 
 id = "rig-45"
 name = "a parsed view not marked set"
 test = "rig"
-why = "v0.5.0: the geometry read from the file would be dropped on the next write and give no degrees."
+why = "The geometry read from the file would be dropped on the next write and give no degrees."
 find = '''    w->width_px = (int32_t)px;
     w->set = true;'''
 replace = '''    w->width_px = (int32_t)px;'''
@@ -400,7 +400,7 @@ replace = '''    w->width_px = (int32_t)px;'''
 id = "rig-46"
 name = "the rename is tried once"
 test = "rig"
-why = "v0.5.1: a program that holds the profile for a moment failed a save (ERROR_ACCESS_DENIED, 1 run of 150 under ctest -j 4); the test lets go during the save."
+why = "A program that holds the profile for a moment failed a save (ERROR_ACCESS_DENIED, 1 run of 150 under ctest -j 4); the test lets go during the save."
 find = '''    for (tries = 0; tries < 5; tries++) {
         if (tries) Sleep(10);'''
 replace = '''    for (tries = 0; tries < 1; tries++) {
@@ -410,7 +410,7 @@ replace = '''    for (tries = 0; tries < 1; tries++) {
 id = "rig-47"
 name = "no wait between tries"
 test = "rig"
-why = "v0.5.1: 5 tries at once are over before a scanner lets go; the test checks the tries take 35 ms or more."
+why = "5 tries at once are over before a scanner lets go; the test checks the tries take 35 ms or more."
 find = '''        if (tries) Sleep(10);'''
 replace = '''        if (tries) Sleep(0);'''
 
@@ -418,7 +418,7 @@ replace = '''        if (tries) Sleep(0);'''
 id = "rig-48"
 name = "an access error is not tried again"
 test = "rig"
-why = "v0.5.1: the held file gives ERROR_ACCESS_DENIED, the error the stress runs saw."
+why = "The held file gives ERROR_ACCESS_DENIED, the error the stress runs saw."
 find = '''        if (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION && e != ERROR_LOCK_VIOLATION) break;'''
 replace = '''        if (e != ERROR_SHARING_VIOLATION && e != ERROR_LOCK_VIOLATION) break;'''
 
@@ -426,7 +426,7 @@ replace = '''        if (e != ERROR_SHARING_VIOLATION && e != ERROR_LOCK_VIOLATI
 id = "rig-49"
 name = "a failed save keeps its temporary file"
 test = "rig"
-why = "v0.5.1: the temporary file goes when the rename fails."
+why = "The temporary file goes when the rename fails."
 find = '''        if (!ok) DeleteFileW(wt);'''
 replace = '''        (void)0;'''
 
@@ -434,7 +434,7 @@ replace = '''        (void)0;'''
 id = "rig-50"
 name = "a load denies other readers"
 test = "rig"
-why = "v0.5.1: a load while another program has the profile open must read it (MSVC's _wfopen_s denied every other open)."
+why = "A load while another program has the profile open must read it (MSVC's _wfopen_s denied every other open)."
 find = '''    *f = _wfsopen(w, mode, mode[0] == L'r' ? _SH_DENYNO : _SH_DENYWR);'''
 replace = '''    *f = _wfsopen(w, mode, _SH_DENYRW);'''
 
@@ -442,7 +442,7 @@ replace = '''    *f = _wfsopen(w, mode, _SH_DENYRW);'''
 id = "rig-51"
 name = "the message without the reason"
 test = "rig"
-why = "v0.5.1: a failed save says which step failed and the OS error."
+why = "A failed save says which step failed and the OS error."
 find = '''    if (rc != YRIG_OK) return yrig__err(err, cap, rc, "%s: %s", path, why[0] ? why : "cannot write it");
     return YRIG_OK;
 }
@@ -965,7 +965,7 @@ id = "rig-110"
 name = "a binding with another family's key"
 test = "rig"
 why = "A binder could store a role that the next load refuses."
-note = "v0.10.0: the quote check moved to its own line."
+note = "The quote check moved to its own line."
 find = '''    if (yrig__key_family(key) != (YRIG__XFAM(family) ? family : 0)) return YRIG_ERR_ARG;'''
 replace = ''''''
 
@@ -1804,7 +1804,7 @@ test = "rig"
 why = "The designer's binder would refuse a stream key that the load and ysp/net.h take, and take %27%22."
 find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
 replace = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || strchr(key, '\'') != NULL)'''
-note = "v0.10.1: the anchor moved with the UTF-8 and control byte checks."
+note = "The anchor moved with the UTF-8 and control byte checks."
 
 # v0.10.1: yrig_bind() takes the keys the load takes, by family.
 
@@ -1812,7 +1812,7 @@ note = "v0.10.1: the anchor moved with the UTF-8 and control byte checks."
 id = "rig-208"
 name = "yrig_bind() refuses a quote in another family's key"
 test = "rig"
-why = "A profile with a ' in a box, dpx or webcam key loads and then does not bind again, and a listed device whose serial number holds a ' does not bind (v0.10.0)."
+why = "A profile with a ' in a box, dpx or webcam key loads and then does not bind again, and a listed device whose serial number holds a ' does not bind."
 find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
 replace = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL ? !yrig__lsl_fields_ok(key) : strchr(key, '\'') != NULL))'''
 
@@ -1820,7 +1820,7 @@ replace = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (fa
 id = "rig-209"
 name = "yrig_bind() takes a raw control byte"
 test = "rig"
-why = "The bound profile writes a key that the load refuses: the next load of the rig fails (v0.10.0)."
+why = "The bound profile writes a key that the load refuses: the next load of the rig fails."
 find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
 replace = '''    if (!yjs_utf8_ok(key, strlen(key)) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
 
@@ -1836,7 +1836,7 @@ replace = '''        if ((unsigned char)*s < 0x20) return false;'''
 id = "rig-211"
 name = "yrig_bind() keeps max_width_s for the mouse and the webcam"
 test = "rig"
-why = "An eye tracker's role rebound to the mouse or a webcam writes max_width_s, which those families refuse: the next load fails (v0.8.0 to v0.10.0)."
+why = "An eye tracker's role rebound to the mouse or a webcam writes max_width_s, which those families refuse: the next load fails."
 find = '''    if (family != YRIG_FAMILY_EYELINK && family != YRIG_FAMILY_PUPIL_NEON && family != YRIG_FAMILY_PUPIL_CORE) r->eye.max_width_ns = -1;'''
 replace = '''    if (!YRIG__EYE(family)) r->eye.max_width_ns = -1;'''
 
@@ -1852,7 +1852,7 @@ replace = '''    if (!yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__
 id = "rig-213"
 name = "commands on every family"
 test = "rig"
-why = "A Neon, mouse or webcam role with commands loads; yeye_open() then refuses the desc, and a dpx role carries a field no header reads (v0.11.0)."
+why = "A Neon, mouse or webcam role with commands loads; yeye_open() then refuses the desc, and a dpx role carries a field no header reads."
 find = '''"cpus", "edf", "commands", "restore", NULL };
 static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4, 4 | 16, 4 };'''
 replace = '''"cpus", "edf", "commands", "restore", NULL };
@@ -1862,7 +1862,7 @@ static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 3
 id = "rig-214"
 name = "restore on pupil_core"
 test = "rig"
-why = "Pupil Core reads no variables: yeye_open() refuses the desc the profile gives (v0.11.0)."
+why = "Pupil Core reads no variables: yeye_open() refuses the desc the profile gives."
 find = '''128, 128, 128, 128, 4, 4 | 16, 4 };'''
 replace = '''128, 128, 128, 128, 4, 4 | 16, 4 | 16 };'''
 
@@ -1870,7 +1870,7 @@ replace = '''128, 128, 128, 128, 4, 4 | 16, 4 | 16 };'''
 id = "rig-215"
 name = "more than 16 lines"
 test = "rig"
-why = "ysp/eye.h takes at most 16 of each: a profile that loads would not open (v0.11.0)."
+why = "ysp/eye.h takes at most 16 of each: a profile that loads would not open."
 find = '''    if (v->n > YRIG__EYE_LINES) return yrig__bad'''
 replace = '''    if (v->n > YRIG__EYE_LINES + 1) return yrig__bad'''
 
@@ -1878,7 +1878,7 @@ replace = '''    if (v->n > YRIG__EYE_LINES + 1) return yrig__bad'''
 id = "rig-216"
 name = "a command of 241 bytes"
 test = "rig"
-why = "ysp/eye.h's commands are at most 240 bytes: yeye_open() refuses the desc (v0.11.0)."
+why = "ysp/eye.h's commands are at most 240 bytes: yeye_open() refuses the desc."
 find = '''e->n <= (names ? 63u : 240u);'''
 replace = '''e->n <= (names ? 63u : 241u);'''
 
@@ -1886,7 +1886,7 @@ replace = '''e->n <= (names ? 63u : 241u);'''
 id = "rig-217"
 name = "a name of 64 bytes"
 test = "rig"
-why = "ysp/eye.h's names are at most 63 bytes: yeye_open() refuses the desc (v0.11.0)."
+why = "ysp/eye.h's names are at most 63 bytes: yeye_open() refuses the desc."
 find = '''e->n <= (names ? 63u : 240u);'''
 replace = '''e->n <= (names ? 64u : 240u);'''
 
@@ -1894,7 +1894,7 @@ replace = '''e->n <= (names ? 64u : 240u);'''
 id = "rig-218"
 name = "an empty string in a list"
 test = "rig"
-why = "An empty line is no line to ysp/eye.h: the list read back would differ from the one written, and the hash would change at the next write (v0.11.0)."
+why = "An empty line is no line to ysp/eye.h: the list read back would differ from the one written, and the hash would change at the next write."
 find = '''bool ok = e->type == YJS_STRING && e->n > 0 && e->n <='''
 replace = '''bool ok = e->type == YJS_STRING && e->n <='''
 
@@ -1902,7 +1902,7 @@ replace = '''bool ok = e->type == YJS_STRING && e->n <='''
 id = "rig-219"
 name = "a control byte in a command"
 test = "rig"
-why = "A newline would split one command into two, and yeye_open() refuses other control bytes (v0.11.0)."
+why = "A newline would split one command into two, and yeye_open() refuses other control bytes."
 find = '''|| c == '_' : c >= 0x20 && c != 0x7F;'''
 replace = '''|| c == '_' : c != 0x7F;'''
 
@@ -1910,7 +1910,7 @@ replace = '''|| c == '_' : c != 0x7F;'''
 id = "rig-220"
 name = "DEL in a command"
 test = "rig"
-why = "yeye_open() refuses 0x7F in a command: a profile that loads would not open (v0.11.0)."
+why = "yeye_open() refuses 0x7F in a command: a profile that loads would not open."
 find = '''|| c == '_' : c >= 0x20 && c != 0x7F;'''
 replace = '''|| c == '_' : c >= 0x20;'''
 
@@ -1918,7 +1918,7 @@ replace = '''|| c == '_' : c >= 0x20;'''
 id = "rig-221"
 name = "any character in a name"
 test = "rig"
-why = "A space in a name sends \"<name> = <value>\" for another variable at the close (v0.11.0)."
+why = "A space in a name sends \"<name> = <value>\" for another variable at the close."
 find = '''            ok = names ? (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' : c >= 0x20 && c != 0x7F;'''
 replace = '''            ok = names ? c >= 0x20 : c >= 0x20 && c != 0x7F;'''
 
@@ -1926,7 +1926,7 @@ replace = '''            ok = names ? c >= 0x20 : c >= 0x20 && c != 0x7F;'''
 id = "rig-222"
 name = "a joined list one byte past the buffer"
 test = "rig"
-why = "The last byte holds the terminating NUL: a list that fills the buffer would overrun it (v0.11.0)."
+why = "The last byte holds the terminating NUL: a list that fills the buffer would overrun it."
 find = '''        if (at + (i > 0) + e->n >= cap)'''
 replace = '''        if (at + (i > 0) + e->n > cap)'''
 
@@ -1934,7 +1934,7 @@ replace = '''        if (at + (i > 0) + e->n > cap)'''
 id = "rig-223"
 name = "an empty list"
 test = "rig"
-why = "An empty list writes as no option: the profile's text and its hash change at the next write (v0.11.0)."
+why = "An empty list writes as no option: the profile's text and its hash change at the next write."
 find = '''    if (v->type != YJS_ARRAY || v->n == 0)
         return yrig__bad(r, v, f, names ?'''
 replace = '''    if (v->type != YJS_ARRAY)
@@ -1944,7 +1944,7 @@ replace = '''    if (v->type != YJS_ARRAY)
 id = "rig-224"
 name = "commands not written"
 test = "rig"
-why = "The written profile loses the role's commands, and its hash is the one without them (v0.11.0)."
+why = "The written profile loses the role's commands, and its hash is the one without them."
 find = '''        if (ok && ro->eye.commands[0]) ok = yrig__set_lines(a, opt, "commands", ro->eye.commands);'''
 replace = '''        if (0) ok = yrig__set_lines(a, opt, "commands", ro->eye.commands);'''
 
@@ -1952,7 +1952,7 @@ replace = '''        if (0) ok = yrig__set_lines(a, opt, "commands", ro->eye.com
 id = "rig-225"
 name = "empty lines written"
 test = "rig"
-why = "A list edited in memory with an empty line writes an empty string, which the read-back refuses: the profile does not save (v0.11.0)."
+why = "A list edited in memory with an empty line writes an empty string, which the read-back refuses: the profile does not save."
 find = '''        if (n) ok = yjs_push(a, l, yjs_new_string(a, s, n)) == YJS_OK;'''
 replace = '''        ok = yjs_push(a, l, yjs_new_string(a, s, n)) == YJS_OK;'''
 
@@ -1960,7 +1960,7 @@ replace = '''        ok = yjs_push(a, l, yjs_new_string(a, s, n)) == YJS_OK;'''
 id = "rig-226"
 name = "yrig_bind() keeps commands at another family"
 test = "rig"
-why = "EyeLink commands sent to Pupil Remote, or the reverse: each is another tracker's language, and a Neon role with commands does not load (v0.11.0)."
+why = "EyeLink commands sent to Pupil Remote, or the reverse: each is another tracker's language, and a Neon role with commands does not load."
 find = '''    if (family != r->family_id) r->eye.commands[0] = '\0';'''
 replace = '''    if (!YRIG__EYE(family)) r->eye.commands[0] = '\0';'''
 
@@ -1968,7 +1968,7 @@ replace = '''    if (!YRIG__EYE(family)) r->eye.commands[0] = '\0';'''
 id = "rig-227"
 name = "yrig_bind() keeps restore off eyelink"
 test = "rig"
-why = "A pupil_core role with restore does not load: the bound profile does not save (v0.11.0)."
+why = "A pupil_core role with restore does not load: the bound profile does not save."
 find = '''    if (family != YRIG_FAMILY_EYELINK) r->eye.restore[0] = '\0';'''
 replace = '''    if (!YRIG__EYE(family)) r->eye.restore[0] = '\0';'''
 
@@ -1976,7 +1976,7 @@ replace = '''    if (!YRIG__EYE(family)) r->eye.restore[0] = '\0';'''
 id = "rig-228"
 name = "yrig_set_option() drops restore"
 test = "rig"
-why = "The setter checks the value and then keeps the old list: the profile holds a list other than the one set (v0.11.0)."
+why = "The setter checks the value and then keeps the old list: the profile holds a list other than the one set."
 find = '''        memcpy(r->eye.restore, nr->eye.restore, sizeof r->eye.restore);'''
 replace = '''        (void)0;'''
 
@@ -1984,7 +1984,7 @@ replace = '''        (void)0;'''
 id = "rig-229"
 name = "the glue drops restore"
 test = "rig"
-why = "The tracker saves and restores nothing although the rig names the variables (v0.11.0)."
+why = "The tracker saves and restores nothing although the rig names the variables."
 find = '''    d->eyelink_restore = r->eye.restore[0] ? r->eye.restore : NULL;'''
 replace = '''    d->eyelink_restore = NULL;'''
 
@@ -1992,7 +1992,7 @@ replace = '''    d->eyelink_restore = NULL;'''
 id = "rig-230"
 name = "the glue keeps a stale list"
 test = "rig"
-why = "A desc reused from another role's open keeps that role's commands, which go to this tracker (v0.11.0)."
+why = "A desc reused from another role's open keeps that role's commands, which go to this tracker."
 find = '''    d->commands = r->eye.commands[0] ? r->eye.commands : NULL;'''
 replace = '''    if (r->eye.commands[0]) d->commands = r->eye.commands;'''
 
@@ -2000,7 +2000,7 @@ replace = '''    if (r->eye.commands[0]) d->commands = r->eye.commands;'''
 id = "rig-231"
 name = "the lists' ysp/eye.h gate one minor too high"
 test = "rig"
-why = "With ysp/eye.h v0.8.0 the glue refuses every role with commands or restore, although eye.h takes them (v0.11.1)."
+why = "The glue's ysp/eye.h gate one minor too high refuses every role with commands or restore, although eye.h takes them."
 find = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 8'''
 replace = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 9'''
 
@@ -2008,7 +2008,7 @@ replace = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 9'''
 id = "rig-232"
 name = "the eye adapter not read"
 test = "rig"
-why = "A profile with a gaze signal fails to load on every rig (v0.12.0)."
+why = "A profile with a gaze signal fails to load on every rig."
 find = '''!(sg->adapter = yrig__pick(v, yrig__adapters, 2)))'''
 replace = '''!(sg->adapter = yrig__pick(v, yrig__adapters, 1)))'''
 
@@ -2016,7 +2016,7 @@ replace = '''!(sg->adapter = yrig__pick(v, yrig__adapters, 1)))'''
 id = "rig-233"
 name = "an eye signal in any units"
 test = "rig"
-why = "A tracker gives display px or its own units; cm or deg would be read as px, scaled wrong by the view's factor (v0.12.0)."
+why = "A tracker gives display px or its own units; cm or deg would be read as px, scaled wrong by the view's factor."
 find = '''        if (sg->units != YRIG_UNITS_DISPLAY_PX && sg->units != YRIG_UNITS_DEVICE)'''
 replace = '''        if (0)'''
 
@@ -2024,7 +2024,7 @@ replace = '''        if (0)'''
 id = "rig-234"
 name = "per_count on an eye signal taken"
 test = "rig"
-why = "The program applies no scale to gaze: a per_count in the file would be dropped in silence (v0.12.0)."
+why = "The program applies no scale to gaze: a per_count in the file would be dropped in silence."
 find = '''        if ((rc = yrig__signal_only(r, o, sg, "per_count", "raw_mouse")) != YRIG_OK) return rc;'''
 replace = '''        (void)0;'''
 
@@ -2032,7 +2032,7 @@ replace = '''        (void)0;'''
 id = "rig-235"
 name = "bounds on an eye signal taken"
 test = "rig"
-why = "The program bounds no gaze: bounds in the file would be dropped in silence (v0.12.0)."
+why = "The program bounds no gaze: bounds in the file would be dropped in silence."
 find = '''        if ((rc = yrig__signal_only(r, o, sg, "bounds", "raw_mouse")) != YRIG_OK) return rc;'''
 replace = '''        (void)0;'''
 
@@ -2040,7 +2040,7 @@ replace = '''        (void)0;'''
 id = "rig-236"
 name = "device on an eye signal taken"
 test = "rig"
-why = "A click binds a mouse, not a tracker: the key would be dropped in silence (v0.12.0)."
+why = "A click binds a mouse, not a tracker: the key would be dropped in silence."
 find = '''        if ((rc = yrig__signal_only(r, o, sg, "device", "raw_mouse")) != YRIG_OK) return rc;'''
 replace = '''        (void)0;'''
 
@@ -2048,7 +2048,7 @@ replace = '''        (void)0;'''
 id = "rig-237"
 name = "an eye signal's role not checked"
 test = "rig"
-why = "A signal that names no role, or a misspelled one, loads, and the session fails at its start (v0.12.0)."
+why = "A signal that names no role, or a misspelled one, loads, and the session fails at its start."
 find = '''        if (!yrig__eye_role_ok(p, sg->role))'''
 replace = '''        if (0)'''
 
@@ -2056,7 +2056,7 @@ replace = '''        if (0)'''
 id = "rig-238"
 name = "an eye signal reads any family"
 test = "rig"
-why = "A signal on a response box's role loads; the box gives no gaze (v0.12.0)."
+why = "A signal on a response box's role loads; the box gives no gaze."
 find = '''    return ro && YRIG__EYE(ro->family_id);'''
 replace = '''    return ro != NULL;'''
 
@@ -2064,7 +2064,7 @@ replace = '''    return ro != NULL;'''
 id = "rig-239"
 name = "an eye signal's eye optional"
 test = "rig"
-why = "With no eye the program cannot pick the left or the right eye's samples (v0.12.0)."
+why = "With no eye the program cannot pick the left or the right eye's samples."
 find = '''        if (!(v = yjs_get(o, "eye"))) return yrig__bad(r, o, f, "is missing");'''
 replace = '''        if (!(v = yjs_get(o, "eye"))) return YRIG_OK;'''
 
@@ -2072,7 +2072,7 @@ replace = '''        if (!(v = yjs_get(o, "eye"))) return YRIG_OK;'''
 id = "rig-240"
 name = "eye both not read"
 test = "rig"
-why = "A binocular mean, the common fixation check, is refused (v0.12.0)."
+why = "A binocular mean, the common fixation check, is refused."
 find = '''!(sg->eye = yrig__pick(v, yrig__eyes, 3)))'''
 replace = '''!(sg->eye = yrig__pick(v, yrig__eyes, 2)))'''
 
@@ -2080,7 +2080,7 @@ replace = '''!(sg->eye = yrig__pick(v, yrig__eyes, 2)))'''
 id = "rig-241"
 name = "an eye signal's late_s dropped"
 test = "rig"
-why = "The measured bound is lost; a real run then refuses the tracker or waits on another bound (v0.12.0)."
+why = "The measured bound is lost; a real run then refuses the tracker or waits on another bound."
 find = '''        return yrig__secs(r, o, "late_s", f, &sg->late_ns, 0, (int64_t)1000000000, false);
     }'''
 replace = '''        return YRIG_OK;
@@ -2090,7 +2090,7 @@ replace = '''        return YRIG_OK;
 id = "rig-242"
 name = "role on a raw mouse taken"
 test = "rig"
-why = "A raw mouse reads no tracker: the key would be dropped in silence (v0.12.0)."
+why = "A raw mouse reads no tracker: the key would be dropped in silence."
 find = '''    if ((rc = yrig__signal_only(r, o, sg, "role", "eye")) != YRIG_OK) return rc;'''
 replace = '''    (void)0;'''
 
@@ -2098,7 +2098,7 @@ replace = '''    (void)0;'''
 id = "rig-243"
 name = "the write drops an eye signal's role"
 test = "rig"
-why = "The saved profile does not load: its eye signal names no role (v0.12.0)."
+why = "The saved profile does not load: its eye signal names no role."
 find = '''yrig__set_str(a, o, "role", sg->role) && '''
 replace = ''''''
 
@@ -2106,7 +2106,7 @@ replace = ''''''
 id = "rig-244"
 name = "the write keeps an eye signal with bounds"
 test = "rig"
-why = "Bounds set in memory on an eye signal are dropped from the bytes; the write must refuse, not lose them (v0.12.0)."
+why = "Bounds set in memory on an eye signal are dropped from the bytes; the write must refuse, not lose them."
 find = '''sg->device != YRIG_DEVICE_ANY || sg->bounded || !sg->role[0]) return NULL;'''
 replace = '''sg->device != YRIG_DEVICE_ANY || !sg->role[0]) return NULL;'''
 
@@ -2114,7 +2114,7 @@ replace = '''sg->device != YRIG_DEVICE_ANY || !sg->role[0]) return NULL;'''
 id = "rig-245"
 name = "a role an eye signal reads removed"
 test = "rig"
-why = "The signal names a role that is gone: the profile no longer loads (v0.12.0)."
+why = "The signal names a role that is gone: the profile no longer loads."
 find = '''    if (!r || yrig__eye_signal_reads(p, role)) return false;'''
 replace = '''    if (!r) return false;'''
 
@@ -2122,7 +2122,7 @@ replace = '''    if (!r) return false;'''
 id = "rig-246"
 name = "a role an eye signal reads bound to a box"
 test = "rig"
-why = "The bound profile does not load: its eye signal reads a role that gives no gaze (v0.12.0)."
+why = "The bound profile does not load: its eye signal reads a role that gives no gaze."
 find = '''    if (r && !YRIG__EYE(family) && yrig__eye_signal_reads(p, role)) return YRIG_ERR_FORMAT;'''
 replace = '''    (void)0;'''
 
@@ -2130,7 +2130,7 @@ replace = '''    (void)0;'''
 id = "rig-247"
 name = "yrig_eye_name() without both"
 test = "rig"
-why = "A binocular signal is written with no eye, and the write refuses it (v0.12.0)."
+why = "A binocular signal is written with no eye, and the write refuses it."
 find = '''return eye >= 1 && eye <= 3 ? yrig__eyes[eye] : "";'''
 replace = '''return eye >= 1 && eye <= 2 ? yrig__eyes[eye] : "";'''
 
@@ -2138,7 +2138,7 @@ replace = '''return eye >= 1 && eye <= 2 ? yrig__eyes[eye] : "";'''
 id = "rig-248"
 name = "the write keeps a raw mouse with a tracker role"
 test = "rig"
-why = "A role set in memory on a raw mouse is dropped from the bytes; the write must refuse, not lose it (v0.12.0)."
+why = "A role set in memory on a raw mouse is dropped from the bytes; the write must refuse, not lose it."
 find = '''(sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK) || sg->role[0] ||'''
 replace = '''(sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK) ||'''
 
@@ -2146,7 +2146,7 @@ replace = '''(sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK) 
 id = "rig-249"
 name = "audio without a device"
 test = "rig"
-why = "An audio block with no device would load as set with an empty device, which no program can open (v0.13.0)."
+why = "An audio block with no device would load as set with an empty device, which no program can open."
 find = '''    if ((rc = yrig__str(r, o, "device", "audio.device", au->device, sizeof au->device - 1, true)) != YRIG_OK) return rc;'''
 replace = '''    if ((rc = yrig__str(r, o, "device", "audio.device", au->device, sizeof au->device - 1, false)) != YRIG_OK) return rc;'''
 
@@ -2154,7 +2154,7 @@ replace = '''    if ((rc = yrig__str(r, o, "device", "audio.device", au->device,
 id = "rig-250"
 name = "an empty monitor"
 test = "rig"
-why = "monitor {} matches every display, so it chooses none (v0.13.0)."
+why = "Monitor {} matches every display, so it chooses none."
 find = '''    if (!m->name[0] && !m->has_bounds) return yrig__bad(r, o, "monitor", "needs name, bounds or both");'''
 replace = '''    if (0) return yrig__bad(r, o, "monitor", "needs name, bounds or both");'''
 
@@ -2162,7 +2162,7 @@ replace = '''    if (0) return yrig__bad(r, o, "monitor", "needs name, bounds or
 id = "rig-251"
 name = "bounds of five numbers"
 test = "rig"
-why = "A fifth number is a typo or another format; the reader would drop it in silence (v0.13.0)."
+why = "A fifth number is a typo or another format; the reader would drop it in silence."
 find = '''    if (b->type != YJS_ARRAY || b->n != 4) return yrig__bad(r, b, "monitor.bounds", "must be [x, y, w, h]");'''
 replace = '''    if (b->type != YJS_ARRAY || b->n < 4) return yrig__bad(r, b, "monitor.bounds", "must be [x, y, w, h]");'''
 
@@ -2170,7 +2170,7 @@ replace = '''    if (b->type != YJS_ARRAY || b->n < 4) return yrig__bad(r, b, "m
 id = "rig-252"
 name = "x and y one below the range"
 test = "rig"
-why = "The range is the file's contract with the program (v0.13.0)."
+why = "The range is the file's contract with the program."
 find = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY : 1,'''
 replace = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY - 1 : 1,'''
 
@@ -2178,7 +2178,7 @@ replace = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY - 1 : 1,'''
 id = "rig-253"
 name = "a display 0 pixels wide"
 test = "rig"
-why = "No display is 0 pixels wide; a bounds match with w or h 0 can never succeed (v0.13.0)."
+why = "No display is 0 pixels wide; a bounds match with w or h 0 can never succeed."
 find = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY : 1,'''
 replace = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY : 0,'''
 
@@ -2186,7 +2186,7 @@ replace = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY : 0,'''
 id = "rig-254"
 name = "w and h one above the range"
 test = "rig"
-why = "The range is the file's contract with the program (v0.13.0)."
+why = "The range is the file's contract with the program."
 find = '''#define YRIG__MON_WH 1000000'''
 replace = '''#define YRIG__MON_WH 1000001'''
 
@@ -2194,7 +2194,7 @@ replace = '''#define YRIG__MON_WH 1000001'''
 id = "rig-255"
 name = "x and y one above the range"
 test = "rig"
-why = "The range is the file's contract with the program (v0.13.0)."
+why = "The range is the file's contract with the program."
 find = '''#define YRIG__MON_XY 1000000   /* desktop pixels a display's origin may be at */'''
 replace = '''#define YRIG__MON_XY 1000001   /* desktop pixels a display's origin may be at */'''
 
@@ -2202,7 +2202,7 @@ replace = '''#define YRIG__MON_XY 1000001   /* desktop pixels a display's origin
 id = "rig-256"
 name = "bounds that are not integers"
 test = "rig"
-why = "1080.5 pixels is a typo; read as an integer it would match a display it does not name (v0.13.0)."
+why = "1080.5 pixels is a typo; read as an integer it would match a display it does not name."
 find = '''            if (e->type != YJS_NUMBER || yjs_int64(e, &v[k]) != YJS_OK) return yrig__bad(r, e, "monitor.bounds", "must be [x, y, w, h], integers");'''
 replace = '''            if (e->type != YJS_NUMBER || (yjs_int64(e, &v[k]), 0)) return yrig__bad(r, e, "monitor.bounds", "must be [x, y, w, h], integers");'''
 
@@ -2210,7 +2210,7 @@ replace = '''            if (e->type != YJS_NUMBER || (yjs_int64(e, &v[k]), 0)) 
 id = "rig-257"
 name = "the write drops the monitor's name"
 test = "rig"
-why = "The profile read back names another display, or every display (v0.13.0)."
+why = "The profile read back names another display, or every display."
 find = '''        if (ok && p->monitor.name[0]) ok = yrig__set_str(a, m, "name", p->monitor.name);'''
 replace = '''        (void)0;'''
 
@@ -2218,7 +2218,7 @@ replace = '''        (void)0;'''
 id = "rig-258"
 name = "the write keeps an unset audio"
 test = "rig"
-why = "A profile without audio must keep v0.12.0's bytes and hash (v0.13.0)."
+why = "A profile without audio must keep v0.12.0's bytes and hash."
 find = '''    if (ok && p->audio.set) {'''
 replace = '''    if (ok) {'''
 
@@ -2226,7 +2226,7 @@ replace = '''    if (ok) {'''
 id = "rig-259"
 name = "the write keeps an unset monitor"
 test = "rig"
-why = "A profile without monitor must keep v0.12.0's bytes and hash (v0.13.0)."
+why = "A profile without monitor must keep v0.12.0's bytes and hash."
 find = '''    if (ok && p->monitor.set) {'''
 replace = '''    if (ok) {'''
 
@@ -2234,7 +2234,7 @@ replace = '''    if (ok) {'''
 id = "rig-260"
 name = "yrig_set_audio() keeps a refused device"
 test = "rig"
-why = "A refused value must change nothing; the next save would fail on it (v0.13.0)."
+why = "A refused value must change nothing; the next save would fail on it."
 find = '''    if (rc == YRIG_OK) p->audio = au;'''
 replace = '''    p->audio = au;'''
 
@@ -2242,7 +2242,7 @@ replace = '''    p->audio = au;'''
 id = "rig-261"
 name = "yrig_set_monitor() keeps a refused monitor"
 test = "rig"
-why = "A refused value must change nothing; the next save would fail on it (v0.13.0)."
+why = "A refused value must change nothing; the next save would fail on it."
 find = '''    if (rc == YRIG_OK) p->monitor = m;'''
 replace = '''    p->monitor = m;'''
 
@@ -2250,7 +2250,7 @@ replace = '''    p->monitor = m;'''
 id = "rig-262"
 name = "yrig_set_audio(NULL) keeps the device"
 test = "rig"
-why = "NULL is the way to remove the device (v0.13.0)."
+why = "NULL is the way to remove the device."
 find = '''        memset(&p->audio, 0, sizeof p->audio);
         return YRIG_OK;'''
 replace = '''        return YRIG_OK;'''
@@ -2259,7 +2259,7 @@ replace = '''        return YRIG_OK;'''
 id = "rig-263"
 name = "yrig_set_monitor(NULL, NULL) keeps the monitor"
 test = "rig"
-why = "Neither part is the way to remove the monitor (v0.13.0)."
+why = "Neither part is the way to remove the monitor."
 find = '''        memset(&p->monitor, 0, sizeof p->monitor);
         return YRIG_OK;'''
 replace = '''        return YRIG_OK;'''
@@ -2268,7 +2268,7 @@ replace = '''        return YRIG_OK;'''
 id = "rig-264"
 name = "the setters return the reader's code"
 test = "rig"
-why = "A refused argument is YRIG_ERR_ARG, as yrig_set_option() and yrig_bind() say for theirs (v0.13.0)."
+why = "A refused argument is YRIG_ERR_ARG, as yrig_set_option() and yrig_bind() say for theirs."
 find = '''    if (rc == YRIG_OK) p->audio = au;
     return rc == YRIG_ERR_FORMAT ? YRIG_ERR_ARG : rc;'''
 replace = '''    if (rc == YRIG_OK) p->audio = au;

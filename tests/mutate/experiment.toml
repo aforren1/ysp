@@ -544,7 +544,7 @@ replace = '''        if (0) {'''
 id = "r-05"
 name = "a negative minimum RT refused"
 test = "experiment"
-why = "ysp/response.h 0.8.0: it is valid."
+why = "It is valid."
 find = '''(yexp__streq(r->key, "minimum_valid_rt_s") ? 0u : YEXP__AV_NONNEG)'''
 replace = '''YEXP__AV_NONNEG'''
 
@@ -604,7 +604,7 @@ replace = '''elem, "min_tier", 0, 99, 0);'''
 id = "r-12"
 name = "a variable type never checked"
 test = "experiment"
-why = "Item 8 of the review."
+why = "A variable's type must match the key it fills; unchecked, a wrong type reaches the player."
 find = '''    yexp__type_var(c, s, name, want, pos, elem, key, 0);'''
 replace = '''    (void)want;'''
 
@@ -1230,7 +1230,7 @@ replace = ''''''
 id = "e011-01"
 name = "a track needs no response"
 test = "experiment"
-why = "v0.1.1: a method hears a trial only through its response."
+why = "A method hears a trial only through its response."
 find = '''    if (s->leaf->n_tracks && !t->response) yexp__err'''
 replace = '''    if (0) yexp__err'''
 
@@ -1238,7 +1238,7 @@ replace = '''    if (0) yexp__err'''
 id = "e011-02"
 name = "a track needs no key_answer"
 test = "experiment"
-why = "v0.1.1: the method hears correctness."
+why = "The method hears correctness."
 find = '''    else if (s->leaf->n_tracks && !t->response->key_answer) yexp__err'''
 replace = '''    else if (0) yexp__err'''
 
@@ -1246,7 +1246,7 @@ replace = '''    else if (0) yexp__err'''
 id = "e011-03"
 name = "a text outcome is accepted"
 test = "experiment"
-why = "v0.1.1: ytr_update() takes an integer."
+why = "ytr_update() takes an integer."
 find = '''        if (!(top && (yexp__streq(v->str, "correct") || !v->str[0]))) yexp__err'''
 replace = '''        if (0) yexp__err'''
 
@@ -1254,7 +1254,7 @@ replace = '''        if (0) yexp__err'''
 id = "e011-04"
 name = "a real outcome is accepted"
 test = "experiment"
-why = "v0.1.1."
+why = "'outcome' is an integer; a real value must be refused at load."
 find = '''        if (!(v->flags & YEXP_VF_INT)) yexp__err(c, v->pos, "%s: 'outcome' is an integer'''
 replace = '''        if (0) yexp__err(c, v->pos, "%s: 'outcome' is an integer'''
 
@@ -1262,7 +1262,7 @@ replace = '''        if (0) yexp__err(c, v->pos, "%s: 'outcome' is an integer'''
 id = "e011-05"
 name = "$rt_s reads as a number"
 test = "experiment"
-why = "v0.1.1: empty on a timeout."
+why = "Empty on a timeout."
 find = '''            if (yexp__streq(name, "rt_s") && !s->rsp_only && yexp__can_time_out(s)) {'''
 replace = '''            if (0) {'''
 
@@ -1270,7 +1270,7 @@ replace = '''            if (0) {'''
 id = "e011-06"
 name = "$level reads as a number on a mixed leaf"
 test = "experiment"
-why = "v0.1.1."
+why = "On a mixed leaf (a table and tracks), $level must not be read as a number."
 find = '''            if (yexp__streq(name, "level") && !s->track_only && s->leaf && s->leaf->table && s->leaf->n_tracks) {'''
 replace = '''            if (0) {'''
 
@@ -1278,7 +1278,7 @@ replace = '''            if (0) {'''
 id = "e011-07"
 name = "no empty level of $response"
 test = "experiment"
-why = "v0.1.1: a timeout has no key."
+why = "A timeout has no key."
 find = '''        if (!s->in_code && !s->rsp_only && yexp__can_time_out(s) && yexp__lv_push(c, "")) return -1;'''
 replace = ''''''
 
@@ -1286,7 +1286,7 @@ replace = ''''''
 id = "e011-08"
 name = "no empty level of $method on a mixed leaf"
 test = "experiment"
-why = "v0.1.1."
+why = "On a mixed leaf (a table and tracks), the levels of $method include the empty one."
 find = '''        if (s->leaf->table && !s->track_only && yexp__lv_push(c, "")) return -1;'''
 replace = ''''''
 
@@ -1294,7 +1294,7 @@ replace = ''''''
 id = "e011-09"
 name = "a lookup by $response with no choices"
 test = "experiment"
-why = "v0.1.1: any key cannot be named."
+why = "Any key cannot be named."
 find = '''        if (s->t && s->t->response && !s->t->response->n_choices && v->by && v->by->kind == YEXP_V_VAR && yexp__streq(v->by->str, "response"))'''
 replace = '''        if (0)'''
 
@@ -1302,7 +1302,7 @@ replace = '''        if (0)'''
 id = "e011-10"
 name = "a bare $response as a code"
 test = "experiment"
-why = "v0.1.1: a code is a number."
+why = "A code is a number."
 find = '''        if (want != YEXP__W_ANY) yexp__err(c, pos, "%s: '%s': '$response' is text'''
 replace = '''        if (0) yexp__err(c, pos, "%s: '%s': '$response' is text'''
 
@@ -1310,7 +1310,7 @@ replace = '''        if (0) yexp__err(c, pos, "%s: '%s': '$response' is text'''
 id = "e012-01"
 name = "$rt_s refused in an entry only a press selects"
 test = "experiment"
-why = "v0.1.2: relax_rt_by_responded and relax_if_responded are valid."
+why = "relax_rt_by_responded and relax_if_responded are valid."
 find = '''            if (yexp__streq(name, "rt_s") && !s->rsp_only && yexp__can_time_out(s)) {'''
 replace = '''            if (yexp__streq(name, "rt_s") && yexp__can_time_out(s)) {'''
 
@@ -1318,7 +1318,7 @@ replace = '''            if (yexp__streq(name, "rt_s") && yexp__can_time_out(s))
 id = "e012-02"
 name = "$rt_s refused with no deadline"
 test = "experiment"
-why = "v0.1.2: relax_rt_no_deadline is valid."
+why = "relax_rt_no_deadline is valid."
 find = '''            if (yexp__streq(name, "rt_s") && !s->rsp_only && yexp__can_time_out(s)) {'''
 replace = '''            if (yexp__streq(name, "rt_s") && !s->rsp_only) {'''
 
@@ -1338,7 +1338,7 @@ replace = '''static bool yexp__can_time_out(const yexp__scope* s) {
 id = "e012-04"
 name = "an entry of $responded or $correct promises nothing"
 test = "experiment"
-why = "v0.1.2: relax_rt_by_responded."
+why = "relax_rt_by_responded."
 find = '''    if (yexp__streq(by->str, "responded") || yexp__streq(by->str, "correct")) return yexp__streq(key, "true") ? 1u : 0u;'''
 replace = ''''''
 
@@ -1354,7 +1354,7 @@ replace = '''    if (yexp__streq(by->str, "responded") || yexp__streq(by->str, "
 id = "e012-06"
 name = "an entry of $outcome promises nothing"
 test = "experiment"
-why = "v0.1.2: relax_rt_by_responded."
+why = "relax_rt_by_responded."
 find = '''    if (yexp__streq(by->str, "outcome")) return yexp__streq(key, "correct") || yexp__streq(key, "wrong") || yexp__streq(key, "responded") ? 1u : 0u;'''
 replace = ''''''
 
@@ -1362,7 +1362,7 @@ replace = ''''''
 id = "e012-07"
 name = "an entry of $response promises nothing"
 test = "experiment"
-why = "v0.1.2: relax_rt_by_responded."
+why = "relax_rt_by_responded."
 find = '''    if (yexp__streq(by->str, "response")) return key[0] ? 1u : 0u;'''
 replace = ''''''
 
@@ -1370,7 +1370,7 @@ replace = ''''''
 id = "e012-08"
 name = "an entry of $method promises nothing"
 test = "experiment"
-why = "v0.1.2: relax_level_by_method."
+why = "relax_level_by_method."
 find = '''    if (yexp__streq(by->str, "method")) return key[0] ? 2u : 0u;'''
 replace = ''''''
 
@@ -1386,7 +1386,7 @@ replace = '''    if (yexp__streq(by->str, "method")) return 2u;'''
 id = "e012-10"
 name = "a vars lookup's entries checked without their promise"
 test = "experiment"
-why = "v0.1.2: relax_level_by_method reads $level through vars."
+why = "relax_level_by_method reads $level through vars."
 find = '''            ms->track_only = t0 || (f & 2u);
             yexp__type_value(c, s, v->map[k].value, want, name, pos, elem, key, depth);'''
 replace = '''            ms->track_only = t0;
@@ -1396,7 +1396,7 @@ replace = '''            ms->track_only = t0;
 id = "e012-11"
 name = "the steps of if $responded not read as after a press"
 test = "experiment"
-why = "v0.1.2: relax_if_responded."
+why = "relax_if_responded."
 find = '''(yexp__streq(st->cond, "responded") || yexp__streq(st->cond, "correct"))) ms->rsp_only = true;'''
 replace = '''(yexp__streq(st->cond, "responded") || yexp__streq(st->cond, "correct"))) ms->rsp_only = false;'''
 
@@ -1412,7 +1412,7 @@ replace = '''            if (st->cond && (yexp__streq(st->cond, "responded")'''
 id = "e012-13"
 name = "outcome not read as after a press"
 test = "experiment"
-why = "v0.1.2: relax_response_lookups."
+why = "relax_response_lookups."
 find = '''     * method_value only on a track trial with one (2.4, 2.5) */
     s->rsp_only = true;'''
 replace = '''     * method_value only on a track trial with one (2.4, 2.5) */
@@ -1422,7 +1422,7 @@ replace = '''     * method_value only on a track trial with one (2.4, 2.5) */
 id = "e012-14"
 name = "method_value not read as on a track trial"
 test = "experiment"
-why = "v0.1.2: relax_level_by_method's method_value reads $level."
+why = "relax_level_by_method's method_value reads $level."
 find = '''    s->track_only = true;
     if (t->method_value'''
 replace = '''    if (t->method_value'''
@@ -1452,7 +1452,7 @@ replace = '''            if (yexp__lv_push(c, "false")) return -1;'''
 id = "e012-17"
 name = "a press-only scope keeps the timeout level of $outcome"
 test = "experiment"
-why = "v0.1.2: relax_response_lookups' lookup by $outcome has no 'timeout' key."
+why = "relax_response_lookups' lookup by $outcome has no 'timeout' key."
 find = '''        if (!s->rsp_only && yexp__can_time_out(s) && yexp__lv_push(c, "timeout")) return -1;'''
 replace = '''        if (yexp__can_time_out(s) && yexp__lv_push(c, "timeout")) return -1;'''
 
@@ -1460,7 +1460,7 @@ replace = '''        if (yexp__can_time_out(s) && yexp__lv_push(c, "timeout")) r
 id = "e013-01"
 name = "$outcome is correct or wrong with no key_answer"
 test = "experiment"
-why = "v0.1.3: good/outcome_responded, bad/lookup_outcome_no_key_answer."
+why = "good/outcome_responded, bad/lookup_outcome_no_key_answer."
 find = '''        /* with no key_answer a press is neither correct nor wrong */
         if (rsp->key_answer ? (yexp__lv_push(c, "correct") || yexp__lv_push(c, "wrong")) : yexp__lv_push(c, "responded")) return -1;'''
 replace = '''        /* with no key_answer a press is neither correct nor wrong */
@@ -1470,7 +1470,7 @@ replace = '''        /* with no key_answer a press is neither correct nor wrong 
 id = "e013-02"
 name = "the responded entry of $outcome promises nothing"
 test = "experiment"
-why = "v0.1.3: good/outcome_responded reads $rt_s there."
+why = "good/outcome_responded reads $rt_s there."
 find = '''yexp__streq(key, "wrong") || yexp__streq(key, "responded") ? 1u : 0u;'''
 replace = '''yexp__streq(key, "wrong") ? 1u : 0u;'''
 
@@ -2255,7 +2255,7 @@ replace = '''        if (0) {'''
 id = "w-01"
 name = "an exit's after_s through a variable not checked"
 test = "experiment"
-why = "Review item 1: a known duration above 0."
+why = "A known duration above 0."
 find = '''    if (e->after) yexp__check_value(c, s, e->after, YEXP__PH_TRIAL, YEXP__W_POS, elem, "after_s");'''
 replace = ''''''
 
@@ -2263,7 +2263,7 @@ replace = ''''''
 id = "w-02"
 name = "an exit's after_s through a variable may be 0"
 test = "experiment"
-why = "Review item 7: the literal's rule."
+why = "The literal's rule."
 find = '''    if (e->after) yexp__check_value(c, s, e->after, YEXP__PH_TRIAL, YEXP__W_POS, elem, "after_s");'''
 replace = '''    if (e->after) yexp__check_value(c, s, e->after, YEXP__PH_TRIAL, YEXP__W_NONNEG, elem, "after_s");'''
 
@@ -2279,7 +2279,7 @@ replace = ''''''
 id = "w-04"
 name = "a control key above 0 checked as any number"
 test = "experiment"
-why = "Review item 7."
+why = "A control key that must be above 0 keeps that check when its value comes through a variable."
 find = '''            if (yexp__key_above0(x->props[k].key)) want = YEXP__W_POS;'''
 replace = ''''''
 
@@ -2287,7 +2287,7 @@ replace = ''''''
 id = "w-05"
 name = "until's timeout through a variable may be 0"
 test = "experiment"
-why = "Review item 7."
+why = "until's timeout must be above 0 when it comes through a variable too."
 find = '''        yexp__check_value(c, s, st->timeout, phase, YEXP__W_POS, elem, "timeout_s");'''
 replace = '''        yexp__check_value(c, s, st->timeout, phase, YEXP__W_NONNEG, elem, "timeout_s");'''
 
@@ -2295,7 +2295,7 @@ replace = '''        yexp__check_value(c, s, st->timeout, phase, YEXP__W_NONNEG,
 id = "w-06"
 name = "a point through a variable read as a number"
 test = "experiment"
-why = "Review item 2: 3.7's point."
+why = "3.7's point."
 find = '''want = ty == YEXP__T_DUR ? YEXP__W_NONNEG : ty == YEXP__T_NUM ? YEXP__W_NUM : (ty == YEXP__T_POINT || ty == YEXP__T_CENTER) ? YEXP__W_POINT : YEXP__W_ANY;'''
 replace = '''want = ty == YEXP__T_DUR ? YEXP__W_NONNEG : ty == YEXP__T_NUM ? YEXP__W_NUM : (ty == YEXP__T_POINT || ty == YEXP__T_CENTER) ? YEXP__W_NUM : YEXP__W_ANY;'''
 
@@ -2311,7 +2311,7 @@ replace = '''        if (want == YEXP__W_NUMS || want == YEXP__W_POINT) {'''
 id = "w-08"
 name = "recenter's to through a variable read as a number"
 test = "experiment"
-why = "Review item 2."
+why = "recenter's to is a point; through a variable it must be checked as a point, not a number."
 find = '''        yexp__check_value(c, s, st->point, phase, YEXP__W_POINT, elem, "to");'''
 replace = '''        yexp__check_value(c, s, st->point, phase, YEXP__W_NUM, elem, "to");'''
 
@@ -2414,7 +2414,7 @@ replace = ''''''
 id = "w-20"
 name = "a state twice in one in"
 test = "experiment"
-why = "Review item 6."
+why = "A state listed twice in one in must be refused."
 find = '''                if (stamp[st] == e + 1)'''
 replace = '''                if (0)'''
 
@@ -2422,7 +2422,7 @@ replace = '''                if (0)'''
 id = "w-21"
 name = "a uniform of infinite width"
 test = "experiment"
-why = "Review: a number is finite."
+why = "A number is finite: a uniform between two finite bounds can still have an infinite width."
 find = '''        } else if (!yexp__finite(lh->items[1].num - lh->items[0].num)) {'''
 replace = '''        } else if (0) {'''
 
@@ -2449,7 +2449,7 @@ replace = '''    if (0) {
 id = "v031-01"
 name = "a walk2d step against the squares of the box (0.3.0's test)"
 test = "experiment"
-why = "0.3.1: hypot(), as ysp/trials.h; the squares underflow for a tiny box and overflow for a huge one (run_walk_box)."
+why = "hypot(), as ysp/trials.h; the squares underflow for a tiny box and overflow for a huge one (run_walk_box)."
 find = '''!(2.0 * step->num < hypot(dx, dy))'''
 replace = '''!(4.0 * step->num * step->num < dx * dx + dy * dy)'''
 
@@ -2465,7 +2465,7 @@ replace = '''!(step->num < hypot(dx, dy))'''
 id = "f26-01"
 name = "a region with stay_s 0 waits"
 test = "experiment"
-why = "F26 (decided 2026-11-12): bad/v2_cycle_now*.json; run_f26."
+why = "F26: bad/v2_cycle_now*.json; run_f26."
 find = '''                t->f26_[i - 1] = YEXP__F26_LIT0;'''
 replace = '''                ;'''
 
@@ -2499,7 +2499,7 @@ replace = '''            yexp__f26_cycles(c);'''
 id = "f37-01"
 name = "a response that nothing ends loads"
 test = "experiment"
-why = "F37 (decided 2026-11-12): bad/f37_persist_forever.json, bad/v2_f37_persist_forever.json."
+why = "F37: bad/f37_persist_forever.json, bad/v2_f37_persist_forever.json."
 find = '''    if (!r->ends_trial && r->max_responses == 0 && (!r->duration || (r->duration->kind == YEXP_V_NUMBER && yexp__ns0(r->duration))))'''
 replace = '''    if (0)'''
 
@@ -2531,7 +2531,7 @@ replace = '''            if (v < -1) {'''
 id = "f26-07"
 name = "a run-time stay_s counted as SURE"
 test = "experiment"
-why = "F26 0.5.0: bad/v2_cycle_stay_session.json; run_f26 (a session field, a uniform)."
+why = "F26: a stay_s known only at run time is not a SURE wait (bad/v2_cycle_stay_session.json; run_f26: a session field, a uniform)."
 find = '''        if (rc == 0 || c->lv_over) {'''
 replace = '''        if (0) {'''
 
@@ -2595,7 +2595,7 @@ replace = '''                            if (ea < 0) {'''
 id = "f37-03"
 name = "a variable duration_s's zero level not refused"
 test = "experiment"
-why = "F37 0.5.0: bad/f37_var_zero.json, bad/v2_f37_var_zero.json; run_f37."
+why = "F37: a level of 0 for a variable duration_s is refused (bad/f37_var_zero.json, bad/v2_f37_var_zero.json; run_f37)."
 find = '''                    if (strtod(c->lv[q], NULL) < 0.5e-9) {'''
 replace = '''                    if (strtod(c->lv[q], NULL) < 0) {'''
 

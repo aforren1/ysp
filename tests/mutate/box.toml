@@ -237,6 +237,6 @@ replace = '''            int64_t us = width_ns / 1000 + (width_ns % 1000 != 0);'
 id = "box-27"
 name = "decoding goes on after an identity line (v0.3.1)"
 test = "box"
-why = "ybox_out holds one identity line: a second I line in the same call would overwrite the first, as before v0.3.1."
+why = "ybox_out holds one identity line: a second I line in the same call would overwrite the first."
 find = '''        if (out->n_ev >= out->ev_cap || out->n_pair >= out->pair_cap || out->has_out || out->has_text) break;'''
 replace = '''        if (out->n_ev >= out->ev_cap || out->n_pair >= out->pair_cap || out->has_out) break;'''

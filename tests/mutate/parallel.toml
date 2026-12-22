@@ -99,7 +99,7 @@ replace = '''        p->base_addr = YPAR_LPT1;
 id = "fld-06"
 name = "a zero base is LPT1 on direct and inpout"
 test = "parallel"
-why = "v0.6.0: base 0 means the only port listed; the v0.5.0 default 0x378 was a guess."
+why = "Base 0 means the only port listed; a default of 0x378 is a guess."
 find = '''    p->base_addr = d->base_addr;
     return true;'''
 replace = '''    p->base_addr = d->base_addr ? d->base_addr : YPAR_LPT1;
@@ -109,7 +109,7 @@ replace = '''    p->base_addr = d->base_addr ? d->base_addr : YPAR_LPT1;
 id = "fld-07"
 name = "the Linux open skips the rule"
 test = "parallel"
-why = "The v0.4.1 open: a base on ppdev and a device on direct were dropped."
+why = "The open must follow the rule: a base on ppdev and a device on direct are not dropped."
 platform = "linux"
 find = '''        ypar__set_error(p, "inpout backend is Windows-only");
         return false;
@@ -124,7 +124,7 @@ replace = '''        ypar__set_error(p, "inpout backend is Windows-only");
 id = "fld-08"
 name = "the Windows open skips the rule"
 test = "parallel"
-why = "The v0.4.1 open: device \"LPT2\" was dropped and 0x378 driven."
+why = "The open must follow the rule: device \"LPT2\" is not dropped for 0x378."
 platform = "win32"
 find = '''        ypar__set_error(p, "only the inpout backend is available on Windows");
         return false;
@@ -140,7 +140,7 @@ id = "lst-01"
 name = "an empty ppdev desc opens /dev/parport0"
 test = "parallel"
 platform = "linux"
-why = "v0.5.0's guess: a rig whose port is /dev/parport1, or that has none, got an open of a port that is not its."
+why = "A guessed /dev/parport0 opens a port that is not the rig's when its port is /dev/parport1, or when it has none."
 find = '''        const char* path = d.device;
         if (!path) {'''
 replace = '''        const char* path = d.device ? d.device : "/dev/parport0";
@@ -222,7 +222,7 @@ id = "lst-10"
 name = "the Linux list gives no base"
 test = "parallel"
 platform = "linux"
-why = "v0.5.0's list: two ports were two names, with nothing to tell the card from the onboard port."
+why = "Without the base two ports are two names, with nothing to tell the card from the onboard port."
 find = '''            e->base_addr = ypar__proc_base(i);'''
 replace = '''            e->base_addr = 0;'''
 
@@ -261,7 +261,7 @@ id = "lst-14"
 name = "an empty inpout desc writes to 0x378"
 test = "parallel"
 platform = "win32"
-why = "v0.5.0's guess on Windows: a PCIe card at 0xD010 got no triggers, and 0x378 got bytes."
+why = "A guessed 0x378 on Windows: a PCIe card at 0xD010 gets no triggers, and 0x378 gets bytes."
 find = '''        int i = ypar__pick(p, YPAR_BACKEND_INPOUT, v, n, NULL, ypar__wow64());
         if (i < 0) return false;'''
 replace = '''        int i = 0;

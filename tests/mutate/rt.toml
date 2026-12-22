@@ -80,7 +80,7 @@ replace = '    if (omax - omin >= 0) return rc;'
 id = "fit-07"
 name = "the hold drops its first pair"
 test = "fit"
-why = "The hold is timed from its first pair; at 100 pairs a second, eight pairs never span 1 s (the bug found on 2026-10-08)."
+why = "The hold is timed from its first pair; at 100 pairs a second, eight pairs never span 1 s (the bug found)."
 find = '        for (i = 2; i < 8; i++) {'
 replace = '        for (i = 1; i < 8; i++) {'
 
@@ -337,7 +337,7 @@ why = "Anyone who can write the folder can plant a cache entry with a correct ha
 find = '''                bad = stat(out, &st) == 0 && ((st.st_mode & S_IWOTH) != 0 || (st.st_uid != me && st.st_uid != 0));'''
 replace = '''                bad = stat(out, &st) == 0 && st.st_uid != me && st.st_uid != 0;'''
 expect = "survived"
-note = "POSIX code, so the Windows runner cannot reach it. Killed by hand on WSL2 (gcc 11.4) on 2026-10-08: the /tmp cases of rt_test_userdir.h fail."
+note = "POSIX code, so the Windows runner cannot reach it. Killed by hand on WSL2 (gcc 11.4): the /tmp cases of rt_test_userdir.h fail."
 
 [[mutant]]
 id = "conv-01"
@@ -550,7 +550,7 @@ replace = '''            if (1) {
                 w = b - a_old;'''
 
 # v0.9.1: yrt_sleep_ns() near INT64_MAX on the virtual clock (docs/rt.md,
-# "A virtual wait without end").
+# "A wait without end").
 
 [[mutant]]
 id = "ovf-01"
@@ -607,8 +607,8 @@ test = "fit"
 why = "At or below the IRQ threads' 50, the ceiling measured no better than FIFO 1 and ties with them; elevate takes 1, as Psychtoolbox does."
 find = "            sp.sched_priority = rl.rlim_cur > 50 ? (int)rl.rlim_cur : 1;"
 replace = "            sp.sched_priority = (int)rl.rlim_cur;"
-# v0.10.0: the macOS clock is mach_absolute_time() (docs/rt.md, "The macOS
-# clock"). The code exists on macOS only, so these run there.
+# v0.10.0: the macOS clock is mach_absolute_time() (docs/rt.md, "The clock
+# is mach_absolute_time()"). The code exists on macOS only, so these run there.
 
 [[mutant]]
 id = "mac-01"
@@ -665,7 +665,7 @@ id = "mac-06"
 name = "the caller's wait keeps nanosleep()"
 test = "rt"
 platform = "darwin"
-why = "The defect of v0.10.0: every yrt_sleep_until() of an unprivileged thread a quarter to a half of its wait late."
+why = "Every yrt_sleep_until() of an unprivileged thread wakes a quarter to a half of its wait late."
 find = '''    int kq = yrt__tc_self ? -1 : yrt__thread_kq();'''
 replace = '''    int kq = -1;'''
 
@@ -730,7 +730,7 @@ replace = '''    pthread_join(s->thread, NULL);
 id = "rws-01"
 name = "the pump wait's clock after the look, under the ring lock"
 test = "rt"
-why = "v0.12.0: a caller stalled between the look and the clock read returned TIMEOUT, and the pump could not publish in the stall."
+why = "A caller stalled between the look and the clock read returned TIMEOUT, and the pump could not publish in the stall."
 find = '''        else if (now >= until) rc = YRT_ERR_TIMEOUT;'''
 replace = '''        else if ((now = YRT__PUMP_NOW()) >= until) rc = YRT_ERR_TIMEOUT;'''
 

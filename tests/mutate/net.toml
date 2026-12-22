@@ -188,7 +188,7 @@ replace = '''        if (s == YNET_CLOSED) return ynet__wait_fail(in, YNET_ERR_S
 id = "net-20"
 name = "liblsl's correction truncated, not rounded"
 test = "net"
-why = "v0.3.0: the offset and the round trip are rounded to the nearest ns at the liblsl call; truncation moves a negative offset toward 0."
+why = "The offset and the round trip are rounded to the nearest ns at the liblsl call; truncation moves a negative offset toward 0."
 find = 'static int64_t ynet__ns(double s) { return (int64_t)llround(s * 1e9); }'
 replace = 'static int64_t ynet__ns(double s) { return (int64_t)(s * 1e9); }'
 
@@ -441,7 +441,7 @@ replace = '''    if (state == YNET_FAILED && in->err[0])
 id = "fsn-01"
 name = "FAILED published without the try's stats"
 test = "net"
-why = "v0.4.3: v0.4.2 set only the snapshot's state with the message; until the step's publish a ynet_inlet_stats() saw FAILED with the last publish's stats, without the stream the message names."
+why = "With only the snapshot's state set with the message, a ynet_inlet_stats() before the step's publish sees FAILED with the last publish's stats, without the stream the message names."
 find = '''    snprintf(in->err, sizeof in->err, "%s", why);
     in->snap = in->st;'''
 replace = '''    snprintf(in->err, sizeof in->err, "%s", why);

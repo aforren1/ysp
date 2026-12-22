@@ -529,7 +529,7 @@ replace = '''            }'''
 id = "eye-55"
 name = "a target's record without its position"
 test = "eye"
-why = "v0.6.0: the record says where the target was, through desc.map (the drift target 481, 271)."
+why = "The record says where the target was, through desc.map (the drift target 481, 271)."
 find = "        e->tgt.x = e->cal.x;\n"
 replace = ""
 
@@ -537,7 +537,7 @@ replace = ""
 id = "eye-56"
 name = "an accept on a target not flagged"
 test = "eye"
-why = "v0.6.0: YEYE_TGT_ACCEPTED tells an accepted target from one the procedure moved past."
+why = "YEYE_TGT_ACCEPTED tells an accepted target from one the procedure moved past."
 find = "            if (m.kind == YEYE__Q_ACCEPT && e->tgt_on && e->cal.state == YEYE_CAL_TARGET) e->tgt.flags |= YEYE_TGT_ACCEPTED;"
 replace = ""
 
@@ -545,7 +545,7 @@ replace = ""
 id = "eye-57"
 name = "the onset not kept"
 test = "eye"
-why = "v0.6.0: the record holds the onset that yeye_cal_shown() gave; EyeLink records nothing else of it."
+why = "The record holds the onset that yeye_cal_shown() gave; EyeLink records nothing else of it."
 find = "    e->tgt.onset = onset;\n"
 replace = ""
 
@@ -553,7 +553,7 @@ replace = ""
 id = "eye-58"
 name = "the record without its procedure"
 test = "eye"
-why = "v0.6.0: u16[19]'s top 4 bits tell a calibration's targets from a validation's and a drift check's."
+why = "u16[19]'s top 4 bits tell a calibration's targets from a validation's and a drift check's."
 find = "    u.u16[19] = (uint16_t)((g->flags & 0x0fffu) | ((uint32_t)g->what & 0xfu) << 12);"
 replace = "    u.u16[19] = (uint16_t)(g->flags & 0x0fffu);"
 
@@ -561,7 +561,7 @@ replace = "    u.u16[19] = (uint16_t)(g->flags & 0x0fffu);"
 id = "eye-59"
 name = "a stop does not cut the target"
 test = "eye"
-why = "v0.6.0: a target the caller stopped on must not read as one the procedure finished."
+why = "A target the caller stopped on must not read as one the procedure finished."
 find = """            rc = be->cal(e, YEYE__CAL_STOP, 0, 0.0f, 0.0f);
             yeye__tgt_cut(e);
 """
@@ -572,7 +572,7 @@ replace = """            rc = be->cal(e, YEYE__CAL_STOP, 0, 0.0f, 0.0f);
 id = "eye-60"
 name = "a request's state published after its caller returns"
 test = "eye"
-why = "v0.6.1: a yeye_record_state() or yeye_stats_get() right after a request returned must show what the request changed. test_publish_race slows the reader's clock (1 ms a read), which keeps the window between the finish and the step's publish open: 56 of 56 reads stale without the publish in the finish."
+why = "A yeye_record_state() or yeye_stats_get() right after a request returned must show what the request changed. test_publish_race slows the reader's clock (1 ms a read), which keeps the window between the finish and the step's publish open: 56 of 56 reads stale without the publish in the finish."
 find = """    e->st.last_result = rc;
     /* in the lock that lets the caller return: published later, a
      * yeye_record_state() or yeye_stats_get() right after the return would
@@ -595,7 +595,7 @@ replace = """    e->st.last_result = rc;
 id = "eye-61"
 name = "yeye_wait_running()'s fallback on yrt_now_ns()"
 test = "eye"
-why = "v0.6.2: with desc.now on the virtual clock and a connect that never completes, the open's wait spun forever on its driver thread (test_eye before v0.6.2: the watchdog after 20 s)."
+why = "With desc.now on the virtual clock and a connect that never completes, the open's wait spins forever on its driver thread (test_eye's watchdog ends it after 20 s)."
 find = '''        /* the clocks before the state, as in yeye__request() */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
@@ -607,7 +607,7 @@ replace = '''        /* the clocks before the state, as in yeye__request() */
 id = "eye-62"
 name = "a request's fallback on yrt_now_ns()"
 test = "eye"
-why = "v0.6.2: as eye-61, for yeye_command(), the recording and file calls through yeye__request() on a tracker that does not answer."
+why = "As eye-61, for yeye_command(), the recording and file calls through yeye__request() on a tracker that does not answer."
 find = '''         * TIMEOUT */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
@@ -619,7 +619,7 @@ replace = '''         * TIMEOUT */
 id = "eye-63"
 name = "EyeLink's command wait's fallback on yrt_now_ns()"
 test = "eye"
-why = "v0.6.2: the connect's screen_pixel_coords command spun forever on the connect helper, so the open never ended and yeye_close() waited for the helper."
+why = "The connect's screen_pixel_coords command spun forever on the connect helper, so the open never ended and yeye_close() waited for the helper."
 find = '''        int late = yeye__now(e) >= end || yrt_real_ns() >= real_end;'''
 replace = '''        int late = yeye__now(e) >= end || yrt_now_ns() >= real_end;'''
 
@@ -627,7 +627,7 @@ replace = '''        int late = yeye__now(e) >= end || yrt_now_ns() >= real_end;
 id = "eye-64"
 name = "EyeLink's time probe's fallback on yrt_now_ns()"
 test = "eye"
-why = "v0.6.2: a probe without a reply, in a manual yeye_poll() on the driver, spun forever instead of 5 ms."
+why = "A probe without a reply, in a manual yeye_poll() on the driver, spun forever instead of 5 ms."
 find = """        if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;"""
 replace = """        if (r != 0 || c >= end || yrt_now_ns() >= real_end) break;"""
 
@@ -635,7 +635,7 @@ replace = """        if (r != 0 || c >= end || yrt_now_ns() >= real_end) break;"
 id = "eye-65"
 name = "yeye_newest()'s 50 us on yrt_now_ns()"
 test = "eye"
-why = "v0.6.2: on the virtual clock the bound never passed, so a slot a preempted writer held kept the frame thread spinning until the writer ran."
+why = "On the virtual clock the bound never passed, so a slot a preempted writer held kept the frame thread spinning until the writer ran."
 find = """            t = yrt_real_ns();
             if (t0 == 0) t0 = t;"""
 replace = """            t = yrt_now_ns();
@@ -651,7 +651,7 @@ replace = """            t = yrt_now_ns();
 id = "eye-66"
 name = "the internal sleep on ysp/rt.h's virtual-aware wait"
 test = "eye"
-why = "v0.6.3: on the virtual clock a sleep off the driver waited for the driver to move the clock, so yeye_close() joined a reader or a connect helper that never woke (threaded, and manual without desc.now)."
+why = "On the virtual clock a sleep off the driver waited for the driver to move the clock, so yeye_close() joined a reader or a connect helper that never woke (threaded, and manual without desc.now)."
 find = """static void yeye__nap(int64_t ns) { (void)yrt_real_sleep_until(yeye__after(yrt_real_ns(), ns), 0); }"""
 replace = """static void yeye__nap(int64_t ns) { (void)yrt_sleep_until(yeye__after(yrt_now_ns(), ns), 0); }"""
 
@@ -659,7 +659,7 @@ replace = """static void yeye__nap(int64_t ns) { (void)yrt_sleep_until(yeye__aft
 id = "eye-67"
 name = "yeye_wait_running()'s real bound with desc.now only"
 test = "eye"
-why = "v0.6.3: threaded on the virtual clock the wait naps in real time and the clock stands still, so a connect that never completed kept the driver in the wait."
+why = "Threaded on the virtual clock the wait naps in real time and the clock stands still, so a connect that never completed kept the driver in the wait."
 find = '''        /* the clocks before the state, as in yeye__request() */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
@@ -671,7 +671,7 @@ replace = '''        /* the clocks before the state, as in yeye__request() */
 id = "eye-68"
 name = "a request's real bound with desc.now only"
 test = "eye"
-why = "v0.6.3: as eye-67, for yeye_command() in manual mode without desc.now on a tracker that does not answer."
+why = "As eye-67, for yeye_command() in manual mode without desc.now on a tracker that does not answer."
 find = '''         * TIMEOUT */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
@@ -683,7 +683,7 @@ replace = '''         * TIMEOUT */
 id = "eye-69"
 name = "EyeLink's command wait's real bound with desc.now only"
 test = "eye"
-why = "v0.6.3: without desc.now the connect helper napped in the screen_pixel_coords command forever, so yeye_close() waited for the helper."
+why = "Without desc.now the connect helper napped in the screen_pixel_coords command forever, so yeye_close() waited for the helper."
 find = '''        int late = yeye__now(e) >= end || yrt_real_ns() >= real_end;'''
 replace = '''        int late = yeye__now(e) >= end || (e->d.now && yrt_real_ns() >= real_end);'''
 
@@ -691,7 +691,7 @@ replace = '''        int late = yeye__now(e) >= end || (e->d.now && yrt_real_ns(
 id = "eye-70"
 name = "EyeLink's time probe's real bound with desc.now only"
 test = "eye"
-why = "v0.6.3: a probe without a reply, without desc.now, spun forever in yeye_poll() (or the reader, which then never saw its stop)."
+why = "A probe without a reply, without desc.now, spun forever in yeye_poll() (or the reader, which then never saw its stop)."
 find = """        if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;"""
 replace = """        if (r != 0 || c >= end || (e->d.now && yrt_real_ns() >= real_end)) break;"""
 
@@ -699,7 +699,7 @@ replace = """        if (r != 0 || c >= end || (e->d.now && yrt_real_ns() >= rea
 id = "eye-71"
 name = "busy_ns on the clock"
 test = "eye"
-why = "v0.6.3: a cost read on desc.now or the virtual clock is 0: the clock stands still within a step."
+why = "A cost read on desc.now or the virtual clock is 0: the clock stands still within a step."
 find = """    int64_t t0 = yrt_real_ns();
     if (e->state == YEYE_OPENING || e->state == YEYE_LOST) {"""
 replace = """    int64_t t0 = yeye__now(e);
@@ -709,7 +709,7 @@ replace = """    int64_t t0 = yeye__now(e);
 id = "eye-72"
 name = "the BRACKET fit without the reply's quantum"
 test = "eye"
-why = "v0.6.5: a reply in whole ms stands for a time up to 1 ms later; ysp/rt.h's range of slopes needs it."
+why = "A reply in whole ms stands for a time up to 1 ms later; ysp/rt.h's range of slopes needs it."
 find = "    fd.quantum_ns = e->be ? yeye__be(e)->quantum_ns : 0;"
 replace = "    fd.quantum_ns = 0;"
 
@@ -717,7 +717,7 @@ replace = "    fd.quantum_ns = 0;"
 id = "eye-73"
 name = "no read_reply() before a read's request"
 test = "eye"
-why = "v0.7.0: a library that keeps a late reply until it is read gives the read after a timed-out one the old answer (test_read, var_naive 1)."
+why = "A library that keeps a late reply until it is read gives the read after a timed-out one the old answer (test_read, var_naive 1)."
 find = """    (void)b->f.eyelink_read_reply(b->var_buf);
     return b->f.eyelink_read_request(buf) == 0 ? YEYE_OK : YEYE_ERR_TRACKER;"""
 replace = """    return b->f.eyelink_read_request(buf) == 0 ? YEYE_OK : YEYE_ERR_TRACKER;"""
@@ -726,7 +726,7 @@ replace = """    return b->f.eyelink_read_request(buf) == 0 ? YEYE_OK : YEYE_ERR
 id = "eye-74"
 name = "an unknown variable's reply taken as a value"
 test = "eye"
-why = "v0.7.0: the tracker answers a name it does not know with text, not a link error; a caller would store the text as the value."
+why = "The tracker answers a name it does not know with text, not a link error; a caller would store the text as the value."
 find = """    return yeye__el_unknown_var(b->var_buf) ? YEYE_ERR_TRACKER : YEYE_OK;"""
 replace = """    return YEYE_OK;"""
 
@@ -734,7 +734,7 @@ replace = """    return YEYE_OK;"""
 id = "eye-75"
 name = "a read's poll ignores NO_REPLY"
 test = "eye"
-why = "v0.7.0: the reply before it came is the empty buffer (or an old reply), taken as the answer."
+why = "The reply before it came is the empty buffer (or an old reply), taken as the answer."
 find = """    if (b->f.eyelink_read_reply(b->var_buf) != YEYE__EL_OK_RESULT) return YEYE__PENDING;"""
 replace = """    (void)b->f.eyelink_read_reply(b->var_buf);"""
 
@@ -742,7 +742,7 @@ replace = """    (void)b->f.eyelink_read_reply(b->var_buf);"""
 id = "eye-76"
 name = "a read in the simulation waits"
 test = "eye"
-why = "v0.7.0: libeyelink_core's simulation never answers a read; the caller waits its whole timeout for nothing."
+why = "libeyelink_core's simulation never answers a read; the caller waits its whole timeout for nothing."
 find = """    if (e->d.dummy) return YEYE_ERR_NA;
     if (yeye__join(buf, sizeof buf, name, "", "") < 0) return YEYE_ERR_ARG;"""
 replace = """    if (yeye__join(buf, sizeof buf, name, "", "") < 0) return YEYE_ERR_ARG;"""
@@ -751,7 +751,7 @@ replace = """    if (yeye__join(buf, sizeof buf, name, "", "") < 0) return YEYE_
 id = "eye-77"
 name = "a variable's name with a space"
 test = "eye"
-why = "v0.7.0: \"sample_rate = 500\" would go out as a read request; a name is one word."
+why = "\"sample_rate = 500\" would go out as a read request; a name is one word."
 find = """        if ((unsigned char)name[k] <= ' ' || name[k] == '=' || (unsigned char)name[k] == 0x7f) n = 0;"""
 replace = """        if ((unsigned char)name[k] < ' ' || name[k] == '=' || (unsigned char)name[k] == 0x7f) n = 0;"""
 
@@ -759,7 +759,7 @@ replace = """        if ((unsigned char)name[k] < ' ' || name[k] == '=' || (unsi
 id = "eye-78"
 name = "a read's record as a command's"
 test = "eye"
-why = "v0.7.0: the log cannot tell a read from a command; COMMAND u32[1] says which."
+why = "The log cannot tell a read from a command; COMMAND u32[1] says which."
 find = """    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_COMMAND;"""
 replace = """    u.u32[1] = op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_COMMAND;"""
 
@@ -767,7 +767,7 @@ replace = """    u.u32[1] = op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_C
 id = "eye-79"
 name = "eyelink_mode not read while RUNNING"
 test = "eye"
-why = "v0.7.0: yeye_stats.eyelink_mode keeps the mode of the connect; a recording started later does not show."
+why = "yeye_stats.eyelink_mode keeps the mode of the connect; a recording started later does not show."
 find = """        e->st.eyelink_mode = be->mode ? be->mode(e) : -1;
         if (e->record == YEYE_RECORD_ON"""
 replace = """        if (e->record == YEYE_RECORD_ON"""
@@ -776,7 +776,7 @@ replace = """        if (e->record == YEYE_RECORD_ON"""
 id = "eye-80"
 name = "eyelink_mode kept after the close"
 test = "eye"
-why = "v0.7.0: a closed tracker has no mode; the last one read would look current."
+why = "A closed tracker has no mode; the last one read would look current."
 find = """    e->st.eyelink_mode = -1;
     yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
 replace = """    yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
@@ -785,7 +785,7 @@ replace = """    yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
 id = "eye-81"
 name = "desc.eyelink_restore read after eye.h's own command"
 test = "eye"
-why = "v0.7.0: the read after eye.h's commands sees the screen_pixel_coords eye.h just sent, not the tracker's own value. v0.8.1: the save and EyeLink's setup are in yeye__conn_setup()."
+why = "The read after eye.h's commands sees the screen_pixel_coords eye.h just sent, not the tracker's own value. The save and EyeLink's setup are in yeye__conn_setup()."
 find = """    yeye__save(e);
     if (be->setup && !yeye__stopping(e)) be->setup(e);"""
 replace = """    if (be->setup && !yeye__stopping(e)) be->setup(e);
@@ -795,7 +795,7 @@ replace = """    if (be->setup && !yeye__stopping(e)) be->setup(e);
 id = "eye-82"
 name = "desc.eyelink_restore read again at a reconnect"
 test = "eye"
-why = "v0.7.0: after a reconnect the tracker holds this session's settings; a second read would restore them."
+why = "After a reconnect the tracker holds this session's settings; a second read would restore them."
 find = """    if (e->rs_saved || e->conn_saved || e->rs_n == 0) return;"""
 replace = """    if (e->conn_saved || e->rs_n == 0) return;"""
 
@@ -803,7 +803,7 @@ replace = """    if (e->conn_saved || e->rs_n == 0) return;"""
 id = "eye-83"
 name = "the restore with the recording on"
 test = "eye"
-why = "v0.7.0: the tracker refuses a sample_rate while it records (the fake's rate_rec_lock)."
+why = "The tracker refuses a sample_rate while it records (the fake's rate_rec_lock)."
 find = """        if (be->record(e, 0) == YEYE_OK)
             while (be->record_poll(e) != 0 && yeye__now(e) < end && yrt_real_ns() < real_end)
                 if (!e->d.now) yeye__nap(200000);"""
@@ -813,7 +813,7 @@ replace = """        (void)end; (void)real_end;"""
 id = "eye-84"
 name = "a name that was not read written back"
 test = "eye"
-why = "v0.7.0: \"no_such_variable = Unknown Variable Name\" would go to the tracker."
+why = "\"no_such_variable = Unknown Variable Name\" would go to the tracker."
 find = """        if (e->rs_rc[k] != YEYE_OK) continue;
         /* the save refused"""
 replace = """        /* the save refused"""
@@ -822,7 +822,7 @@ replace = """        /* the save refused"""
 id = "eye-85"
 name = "numbers between commas written back as read"
 test = "eye"
-why = "v0.7.0: the SDK's numeric commands separate numbers with spaces; commas there are not shown to work."
+why = "The SDK's numeric commands separate numbers with spaces; commas there are not shown to work."
 find = """    if (numbers && commas)
         for (i = 0; v[i]; i++)"""
 replace = """    if (0)
@@ -832,7 +832,7 @@ replace = """    if (0)
 id = "eye-86"
 name = "a list of words written back with spaces"
 test = "eye"
-why = "v0.7.0: the SDK writes lists of words with commas (link_sample_data = LEFT,RIGHT,...)."
+why = "The SDK writes lists of words with commas (link_sample_data = LEFT,RIGHT,...)."
 find = """            numbers = (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E';"""
 replace = """            numbers = 1;"""
 
@@ -840,7 +840,7 @@ replace = """            numbers = 1;"""
 id = "eye-87"
 name = "no restore at the close"
 test = "eye"
-why = "v0.7.0: the session's settings stay on the tracker."
+why = "The session's settings stay on the tracker."
 find = """        if (e->rs_saved) { yeye__restore(e, rec); rec = 0; }"""
 replace = ""
 
@@ -848,7 +848,7 @@ replace = ""
 id = "eye-88"
 name = "a value too long for a command kept"
 test = "eye"
-why = "v0.7.0: \"name = value\" past 240 characters would be cut and written back wrong. v0.8.1: the check is in yeye__restore_cmd()."
+why = "\"name = value\" past 240 characters would be cut and written back wrong. The check is in yeye__restore_cmd()."
 find = """        if (rc == YEYE_OK && yeye__restore_cmd(e->rs_name[k], r, text) < 0) rc = YEYE_ERR_ARG;"""
 replace = """        (void)text;"""
 
@@ -856,7 +856,7 @@ replace = """        (void)text;"""
 id = "eye-89"
 name = "yeye_eyelink_saved() before the first connect read"
 test = "eye"
-why = "v0.7.0: zeros would read as a successful empty value."
+why = "Zeros would read as a successful empty value."
 find = """    if (!e->rs_saved) rc = YEYE_ERR_STATE;
     else {"""
 replace = """    {"""
@@ -865,7 +865,7 @@ replace = """    {"""
 id = "eye-90"
 name = "desc.eyelink_restore's names not checked"
 test = "eye"
-why = "v0.7.0: \"sample rate\" would go out as a read of another variable."
+why = "\"sample rate\" would go out as a read of another variable."
 find = """                     s[i] == '_';
             if (!ok)"""
 replace = """                     s[i] == '_' || s[i] == ' ';
@@ -875,7 +875,7 @@ replace = """                     s[i] == '_' || s[i] == ' ';
 id = "eye-91"
 name = "desc.eyelink_restore on a backend without reads"
 test = "eye"
-why = "v0.7.0: Pupil Core would take the list and never read or restore it."
+why = "Pupil Core would take the list and never read or restore it."
 find = """    if (e->rs_n > 0 && desc->backend != YEYE_BACKEND_EYELINK && desc->backend != YEYE_BACKEND_MOUSE)"""
 replace = """    if (e->rs_n > 0 && desc->backend == YEYE_BACKEND_WEBCAM)"""
 
@@ -1088,7 +1088,7 @@ replace = '            if (s->end_ns < s->t_ns) return YEYE__PL_E_BAD;'
 id = "pupil-25"
 name = "seconds to ns bounded at 292 years again"
 test = "pupil"
-why = "Times up to 9.2e18 ns pass, and a time plus a duration overflows (the review's reproduction)."
+why = "Times up to 9.2e18 ns pass, and a time plus a duration overflows."
 find = '    if (!(x > -4.6e18 && x < 4.6e18)) return 0;  /* also refuses NaN; 4.6e18 < 2^62 */'
 replace = '    if (!(x > -9.2e18 && x < 9.2e18)) return 0;'
 
@@ -1212,7 +1212,7 @@ replace = '''    if (0) {
 id = "pupil-39"
 name = "Neon's serial not reported"
 test = "pupil_live"
-why = "v0.2.0: a rig profile's serial check would refuse every Neon."
+why = "A rig profile's serial check would refuse every Neon."
 find = '''        snprintf(info->serial, sizeof info->serial, "%s", st->module_serial);'''
 replace = '''        info->serial[0] = '\0';'''
 
@@ -1220,7 +1220,7 @@ replace = '''        info->serial[0] = '\0';'''
 id = "pupil-40"
 name = "Capture's serial left from another backend's connect"
 test = "pupil_live"
-why = "v0.2.0: Pupil Remote reports no unit; a serial there would be another device's."
+why = "Pupil Remote reports no unit; a serial there would be another device's."
 find = '''        info->serial[0] = '\0';   /* Pupil Remote reports no unit */'''
 replace = '''        snprintf(info->serial, sizeof info->serial, "%s", "stale");'''
 
@@ -1228,7 +1228,7 @@ replace = '''        snprintf(info->serial, sizeof info->serial, "%s", "stale");
 id = "pupil-41"
 name = "desc.serial checked at the first connect only"
 test = "pupil_live"
-why = "v0.2.0: after a LOST, a reconnect to another phone at the same address would run, and its samples would join the session under the first unit's name."
+why = "After a LOST, a reconnect to another phone at the same address would run, and its samples would join the session under the first unit's name."
 find = '''    if (e->serial_buf[0] && strcmp(info.serial, e->serial_buf) != 0) {'''
 replace = '''    if (e->st.opens == 0 && e->serial_buf[0] && strcmp(info.serial, e->serial_buf) != 0) {'''
 
@@ -1236,7 +1236,7 @@ replace = '''    if (e->st.opens == 0 && e->serial_buf[0] && strcmp(info.serial,
 id = "pupil-42"
 name = "desc.serial not checked"
 test = "pupil_live"
-why = "v0.2.0: another unit at the address runs as the expected one."
+why = "Another unit at the address runs as the expected one."
 find = '''    if (e->serial_buf[0] && strcmp(info.serial, e->serial_buf) != 0) {'''
 replace = '''    if (0) {'''
 
@@ -1244,7 +1244,7 @@ replace = '''    if (0) {'''
 id = "pupil-43"
 name = "another unit retried, not FAILED"
 test = "pupil_live"
-why = "v0.2.0: trying again connects to the same wrong phone, starting its streams each time, and the session waits in OPENING for a unit that is not there."
+why = "Trying again connects to the same wrong phone, starting its streams each time, and the session waits in OPENING for a unit that is not there."
 find = '''        yeye__text(e, yeye__now(e), "failed", e->why);
         yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
         return;
@@ -1260,7 +1260,7 @@ replace = '''        e->conn_fails++;
 id = "pupil-44"
 name = "a long module serial cut, not dropped"
 test = "pupil"
-why = "v0.2.0: the first 63 characters of another unit's serial would match desc.serial."
+why = "The first 63 characters of another unit's serial would match desc.serial."
 find = '''                st->serial_long = len >= (int)sizeof st->module_serial;'''
 replace = '''                if (len >= (int)sizeof st->module_serial) { ms[sizeof st->module_serial - 1] = 0; len = (int)sizeof st->module_serial - 1; }
                 st->serial_long = 0;'''
@@ -1269,7 +1269,7 @@ replace = '''                if (len >= (int)sizeof st->module_serial) { ms[size
 id = "pupil-45"
 name = "desc.serial taken on a backend that reports none"
 test = "pupil"
-why = "v0.2.0: a Pupil Capture or EyeLink role with a serial would end FAILED at every connect, found at the session's start instead of at open."
+why = "A Pupil Capture or EyeLink role with a serial would end FAILED at every connect, found at the session's start instead of at open."
 find = '''    if (desc->serial && desc->serial[0] && desc->backend != YEYE_BACKEND_PUPIL_NEON)'''
 replace = '''    if (0)'''
 
@@ -1277,7 +1277,7 @@ replace = '''    if (0)'''
 id = "pupil-46"
 name = "desc.serial of 64 characters cut"
 test = "pupil"
-why = "v0.2.0: a serial cut to 63 characters would accept a unit whose serial differs past them."
+why = "A serial cut to 63 characters would accept a unit whose serial differs past them."
 find = '''    if (desc->serial && strlen(desc->serial) >= sizeof e->serial_buf) YEYE__FAIL("desc.serial: at most 63 characters");'''
 replace = ''''''
 
@@ -1294,7 +1294,7 @@ replace = '''        yeye__text(e, yeye__now(e), "failed", e->why);'''
 id = "pupil-48"
 name = "a socket send's deadline on yrt_now_ns()"
 test = "pupil"
-why = "v0.6.2: on the virtual clock a send to a peer that reads nothing retried its OS wait forever (unit_virtual_send)."
+why = "On the virtual clock a send to a peer that reads nothing retried its OS wait forever (unit_virtual_send)."
 find = """            int64_t left = end - YEYE__PL_REAL();
             int rc;"""
 replace = """            int64_t left = end - yrt_now_ns();
@@ -1578,7 +1578,7 @@ replace = """    if (0) rc = 0;
 id = "mouse-32"
 name = "the unload does not wait for a feed in progress"
 test = "mouse"
-why = "A feed that saw the gate open would write into the next instance after a reopen (the review's 50 of 61 samples at 0, 0)."
+why = "A feed that saw the gate open would write into the next instance after a reopen."
 find = """    for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++)
         if (i >= 64) yeye__nap(YRT_US(50));
     (void)yeye__xchg(&e->feed_claim, 0);
@@ -1687,7 +1687,7 @@ replace = ""
 id = "mouse-43"
 name = "yeye_cal_shown() takes a target not shown"
 test = "mouse"
-why = "v0.6.0: a call for a target yeye_cal_poll() does not show must fail at once, so the caller hears it."
+why = "A call for a target yeye_cal_poll() does not show must fail at once, so the caller hears it."
 find = "    if (!shown) return YEYE_ERR_STATE;\n"
 replace = ""
 
@@ -1695,7 +1695,7 @@ replace = ""
 id = "mouse-44"
 name = "the reader takes an onset for the target before"
 test = "mouse"
-why = "v0.6.0: a call that crossed the reader's move would give the next target the last one's onset."
+why = "A call that crossed the reader's move would give the next target the last one's onset."
 find = '    if (!e->tgt_on || seq != e->tgt.seq) why = "not the target shown";'
 replace = '    if (!e->tgt_on) why = "not the target shown";'
 
@@ -1703,7 +1703,7 @@ replace = '    if (!e->tgt_on) why = "not the target shown";'
 id = "mouse-45"
 name = "a second onset replaces the first"
 test = "mouse"
-why = "v0.6.0: the first frame that drew the target is the onset; a later call is a later frame or a mistake."
+why = "The first frame that drew the target is the onset; a later call is a later frame or a mistake."
 find = '    else if (e->tgt.flags & YEYE_TGT_SHOWN) why = "a second onset";'
 replace = ""
 
@@ -1711,7 +1711,7 @@ replace = ""
 id = "mouse-46"
 name = "an onset before the target appeared"
 test = "mouse"
-why = "v0.6.0: no flip can show a target before the reader put it up; such a time is on another clock or for another target."
+why = "No flip can show a target before the reader put it up; such a time is on another clock or for another target."
 find = '    else if (onset < e->tgt.t_on) why = "before the target appeared";'
 replace = ""
 
@@ -1719,7 +1719,7 @@ replace = ""
 id = "mouse-47"
 name = "an onset far ahead"
 test = "mouse"
-why = "v0.6.0: an onset 2 s after the reader's time is not a flip record's; it would move the webcam's window past the target."
+why = "An onset 2 s after the reader's time is not a flip record's; it would move the webcam's window past the target."
 find = '    else if (onset > now + YRT_S(1)) why = "more than 1 s ahead";'
 replace = ""
 
@@ -1727,7 +1727,7 @@ replace = ""
 id = "mouse-48"
 name = "a loss does not cut the target"
 test = "mouse"
-why = "v0.6.0: a target the link's loss ended must read as cut."
+why = "A target the link's loss ended must read as cut."
 find = """    yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_LOST);
     yeye__tgt_cut(e);
 """
@@ -1738,7 +1738,7 @@ replace = """    yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_LOST);
 id = "mouse-49"
 name = "a new procedure does not cut the target"
 test = "mouse"
-why = "v0.6.0: the old procedure's target ends uncut later, or merges with the new procedure's target 1 (the same seq)."
+why = "The old procedure's target ends uncut later, or merges with the new procedure's target 1 (the same seq)."
 find = """            yeye__tgt_cut(e);
             e->tgt.seq = 0;
 """
@@ -1749,7 +1749,7 @@ replace = """            e->tgt.seq = 0;
 id = "mouse-50"
 name = "the mouse's window not at the accept"
 test = "mouse"
-why = "v0.6.0: the record's window is the 100 ms the measure averaged, up to the accept."
+why = "The record's window is the 100 ms the measure averaged, up to the accept."
 find = "            b->mt[b->cal_idx] = yeye__now(e);\n"
 replace = "            b->mt[b->cal_idx] = 0;\n"
 
@@ -1757,7 +1757,7 @@ replace = "            b->mt[b->cal_idx] = 0;\n"
 id = "mouse-51"
 name = "the mouse's measure counts no samples"
 test = "mouse"
-why = "v0.6.0: the record's frames are the samples the target's gaze came from."
+why = "The record's frames are the samples the target's gaze came from."
 find = "    *frames = (uint32_t)b->mok[k];\n"
 replace = "    *frames = b->mok[k] ? 1u : 0u;\n"
 
@@ -1765,7 +1765,7 @@ replace = "    *frames = b->mok[k] ? 1u : 0u;\n"
 id = "mouse-52"
 name = "a target begins again after it ended"
 test = "mouse"
-why = "v0.6.0: a seq seen before is the same target; a second record would count it twice."
+why = "A seq seen before is the same target; a second record would count it twice."
 find = "    if (on && !e->tgt_on && e->cal.target_seq != e->tgt.seq) {"
 replace = "    if (on && !e->tgt_on) {"
 
@@ -1773,7 +1773,7 @@ replace = "    if (on && !e->tgt_on) {"
 id = "mouse-53"
 name = "the close does not cut the target"
 test = "mouse"
-why = "v0.6.0: a procedure's target at the close would have no record; the ring is the caller's after it."
+why = "A procedure's target at the close would have no record; the ring is the caller's after it."
 find = """        yeye__drain_queue(e);
         yeye__tgt_cut(e);
 """
@@ -2395,7 +2395,7 @@ replace = "    api = base->get_api(YEYE__ORT_API_VERSION);\n    if (0) {"
 id = "cam-71"
 name = "a validation or a drift check without a map"
 test = "cam_unit"
-why = "Validation and the drift check (v0.6.0) need gaze; without a map every target would get no frames."
+why = "Validation and the drift check need gaze; without a map every target would get no frames."
 find = "        if (arg != YEYE_CAL_CALIBRATE && !b->have_kernel) return YEYE_ERR_STATE;"
 replace = ""
 
@@ -2443,7 +2443,7 @@ replace = "    free(b->mem);"
 id = "cam-77"
 name = "an open clears a claim it does not hold"
 test = "cam_unit"
-why = "The eye-mouse review's flaw: an open that clears a feeder's claim lets a second feeder in beside it."
+why = "An open that clears a feeder's claim lets a second feeder in beside it."
 find = "    memset(e, 0, offsetof(yeye_tracker, feed_claim));\n"
 replace = "    memset(e, 0, offsetof(yeye_tracker, feed_claim));\n    (void)yeye__xchg(&e->feed_claim, 0);\n"
 
@@ -2670,7 +2670,7 @@ replace = "    memcpy(o->fn, api, sizeof o->fn);\n"
 id = "cam-105"
 name = "the environment released only for a loaded library"
 test = "cam_unit"
-why = "v0.2.0 keyed the release on o->lib; a table handed in has no library, so its environment and memory info would leak at each close."
+why = "A table handed in has no library; keyed on o->lib, its environment and memory info would leak at each close."
 find = "YEYE__CAM_FN void yeye__ort_env_close(yeye__ort* o) {\n    if (!o->have) return;"
 replace = "YEYE__CAM_FN void yeye__ort_env_close(yeye__ort* o) {\n    if (!o->lib) return;"
 
@@ -2686,7 +2686,7 @@ replace = "    int i;\n    if (!o->lib) return;\n    v[0] = nt->v_det_in;"
 id = "cam-107"
 name = "the face worker overwrites a job the embedder has not taken"
 test = "cam_api"
-why = "v0.4.0: the hand-over holds one frame; written again before the embedder's copy, a frame is lost without a count (fed must equal processed, dropped and lost)."
+why = "The hand-over holds one frame; written again before the embedder's copy, a frame is lost without a count (fed must equal processed, dropped and lost)."
 find = "            (b->two && (yeye__ld(&b->job_full) ||"
 replace = "            (b->two && (0 ||"
 
@@ -2694,7 +2694,7 @@ replace = "            (b->two && (0 ||"
 id = "cam-108"
 name = "workers 0 runs one worker"
 test = "cam_api"
-why = "v0.4.0: the default is two workers, the embedding beside the next frame's face stages; the api run checks the hand-over's stage times."
+why = "The default is two workers, the embedding beside the next frame's face stages; the api run checks the hand-over's stage times."
 find = "    b->two = b->cd.workers != 1;"
 replace = "    b->two = b->cd.workers == 2;"
 
@@ -2702,7 +2702,7 @@ replace = "    b->two = b->cd.workers == 2;"
 id = "cam-109"
 name = "workers 1 ignored"
 test = "cam_api"
-why = "v0.4.0: desc.cam.workers 1 runs every stage on one thread (no hand-over, no queue samples)."
+why = "desc.cam.workers 1 runs every stage on one thread (no hand-over, no queue samples)."
 find = "    b->two = b->cd.workers != 1;"
 replace = "    b->two = 1;"
 
@@ -2710,7 +2710,7 @@ replace = "    b->two = 1;"
 id = "cam-110"
 name = "the queue's time left out of the CAM record"
 test = "cam_api"
-why = "v0.4.0: the record carries every stage time; the queue's goes in the high half of u32[1]."
+why = "The record carries every stage time; the queue's goes in the high half of u32[1]."
 find = "                    u.u32[1] |= (uint32_t)v << 16;"
 replace = "                    (void)v;"
 
@@ -2718,7 +2718,7 @@ replace = "                    (void)v;"
 id = "cam-111"
 name = "the face worker not paced to the embedder"
 test = "cam_api"
-why = "v0.4.0: a frame taken as soon as the hand-over is empty waits about an embedding minus the face stages for the embedder, and its gaze is that much older."
+why = "A frame taken as soon as the hand-over is empty waits about an embedding minus the face stages for the embedder, and its gaze is that much older."
 find = "                        (int32_t)(yeye__ld(&b->emb_free_us) - yeye__cam_us(b)) > (int32_t)yeye__ld(&b->front_avg_us)))) {"
 replace = "                        0))) {"
 
@@ -2726,7 +2726,7 @@ replace = "                        0))) {"
 id = "cam-112"
 name = "workers outside 0 to 2 accepted"
 test = "cam_api"
-why = "v0.4.0: desc.cam.workers 3 is refused at the open, with the bounds in the error."
+why = "desc.cam.workers 3 is refused at the open, with the bounds in the error."
 find = "        b->cd.workers < 0 || b->cd.workers > 2) {"
 replace = "        b->cd.workers < 0) {"
 
@@ -2734,7 +2734,7 @@ replace = "        b->cd.workers < 0) {"
 id = "cam-113"
 name = "no 1 ms buckets past 51.2 ms"
 test = "cam_unit"
-why = "v0.4.0: a browser's 88 ms embedding fell in the last bucket and its p99 read below the mean; the coarse buckets carry times to 562.2 ms."
+why = "A browser's 88 ms embedding fell in the last bucket and its p99 read below the mean; the coarse buckets carry times to 562.2 ms."
 find = "    if (k >= YEYE__CAM_HIST_FINE) k = YEYE__CAM_HIST_FINE + (ns - YEYE__CAM_HIST_FINE * 100000) / 1000000;"
 replace = ""
 
@@ -2742,7 +2742,7 @@ replace = ""
 id = "cam-114"
 name = "a quantile above the largest time"
 test = "cam_unit"
-why = "v0.4.0: a 1 ms bucket's top can pass the largest time seen; a p99 above max_ms is a value no frame took."
+why = "A 1 ms bucket's top can pass the largest time seen; a p99 above max_ms is a value no frame took."
 find = "        return top < (double)h->max_ns / 1e6 ? top : (double)h->max_ns / 1e6;"
 replace = "        return top;"
 
@@ -2750,7 +2750,7 @@ replace = "        return top;"
 id = "cam-115"
 name = "the last bucket's quantile at a fixed top"
 test = "cam_unit"
-why = "v0.4.0: the last bucket has no top; a fixed one clamps p99 under the mean, as 102.4 ms did."
+why = "The last bucket has no top; a fixed one clamps p99 under the mean, as 102.4 ms did."
 find = "    /* the last bucket has no top: the largest time bounds it */\n    return (double)h->max_ns / 1e6;"
 replace = "    return 562.2;"
 
@@ -2760,7 +2760,7 @@ replace = "    return 562.2;"
 id = "cam-116"
 name = "the float16 embedding unnamed"
 test = "cam_unit"
-why = "v0.4.1: examples/web runs the float16 copy on WebGPU; its data would name it by 12 hex digits only."
+why = "examples/web runs the float16 copy on WebGPU; its data would name it by 12 hex digits only."
 find = "    else if (memcmp(sha, emb_100_fp16, 32) == 0) snprintf(out, n, \"eye-embedding@1.0.0+fp16\");\n"
 replace = ""
 
@@ -2768,7 +2768,7 @@ replace = ""
 id = "cam-117"
 name = "the float16 embedding named as the published one"
 test = "cam_unit"
-why = "v0.4.1: float16 compute moves the embedding (0.013 on a GPU); the data must say which model ran."
+why = "float16 compute moves the embedding (0.013 on a GPU); the data must say which model ran."
 find = "snprintf(out, n, \"eye-embedding@1.0.0+fp16\");"
 replace = "snprintf(out, n, \"eye-embedding@1.0.0\");"
 
@@ -2786,7 +2786,7 @@ replace = "        yeye__cam_hex(sha, 5, hex);"
 id = "cam-119"
 name = "the GAP from the results' capture times (v0.4.1)"
 test = "cam_unit"
-why = "v0.4.2: frames the worker dropped or results the reader lost leave holes while the feed runs; a loaded machine wrote 14 GAPs for 4 feed gaps."
+why = "Frames the worker dropped or results the reader lost leave holes while the feed runs; a loaded machine wrote 14 GAPs for 4 feed gaps."
 find = "        it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;"
 replace = "        { static int64_t lc; if (lc > 0 && b->stall_ns > 0 && r->t_ns - lc > b->stall_ns) { yrt_payload g; memset(&g, 0, sizeof g); g.i64[0] = lc; g.i64[1] = r->t_ns; yeye__rec(e, (uint16_t)YEYE_REC_GAP, now, &g); b->stalls++; } if (r->t_ns > lc) lc = r->t_ns; }\n        it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;"
 
@@ -2794,7 +2794,7 @@ replace = "        { static int64_t lc; if (lc > 0 && b->stall_ns > 0 && r->t_ns
 id = "cam-120"
 name = "the feed's gap not taken"
 test = "cam_api"
-why = "v0.4.2: the feed is where a gap is seen by capture time; without it no GAP marks where frames stopped."
+why = "The feed is where a gap is seen by capture time; without it no GAP marks where frames stopped."
 find = "    yeye__cam_feed_gap(b, s->t_ns);\n"
 replace = ""
 
@@ -2802,7 +2802,7 @@ replace = ""
 id = "cam-121"
 name = "two gaps between reader steps counted once"
 test = "cam_unit"
-why = "v0.4.2: a reader held off for seconds still owes each stall its count."
+why = "A reader held off for seconds still owes each stall its count."
 find = "        ng = (s1 - b->gap_seen) / 2u;"
 replace = "        ng = 1u;"
 
@@ -2810,7 +2810,7 @@ replace = "        ng = 1u;"
 id = "cam-122"
 name = "a gap read while it is written"
 test = "cam_unit"
-why = "v0.4.2: an odd gap_seq is the feeder inside its write; the times read then can be torn."
+why = "An odd gap_seq is the feeder inside its write; the times read then can be torn."
 find = "        if ((s1 & 1u) != 0u) continue;   /* the feeder is inside its write */\n        memset(&g, 0, sizeof g);"
 replace = "        memset(&g, 0, sizeof g);"
 
@@ -2818,7 +2818,7 @@ replace = "        memset(&g, 0, sizeof g);"
 id = "cam-123"
 name = "a stall's mark kept after frames came back without a gap"
 test = "cam_unit"
-why = "v0.4.2: a camera that queued its frames ends a stall with no gap by capture time; the next gap is a new stall."
+why = "A camera that queued its frames ends a stall with no gap by capture time; the next gap is a new stall."
 find = "    if (fed_moved && yeye__ld(&b->gap_seq) == b->gap_seen) b->gap_counted = 0;\n"
 replace = ""
 
@@ -2826,7 +2826,7 @@ replace = ""
 id = "cam-124"
 name = "the GAP's first time the gap's end"
 test = "cam_unit"
-why = "v0.4.2: the GAP gives the last capture before the gap and the first after."
+why = "The GAP gives the last capture before the gap and the first after."
 find = "        yeye__st64r(&b->gap_w[0], (uint64_t)b->feed_last_t);"
 replace = "        yeye__st64r(&b->gap_w[0], (uint64_t)t);"
 
@@ -2834,7 +2834,7 @@ replace = "        yeye__st64r(&b->gap_w[0], (uint64_t)t);"
 id = "cam-125"
 name = "a capture time that goes back taken as the newest"
 test = "cam_unit"
-why = "v0.4.2: one frame stamped early would make the next on-time frame a gap."
+why = "One frame stamped early would make the next on-time frame a gap."
 find = "    if (t > b->feed_last_t) b->feed_last_t = t;"
 replace = "    b->feed_last_t = t;"
 
@@ -2842,7 +2842,7 @@ replace = "    b->feed_last_t = t;"
 id = "cam-126"
 name = "a gap of exactly silent_ns a stall"
 test = "cam_unit"
-why = "v0.4.2: the reader's stall is longer than desc.silent_ns; the feed's gap must agree."
+why = "The reader's stall is longer than desc.silent_ns; the feed's gap must agree."
 find = "t - b->feed_last_t > b->stall_ns) {"
 replace = "t - b->feed_last_t >= b->stall_ns) {"
 
@@ -2853,7 +2853,7 @@ replace = "t - b->feed_last_t >= b->stall_ns) {"
 id = "cam-127"
 name = "the float16-storage embedding unnamed"
 test = "cam_unit"
-why = "v0.5.0: the vendor script's default embedding; its data would name it by 12 hex digits only."
+why = "The vendor script's default embedding; its data would name it by 12 hex digits only."
 find = "    else if (memcmp(sha, emb_100_fp16w, 32) == 0) snprintf(out, n, \"eye-embedding@1.0.0+fp16w\");\n"
 replace = ""
 
@@ -2861,7 +2861,7 @@ replace = ""
 id = "cam-128"
 name = "a compressed member taken as stored"
 test = "cam_unit"
-why = "v0.5.0: the header has no inflater; deflated bytes would go to the runtime as a model."
+why = "The header has no inflater; deflated bytes would go to the runtime as a model."
 find = "            if ((flags & 1u) || method != 0 || csz != usz) return -1;"
 replace = "            if ((flags & 1u) || csz != usz) return -1;"
 
@@ -2869,7 +2869,7 @@ replace = "            if ((flags & 1u) || csz != usz) return -1;"
 id = "cam-129"
 name = "an encrypted member taken"
 test = "cam_unit"
-why = "v0.5.0: an encrypted member's bytes are not the model's."
+why = "An encrypted member's bytes are not the model's."
 find = "            if ((flags & 1u) || method != 0 || csz != usz) return -1;"
 replace = "            if (method != 0 || csz != usz) return -1;"
 
@@ -2877,7 +2877,7 @@ replace = "            if (method != 0 || csz != usz) return -1;"
 id = "cam-130"
 name = "a member's data may run into the central directory"
 test = "cam_unit"
-why = "v0.5.0: sizes from an untrusted directory; only the end of the file would bound them."
+why = "Sizes from an untrusted directory; only the end of the file would bound them."
 find = "            if (d > cd || cd - d < csz) return -1;"
 replace = "            if (d > n || n - d < csz) return -1;"
 
@@ -2885,7 +2885,7 @@ replace = "            if (d > n || n - d < csz) return -1;"
 id = "cam-131"
 name = "the local header's name not compared"
 test = "cam_unit"
-why = "v0.5.0: a local header that names another file would put another member's bytes under this name."
+why = "A local header that names another file would put another member's bytes under this name."
 find = "            if (yeye__zle16(p + lh + 26) != nl || cd - lh - 30 < nl || memcmp(p + lh + 30, name, nl) != 0) return -1;"
 replace = "            if (yeye__zle16(p + lh + 26) != nl || cd - lh - 30 < nl) return -1;"
 
@@ -2893,7 +2893,7 @@ replace = "            if (yeye__zle16(p + lh + 26) != nl || cd - lh - 30 < nl) 
 id = "cam-132"
 name = "the end record found without its comment's length"
 test = "cam_unit"
-why = "v0.5.0: a comment length the file does not have is a malformed archive."
+why = "A comment length the file does not have is a malformed archive."
 find = "        if (yeye__zle32(p + eocd) == 0x06054b50u && eocd + 22 + yeye__zle16(p + eocd + 20) == n) break;"
 replace = "        if (yeye__zle32(p + eocd) == 0x06054b50u) break;"
 
@@ -2901,7 +2901,7 @@ replace = "        if (yeye__zle32(p + eocd) == 0x06054b50u) break;"
 id = "cam-133"
 name = "an archive of several disks taken"
 test = "cam_unit"
-why = "v0.5.0: a split archive's directory does not describe this file alone."
+why = "A split archive's directory does not describe this file alone."
 find = "    if (yeye__zle16(p + eocd + 4) != 0 || yeye__zle16(p + eocd + 6) != 0 || yeye__zle16(p + eocd + 8) != count) return -1;"
 replace = "    if (yeye__zle16(p + eocd + 8) != count) return -1;"
 
@@ -2909,7 +2909,7 @@ replace = "    if (yeye__zle16(p + eocd + 8) != count) return -1;"
 id = "cam-134"
 name = "the directory's size not bounded by the end record"
 test = "cam_unit"
-why = "v0.5.0: a directory longer than the bytes before the end record would be walked past them."
+why = "A directory longer than the bytes before the end record would be walked past them."
 find = "    if (cd > eocd || yeye__zle32(p + eocd + 12) > eocd - cd) return -1;"
 replace = "    if (cd > eocd) return -1;"
 
@@ -2917,7 +2917,7 @@ replace = "    if (cd > eocd) return -1;"
 id = "cam-135"
 name = "a member's hash not compared"
 test = "cam_unit"
-why = "v0.5.0: the manifest's SHA-256 is the bundle's integrity check; a damaged model would load."
+why = "The manifest's SHA-256 is the bundle's integrity check; a damaged model would load."
 find = "        if (memcmp(got, want, 32) != 0) {"
 replace = "        if (0) {"
 
@@ -2925,7 +2925,7 @@ replace = "        if (0) {"
 id = "cam-136"
 name = "a member's size not compared"
 test = "cam_unit"
-why = "v0.5.0: the error must name the size when the size is what differs."
+why = "The error must name the size when the size is what differs."
 find = "        if ((uint64_t)fl != (uint64_t)bytes) {"
 replace = "        if (0) {"
 
@@ -2933,7 +2933,7 @@ replace = "        if (0) {"
 id = "cam-137"
 name = "a second file of a role taken"
 test = "cam_unit"
-why = "v0.5.0: two embeddings in one manifest leave which one ran to the order of entries."
+why = "Two embeddings in one manifest leave which one ran to the order of entries."
 find = "            if (have[r]) { snprintf(err, en, \"manifest.json: two files of role %s\", roles[r]); return -1; }\n"
 replace = ""
 
@@ -2941,7 +2941,7 @@ replace = ""
 id = "cam-138"
 name = "a role missing from the manifest taken"
 test = "cam_unit"
-why = "v0.5.0: a session from an unset span would load whatever bytes it pointed at."
+why = "A session from an unset span would load whatever bytes it pointed at."
 find = "        if (!have[i]) { snprintf(err, en, \"manifest.json: no file of role %s\", roles[i]); return -1; }"
 replace = "        if (0) { snprintf(err, en, \"manifest.json: no file of role %s\", roles[i]); return -1; }"
 
@@ -2949,7 +2949,7 @@ replace = "        if (0) { snprintf(err, en, \"manifest.json: no file of role %
 id = "cam-139"
 name = "the manifest's format not checked"
 test = "cam_unit"
-why = "v0.5.0: a later format may mean other fields; this reader must refuse it, not guess."
+why = "A later format may mean other fields; this reader must refuse it, not guess."
 find = "    if (!yeye__cam_js_str(js, ml, 0, \"format\", s, sizeof s) || strcmp(s, YEYE__CAM_BUNDLE_FORMAT) != 0) {"
 replace = "    if (0) {"
 
@@ -2957,7 +2957,7 @@ replace = "    if (0) {"
 id = "cam-140"
 name = "a name longer than the buffer cut short"
 test = "cam_unit"
-why = "v0.5.0: a cut name could match another member than the one the manifest names."
+why = "A cut name could match another member than the one the manifest names."
 find = "    if (yeye__pl_js_get(js, n, obj, key, &vs, &ve) != 0 || ve - vs >= cap + 2) return 0;"
 replace = "    if (yeye__pl_js_get(js, n, obj, key, &vs, &ve) != 0) return 0;"
 
@@ -2965,7 +2965,7 @@ replace = "    if (yeye__pl_js_get(js, n, obj, key, &vs, &ve) != 0) return 0;"
 id = "cam-141"
 name = "a sha256 of 65 hex digits taken"
 test = "cam_unit"
-why = "v0.5.0: a hash with trailing characters is not the 64-digit hash the vendor script writes."
+why = "A hash with trailing characters is not the 64-digit hash the vendor script writes."
 find = "    return s[64] == '\\0';"
 replace = "    return 1;"
 
@@ -2973,7 +2973,7 @@ replace = "    return 1;"
 id = "cam-142"
 name = "no limit on the manifest's files"
 test = "cam_unit"
-why = "v0.5.0: each entry hashes up to the whole archive; 32 bounds the connect's work."
+why = "Each entry hashes up to the whole archive; 32 bounds the connect's work."
 find = "        if (++files > YEYE__CAM_BUNDLE_FILES) {"
 replace = "        if (++files > 1000000) {"
 
@@ -2981,7 +2981,7 @@ replace = "        if (++files > 1000000) {"
 id = "cam-143"
 name = "a bundle file read as a folder"
 test = "cam_unit"
-why = "v0.5.0: cam.model_dir naming a bundle must load the bundle's models."
+why = "cam.model_dir naming a bundle must load the bundle's models."
 find = "    zip = fread(sig, 1, 4, f) == 4 && yeye__zle32(sig) == 0x04034b50u;"
 replace = "    zip = 0 && fread(sig, 1, 4, f) == 4 && yeye__zle32(sig) == 0x04034b50u;"
 
@@ -2989,7 +2989,7 @@ replace = "    zip = 0 && fread(sig, 1, 4, f) == 4 && yeye__zle32(sig) == 0x0403
 id = "cam-144"
 name = "every session from the detector's span"
 test = "cam_unit"
-why = "v0.5.0: each role's member must reach its own session."
+why = "Each role's member must reach its own session."
 find = "            rc = yeye__ort_session_mem(o, bundle + off[i], len[i], files[i], threads, ses[i], err, n);"
 replace = "            rc = yeye__ort_session_mem(o, bundle + off[0], len[0], files[i], threads, ses[i], err, n);"
 
@@ -2997,7 +2997,7 @@ replace = "            rc = yeye__ort_session_mem(o, bundle + off[0], len[0], fi
 id = "cam-145"
 name = "a manifest over 64 KB read"
 test = "cam_unit"
-why = "v0.5.0: the manifest is untrusted; its size bounds the JSON walk."
+why = "The manifest is untrusted; its size bounds the JSON walk."
 find = "    if (ml > YEYE__CAM_MANIFEST_MAX) {"
 replace = "    if (ml > 4 * YEYE__CAM_MANIFEST_MAX) {"
 
@@ -3005,7 +3005,7 @@ replace = "    if (ml > 4 * YEYE__CAM_MANIFEST_MAX) {"
 id = "cam-146"
 name = "a bundle's models without their hashes"
 test = "cam_unit"
-why = "v0.5.0: the TEXT records and yeye_info.model come from the hashes; the bundle's must be the members'."
+why = "The TEXT records and yeye_info.model come from the hashes; the bundle's must be the members'."
 find = "            memcpy(sha[r], got, 32);\n"
 replace = ""
 
@@ -3013,7 +3013,7 @@ replace = ""
 id = "cam-147"
 name = "a bundle that does not check fails nothing"
 test = "cam_unit"
-why = "v0.5.0: the connect must fail with the reason, not load the unchecked members."
+why = "The connect must fail with the reason, not load the unchecked members."
 find = "        if (yeye__cam_bundle(bundle, blen, off, len, nt->sha, why, sizeof why) != 0) {"
 replace = "        if (yeye__cam_bundle(bundle, blen, off, len, nt->sha, why, sizeof why) != 0 && 0) {"
 
@@ -3021,7 +3021,7 @@ replace = "        if (yeye__cam_bundle(bundle, blen, off, len, nt->sha, why, si
 id = "cam-148"
 name = "the onset does not move the window"
 test = "cam_unit"
-why = "v0.6.0: the capture starts settle_ns after the display showed the target, not after the reader's step."
+why = "The capture starts settle_ns after the display showed the target, not after the reader's step."
 find = "    p->cap0[p->idx] = yeye__after(onset, b->cd.settle_ns);\n"
 replace = ""
 
@@ -3029,7 +3029,7 @@ replace = ""
 id = "cam-149"
 name = "the window from the onset without the settle"
 test = "cam_unit"
-why = "v0.6.0: the eyes need settle_ns to reach the target after it appeared."
+why = "The eyes need settle_ns to reach the target after it appeared."
 find = "    p->cap0[p->idx] = yeye__after(onset, b->cd.settle_ns);\n"
 replace = "    p->cap0[p->idx] = onset;\n"
 
@@ -3037,7 +3037,7 @@ replace = "    p->cap0[p->idx] = onset;\n"
 id = "cam-150"
 name = "the onset moves a window that took frames"
 test = "cam_unit"
-why = "v0.6.0: a frame counted for the target cannot be taken back."
+why = "A frame counted for the target cannot be taken back."
 find = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;"
 replace = "    if (p->phase != 1 || seq != p->seq || p->acc[p->idx]) return YEYE_TGT_KEPT;"
 
@@ -3045,7 +3045,7 @@ replace = "    if (p->phase != 1 || seq != p->seq || p->acc[p->idx]) return YEYE
 id = "cam-151"
 name = "the onset moves a window an accept started"
 test = "cam_unit"
-why = "v0.6.0: the accept said the eyes are on the target; a later onset must not delay its capture."
+why = "The accept said the eyes are on the target; a later onset must not delay its capture."
 find = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;"
 replace = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0) return YEYE_TGT_KEPT;"
 
@@ -3053,7 +3053,7 @@ replace = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0) ret
 id = "cam-152"
 name = "the onset of another target moves the window"
 test = "cam_unit"
-why = "v0.6.0: the backend checks the seq too; the core's check and the backend's step are not one."
+why = "The backend checks the seq too; the core's check and the backend's step are not one."
 find = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;"
 replace = "    if (p->phase != 1 || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;"
 
@@ -3061,7 +3061,7 @@ replace = "    if (p->phase != 1 || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) re
 id = "cam-153"
 name = "a target's record never waits for its frames"
 test = "cam_unit"
-why = "v0.6.0: the webcam's frames come after their capture times; a record written at the target change misses them."
+why = "The webcam's frames come after their capture times; a record written at the target change misses them."
 find = "    return (p->phase == 1 || p->phase == 2) && p->last_t < *w1 ? YEYE__PENDING : YEYE_OK;"
 replace = "    return YEYE_OK;"
 
@@ -3069,7 +3069,7 @@ replace = "    return YEYE_OK;"
 id = "cam-154"
 name = "the drift offset not applied"
 test = "cam_unit"
-why = "v0.6.0: a kept drift check moves the next samples by its offset."
+why = "A kept drift check moves the next samples by its offset."
 find = "                s->x[0] = s->x[1] = (float)(gx + b->off_x);"
 replace = "                s->x[0] = s->x[1] = (float)gx;"
 
@@ -3077,7 +3077,7 @@ replace = "                s->x[0] = s->x[1] = (float)gx;"
 id = "cam-155"
 name = "the drift check measures the corrected gaze"
 test = "cam_unit"
-why = "v0.6.0: the new offset replaces the old one, so it must come from the map's own gaze; from the corrected gaze a second check would find only the change."
+why = "The new offset replaces the old one, so it must come from the map's own gaze; from the corrected gaze a second check would find only the change."
 find = """                p->vsx[k] += gx;
                 p->vsy[k] += gy;
 """
@@ -3089,7 +3089,7 @@ replace = """                p->vsx[k] += s->x[0];
 id = "cam-156"
 name = "the drift offset's sign"
 test = "cam_unit"
-why = "v0.6.0: the offset moves the gaze onto the target; the other sign doubles the error."
+why = "The offset moves the gaze onto the target; the other sign doubles the error."
 find = "    p->new_dx = (float)(p->tx[0] - mx);"
 replace = "    p->new_dx = (float)(mx - p->tx[0]);"
 
@@ -3097,7 +3097,7 @@ replace = "    p->new_dx = (float)(mx - p->tx[0]);"
 id = "cam-157"
 name = "a kept calibration keeps the old offset"
 test = "cam_unit"
-why = "v0.6.0: the offset was measured on the old map; on the new one it is an error."
+why = "The offset was measured on the old map; on the new one it is an error."
 find = "                b->off_x = b->off_y = 0.0f;\n"
 replace = ""
 
@@ -3105,7 +3105,7 @@ replace = ""
 id = "cam-158"
 name = "a drift check without a frame passes"
 test = "cam_unit"
-why = "v0.6.0: with no gaze there is no offset; keeping it would put NaN or 0 in use."
+why = "With no gaze there is no offset; keeping it would put NaN or 0 in use."
 find = """    if (!p->pt_rows[0]) {
         p->result = -1;"""
 replace = """    if (!p->pt_rows[0]) {
@@ -3115,7 +3115,7 @@ replace = """    if (!p->pt_rows[0]) {
 id = "cam-159"
 name = "a drift target far off the display"
 test = "cam_unit"
-why = "v0.6.0: the point must be a finite place in display px; NaN or 1e30 would poison the offset."
+why = "The point must be a finite place in display px; NaN or 1e30 would poison the offset."
 find = "        if (arg == YEYE_CAL_DRIFT && !(x >= -1e7f && x <= 1e7f && y >= -1e7f && y <= 1e7f)) return YEYE_ERR_ARG;\n"
 replace = ""
 
@@ -3123,7 +3123,7 @@ replace = ""
 id = "cam-160"
 name = "a discarded drift check applied"
 test = "cam_unit"
-why = "v0.6.0: as every procedure here, a result is in use only when kept."
+why = "As every procedure here, a result is in use only when kept."
 find = """    case YEYE__CAL_STOP:
         p->phase = 0;"""
 replace = """    case YEYE__CAL_STOP:
@@ -3142,7 +3142,7 @@ replace = """    case YEYE__CAL_STOP:
 id = "cam-161"
 name = "the detector's stage time from the virtual clock"
 test = "cam_unit"
-why = "v0.6.3: on the virtual clock the stage times read 0."
+why = "On the virtual clock the stage times read 0."
 find = """    int64_t t0 = yrt_real_ns(), t1;
     float raw[3 * YEYE__CAM_NLM];"""
 replace = """    int64_t t0 = yrt_now_ns(), t1;
@@ -3152,7 +3152,7 @@ replace = """    int64_t t0 = yrt_now_ns(), t1;
 id = "cam-162"
 name = "the feed's stamp on the clock"
 test = "cam_unit"
-why = "v0.6.3: YEYE_CAM_WAIT is a cost: taken on the real counter minus a fed stamp on the clock is the host's uptime on the virtual clock."
+why = "YEYE_CAM_WAIT is a cost: taken on the real counter minus a fed stamp on the clock is the host's uptime on the virtual clock."
 find = """    s->fed_ns = yrt_real_ns();"""
 replace = """    s->fed_ns = yeye__now(e);"""
 
@@ -3160,7 +3160,7 @@ replace = """    s->fed_ns = yeye__now(e);"""
 id = "cam-163"
 name = "the worker's start on the clock"
 test = "cam_unit"
-why = "v0.6.3: as cam-162, for the wait's and the total's other end."
+why = "As cam-162, for the wait's and the total's other end."
 find = """        taken = yrt_real_ns();"""
 replace = """        taken = yeye__now(e);"""
 
@@ -3168,7 +3168,7 @@ replace = """        taken = yeye__now(e);"""
 id = "cam-164"
 name = "the result's end on the clock"
 test = "cam_unit"
-why = "v0.6.3: YEYE_CAM_TOTAL from a virtual end to a real start is negative."
+why = "YEYE_CAM_TOTAL from a virtual end to a real start is negative."
 find = """    r->done_ns = yrt_real_ns();"""
 replace = """    r->done_ns = yeye__now(e);"""
 
@@ -3176,7 +3176,7 @@ replace = """    r->done_ns = yeye__now(e);"""
 id = "cam-165"
 name = "the fit's own time from the virtual clock"
 test = "cam_unit"
-why = "v0.6.3: the fit's time in the RESULT message read 0 on the virtual clock."
+why = "The fit's time in the RESULT message read 0 on the virtual clock."
 find = """    t0 = yrt_real_ns();   /* a cost */"""
 replace = """    t0 = yrt_now_ns();   /* a cost */"""
 
@@ -3184,7 +3184,7 @@ replace = """    t0 = yrt_now_ns();   /* a cost */"""
 id = "pupil-49"
 name = "a notification's topic without notify."
 test = "pupil_live"
-why = "v0.7.0: Capture's plugins subscribe to notify.<subject>; another topic is forwarded and never handled."
+why = "Capture's plugins subscribe to notify.<subject>; another topic is forwarded and never handled."
 find = '''    if (yeye__join(topic, sizeof topic, "notify.", subject, "") < 0) return YEYE_ERR_ARG;'''
 replace = '''    if (yeye__join(topic, sizeof topic, "", subject, "") < 0) return YEYE_ERR_ARG;'''
 
@@ -3192,7 +3192,7 @@ replace = '''    if (yeye__join(topic, sizeof topic, "", subject, "") < 0) retur
 id = "pupil-50"
 name = "a notification's payload without the subject"
 test = "pupil"
-why = "v0.7.0: Capture's plugins read notification[\"subject\"]; a payload without it raises KeyError in Capture."
+why = "Capture's plugins read notification[\"subject\"]; a payload without it raises KeyError in Capture."
 find = '''    yeye__pl_mpw_map(&w, pairs + 1u);
     yeye__pl_mpw_cstr(&w, "subject");
     yeye__pl_mpw_cstr(&w, subject);'''
@@ -3202,7 +3202,7 @@ replace = '''    yeye__pl_mpw_map(&w, pairs);'''
 id = "pupil-51"
 name = "the caller's own subject key taken"
 test = "pupil"
-why = "v0.7.0: two subject keys: msgpack keeps the last, which can differ from the topic."
+why = "Two subject keys: msgpack keeps the last, which can differ from the topic."
 find = '''            if ((v.len == 7 && memcmp(v.s, "subject", 7) == 0) || (v.len == 5 && memcmp(v.s, "topic", 5) == 0)) {'''
 replace = '''            if (v.len == 5 && memcmp(v.s, "topic", 5) == 0) {'''
 
@@ -3210,7 +3210,7 @@ replace = '''            if (v.len == 5 && memcmp(v.s, "topic", 5) == 0) {'''
 id = "pupil-52"
 name = "bytes after the caller's map sent"
 test = "pupil"
-why = "v0.7.0: Capture's msgpack unpackb() refuses extra data, so the notification would be lost after Message forwarded."
+why = "Capture's msgpack unpackb() refuses extra data, so the notification would be lost after Message forwarded."
 find = '''        if (r.i != n) {'''
 replace = '''        if (0) {'''
 
@@ -3218,7 +3218,7 @@ replace = '''        if (0) {'''
 id = "pupil-53"
 name = "a key that is not a string taken"
 test = "pupil"
-why = "v0.7.0: Capture's handlers index notifications by string keys."
+why = "Capture's handlers index notifications by string keys."
 find = '''            if (v.type != YEYE__PL_MP_STR) {'''
 replace = '''            if (0) {'''
 
@@ -3226,7 +3226,7 @@ replace = '''            if (0) {'''
 id = "pupil-54"
 name = "a notification's payload size not bounded"
 test = "mouse"
-why = "v0.7.0: the bound is the API's, documented; without it a payload of 1025 to 1184 bytes is taken."
+why = "The bound is the API's, documented; without it a payload of 1025 to 1184 bytes is taken."
 find = '''    if (n > YEYE_PUPIL_CORE_NOTIFY_MAX || (n && !payload)) {'''
 replace = '''    if (n && !payload) {'''
 
@@ -3234,7 +3234,7 @@ replace = '''    if (n && !payload) {'''
 id = "pupil-55"
 name = "a subject with a space"
 test = "mouse"
-why = "v0.7.0: subscribers match topics by prefix; a space or a control byte makes a topic no one subscribes to."
+why = "Subscribers match topics by prefix; a space or a control byte makes a topic no one subscribes to."
 find = '''        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
               c == '-'))'''
 replace = '''        if (c == 0)'''
@@ -3243,7 +3243,7 @@ replace = '''        if (c == 0)'''
 id = "pupil-56"
 name = "Neon's probe takes no reply after its deadline check"
 test = "pupil"
-why = "v0.10.0: a Time Echo reply that came between the take and the clock read was a timeout, and BRACKET requests stopped for a second."
+why = "A Time Echo reply that came between the take and the clock read was a timeout, and BRACKET requests stopped for a second."
 find = '''            yeye__plb_te_take(e);
             if (!b->te_have) {
                 b->te_wait = 0;'''
@@ -3254,7 +3254,7 @@ replace = '''            if (!b->te_have) {
 id = "mouse-54"
 name = "a notification on the emulation refused"
 test = "mouse"
-why = "v0.7.0: a Pupil Core program run on the emulation would fail at its first notification."
+why = "A Pupil Core program run on the emulation would fail at its first notification."
 find = '''    NULL, yeye__mb_notify, NULL
 };'''
 replace = '''    NULL, NULL, NULL
@@ -3264,7 +3264,7 @@ replace = '''    NULL, NULL, NULL
 id = "mouse-55"
 name = "a notification's record as a command's"
 test = "mouse"
-why = "v0.7.0: the COMMAND record's u32[1] tells a notification from a command."
+why = "The COMMAND record's u32[1] tells a notification from a command."
 find = '''    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_COMMAND;'''
 replace = '''    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : YEYE_CMD_COMMAND;'''
 
@@ -3272,7 +3272,7 @@ replace = '''    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : YEYE_CMD_COMMA
 id = "eye-93"
 name = "a refused connect command fails the connect"
 test = "eye"
-why = "v0.7.0: one setting a tracker version does not know would keep the session from ever reaching RUNNING, and from coming back after a link loss."
+why = "One setting a tracker version does not know would keep the session from ever reaching RUNNING, and from coming back after a link loss."
 find = '''    e->cc_ran = k;
 }'''
 replace = '''    e->cc_ran = k;
@@ -3284,7 +3284,7 @@ replace = '''    e->cc_ran = k;
 id = "eye-94"
 name = "refused connect commands not counted"
 test = "eye"
-why = "v0.7.0: yeye_stats.commands_failed is how a program sees a refusal without reading the ring."
+why = "yeye_stats.commands_failed is how a program sees a refusal without reading the ring."
 find = '''            if (e->cc_rc[k] != YEYE_OK) failed++;'''
 replace = ''''''
 
@@ -3292,7 +3292,7 @@ replace = ''''''
 id = "eye-95"
 name = "connect commands not logged"
 test = "eye"
-why = "v0.7.0: the session's log would not say which settings the tracker had."
+why = "The session's log would not say which settings the tracker had."
 find = '''    if (e->cc_ran) {
         int failed = 0;'''
 replace = '''    e->cc_ran = 0;
@@ -3303,7 +3303,7 @@ replace = '''    e->cc_ran = 0;
 id = "eye-96"
 name = "connect commands at the first connect only"
 test = "eye"
-why = "v0.7.0: a tracker that restarted while the link was down would run the rest of the session without the settings."
+why = "A tracker that restarted while the link was down would run the rest of the session without the settings."
 find = '''    for (k = 0; k < e->cc_n && !yeye__stopping(e); k++)
         e->cc_rc[k] = yeye__cmd_wait('''
 replace = '''    for (k = 0; k < e->cc_n && !yeye__stopping(e) && !e->st.opens; k++)
@@ -3313,7 +3313,7 @@ replace = '''    for (k = 0; k < e->cc_n && !yeye__stopping(e) && !e->st.opens; 
 id = "eye-97"
 name = "a connect command with a control byte taken"
 test = "eye"
-why = "v0.7.0: what a tracker makes of a tab or a line break is not known, and the TEXT record would not read back as one line."
+why = "What a tracker makes of a tab or a line break is not known, and the TEXT record would not read back as one line."
 find = '''            for (i = 0; ok && i < n; i++) ok = (unsigned char)s[i] >= 0x20 && (unsigned char)s[i] != 0x7f;'''
 replace = ''''''
 
@@ -3321,7 +3321,7 @@ replace = ''''''
 id = "eye-98"
 name = "connect commands on a backend without commands taken"
 test = "eye"
-why = "v0.7.0: Neon and the webcam would drop the settings in silence at every connect."
+why = "Neon and the webcam would drop the settings in silence at every connect."
 find = '''    if (e->cc_n > 0 && !be->command) YEYE__FAIL("desc.commands: %s takes no commands", be->name);'''
 replace = ''''''
 
@@ -3329,7 +3329,7 @@ replace = ''''''
 id = "eye-99"
 name = "a connect command of 241 characters taken"
 test = "eye"
-why = "v0.7.0: the copy holds 240 and its NUL; the 241st character would be lost."
+why = "The copy holds 240 and its NUL; the 241st character would be lost."
 find = '''            ok = n < YEYE_TEXT_MAX;
             /* a control byte'''
 replace = '''            ok = n <= YEYE_TEXT_MAX;
@@ -3339,7 +3339,7 @@ replace = '''            ok = n <= YEYE_TEXT_MAX;
 id = "eye-100"
 name = "an empty line ends desc.eyelink_restore and desc.commands"
 test = "eye"
-why = "v0.7.0: a list written with a blank line, or with a newline first, would lose the entries after it in silence."
+why = "A list written with a blank line, or with a newline first, would lose the entries after it in silence."
 find = '''    while (s[i] == '\n') i++;
     while (s[i + n] && s[i + n] != '\n') n++;'''
 replace = '''    while (s[i + n] && s[i + n] != '\n') n++;'''
@@ -3348,7 +3348,7 @@ replace = '''    while (s[i + n] && s[i + n] != '\n') n++;'''
 id = "eye-101"
 name = "desc.commands past 16 taken"
 test = "eye"
-why = "v0.7.0: the 17th command would be written past the copies."
+why = "The 17th command would be written past the copies."
 find = '''            if (k == YEYE_COMMANDS_MAX) YEYE__FAIL("desc.commands: at most %d commands", YEYE_COMMANDS_MAX);'''
 replace = ''''''
 
@@ -3356,7 +3356,7 @@ replace = ''''''
 id = "eye-102"
 name = "a command of 241 characters taken"
 test = "eye"
-why = "v0.8.1: yeye__join() would take a text one byte past its buffer: the 241-character restore command would be saved as OK, its NUL written past text[]."
+why = "yeye__join() would take a text one byte past its buffer: the 241-character restore command would be saved as OK, its NUL written past text[]."
 find = """    if (na + nb + nc >= cap) {"""
 replace = """    if (na + nb + nc > cap) {"""
 
@@ -3364,7 +3364,7 @@ replace = """    if (na + nb + nc > cap) {"""
 id = "eye-103"
 name = "a restore command cut, not refused"
 test = "eye"
-why = "v0.8.1: the 241-character restore command would go to the tracker cut to 240, setting another value."
+why = "The 241-character restore command would go to the tracker cut to 240, setting another value."
 find = """    if (na + nb + nc >= cap) {
         out[0] = '\\0';
         return -1;
@@ -3386,7 +3386,7 @@ replace = """    if (na + nb + nc >= cap) {
 id = "eye-104"
 name = "the save reads on after the close began"
 test = "eye"
-why = "v0.8.1 (review of v0.7.0): yeye_close() during the first connect would wait for every read, up to 16 x 500 ms."
+why = "yeye_close() during the first connect would wait for every read, up to 16 x 500 ms."
 find = """        if (yeye__stopping(e)) {
             /* the close came: not read, so not written back */
             e->rs_val[k][0] = '\\0';
@@ -3400,7 +3400,7 @@ replace = ""
 id = "eye-105"
 name = "the connect's commands sent on after the close began"
 test = "eye"
-why = "v0.8.1 (review of v0.7.0): yeye_close() during a connect would wait for every desc.commands entry, up to 16 x 500 ms (EyeLink) or 16 x 2 s (Core)."
+why = "yeye_close() during a connect would wait for every desc.commands entry, up to 16 x 500 ms (EyeLink) or 16 x 2 s (Core)."
 find = """    for (k = 0; k < e->cc_n && !yeye__stopping(e); k++)"""
 replace = """    for (k = 0; k < e->cc_n; k++)"""
 
@@ -3408,7 +3408,7 @@ replace = """    for (k = 0; k < e->cc_n; k++)"""
 id = "eye-106"
 name = "a connect the close ended goes unlogged"
 test = "eye"
-why = "v0.8.1 (review of v0.7.0): the reads and commands of a connect the reader never took had no SAVE or CONNECT records, and its values were not written back (rs_saved stayed 0)."
+why = "The reads and commands of a connect the reader never took had no SAVE or CONNECT records, and its values were not written back (rs_saved stayed 0)."
 find = """            yeye__conn_records(e, yeye__now(e));
             if (e->rs_saved)"""
 replace = """            if (e->rs_saved)"""
@@ -3417,7 +3417,7 @@ replace = """            if (e->rs_saved)"""
 id = "eye-107"
 name = "a written-back reconnect also logged as link down"
 test = "eye"
-why = "v0.8.1 (review of v0.7.0): the log said both that the values went back and that they did not."
+why = "The log said both that the values went back and that they did not."
 find = """    } else if (e->rs_saved && !restored) {"""
 replace = """    } else if (e->rs_saved) {"""
 
@@ -3425,7 +3425,7 @@ replace = """    } else if (e->rs_saved) {"""
 id = "eye-108"
 name = "the restore trusts eye.h's record state only"
 test = "eye"
-why = "v0.8.1 (review of v0.7.0): a recording the operator started is not stopped, and the tracker refuses the sample_rate written back."
+why = "A recording the operator started is not stopped, and the tracker refuses the sample_rate written back."
 find = """    if (!recording && be->record_poll && be->record_poll(e) == 1) recording = 1;
 """
 replace = ""
@@ -3434,7 +3434,7 @@ replace = ""
 id = "eye-109"
 name = "an empty value written back"
 test = "eye"
-why = "v0.8.1 (review of v0.7.0): \"name = \" is not the setting that was read."
+why = "\"name = \" is not the setting that was read."
 find = """    if (i == n) return -1;   /* empty or blank */
 """
 replace = ""
@@ -3443,7 +3443,7 @@ replace = ""
 id = "eye-110"
 name = "a value with a control byte written back"
 test = "eye"
-why = "v0.8.1 (review of v0.7.0): a CR in the value would split the command on the tracker."
+why = "A CR in the value would split the command on the tracker."
 find = """        if ((unsigned char)value[i] < 0x20 || (unsigned char)value[i] == 0x7f) return -1;"""
 replace = """        if ((unsigned char)value[i] == 0x7f) return -1;"""
 
@@ -3451,7 +3451,7 @@ replace = """        if ((unsigned char)value[i] == 0x7f) return -1;"""
 id = "eye-111"
 name = "a line end at a value's end kept"
 test = "eye"
-why = "v0.8.1: a reply that ends with a line end would be refused (or sent with it): not one line."
+why = "A reply that ends with a line end would be refused (or sent with it): not one line."
 find = """    while (n > 0 && (value[n - 1] == '\\n' || value[n - 1] == '\\r')) n--;
 """
 replace = ""
@@ -3460,7 +3460,7 @@ replace = ""
 id = "eye-112"
 name = "a value of spaces only written back"
 test = "eye"
-why = "v0.8.1 (review of 0.8.1): \"name =    \" is not the setting that was read; only an empty value would be refused."
+why = "\"name =    \" is not the setting that was read; only an empty value would be refused."
 find = """    for (i = 0; i < n && value[i] == ' '; i++) {}"""
 replace = """    for (i = 0; i < n && 0; i++) {}"""
 
@@ -3468,7 +3468,7 @@ replace = """    for (i = 0; i < n && 0; i++) {}"""
 id = "eye-113"
 name = "dummy taken on every backend"
 test = "eye"
-why = "v0.9.0: dummy on Neon or Core connected to the real device; the caller asked for a simulation."
+why = "Dummy on Neon or Core connected to the real device; the caller asked for a simulation."
 find = """    if (desc->dummy && desc->backend != YEYE_BACKEND_EYELINK)"""
 replace = """    if (0)"""
 
@@ -3476,7 +3476,7 @@ replace = """    if (0)"""
 id = "eye-114"
 name = "dummy refused on the Pupil backends only"
 test = "eye"
-why = "v0.9.0: the mouse and the webcam read no dummy either; one rule for every backend but EyeLink."
+why = "The mouse and the webcam read no dummy either; one rule for every backend but EyeLink."
 find = """    if (desc->dummy && desc->backend != YEYE_BACKEND_EYELINK)"""
 replace = """    if (desc->dummy && (desc->backend == YEYE_BACKEND_PUPIL_NEON || desc->backend == YEYE_BACKEND_PUPIL_CORE))"""
 
@@ -3484,7 +3484,7 @@ replace = """    if (desc->dummy && (desc->backend == YEYE_BACKEND_PUPIL_NEON ||
 id = "eye-115"
 name = "a port taken on every backend"
 test = "eye"
-why = "v0.9.0: a port on EyeLink, the mouse or the webcam was dropped in silence."
+why = "A port on EyeLink, the mouse or the webcam was dropped in silence."
 find = """    if (desc->port && desc->backend != YEYE_BACKEND_PUPIL_NEON && desc->backend != YEYE_BACKEND_PUPIL_CORE)"""
 replace = """    if (0)"""
 
@@ -3492,7 +3492,7 @@ replace = """    if (0)"""
 id = "eye-116"
 name = "a port taken on EyeLink"
 test = "eye"
-why = "v0.9.0: EyeLink's library connects at an address only; a port was dropped."
+why = "EyeLink's library connects at an address only; a port was dropped."
 find = """    if (desc->port && desc->backend != YEYE_BACKEND_PUPIL_NEON && desc->backend != YEYE_BACKEND_PUPIL_CORE)"""
 replace = """    if (desc->port && desc->backend != YEYE_BACKEND_PUPIL_NEON && desc->backend != YEYE_BACKEND_PUPIL_CORE &&
         desc->backend != YEYE_BACKEND_EYELINK)"""
@@ -3501,7 +3501,7 @@ replace = """    if (desc->port && desc->backend != YEYE_BACKEND_PUPIL_NEON && d
 id = "eye-117"
 name = "the webcam has an address"
 test = "eye"
-why = "v0.9.0: the webcam logged EyeLink's default 100.1.1.1 as its address."
+why = "The webcam logged EyeLink's default 100.1.1.1 as its address."
 find = """    return backend == YEYE_BACKEND_EYELINK || backend == YEYE_BACKEND_PUPIL_NEON || backend == YEYE_BACKEND_PUPIL_CORE;"""
 replace = """    return backend != YEYE_BACKEND_MOUSE;"""
 
@@ -3509,7 +3509,7 @@ replace = """    return backend != YEYE_BACKEND_MOUSE;"""
 id = "eye-118"
 name = "no read after the time probe's spin"
 test = "eye"
-why = "v0.10.0: a reader preempted past the 5 ms spin while the reply came took an answering tracker for a silent one and stopped BRACKET probes for a second; under load the map then failed test_run's checks."
+why = "A reader preempted past the 5 ms spin while the reply came took an answering tracker for a silent one and stopped BRACKET probes for a second; under load the map then failed test_run's checks."
 find = '''    if (r == 0) {
         r = b->f.eyelink_read_time();
         c = yeye__now(e);
@@ -3521,7 +3521,7 @@ replace = ''
 id = "eye-119"
 name = "the first time request 900 ms after the connect"
 test = "eye"
-why = "v0.10.0: test_run and the reconnect wait for the BRACKET map 500 ms (it came within 44 ms under load); a 2 s wait let a late first request pass."
+why = "test_run and the reconnect wait for the BRACKET map 500 ms (it came within 44 ms under load); a 2 s wait let a late first request pass."
 find = '''    e->next_bracket = t;
 '''
 replace = '''    e->next_bracket = t + YRT_MS(900);
@@ -3531,7 +3531,7 @@ replace = '''    e->next_bracket = t + YRT_MS(900);
 id = "eye-120"
 name = "no back-off after time replies too wide in a row"
 test = "eye"
-why = "v0.10.0: a tracker that answers after max_width_ns, or a reader preempted in every spin, spun up to 5 ms each probe for pairs the fit refuses (14.6 % of a core with 4 ms replies, 5.8 % with the pause after 20), on a reader that may run SCHED_FIFO."
+why = "A tracker that answers after max_width_ns, or a reader preempted in every spin, spun up to 5 ms each probe for pairs the fit refuses (14.6 % of a core with 4 ms replies, 5.8 % with the pause after 20), on a reader that may run SCHED_FIFO."
 find = '''            if (++b->wide_run >= YEYE__EL_WIDE_MAX) {'''
 replace = '''            if (++b->wide_run >= YEYE__EL_WIDE_MAX && 0) {'''
 
@@ -3539,7 +3539,7 @@ replace = '''            if (++b->wide_run >= YEYE__EL_WIDE_MAX && 0) {'''
 id = "eye-121"
 name = "a request's wait reads the clock after its look, in the lock"
 test = "eye"
-why = "v0.10.0: a caller stalled in that clock read held the reader off the slot and reported a command the tracker did as a TIMEOUT."
+why = "A caller stalled in that clock read held the reader off the slot and reported a command the tracker did as a TIMEOUT."
 find = '''         * naps here, with desc.now or without */
         if (late) {'''
 replace = '''         * naps here, with desc.now or without */
@@ -3549,7 +3549,7 @@ replace = '''         * naps here, with desc.now or without */
 id = "eye-122"
 name = "a narrow time reply does not end the count of wide ones"
 test = "eye"
-why = "v0.10.0: the pause is for a link with no usable reply in 20; one that counts every wide reply pauses a link of mixed widths about once a second, and a pause after 5 in a row kept 10 of 17 usable pairs a second with half the replies wide."
+why = "The pause is for a link with no usable reply in 20; one that counts every wide reply pauses a link of mixed widths about once a second, and a pause after 5 in a row kept 10 of 17 usable pairs a second with half the replies wide."
 find = """        } else {
             b->wide_run = 0;
         }
@@ -3564,7 +3564,7 @@ replace = """        } else {
 id = "eye-123"
 name = "yeye_wait_running() reads the clock after the state"
 test = "eye"
-why = "v0.10.0: a caller stalled between the state and the clock read reported TIMEOUT for a connect that ended in the stall."
+why = "A caller stalled between the state and the clock read reported TIMEOUT for a connect that ended in the stall."
 find = """        } else if (late) {
             /* as in yeye__request(): the real counter ends a wait on a"""
 replace = """        } else if ((void)late, now = yeye__now(e), now >= end || yrt_real_ns() >= real_end) {
@@ -3574,7 +3574,7 @@ replace = """        } else if ((void)late, now = yeye__now(e), now >= end || yr
 id = "eye-124"
 name = "the pause's TEXT record gives the widest reply"
 test = "eye"
-why = "v0.10.0: the record names the narrowest of the 20 replies, the least desc.max_width_ns that takes one of them; the widest overstates it."
+why = "The record names the narrowest of the 20 replies, the least desc.max_width_ns that takes one of them; the widest overstates it."
 find = """            if (b->wide_run == 0 || c - a < b->wide_min) b->wide_min = c - a;"""
 replace = """            if (b->wide_run == 0 || c - a > b->wide_min) b->wide_min = c - a;"""
 
@@ -3582,7 +3582,7 @@ replace = """            if (b->wide_run == 0 || c - a > b->wide_min) b->wide_mi
 id = "mouse-56"
 name = "every backend logs an address"
 test = "mouse"
-why = "v0.9.0: a backend with no address logged one (the mouse '(emulation)', the webcam 100.1.1.1)."
+why = "A backend with no address logged one (the mouse '(emulation)', the webcam 100.1.1.1)."
 find = '''        if (yeye__has_address(desc->backend))
             yeye__text(e, t, "address",'''
 replace = '''        if (1)
@@ -3592,7 +3592,7 @@ replace = '''        if (1)
 id = "mouse-57"
 name = "a backend with no address gets EyeLink's"
 test = "mouse"
-why = "v0.9.0: yeye_tracker's address (the bindings' address) of the mouse and the webcam was 100.1.1.1."
+why = "yeye_tracker's address (the bindings' address) of the mouse and the webcam was 100.1.1.1."
 find = '''             !yeye__has_address(desc->backend)          ? ""'''
 replace = '''             0                                          ? ""'''
 
@@ -3600,7 +3600,7 @@ replace = '''             0                                          ? ""'''
 id = "eye-125"
 name = "a TEXT record has no number"
 test = "eye"
-why = "v0.11.0: without the text's number a reader cannot tell a refused record's text from a whole one, nor see a text lost whole."
+why = "Without the text's number a reader cannot tell a refused record's text from a whole one, nor see a text lost whole."
 find = '''        u.bytes[YEYE_TEXT_NO] = no;
 '''
 replace = ''''''
@@ -3609,7 +3609,7 @@ replace = ''''''
 id = "eye-126"
 name = "a TEXT record has no index"
 test = "eye"
-why = "v0.11.0: without the index a reader cannot see a refused middle or first record."
+why = "Without the index a reader cannot see a refused middle or first record."
 find = '''        u.bytes[YEYE_TEXT_PIECE] = (unsigned char)piece++;
 '''
 replace = ''''''
@@ -3618,7 +3618,7 @@ replace = ''''''
 id = "eye-127"
 name = "the text number is a plain increment"
 test = "eye"
-why = "v0.11.0: the open, the reader, the connect helper and the close write texts; a plain increment gives two texts one number. Killed only with 2 or more CPUs: under taskset -c 3 the two test threads never overlap, and it survived 20 of 20 runs (the review of 531dba95)."
+why = "The open, the reader, the connect helper and the close write texts; a plain increment gives two texts one number. Killed only with 2 or more CPUs: under taskset -c 3 the two test threads never overlap, and it survived 20 of 20 runs."
 find = '''    no = (unsigned char)yeye__add(&e->text_no, 1u);'''
 replace = '''    no = (unsigned char)e->text_no++;'''
 
@@ -3626,7 +3626,7 @@ replace = '''    no = (unsigned char)e->text_no++;'''
 id = "eye-128"
 name = "a full last record gets no end record"
 test = "eye"
-why = "v0.11.0: a reader takes a full record to continue the text; a lost last record would read as a whole text, and a text of a multiple of the room never ends."
+why = "A reader takes a full record to continue the text; a lost last record would read as a whole text, and a text of a multiple of the room never ends."
 find = '''    } while (k == room);    /* a full record continues: the text ends at a shorter one */'''
 replace = '''    } while (i < n);'''
 
@@ -3634,7 +3634,7 @@ replace = '''    } while (i < n);'''
 id = "eye-129"
 name = "the text runs into the numbers"
 test = "eye"
-why = "v0.11.0: v0.10.0's room (38 minus the what) puts characters in bytes 38 and 39."
+why = "A room of 38 minus the what puts characters in bytes 38 and 39, which hold the numbers."
 find = '''    room = (size_t)CAP - 4 - w;   /* the string's NUL at [37] at the latest */'''
 replace = '''    room = (size_t)CAP - 2 - w;'''
 
@@ -3642,7 +3642,7 @@ replace = '''    room = (size_t)CAP - 2 - w;'''
 id = "eye-130"
 name = "the number is not taken per text"
 test = "eye"
-why = "v0.11.0: one number a record, not a text, breaks the join of a text's records."
+why = "One number a record, not a text, breaks the join of a text's records."
 find = '''        yeye__rec(e, (uint16_t)YEYE_REC_TEXT, t, &u);
 '''
 replace = '''        yeye__rec(e, (uint16_t)YEYE_REC_TEXT, t, &u);
@@ -3710,7 +3710,7 @@ replace = '    { static unsigned yeye__skip; if (e->state == YEYE_RUNNING && (++
 id = "eye-137"
 name = "the connect helper writes the caller's text"
 test = "eye"
-why = "v0.12.0: the helper wrote a wrong link version's reason into yeye_error()'s buffer without the lock while the caller wrote it (ThreadSanitizer), and a wait's TIMEOUT message went over it."
+why = "The helper wrote a wrong link version's reason into yeye_error()'s buffer without the lock while the caller wrote it (ThreadSanitizer), and a wait's TIMEOUT message went over it."
 find = '''        snprintf(e->conn_err, sizeof e->conn_err, "ysp_eye: the tracker's link version does not match libeyelink_core's");'''
 replace = '''        snprintf(e->err, sizeof e->err, "ysp_eye: the tracker's link version does not match libeyelink_core's");'''
 
@@ -3718,7 +3718,7 @@ replace = '''        snprintf(e->err, sizeof e->err, "ysp_eye: the tracker's lin
 id = "eye-138"
 name = "yeye_close() of a FAILED tracker drops the reason"
 test = "eye"
-why = "v0.12.0: yeye_error() gives why only while open; a program that polls yeye_state() to FAILED, closes, then logs yeye_error() got the last call's message or an empty string."
+why = "yeye_error() gives why only while open; a program that polls yeye_state() to FAILED, closes, then logs yeye_error() got the last call's message or an empty string."
 find = '''    if (e->state == YEYE_FAILED && e->why[0]) snprintf(e->err, sizeof e->err, "%s", e->why);'''
 replace = ''
 
@@ -3726,7 +3726,7 @@ replace = ''
 id = "eye-139"
 name = "the FAILED reason taken from the caller's text"
 test = "eye"
-why = "v0.12.0: v0.11.0's FATAL path kept what yeye_error()'s buffer held, so a wait's TIMEOUT message written during the connect became the reason."
+why = "Kept from yeye_error()'s buffer, a wait's TIMEOUT message written during the connect becomes the reason."
 find = '''        yeye__why(e, e->conn_err[0] ? e->conn_err : "ysp_eye: the tracker was refused");'''
 replace = '''        yeye__why(e, e->err[0] ? e->err : "ysp_eye: the tracker was refused");'''
 
@@ -3734,7 +3734,7 @@ replace = '''        yeye__why(e, e->err[0] ? e->err : "ysp_eye: the tracker was
 id = "eye-140"
 name = "yeye_error() gives the caller's text while FAILED"
 test = "eye"
-why = "v0.12.0: after FAILED a request the reader refused, a refused argument or a wait's TIMEOUT message stood in place of the reason; the bindings' error and the webcam example read yeye_error() after a FAILED state with no wait."
+why = "After FAILED a request the reader refused, a refused argument or a wait's TIMEOUT message stood in place of the reason; the bindings' error and the webcam example read yeye_error() after a FAILED state with no wait."
 find = '''    r = e->snap.state == YEYE_FAILED && e->why[0] ? e->why : e->err;'''
 replace = '''    r = e->err;'''
 
@@ -3742,7 +3742,7 @@ replace = '''    r = e->err;'''
 id = "eye-142"
 name = "a TIMEOUT message without the last try's reason"
 test = "eye"
-why = "v0.12.0: the reader no longer writes a failed try's reason into yeye_error(); without it in the TIMEOUT message a caller sees no cause (the webcam's 'no memory for the webcam's models')."
+why = "The reader no longer writes a failed try's reason into yeye_error(); without it in the TIMEOUT message a caller sees no cause (the webcam's 'no memory for the webcam's models')."
 find = '''                     yeye_state_name(s), why[0] ? ": " : "", why);'''
 replace = '''                     yeye_state_name(s), "", "");'''
 
@@ -3754,7 +3754,7 @@ replace = '''                     yeye_state_name(s), "", "");'''
 id = "eye-143"
 name = "the newest slot's reader looks before its clock read"
 test = "eye"
-why = "v0.12.1: a frame thread stalled between a look at a write in progress and the clock read after it gave up on a write that ended in the stall."
+why = "A frame thread stalled between a look at a write in progress and the clock read after it gave up on a write that ended in the stall."
 find = '''        if ((tries & 63u) == 0) {
             int64_t t;
             YEYE__NEWEST_STALL();
@@ -3776,7 +3776,7 @@ replace = '''        s1 = yeye__ld(&e->nseq);
 id = "eye-144"
 name = "SILENT from the clock read after the read"
 test = "eye"
-why = "v0.12.1: a reader stalled after an empty read, while the tracker sent, made a sending tracker LOST."
+why = "A reader stalled after an empty read, while the tracker sent, made a sending tracker LOST."
 find = '''        if (t_look - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }'''
 replace = '''        if (t - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }'''
 
@@ -3784,7 +3784,7 @@ replace = '''        if (t - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SI
 id = "cam-166"
 name = "the webcam reader's stall without a look at the feed count after its clock"
 test = "cam_unit"
-why = "v0.12.1: a reader stalled between its look at the feed count and its clock read counted a stall, with a stall text, while the caller fed frames (v0.12.0's order)."
+why = "A reader stalled between its look at the feed count and its clock read counts a stall, with a stall text, while the caller feeds frames."
 find = '''        fed = yeye__ld(&b->fed);
         if (fed != b->seen_fed) {
             fed_moved = 1;
@@ -3796,7 +3796,7 @@ replace = '''        (void)0;'''
 id = "cam-167"
 name = "the webcam reader times a moved feed count by a clock read before its look"
 test = "cam_unit"
-why = "v0.12.1 review: the clock, then the look at fed, with the moved count timed by that clock: a reader stalled between the two while frames came put them at the old time, and the next step counted a stall."
+why = "The clock, then the look at fed, with the moved count timed by that clock: a reader stalled between the two while frames came puts them at the old time, and the next step counts a stall."
 find = '''    uint32_t head = yeye__ld(&b->r_head), fed = yeye__ld(&b->fed);
     int64_t now = yeye__now(e);'''
 replace = '''    uint32_t head = yeye__ld(&b->r_head), fed;
@@ -3807,7 +3807,7 @@ replace = '''    uint32_t head = yeye__ld(&b->r_head), fed;
 id = "pupil-57"
 name = "Core SILENT at the clock read, with no look after it"
 test = "pupil"
-why = "v0.12.1: a reader stalled between an empty read and its clock read called a sending Capture silent: LOST."
+why = "A reader stalled between an empty read and its clock read called a sending Capture silent: LOST."
 find = '''            rc = yeye__pl_zconn_next(&c->sub, 0, "XPUB|PUB", NULL);
             if (rc == YEYE__PL_E_TIMEOUT) return YEYE__PL_E_SILENT;'''
 replace = '''            return YEYE__PL_E_SILENT;'''
@@ -3816,7 +3816,7 @@ replace = '''            return YEYE__PL_E_SILENT;'''
 id = "pupil-58"
 name = "Neon SILENT at the clock read, with no look after it"
 test = "pupil"
-why = "v0.12.1: a reader stalled between a look (empty, or RTCP or eye events only) and its clock read called a sending phone silent: LOST."
+why = "A reader stalled between a look (empty, or RTCP or eye events only) and its clock read called a sending phone silent: LOST."
 find = '''        if (n->silence_ns > 0 && YEYE__PL_NOW() - n->gaze.last_rx_ns > n->silence_ns) {
             quiet = 1;
             quiet_rx = n->gaze.last_rx_ns;
@@ -3828,7 +3828,7 @@ replace = '''        if (n->silence_ns > 0 && YEYE__PL_NOW() - n->gaze.last_rx_n
 id = "pupil-59"
 name = "a send gives up at the clock read, with no send after it"
 test = "pupil"
-why = "v0.12.1: a sender stalled between a full buffer and its clock read gave up on a buffer that drained in the stall: a request, an annotation or a keepalive lost."
+why = "A sender stalled between a full buffer and its clock read gave up on a buffer that drained in the stall: a request, an annotation or a keepalive lost."
 find = '''            if (left <= 0) {
                 if (late) return YEYE__PL_E_TIMEOUT;
                 late = 1;
@@ -3840,7 +3840,7 @@ replace = '''            if (left <= 0) return YEYE__PL_E_TIMEOUT;'''
 id = "pupil-60"
 name = "the ZMTP handshake gives up at the clock read, with no read after it"
 test = "pupil"
-why = "v0.12.1: a connect stalled between a read and its clock read gave up on a READY that came in the stall: a failed try."
+why = "A connect stalled between a read and its clock read gave up on a READY that came in the stall: a failed try."
 find = '''            int64_t left = end - YEYE__PL_REAL();
             int got;
             if (left <= 0) {
@@ -3858,7 +3858,7 @@ replace = '''            int64_t left = end - YEYE__PL_REAL();
 id = "pupil-61"
 name = "an HTTP call gives up at the clock read, with no read after it"
 test = "pupil"
-why = "v0.12.1: a caller stalled between its send or a read and its clock read gave up on a reply that came in the stall: a mark or a status lost."
+why = "A caller stalled between its send or a read and its clock read gave up on a reply that came in the stall: a mark or a status lost."
 find = '''            if (late) { rc = YEYE__PL_E_TIMEOUT; break; }
             late = 1;
             left = 0;'''
@@ -3869,7 +3869,7 @@ replace = '''            rc = YEYE__PL_E_TIMEOUT;
 id = "pupil-62"
 name = "an RTSP request gives up at the clock read, with no read after it"
 test = "pupil"
-why = "v0.12.1: a connect stalled between its send or a read and its clock read gave up on a reply that came in the stall: a failed try."
+why = "A connect stalled between its send or a read and its clock read gave up on a reply that came in the stall: a failed try."
 find = '''            if (left <= 0) {
                 if (late) return YEYE__PL_E_TIMEOUT;
                 late = 1;
@@ -3885,7 +3885,7 @@ replace = '''            if (left <= 0) return YEYE__PL_E_TIMEOUT;
 id = "eye-145"
 name = "the newest slot's reader goes on after a late look that met a write"
 test = "eye"
-why = "v0.12.1 review: a late look that saw the count change during the copy must give up; going on, a reader beside a writer that keeps writing spins with no bound."
+why = "A late look that saw the count change during the copy must give up; going on, a reader beside a writer that keeps writing spins with no bound."
 find = '''        if (s1 != s2) { if (late) return false; continue; }'''
 replace = '''        if (s1 != s2) { if (late) {} continue; }'''
 
@@ -3893,7 +3893,7 @@ replace = '''        if (s1 != s2) { if (late) {} continue; }'''
 id = "pupil-63"
 name = "Neon SILENT after the look that follows the clock, though gaze arrived in it"
 test = "pupil"
-why = "v0.12.1 review: a gaze packet that gives no sample (a duplicate) still shows the phone sends; SILENT then made it LOST."
+why = "A gaze packet that gives no sample (a duplicate) still shows the phone sends; SILENT would make it LOST."
 find = '''        if (quiet && n->gaze.last_rx_ns == quiet_rx) return YEYE__PL_E_SILENT;'''
 replace = '''        if (quiet) return YEYE__PL_E_SILENT;'''
 
@@ -3901,7 +3901,7 @@ replace = '''        if (quiet) return YEYE__PL_E_SILENT;'''
 id = "pupil-64"
 name = "Neon's look after the silent clock waits out the poll's timeout"
 test = "pupil"
-why = "v0.12.1 review: the look that decides SILENT does not wait. The reader polls with timeout 0, where it waits 0 either way, so this only matters to a caller with a timeout."
+why = "The look that decides SILENT does not wait. The reader polls with timeout 0, where it waits 0 either way, so this only matters to a caller with a timeout."
 find = '''        if (left < 0 || quiet) left = 0;'''
 replace = '''        if (left < 0) left = 0;'''
 
@@ -3909,7 +3909,7 @@ replace = '''        if (left < 0) left = 0;'''
 id = "cam-168"
 name = "the webcam reader times the second look's feed by the clock before it"
 test = "cam_unit"
-why = "v0.12.1 review: the feed the second look sees came after the first clock read; timed by it, a reader stalled between the two put the feed at the old time, and the next step counted a stall (cam-167's bug on the second look)."
+why = "The feed the second look sees came after the first clock read; timed by it, a reader stalled between the two puts the feed at the old time, and the next step counts a stall (cam-167's fault on the second look)."
 find = '''            fed_moved = 1;
             now = yeye__now(e);'''
 replace = '''            fed_moved = 1;'''
@@ -3918,7 +3918,7 @@ replace = '''            fed_moved = 1;'''
 id = "eye-146"
 name = "a clamped sample stamped 30 ms after its arrival"
 test = "eye"
-why = "v0.12.1 review: the clamp test's 250 ms bound (a 500 ms bias, for loaded runners) let a clamp that lands 30 to 100 ms late live; the median of the clamped samples' error catches it."
+why = "The clamp test's 250 ms bound (a 500 ms bias, for loaded runners) lets a clamp that lands 30 to 100 ms late live; the median of the clamped samples' error catches it."
 find = '''    if (t > t_read) { t = t_read; e->st.clamped++; }'''
 replace = '''    if (t > t_read) { t = t_read + YRT_MS(30); e->st.clamped++; }'''
 
@@ -3926,7 +3926,7 @@ replace = '''    if (t > t_read) { t = t_read + YRT_MS(30); e->st.clamped++; }''
 id = "eye-147"
 name = "every retry 60 ms late"
 test = "eye"
-why = "v0.12.1 review: each retry gap's 90 ms bound (for loaded runners) let a constant delay live. From v0.12.3 connect_schedule times the retries on a clock the test moves, each gap within 1 ms of its back-off, and kills it."
+why = "A 90 ms bound on each retry gap (for loaded runners) lets a constant delay live. connect_schedule times the retries on a clock the test moves, each gap within 1 ms of its back-off, and kills it."
 find = '''    return yeye__after(yeye__now(e), d);
 }'''
 replace = '''    return yeye__after(yeye__now(e), d + YRT_MS(60));
@@ -3938,7 +3938,7 @@ replace = '''    return yeye__after(yeye__now(e), d + YRT_MS(60));
 id = "pupil-65"
 name = "the socket wait gives poll() a socket once per slot"
 test = "pupil"
-why = "v0.12.2: macOS's poll() runs on kqueue and gives revents to the last entry of a socket only; Neon over TCP, its connection in three slots, read none of its packets (SILENT, then LOST). The test's poll emulates that rule on every platform."
+why = "macOS's poll() runs on kqueue and gives revents to the last entry of a socket only; Neon over TCP, its connection in three slots, read none of its packets (SILENT, then LOST). The test's poll emulates that rule on every platform."
 find = '''        for (j = 0; j < k && pf[j].fd != fds[i]; j++) {}'''
 replace = '''        j = k;'''
 
@@ -3948,7 +3948,7 @@ replace = '''        j = k;'''
 id = "eye-148"
 name = "the connect's command wait looks, then reads its clocks"
 test = "eye"
-why = "v0.12.3: v0.10.0 put the clocks first, with no test. A helper stalled between a look that found no answer and a clock read past the end gave up on an answer that came in the stall (test_cmd_wait_order)."
+why = "Clocks first: a helper stalled between a look that found no answer and a clock read past the end gives up on an answer that came in the stall (test_cmd_wait_order)."
 find = '''        int late = yeye__now(e) >= end || yrt_real_ns() >= real_end;
         int rc = read ? be->var_poll(e, reply, cap) : be->command_poll(e, reply, cap);'''
 replace = '''        int rc = read ? be->var_poll(e, reply, cap) : be->command_poll(e, reply, cap);
@@ -3958,7 +3958,7 @@ replace = '''        int rc = read ? be->var_poll(e, reply, cap) : be->command_p
 id = "cam-169"
 name = "the webcam's wait for the last target's frames ends at the clock alone"
 test = "cam_unit"
-why = "v0.12.3: the reader's read of the results comes before the poll's clock read. A reader stalled between the two ended the wait without the frames the worker put in the ring in the stall: the last target had no rows (unit_cal_wait_order)."
+why = "The reader's read of the results comes before the poll's clock read. A reader stalled between the two ended the wait without the frames the worker put in the ring in the stall: the last target had no rows (unit_cal_wait_order)."
 find = '''        } else if (now >= p->wait_until) {
             /* past the end, one more look: results in the ring came before
              * the clock read, and the next step's read takes them first. A
@@ -3975,6 +3975,6 @@ replace = '''        } else if (now >= p->wait_until) {
 id = "cam-170"
 name = "the webcam's wait looks again at every poll past its end"
 test = "cam_unit"
-why = "v0.12.3: one more look, not one per poll: a worker that puts a result in the ring between each read and poll would hold the procedure in phase 2 (unit_cal_wait_order, round 3)."
+why = "One more look, not one per poll: a worker that puts a result in the ring between each read and poll would hold the procedure in phase 2 (unit_cal_wait_order)."
 find = '''            if (!p->late && yeye__ld(&b->r_head) != b->r_tail) p->late = 1;'''
 replace = '''            if (yeye__ld(&b->r_head) != b->r_tail) p->late = 1;'''

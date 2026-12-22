@@ -110,7 +110,7 @@ id = "v2-10"
 name = "a frame's hits run once"
 test = "player"
 expect = "survived"
-note = "Equivalent since player 0.8.0: v2_timed_to() and pl_v2_frame_timed() take an arm's hit at once, so one round of hits and timed exits settles a frame; the later rounds stay as a guard. Killed by t_v2_rule5b before."
+note = "Equivalent: v2_timed_to() and pl_v2_frame_timed() take an arm's hit at once, so one round of hits and timed exits settles a frame; the later rounds stay as a guard."
 why = "Rule 5: a hit that starts a state lands on its frame; the loop runs again (F26's named stop)."
 find = '''            if (++guard > 64) { pl_fail(p, "template '%s': a frame's hits never settle", v->def->name); return -1; }'''
 replace = '''            if (++guard > 1) break;'''
@@ -127,7 +127,7 @@ replace = '''YSIG_ENTRY_ARM'''
 id = "v2-12"
 name = "the response's implicit exit makes a state one with exits"
 test = "player"
-why = "Reading F34 (rv1 in t_v2_review2): a fix state then stim, a key response, no author exits."
+why = "Reading F34: a fix state then stim, a key response, no author exits (rv1 in t_v2_review2)."
 find = '''        else if (st && (st->n_exits > 0 || n_sh > 0)) r->next = -2;'''
 replace = '''        else if (st && (st->n_exits > 0 || n_sh > 0 || resp_end)) r->next = -2;'''
 
@@ -135,7 +135,7 @@ replace = '''        else if (st && (st->n_exits > 0 || n_sh > 0 || resp_end)) r
 id = "v2-13"
 name = "a column's role node made after the graph opens"
 test = "player"
-why = "Review item 2 (rv2): the node aliased an adapter's, or the graph had none."
+why = "Made after the graph opens, the node aliases an adapter's, or the graph has none (rv2)."
 find = '''        for (k = 0; k < t->n_columns; k++) if (v2_column_nodes(p, v, t->columns[k].value) < 0) return -1;'''
 replace = ''''''
 
@@ -143,7 +143,7 @@ replace = ''''''
 id = "v2-14"
 name = "an events template's after not built"
 test = "player"
-why = "Review item 3 (rv3): 2.5's after, kept by part 3."
+why = "2.5's after, kept by part 3 (rv3)."
 find = '''    v->after_built = true;
     return pl_after_build(p, start);'''
 replace = '''    v->after_built = true;
@@ -153,7 +153,7 @@ replace = '''    v->after_built = true;
 id = "v2-15"
 name = "after_s counts from the until part"
 test = "player"
-why = "Review item 4 (F3, rv4)."
+why = "after_s counts from the state's entry, not from the until part (F3, rv4)."
 find = '''    int64_t t = (x->part ? v->entry_onset : v->visit_onset) + a;'''
 replace = '''    int64_t t = v->entry_onset + a;'''
 
@@ -161,7 +161,7 @@ replace = '''    int64_t t = v->entry_onset + a;'''
 id = "v2-16"
 name = "a recenter first step does not defer the arm"
 test = "player"
-why = "Review item 5 (3.12, rv5)."
+why = "3.12: a recenter first step defers the arm (rv5)."
 find = '''            if (st->n_steps > 0 && st->steps[0].op == YEXP_RECENTER && !(v->trial_entry && r->def == 0)) {'''
 replace = '''            if (0) {'''
 
@@ -169,7 +169,7 @@ replace = '''            if (0) {'''
 id = "v2-17"
 name = "the steps' last flag is not applied at their end"
 test = "player"
-why = "Review item 6 (3.12, rv6)."
+why = "3.12: the steps' last flag applies at their end (rv6)."
 find = '''        if ((e->code - PL_MARK_FLAG) / 2 < v->def->n_flags) v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;'''
 replace = ''''''
 
@@ -177,7 +177,7 @@ replace = ''''''
 id = "v2-18"
 name = "a head recenter of the first state is skipped on every visit"
 test = "player"
-why = "Review item 9 (rv9): only the trial's first visit skips it."
+why = "Only the trial's first visit skips it (rv9)."
 find = '''        if (v->trial_entry && v->def->states && v2_head_recenter(&v->def->states[0], s)) return c;'''
 replace = '''        if (v->def->states && v2_head_recenter(&v->def->states[0], s)) return c;'''
 
@@ -185,7 +185,7 @@ replace = '''        if (v->def->states && v2_head_recenter(&v->def->states[0], 
 id = "v2-19"
 name = "outcome correct with no key_answer gives 0"
 test = "player"
-why = "Review item 10 (mut_test.c case_v2_outcome): the choice's index, as 2.5."
+why = "The choice's index, as 2.5 (mut_test.c case_v2_outcome)."
 find = '''            *outcome_val = p->env.has_correct ? (p->env.correct ? 1 : 0) : choice >= 0 ? choice : 0;'''
 replace = '''            *outcome_val = p->env.has_correct ? (p->env.correct ? 1 : 0) : 0;'''
 
@@ -193,7 +193,7 @@ replace = '''            *outcome_val = p->env.has_correct ? (p->env.correct ? 1
 id = "v2-20"
 name = "rule 8 takes only the current part's events and no tween"
 test = "player"
-why = "Review item 11 (rv11): a tween of an earlier part runs on."
+why = "A tween of an earlier part runs on (rv11)."
 find = '''            if (v2_tweens_stop(p, v, t) < 0) return -1;'''
 replace = ''''''
 
@@ -201,7 +201,7 @@ replace = ''''''
 id = "v2-21"
 name = "a row's time cells keep the planned onsets"
 test = "player"
-why = "Review item 12 (rv12, --test-record-late)."
+why = "A row's time cells hold the measured onsets (rv12, --test-record-late)."
 find = '''        for (i = 0; i < p->n_stims; i++) if (v->stim_frame[i] == rec->index) { v->stim_recf[i] = rec->index; v->stim_rec[i] = on; }'''
 replace = ''''''
 
@@ -209,7 +209,7 @@ replace = ''''''
 id = "v2-22"
 name = "frame rows past the next trial's start written with t_s empty"
 test = "player"
-why = "Review item 13 (rv13, --test-record-delay)."
+why = "Frame rows past the next trial's start keep their t_s (rv13, --test-record-delay)."
 find = '''        fr->flags |= V2_FR_AT_PLANNED;
         S->fpend[m++] = *fr;'''
 replace = '''        fr->flags |= V2_FR_AT_PLANNED;
@@ -220,7 +220,7 @@ replace = '''        fr->flags |= V2_FR_AT_PLANNED;
 id = "v2-23"
 name = "a sample time past int64 ns accepted"
 test = "player"
-why = "Review item 14 (rv14)."
+why = "A sample time past int64 ns must be refused (rv14)."
 find = '''        if (!(t <= V2_SAMPLE_MAX_S) || !(fabs(x) <= V2_SAMPLE_MAX_V) || !(fabs(y) <= V2_SAMPLE_MAX_V)) {   /* a NaN fails <=; no isfinite(), whose MinGW-w64 macro fails -Wfloat-conversion */'''
 replace = '''        if (!(fabs(x) <= V2_SAMPLE_MAX_V) || !(fabs(y) <= V2_SAMPLE_MAX_V)) {'''
 
@@ -228,7 +228,7 @@ replace = '''        if (!(fabs(x) <= V2_SAMPLE_MAX_V) || !(fabs(y) <= V2_SAMPLE
 id = "v2-24"
 name = "a --sim-gain for no signal role ignored"
 test = "player"
-why = "Review item 14 (rv14)."
+why = "A --sim-gain that names no signal role must be refused (rv14)."
 find = '''        if (!yexp_sigrole_get(p->def, p->args.gains[i].name)) {'''
 replace = '''        if (0) {'''
 
@@ -236,7 +236,7 @@ replace = '''        if (0) {'''
 id = "v2-25"
 name = "an events template's after waits only for a landed from"
 test = "player"
-why = "Re-review B (t_v2_review3): from as the events' last step lands after their end."
+why = "from as the events' last step lands after their end (t_v2_review3)."
 find = '''    if (v->def->response && p->responding && !v->resp_done && (p->from_landed || v->from_pending)) return 0;'''
 replace = '''    if (v->def->response && p->responding && !v->resp_done && p->from_landed) return 0;'''
 
@@ -244,7 +244,7 @@ replace = '''    if (v->def->response && p->responding && !v->resp_done && p->fr
 id = "v2-26"
 name = "an until after a recenter arms before the recenter lands"
 test = "player"
-why = "Re-review D (3.12)."
+why = "3.12: an until after a recenter arms when the recenter lands."
 find = '''            if (rid >= 0) { v->arm_wait = rs; v->arm_wait_id = rid; }'''
 replace = '''            if (0) { v->arm_wait = rs; v->arm_wait_id = rid; }'''
 
@@ -252,7 +252,7 @@ replace = '''            if (0) { v->arm_wait = rs; v->arm_wait_id = rid; }'''
 id = "v2-27"
 name = "an exit removes events due by its time"
 test = "player"
-why = "Re-review E: the off and the flag due by a timed exit in the same frame."
+why = "The off and the flag due by a timed exit in the same frame."
 find = '''                        v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
                     continue;
                 }
@@ -265,7 +265,7 @@ replace = '''                        v->flags[(e->code - PL_MARK_FLAG) / 2] = ((
 id = "v2-28"
 name = "a flag due by an exit's time is not applied before the next state"
 test = "player"
-why = "Re-review E (flag_same_frame, flag_at_entry)."
+why = "A flag due by an exit's time applies before the next state (flag_same_frame, flag_at_entry)."
 find = '''                    if (e->kind == YTL_MARK && e->code >= PL_MARK_FLAG && e->code < PL_MARK_FLAG + 2 * 4096 && (e->code - PL_MARK_FLAG) / 2 < v->def->n_flags)
                         v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;'''
 replace = ''''''
@@ -274,7 +274,7 @@ replace = ''''''
 id = "v2-29"
 name = "an events template's part change removes and stops"
 test = "player"
-why = "Re-review F: version 1's to runs on into after."
+why = "Version 1's to runs on into after."
 find = '''        if (!stays && v->def->states) {'''
 replace = '''        if (!stays) {'''
 
@@ -282,7 +282,7 @@ replace = '''        if (!stays) {'''
 id = "v2-30"
 name = "the waiting frame rows sized for 2 frames a trace"
 test = "player"
-why = "Re-review G (9 traces, --test-record-delay 8)."
+why = "9 traces, --test-record-delay 8."
 find = '''        S->cap_fpend = (S->cap_fpend > 0 ? S->cap_fpend : 1) * (V2_FRAME_WAIT(p) + (int)wb);'''
 replace = '''        S->cap_fpend = (S->cap_fpend > 0 ? S->cap_fpend : 1) * 2;'''
 
@@ -290,7 +290,7 @@ replace = '''        S->cap_fpend = (S->cap_fpend > 0 ? S->cap_fpend : 1) * 2;''
 id = "v2-31"
 name = "a set after a tween of one property not refused"
 test = "player"
-why = "Re-review I (reading F36): it aborted at the state's entry."
+why = "Reading F36: a set after a tween of one property is refused; unrefused, it aborts at the state's entry."
 find = '''        if (v2_mix_find(all[i], n_all[i], all, n_all, lists, &stim, &prop)) {'''
 replace = '''        if (0) {'''
 
@@ -298,7 +298,7 @@ replace = '''        if (0) {'''
 id = "v2-32"
 name = "a tween after a stopped one starts from the old track"
 test = "player"
-why = "Re-review I: from the frozen value."
+why = "From the frozen value."
 find = '''                        if (!ops[k].tween.from_set) { ops[k].tween.from = v->frz[j].v; ops[k].tween.from_set = true; }'''
 replace = ''''''
 
@@ -306,7 +306,7 @@ replace = ''''''
 id = "v2-33"
 name = "a sample's x and y not bounded"
 test = "player"
-why = "Review item 14 (rv14 hugeval, inf)."
+why = "A sample's x and y are bounded (rv14 hugeval, inf)."
 find = '''        if (!(t <= V2_SAMPLE_MAX_S) || !(fabs(x) <= V2_SAMPLE_MAX_V) || !(fabs(y) <= V2_SAMPLE_MAX_V)) {   /* a NaN fails <=; no isfinite(), whose MinGW-w64 macro fails -Wfloat-conversion */'''
 replace = '''        if (!(t <= V2_SAMPLE_MAX_S)) {'''
 
@@ -314,7 +314,7 @@ replace = '''        if (!(t <= V2_SAMPLE_MAX_S)) {'''
 id = "v2-34"
 name = "--samples with no signal role ignored"
 test = "player"
-why = "Review item 14 (rv14_v1_samples)."
+why = "--samples with no signal role is refused (rv14_v1_samples)."
 find = '''    if (p->args.samples_path && p->def->n_sigroles == 0) {'''
 replace = '''    if (0) {'''
 
@@ -332,7 +332,7 @@ replace = '''        } else if (0) {'''
 id = "v2-36"
 name = "the deadline takes no response exit"
 test = "player"
-why = "F34 (2), decided 2026-11-12 (t_v2_f34 own_resp_exit silent)."
+why = "F34 (2): the deadline takes the response's exit (t_v2_f34 own_resp_exit silent)."
 find = '''    if (v->resp_ended) return 0;   /* the trial's end asks again */'''
 replace = '''    if (v->resp_ended || !responded) return 0;'''
 
@@ -375,7 +375,7 @@ id = "v2-41"
 name = "the internal guard on changes at one time removed"
 test = "player"
 expect = "survived"
-note = "A guard: experiment.h 0.5.0 refuses at load every cycle of states with no SURE wait (F26, an SCC pass), and a hit is taken once, so one time's changes are bounded by the template and no loaded file reaches the guard."
+note = "A guard: ysp/experiment.h refuses at load every cycle of states with no SURE wait (F26, an SCC pass), and a hit is taken once, so one time's changes are bounded by the template and no loaded file reaches the guard."
 why = "F26."
 find = '''        if (++v->n_take > v->take_cap) {'''
 replace = '''        if (0) {'''
@@ -384,7 +384,7 @@ replace = '''        if (0) {'''
 id = "v2-42"
 name = "a signal choice's arm drops the trial's window"
 test = "player"
-why = "Third re-review 1 (t_v2_review4 rv4_1): yrsp_arm() sets the desc's window again."
+why = "yrsp_arm() sets the desc's window again (t_v2_review4 rv4_1)."
 find = '''        if (had_onset) c->record_in = rec_in;
     }
     yrsp_set_window(c, v->resp_minrt, v->resp_dur);'''
@@ -395,7 +395,7 @@ replace = '''        if (had_onset) c->record_in = rec_in;
 id = "v2-43"
 name = "a count does not hold the end"
 test = "player"
-why = "Third re-review 2 (rv4_2_maxr_v2)."
+why = "A count holds the end (rv4_2_maxr_v2)."
 find = '''                (v->def->response->ends_trial || v->resp_dur > 0 || v->def->response->max_responses > 0)) {'''
 replace = '''                (v->def->response->ends_trial || v->resp_dur > 0)) {'''
 
@@ -403,7 +403,7 @@ replace = '''                (v->def->response->ends_trial || v->resp_dur > 0)) 
 id = "v2-44"
 name = "the response ends at the window's end, not at the entry that ended it"
 test = "player"
-why = "Final review 6 (rv5_n4_1, rv5_release): the press or the release."
+why = "The response ends at the press or the release that ended it (rv5_n4_1, rv5_release)."
 find = '''        if (e[i].flags & YRSP_E_ENDED) {'''
 replace = '''        if (0) {'''
 
@@ -419,7 +419,7 @@ replace = '''                if (v2_anchor(p) + e->time_ns <= t) {'''
 id = "v2-46"
 name = "a variable stay_s of 0 arms"
 test = "player"
-why = "Third re-review 6 (rv4_6 z_s): 3.7 entry now for a hold of 0."
+why = "3.7: entry now for a hold of 0 (rv4_6 z_s)."
 find = '''    if (how == P_ENTRY) *out = (*out < 0.5e-9 && *out > -0.5e-9) ? YSIG_ENTRY_NOW : YSIG_ENTRY_ARM;'''
 replace = '''    if (how == P_ENTRY) *out = YSIG_ENTRY_ARM;'''
 
@@ -427,7 +427,7 @@ replace = '''    if (how == P_ENTRY) *out = YSIG_ENTRY_ARM;'''
 id = "v2-47"
 name = "version 2 skips F37's run-time check"
 test = "player"
-why = "Final review 7 (rv5_f37_sess_v2): a session's duration_s of 0."
+why = "A session's duration_s of 0 (rv5_f37_sess_v2)."
 find = '''        if (pl_window_check(p, v->def, dur, minrt) < 0) return -1;'''
 replace = ''''''
 
@@ -435,7 +435,7 @@ replace = ''''''
 id = "v2-48"
 name = "a response's end before an after_s exit listed first at its time"
 test = "player"
-why = "Third re-review 10 (rv4_10_after_then_rsp; rule 4's list order)."
+why = "Rule 4's list order (rv4_10_after_then_rsp)."
 find = '''                if (v2_after_t(v, e, a) == t) {'''
 replace = '''                    if (0) {'''
 
@@ -443,7 +443,7 @@ replace = '''                    if (0) {'''
 id = "v2-49"
 name = "more stream names than the data set holds"
 test = "player"
-why = "Third re-review 11 (rvG_too_many, 17 trace names)."
+why = "17 trace names (rvG_too_many)."
 find = '''        if (names > YDS_MAX_STREAMS) {'''
 replace = '''        if (0) {'''
 
@@ -451,7 +451,7 @@ replace = '''        if (0) {'''
 id = "v2-50"
 name = "the internal guard a fixed 64"
 test = "player"
-why = "Final review F26 (rv5_n6_hit, rv5_n6_until): 70 states at one time run."
+why = "F26: 70 states at one time run (rv5_n6_hit, rv5_n6_until)."
 find = '''            v->take_cap = v->n_rs + 8;'''
 replace = '''            v->take_cap = 56;'''
 
@@ -459,7 +459,7 @@ replace = '''            v->take_cap = 56;'''
 id = "v2-51"
 name = "the N-th press's end at the first press"
 test = "player"
-why = "Final review 6 (rv5_n4_2): max_responses 2 ends at the second crossing."
+why = "max_responses 2 ends at the second crossing (rv5_n4_2)."
 find = '''            return e[i].t;
         }'''
 replace = '''            return r->t_response;
@@ -469,7 +469,7 @@ replace = '''            return r->t_response;
 id = "v2-52"
 name = "the release not the end"
 test = "player"
-why = "Final review 6 (rv5_release): wait_for_key_release ends the response at the release."
+why = "wait_for_key_release ends the response at the release (rv5_release)."
 find = '''            if (rd->wait_for_key_release && (e[i].flags & YRSP_E_RELEASED) && !(e[i].flags & YRSP_E_CROSSING)) return e[i].t_release;'''
 replace = ''''''
 
@@ -485,7 +485,7 @@ replace = '''    return f->onset;'''
 id = "v2-54"
 name = "the response's end not in the hits' order"
 test = "player"
-why = "Final review 8 (rv5_n10_tie_rsp_first): at one time the list order."
+why = "At one time the list order (rv5_n10_tie_rsp_first)."
 find = '''                } else if (x->kind == X_RESPONSE && v->resp_tie_t != INT64_MIN && !v->resp_taken && v->resp_tie_t <= tmax) {'''
 replace = '''                } else if (0) {'''
 
@@ -493,7 +493,7 @@ replace = '''                } else if (0) {'''
 id = "v2-55"
 name = "the samples after the response's end fed first"
 test = "player"
-why = "Final review 8: the hits after the end wait (rv5_n10_*)."
+why = "The hits after the end wait (rv5_n10_*)."
 find = '''        int rc = v2_feed(p, f, t);'''
 replace = '''        int rc = v2_feed(p, f, INT64_MAX);'''
 
@@ -501,7 +501,7 @@ replace = '''        int rc = v2_feed(p, f, INT64_MAX);'''
 id = "v2-56"
 name = "the response's end taken twice"
 test = "player"
-why = "Final review 1 (rv5_once): one state takes it."
+why = "One state takes it (rv5_once)."
 find = '''                v->resp_taken = true;
                 if (v2_take_resp(p, v, best, bt, f, v->resp_tie_responded) < 0) return -1;'''
 replace = '''                if (v2_take_resp(p, v, best, bt, f, v->resp_tie_responded) < 0) return -1;'''
@@ -510,7 +510,7 @@ replace = '''                if (v2_take_resp(p, v, best, bt, f, v->resp_tie_res
 id = "v2-57"
 name = "a step end at the response's time after it"
 test = "player"
-why = "Final review 1 (rv5_n2_stepend_tie): the next state hears the end."
+why = "The next state hears the end (rv5_n2_stepend_tie)."
 find = '''        if (v->steps_pending && v->steps_end <= t) {'''
 replace = '''        if (0) {'''
 
@@ -518,7 +518,7 @@ replace = '''        if (0) {'''
 id = "v2-58"
 name = "the timed exits not run up to the response's end"
 test = "player"
-why = "Final review 1 (rv5_n2_after_tie_via_empty)."
+why = "The timed exits run up to the response's end (rv5_n2_after_tie_via_empty)."
 find = '''        if (v2_timed_to(p, v, f, t) < 0) return -1;
         if (v->resp_taken || v->cur < 0) return 0;
         if (v->steps_pending'''
@@ -529,7 +529,7 @@ replace = '''        if (v->resp_taken || v->cur < 0) return 0;
 id = "v2-59"
 name = "a pressed response's exit scored timeout"
 test = "player"
-why = "Final review 7: a press is never timeout."
+why = "A press is never timeout."
 find = '''    if (!responded && !x.outcome && !x.outcome_text) x.outcome_text = "timeout";'''
 replace = '''    if (!x.outcome && !x.outcome_text) x.outcome_text = "timeout";'''
 
@@ -546,7 +546,7 @@ id = "v2-61"
 name = "an arm's hit not drained before the evaluate"
 test = "player"
 expect = "survived"
-note = "Equivalent since player 0.10.0: v2_timed_to() ends each pass with ysig_settle() at the onset and v2_hits(), which drains an arm's hit too. Killed by vm_arm_after and vm_arm_response before."
+note = "Equivalent: v2_timed_to() ends each pass with ysig_settle() at the onset and v2_hits(), which drains an arm's hit too."
 why = "Model item 2 (vm_arm_after, vm_arm_response): F38."
 find = '''     * and the state's steps at that time do not land */
     return v->has_graph ? v2_hits(p, v, f) : 0;'''
@@ -625,7 +625,7 @@ replace = '''        if (recount && !p->from_landed) v->from_pending = false;
 id = "v2-73"
 name = "no window: an arm in the past tests the newest value"
 test = "player"
-why = "sig.h 0.6.0 (vm_refound): 3.11 rule 2."
+why = "3.11 rule 2 (vm_refound)."
 find = '''            d->catchup_frames = V2_WINDOW_CKS;'''
 replace = '''            d->catchup_frames = 0;'''
 
@@ -634,7 +634,7 @@ id = "v2-74"
 name = "no settle before a response's end"
 test = "player"
 expect = "survived"
-note = "Equivalent since the check round (2026-11-14): v2_resp_states() next runs v2_timed_to() with the response offered, which with the trial running settles at the response's time (not after the onset) and drains the hits before it takes anything, and its early return on a false ytl_window() is unreachable there, since the player never stops or pauses PL_BASE_TRIAL (anchored at each trial's start, before any response) and base times saturate only past 2^62 ns. Kept as a guard against a change to v2_timed_to()."
+note = "Equivalent: v2_resp_states() next runs v2_timed_to() with the response offered, which with the trial running settles at the response's time (not after the onset) and drains the hits before it takes anything, and its early return on a false ytl_window() is unreachable there, since the player never stops or pauses PL_BASE_TRIAL (anchored at each trial's start, before any response) and base times saturate only past 2^62 ns. Kept as a guard against a change to v2_timed_to()."
 why = "Rule 4 (vm_settle): a hold met before a response's end."
 find = '''            if (ysig_settle(&v->g, t) == 0) rc = v2_hits(p, v, f);'''
 replace = ''''''
@@ -651,7 +651,7 @@ replace = ''''''
 id = "v2-76"
 name = "no stop when a past arm changes what was taken or written"
 test = "player"
-why = "sig.h 0.6.0's arm_hits_retracted, arm_rows_stale, arm_derived_stale: never silent."
+why = "ysp/sig.h's arm_hits_retracted, arm_rows_stale, arm_derived_stale: never silent."
 find = '''    if (!S || bad == S->bad_seen) return 0;'''
 replace = '''    if (!S || bad == S->bad_seen || 1) return 0;'''
 
@@ -691,7 +691,7 @@ replace = '''            if (h[i].t <= v->arm_t[h[i].node]) hg[i]--;'''
 id = "v2-81"
 name = "a timed exit before its state's entry not clamped"
 test = "player"
-why = "F41, decided 2026-11-13 (vm_after_clamp, vm_timeout_clamp)."
+why = "F41 (vm_after_clamp, vm_timeout_clamp)."
 find = '''    return t > e ? t : e;'''
 replace = '''    (void)e;
     return t;'''
@@ -708,7 +708,7 @@ replace = '''    int64_t e = v->cur < 0 || v->rs[v->cur].def < 0 ? v->entry_t : 
 id = "v2-83"
 name = "a late response's exit clamped to the visit's entry"
 test = "player"
-why = "F39 made precise 2026-11-13: the entry of the part that runs when the response is final (vm_resp_part_entry)."
+why = "F39: the entry of the part that runs when the response is final (vm_resp_part_entry)."
 find = '''                return v2_take_resp(p, v, e, t > v->entry_t ? t : v->entry_t, f, responded);'''
 replace = '''                return v2_take_resp(p, v, e, t > v->def_entry_t ? t : v->def_entry_t, f, responded);'''
 
@@ -815,7 +815,7 @@ replace = '''    c = 0;'''
 id = "v2-97"
 name = "the horizon ignores the role's lateness bound"
 test = "player"
-why = "0.12.0, C(r) = P - B(r): a hit later than P - B is not final (t_v2_n1_tie, the late cases)."
+why = "C(r) = P - B(r): a hit later than P - B is not final (t_v2_n1_tie, the late cases)."
 find = '''        if (!v->feeds || !v->feeds[r]) continue;
         c = S->poll - S->bnd[r];'''
 replace = '''        if (!v->feeds || !v->feeds[r]) continue;
@@ -857,7 +857,7 @@ also = [{ find = '''    g = S->poll < S->plim ? S->poll : S->plim;''', replace =
 id = "v2-101"
 name = "no template waits"
 test = "player"
-why = "0.12.0: a template with a late role that feeds a control or a movement waits for complete input (every late case)."
+why = "A template with a late role that feeds a control or a movement waits for complete input (every late case)."
 find = '''        if (v->feeds[r] && S->bnd[r] > 0) v->late = true;'''
 replace = '''        (void)0;'''
 
@@ -944,7 +944,7 @@ id = "v2-110"
 name = "the queues not sized for the held hits and events"
 test = "player"
 expect = "survived"
-note = "Not reached: every test graph's held hits and events fit the window's own log size (catchup_calls from the calls V2_WINDOW_HZ makes per role), so the larger M2 count never binds. A test with six movements of an 8 kHz hand, 200 ms late, and a 16 kHz control lost no event (2026-11-15): the derived events held were fewer than the per-sample count the size assumes; not looked into further. Open."
+note = "Not reached: every test graph's held hits and events fit the window's own log size (catchup_calls from the calls V2_WINDOW_HZ makes per role), so the larger M2 count never binds. A test with six movements of an 8 kHz hand, 200 ms late, and a 16 kHz control lost no event: the derived events held were fewer than the per-sample count the size assumes; not looked into further. Open."
 why = "M2: catchup_calls holds the hits and derived events max B plus a frame can make."
 find = '''        if (q > c) c = q;
 '''
@@ -967,7 +967,7 @@ name = "hits_lost and derived_lost stop the guard only while a bound is above 0"
 test = "player"
 expect = "survived"
 note = "Not reached, as v2-110 and v2-111: no test fills sig.h's queue at bound 0 either."
-why = "L5 (the final review, 2026-11-16): with the queues sized at every bound, a loss at bound 0 is a fault too."
+why = "L5: with the queues sized at every bound, a loss at bound 0 is a fault too."
 find = '''        c[13] += st.hits_lost;
         c[14] += st.derived_lost;'''
 replace = '''        if (S->bnd_max > 0) { c[13] += st.hits_lost; c[14] += st.derived_lost; }'''
@@ -1018,7 +1018,7 @@ replace = '''                    (void)0;'''
 id = "v2-116"
 name = "N1 and R5 (i) in a template that does not wait"
 test = "player"
-why = "R6: with every bound 0 a hit at or before a take's time that comes out later loses by rule 4, as 0.11.0 (t_v2_beyond_bound0; the harness, 500 Hz, seed 100619)."
+why = "R6: with every bound 0 a hit at or before a take's time that comes out later loses by rule 4 (t_v2_beyond_bound0; the harness, 500 Hz, seed 100619)."
 find = '''            if (!v->late) {
             } else if (h[i].t < v->g_used) {'''
 replace = '''            if (0) {
@@ -1130,7 +1130,7 @@ replace = ''') return 0;'''
 id = "v2-129"
 name = "a response's end does not wait for the horizon"
 test = "player"
-why = "0.12.0: the response's end is a candidate at its time, taken once the input is complete to it."
+why = "The response's end is a candidate at its time, taken once the input is complete to it."
 find = '''        if (t > v2_horizon(p, v)) {
             v->resp_pend = true;'''
 replace = '''        if (0) {
@@ -1156,7 +1156,7 @@ replace = '''            int64_t ga = INT64_MAX;'''
 id = "v2-132"
 name = "a state's controls disarmed at the input time"
 test = "player"
-why = "sig.h 0.7.0: ysig_disarm_at() at the exit's time; a plain disarm takes the input time and ends the next state's arms made earlier."
+why = "ysig_disarm_at() at the exit's time; a plain disarm takes the input time and ends the next state's arms made earlier."
 find = '''        if (!ysig_disarm_at(&v->g, node, t)) {'''
 replace = '''        if (!ysig_disarm(&v->g, node)) {'''
 
@@ -1255,7 +1255,7 @@ replace = '''    for (r = 0; r < 0; r++)
 id = "v2-144"
 name = "a removed mouse not seen"
 test = "real"
-why = "The role keeps a mouse that is gone, and the trial that waits on it never ends (the user's decision: a click binds another)."
+why = "The role keeps a mouse that is gone, and the trial that waits on it never ends (a click binds another mouse)."
 find = '''        if (!g->sg || g->any || g->dev != dev) continue;
         g->dev = 0;'''
 replace = '''        if (1) continue;
@@ -1285,7 +1285,7 @@ id = "v2-147"
 name = "the graph's poll is the onset in a real run"
 test = "real"
 expect = "survived"
-note = "No output shows it (2026-11-16): sig.h's late_poll count is not in session.json, and the time-alone nodes' views up to min(onset, poll) changed no column of the signals cases. Kept because sig.h's contract says so (ysig_frame_in.poll_ns: the poll's time)."
+note = "No output shows it: sig.h's late_poll count is not in session.json, and the time-alone nodes' views up to min(onset, poll) changed no column of the signals cases. Kept because sig.h's contract says so (ysig_frame_in.poll_ns: the poll's time)."
 why = "sig.h: input is known up to the poll's time, before the onset; known to the onset, each report between the two is late input run again."
 find = '''        fi.poll_ns = p->v2s->real && p->v2s->live_poll < f->onset ? p->v2s->live_poll : f->onset;'''
 replace = '''        fi.poll_ns = f->onset;'''
@@ -1317,7 +1317,7 @@ id = "v2-150"
 name = "an idle graph reset while its frame rows wait"
 test = "player"
 expect = "survived"
-note = "No case reaches it (2026-11-16). A trial reset does clear an experiment node's ring (a direct check: ysig_value_at() at an earlier time found nothing after ysig_reset_trial()), but t_v2_frame_rows_late's two-template check, with records held 4 frames and 10 ms late input, read a distance and a rotated cursor whose rows came out the same: their values come from rings the reset keeps, or are read before it. Kept as a guard."
+note = "No case reaches it. A trial reset does clear an experiment node's ring (a direct check: ysig_value_at() at an earlier time found nothing after ysig_reset_trial()), but t_v2_frame_rows_late's two-template check, with records held 4 frames and 10 ms late input, read a distance and a rotated cursor whose rows came out the same: their values come from rings the reset keeps, or are read before it. Kept as a guard."
 why = "A frame trace's row reads the graph's value at its onset when the flip record comes, after the trial's end; a reset clears the ring."
 find = '''        for (k = 0; k < S->n_fpend && !owed; k++) owed = S->fpend[k].tmpl / 64 == ti;'''
 replace = ''''''
@@ -1326,7 +1326,7 @@ replace = ''''''
 id = "v2-151"
 name = "a scroll counted as an absolute sample"
 test = "real"
-why = "A scroll is a raw mouse sample with the wheel's axis; counted with tablets' positions, the data says a tablet or a VM was there (0.13.0, a hand run on the Linux desktop)."
+why = "A scroll is a raw mouse sample with the wheel's axis; counted with tablets' positions, the data says a tablet or a VM was there (a hand run on the Linux desktop)."
 find = '''        if (in.control == YIN_AXIS_WHEEL) { S->n_wheel++; continue; }'''
 replace = ''''''
 
@@ -1335,7 +1335,7 @@ id = "v2-152"
 name = "a device any role complete to its newest stamp"
 test = "player"
 count = 2
-why = "A mouse not heard from yet can send a report stamped before another mouse's newest, within its bound: the timed exit after it went first (t_v2_any_unseen; the review of 0.13.1)."
+why = "A mouse not heard from yet can send a report stamped before another mouse's newest, within its bound: the timed exit after it went first (t_v2_any_unseen)."
 find = '''        if (!(S->sig && (S->sig[r].any || S->sig[r].eye)) && S->newest[r] != INT64_MIN'''
 replace = '''        if (!(S->sig && S->sig[r].eye) && S->newest[r] != INT64_MIN'''
 
@@ -1343,7 +1343,7 @@ replace = '''        if (!(S->sig && S->sig[r].eye) && S->newest[r] != INT64_MIN
 id = "v2-153"
 name = "a feed with a limit claims the limit"
 test = "player"
-why = "The feed stops at its first sample past the limit; a sample queued behind it can be stamped before the limit: a guard stop for a report within its bound (t_v2_limited_feed; the review of 0.13.1)."
+why = "The feed stops at its first sample past the limit; a sample queued behind it can be stamped before the limit: a guard stop for a report within its bound (t_v2_limited_feed)."
 find = '''    if (limit == INT64_MAX) return limit;
     for (i = S->next_smp;'''
 replace = '''    return limit;
@@ -1353,7 +1353,7 @@ replace = '''    return limit;
 id = "v2-154"
 name = "bounds with device any not refused"
 test = "player"
-why = "Two mice's counts reach one bounded integrator out of time order, and the clip depends on the order (t_v2_rig_signals; the review of 0.13.1)."
+why = "Two mice's counts reach one bounded integrator out of time order, and the clip depends on the order (t_v2_rig_signals)."
 find = '''    if (sg->device == YRIG_DEVICE_ANY && sg->bounded) {'''
 replace = '''    if (0) {'''
 
@@ -1362,7 +1362,7 @@ id = "v2-155"
 env = { YPL_REAL_CASES = "livecap" }
 name = "a full poll buffer drops counts"
 test = "real"
-why = "A dropped count moves the role for the rest of the session, and 0.13.1 only counted it (real_test.py livecap; the review of 0.13.1)."
+why = "A dropped count moves the role for the rest of the session; counting it is not enough (real_test.py livecap)."
 find = '''        S->n_live_lost++;
         pl_fail(p,'''
 replace = '''        S->n_live_lost++;

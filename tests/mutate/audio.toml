@@ -746,7 +746,7 @@ replace = '''    (void)0;'''
 id = "pv-01"
 name = "backend lists seven of its eight values"
 test = "audio"
-why = "v0.7.0: a loader would refuse \"custom\", a backend the header has."
+why = "A loader would refuse \"custom\", a backend the header has."
 find = '"auto=0,wasapi=1,coreaudio=2,alsa=3,pulse=4,web=5,null=6,custom=7" },'
 replace = '"auto=0,wasapi=1,coreaudio=2,alsa=3,pulse=4,web=5,null=6" },'
 
@@ -754,7 +754,7 @@ replace = '"auto=0,wasapi=1,coreaudio=2,alsa=3,pulse=4,web=5,null=6" },'
 id = "pv-02"
 name = "format.sample without values"
 test = "audio"
-why = "v0.7.0: an enum row without values leaves the names in the doc text only, where no loader reads them."
+why = "An enum row without values leaves the names in the doc text only, where no loader reads them."
 find = '"project resolution", "f32=0,s16=1,s24=2" },'
 replace = '"project resolution", NULL },'
 
@@ -762,7 +762,7 @@ replace = '"project resolution", NULL },'
 id = "pv-03"
 name = "stream.preroll's default 0"
 test = "audio"
-why = "v0.7.0: a zero preroll waits for a quarter of the ring; a designer would show 0 frames."
+why = "A zero preroll waits for a quarter of the ring; a designer would show 0 frames."
 find = '{ "stream.preroll",  "i64",  -1, 1e9, 12000, "frame",'
 replace = '{ "stream.preroll",  "i64",  -1, 1e9, 0, "frame",'
 
@@ -770,7 +770,7 @@ replace = '{ "stream.preroll",  "i64",  -1, 1e9, 0, "frame",'
 id = "pv-04"
 name = "values on a bool"
 test = "audio"
-why = "v0.7.0: values belong to enum rows only; a loader would take names for a bool."
+why = "Values belong to enum rows only; a loader would take names for a bool."
 find = '"WASAPI exclusive mode; silences every other program", NULL },'
 replace = '"WASAPI exclusive mode; silences every other program", "off=0,on=1" },'
 
@@ -977,7 +977,7 @@ why = "miniaudio leaves the capture PCM open when the playback PCM is busy; the 
 find = """    if (got <= 0) return MA_BUSY;
     yau__ma_alsa_drop(ctx, dev);"""
 replace = """    if (got <= 0) return MA_BUSY;"""
-note = "Killed in the output profile only: in the duplex profile the server holds the input too, so the input open fails first and nothing is left open (survived there on 2026-11-05)."
+note = "Killed in the output profile only: in the duplex profile the server holds the input too, so the input open fails first and nothing is left open (survived there)."
 
 [[mutant]]
 id = "pulse-05"
@@ -1229,7 +1229,7 @@ replace = '''    return (int64_t)((t / denom) * numer);'''
 id = "ca-02"
 name = "the claim from the IO point counts the safety offset"
 test = "audio"
-why = "Measured: the stamp is the callback plus the IO buffer plus the safety offset, so the safety offset is before the position point; the claim after it is the device latency plus the stream latency (v0.7.3 added the safety offset and left out the stream latency, 408 frames on the built-in speakers)."
+why = "Measured: the stamp is the callback plus the IO buffer plus the safety offset, so the safety offset is before the position point; the claim after it is the device latency plus the stream latency (this mutant adds the safety offset and leaves out the stream latency: 408 frames on the built-in speakers)."
 find = '''    *os_ns = (int64_t)((double)((uint64_t)latency + stream_latency) * ns + 0.5);'''
 replace = '''    *os_ns = (int64_t)((double)((uint64_t)latency + safety) * ns + 0.5);'''
 
@@ -1294,7 +1294,7 @@ replace = '''        if (1) {
             if (!c->have0) {'''
 
 # v0.10.0: AUTO's card on Linux and the device opened, by its id
-# (docs/audio.md, "AUTO's card (v0.10.0)"). The rule's order is checked on
+# (docs/audio.md, "AUTO's card, and the device opened"). The rule's order is checked on
 # its facts (part 5's yau__alsa_rule() calls) and end to end in child
 # processes with ALSA_CARD, ALSA_PCM_CARD, an alsa-lib configuration and
 # null sinks that carry alsa.card and alsa.device.
