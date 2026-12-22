@@ -217,7 +217,7 @@
  *       YTL_MARK     reported only; an annotation, a coroutine to resume
  *       YTL_TRIGGER  reported only; `code` is the value for the port and
  *                    `target` the trigger channel: which output writes it,
- *                    a role of the caller (v0.8.0; ytl_trigger() gives 0)
+ *                    a role of the caller (ytl_trigger() gives 0)
  *       YTL_ONSET    channel `target` becomes 1 when it fires
  *       YTL_OFFSET   channel `target` becomes 0
  *       YTL_SET      channel `target` becomes `value`
@@ -231,7 +231,7 @@
  *     unchanged in the report. Kinds 5 to 15 are the header's, and an add
  *     rejects them. A TRIGGER's target is its trigger channel, 0 to
  *     INT32_MAX: ytl_add(), the sequence calls and the op tables refuse a
- *     negative one (v0.8.1; ytl_add() took any target before).
+ *     negative one.
  *     ytl_add() copies the event into the storage the desc gave, pending
  *     (flags 0, frame -1, onset 0, residual 0), assigns it an id (0, 1, 2, ... in add order; ytl_open() restarts it) and
  *     returns the id. ytl_add_n() adds n events, all or none, and returns
@@ -335,7 +335,7 @@
  *     ytl_set_track(tl, channel, base, &tr) copies the struct; the
  *     arrays it points at (keys, curves, samples) stay the caller's and
  *     must stay valid and unchanged until the channel's track is
- *     replaced, the base is cleared, or the handle is no longer used. A
+ *     replaced, the base is cleared, or the handle's use ends. A
  *     pack's table works as is. tr NULL removes the track and returns the
  *     channel to its initial value. ytl_set_keys(tl, channel, base,
  *     keys, n) is set_track with only keys and n (n = 0 removes).
@@ -391,8 +391,7 @@
  *     the way back and ends fast. The two agree to float rounding (1 ulp
  *     measured; docs/timeline.md). STEP is the exception: its return leg
  *     holds `to` and jumps back at its end, a square wave, because its
- *     reverse would show `to` for no time at all. (Before v0.7.0 the return
- *     leg applied the same ease again, which only the symmetric eases do.)
+ *     reverse would show `to` for no time at all.
  *     THE TAKEOVER. The tween waits until its start. Until then the
  *     channel's track runs on, as GSAP lets an overwritten tween run until
  *     the new one starts. At the start, the tween takes over the channel,
@@ -467,7 +466,7 @@
  *     base runs, and onset - residual when it is paused; at rate 1 the two
  *     are equal. Across bases at different rates, onset - residual would
  *     order by lateness in base ns instead of by time.
- *     ytl_find_mark(fired, n, code) finds a MARK among them (v0.8.2).
+ *     ytl_find_mark(fired, n, code) finds a MARK among them.
  *
  *   QUANTIZATION (desc.lead, ytl_window)
  *     An event lands on the first evaluated frame whose window reaches its
@@ -514,7 +513,7 @@
  *     time no clock reaches.
  *
  *   SLOTS (ytl_value_at)
- *     v0.9.0. A display that shows n slots per input frame (a PROPixx's
+ *     A display that shows n slots per input frame (a PROPixx's
  *     QUAD4X or QUAD12X sub-frames) needs a tagged channel's value at each
  *     slot, not at the frame. ytl_value_at(tl, ch, &slot, &v) gives it:
  *       ytl_evaluate(tl, &f, fired, cap);          once per input frame
@@ -728,7 +727,7 @@
  *     met one; ytl_base_time(), ytl_rt_time() and ytl_window()
  *     return false for such a time; ytl_rate() refuses a running base
  *     whose time at rt is out of range.
- *     Cost: at rate 1, one compare more per conversion than v0.3.0. A
+ *     Cost: at rate 1, one compare more per conversion than with no rate. A
  *     scaled base adds two 64-bit divisions per conversion, and an
  *     evaluate does two conversions per base (docs/timeline.md).
  *
@@ -737,7 +736,7 @@
  *     in the order it plays. ytl_seq_on(tl, b) puts the cursor at 0,
  *     ytl_seq_now(tl, b) at the base's "now" (TWEENS), ytl_seq_at(tl, b,
  *     rt) at the base's time at RT time rt: a response's sequence from
- *     the frame's onset (v0.8.2). Against GSAP:
+ *     the frame's onset. Against GSAP:
  *       ytl_on, ytl_off, ytl_set_value   .set(): ONSET, OFFSET or SET
  *                                              of a channel at the cursor
  *       ytl_trigger, ytl_mark(q, code, user)  .call(): a TRIGGER or a
@@ -812,7 +811,7 @@
  *       YTL_ON(ch) YTL_OFF(ch) YTL_SET_VALUE(ch, v) YTL_TRIGGER(code)
  *       YTL_TRIGGER_CH(ch, code) YTL_MARK(code, user) YTL_WAIT(dt) YTL_AT(t)
  *       YTL_TO(ch, desc fields...) YTL_THEN(ch, desc fields...)
- *       YTL_PERIODIC(ch, periodic desc fields...)  (v0.9.0, PERIODIC)
+ *       YTL_PERIODIC(ch, periodic desc fields...)  (PERIODIC)
  *     which are designated initializers: C99, or C++20 in the fields' order
  *     (g++ wants -Wno-missing-field-initializers). A table can be static
  *     const, logged and compared. ytl_run(&q, ops, n) is all or none: it
@@ -827,16 +826,16 @@
  *     arena with room for one more copy of the largest block, so a table
  *     that passes cannot run out of room part way. What it cannot know is
  *     the run-time takeover value.
- *     TRIGGER CHANNELS (v0.8.0): a TRIGGER op's `ch` is its trigger
+ *     TRIGGER CHANNELS: a TRIGGER op's `ch` is its trigger
  *     channel, an index the caller gives meaning to (an output role, such
  *     as yscr_trigger()'s channel), not a timeline channel: it drives no
  *     value and binds nothing. The event's `target` carries it to the
  *     report, so a player with two outputs routes each fired trigger by it.
  *     It is 0 to INT32_MAX; a negative one is YTL_ERR_ARG. YTL_TRIGGER(code)
- *     and ytl_trigger() give channel 0, as before.
+ *     and ytl_trigger() give channel 0.
  *
  *   PERIODIC (ytl_periodic, ytl_periodic_desc, ytl_periodic_resolve)
- *     v0.9.0. A periodic segment is a call on a sequence: a square or a
+ *     A periodic segment is a call on a sequence: a square or a
  *     sine on a channel from the cursor, for a frequency tag, a flicker or
  *     a counterphase (docs/frequency_tagging_design.md).
  *       ytl_periodic_desc d = { .slot_ns = period, .slots = 12,
@@ -906,7 +905,7 @@
  *     with STEP tweens and STEP keyframes. Close a square tag with a
  *     zero-length ytl_to() with YTL_EASE_STEP, as above; a LINEAR one
  *     makes the whole block an onset-read track, and the square's edges
- *     no longer land where events at the same times land.
+ *     then do not land where events at the same times land.
  *     REJECTED with YTL_ERR_ARG: a wave that is neither, a non-finite lo,
  *     hi or phase, cycles < 0, both period sources or neither, slots of
  *     1, a slot_ns outside (0, 1e9], a period outside the range, a duty
@@ -918,8 +917,9 @@
  *     YTL_ERR_FULL.
  *     COST. Each frame the block costs one key lookup and one fold of the
  *     time into the cycle (one 64-bit division), then a 2- or 3-key
- *     lookup and the easing. Against v0.8.2 the keyed path measured no
- *     slower (docs/timeline.md, "Periodic segments").
+ *     lookup and the easing. A keyed channel measured no slower than in a
+ *     build without periodic segments (docs/timeline.md, "Periodic
+ *     segments").
  *
  *   PARAMETERS (ytl_param, ytl_op_params, ytl_desc_params)
  *     The fields an op table's ops read, and the plain fields of ytl_desc,
@@ -1165,6 +1165,22 @@
  *   on a zeroed handle, after a failed open, and a second time.
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   The header computes times; it measures nothing. No number here is a
+ *   timing measurement of a display: ysp/screen.h and a photodiode do that.
+ *   No photodiode run has measured a periodic tag on a display.
+ *   Times are clamped at +-2^62 ns, with a record (RATE). A block holds at
+ *   most 65,535 curve slots (PERIODIC). A rewind or a seek replays target
+ *   tweens exactly only back to the base's horizon (ytl_horizon).
+ *   No snapshot format: the storage is the record. One timeline serves one
+ *   display's flip grid. Not run on a big-endian machine.
+ *   Rare slow frames in examples/timeline/bench.c (up to 1.4 ms at 500 Hz)
+ *   are the machine's: two identical timelines timed in lockstep are slow
+ *   on different frames (docs/timeline.md, "Slow single frames").
+ *   One thread at a time on a handle.
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Link libm on Linux (-lm). Define YTL_API to change the linkage of
@@ -1172,317 +1188,6 @@
  *   unit that does not call every function needs -Wno-unused-function.
  *
  *   LICENSE: public domain / MIT-0, see end of file.
- *
- *   ---------------------------------------------------------------------
- *   CHANGELOG
- *   ---------------------------------------------------------------------
- *   v0.9.1 - builds clean under MSVC /W4 /WX again: two flag clears no
- *          longer cast a truncated constant (C4310). Same code and bytes.
- *   v0.9.0 - periodic segments and slot values, for frequency tagging
- *          (PERIODIC, SLOTS). ytl_periodic(), YTL_OP_PERIODIC and
- *          YTL_PERIODIC(), ytl_periodic_desc, ytl_wave and
- *          ytl_periodic_resolve(): a square or sine in a sequence, folded
- *          into one cycle in the channel's block, time-locked or
- *          frame-locked to a slot length the caller measures (folded in
- *          slots, so it does not drift on the slot grid), open (cycles 0)
- *          until the channel's next segment. ytl_value_at(): a channel's
- *          value at a slot, read as the evaluate reads it; SLOTS says how
- *          to read on the vblank grid. ytl_tween() and a sequence tween
- *          refuse a yoyo whose end overflowed int64 before the range
- *          check (signed overflow, found by the new fuzz target; such a
- *          tween was refused or wrapped before, never valid).
- *          ytl_op_params(YTL_OP_PERIODIC) has its rows; the "op" enum row
- *          gains periodic=10. ytl_op grows from 96 to 144 bytes (the
- *          periodic desc); ytl_timeline, ytl_frame and ytl_event do not
- *          change. A block's curve slots are now limited to 65,535
- *          (YTL_ERR_FULL): before, a sequence with more BEZIER or kv
- *          slots than that wrapped a 16-bit index. The same calls give
- *          the same values and bytes as v0.8.2.
- *   v0.8.2 - two helpers for a frame loop (SEQUENCES, EVALUATE):
- *          ytl_seq_at(tl, base, rt_ns), a sequence whose cursor is the
- *          base's time at an RT time, in place of ytl_seq_on(),
- *          ytl_base_time() and ytl_at(), and with an error, not a cursor
- *          at 0, when the base has no time there; ytl_find_mark(fired, n,
- *          code), the index of a MARK among the fired events, or -1. No
- *          struct and no shared-table function changes; the same calls
- *          give the same values and bytes.
- *   v0.8.1 - ytl_add() and ytl_add_n() refuse a TRIGGER with a negative
- *          target (YTL_ERR_ARG, nothing added), as the sequence calls and
- *          op tables have since v0.8.0, so every path gives a fired
- *          trigger a channel of 0 to INT32_MAX. No caller in the
- *          repository added one. Nothing else changes.
- *   v0.8.0 - trigger channels and parameter tables (SEQUENCES,
- *          PARAMETERS). A TRIGGER op's `ch` is its trigger channel and
- *          becomes the event's `target`, so the report says which output
- *          fires: ytl_trigger_ch() and YTL_TRIGGER_CH(); ytl_trigger() and
- *          YTL_TRIGGER() give channel 0, as their events did. ytl_run() and
- *          ytl_check_ops() refuse a negative trigger channel (an op table
- *          that set one was run with channel 0 before). YTL_OP_NONE (0),
- *          ytl_param, ytl_op_params() and ytl_desc_params(). Nothing else
- *          changes: the same calls give the same values and bytes.
- *   v0.7.0 - three changes to tweens (TWEENS, TARGETS, REMOVING). Yoyo:
- *          the return leg is the forward leg played backward in time, as
- *          in GSAP, for channel, sequence and target tweens alike: the
- *          reverse ease (QUAD_IN returns with QUAD_OUT, CUBIC_OUT with
- *          CUBIC_IN, BEZIER with its curve turned), so an asymmetric ease's
- *          values change; the symmetric eases, LOG and STEP give the same
- *          bits as before. A set (ytl_tween_set()) adds a record, an event
- *          of the new kind YTL_TARGET_SET that lands on the frame showing
- *          the set; so a set uses an event of the storage, and ytl_evaluate()
- *          reports it. ytl_prune() also frees the target tweens a later
- *          tween has overridden for good, and sets the base's horizon,
- *          from which a rewind or a seek replays the targets bit for bit;
- *          ytl_horizon() reads it. The handle grows to about 68 KB (a
- *          second curve per channel for a BEZIER yoyo's reverse).
- *   v0.6.0 - targets (TARGETS): tweens that write the caller's fields (a
- *          float, float[2..4] or int32_t), as GSAP's to(), from(),
- *          fromTo() and set(): ytl_tween_to(), ytl_tween_from(),
- *          ytl_tween_from_to(), ytl_tween_set(), ytl_animate() with a
- *          ytl_anim desc (delay, cycles, yoyo, keep_velocity, immediate,
- *          overwrite, on_start and on_complete), ytl_animate_n() for a
- *          stagger, ytl_kill(), ytl_kill_tween(), ytl_tween_count(), and
- *          the caller's pools desc.targets and desc.tweens. The latest
- *          started (start, id) drives a field, so a rewind or a seek
- *          replays it. Callbacks are events of the new kinds
- *          YTL_CALL_START and YTL_CALL_COMPLETE, called after every field
- *          is written. ytl_seq.prev_start and prev_end ("<" and ">").
- *          Four eases: YTL_EASE_QUAD_IN_OUT, CUBIC_IN, CUBIC_OUT and
- *          CUBIC_IN_OUT, for keys and channel tweens too, so 11 is now the
- *          first number that is not a ytl_ease. Nothing else changes: a
- *          timeline with no target gives the same values and bytes.
- *   v0.5.0 - the repository conventions (README.md). Breaks the API. Time
- *          fields the caller writes end in _ns: ytl_event.time_ns,
- *          ytl_key.time_ns, ytl_track.t0_ns and period_ns,
- *          ytl_tween_desc.duration_ns, start_ns and delay_ns, ytl_op.t_ns;
- *          time parameters are named _ns. YTL_S, YTL_MS, YTL_NS_PER_S and
- *          YTL_NS_PER_MS are gone: the header defines ysp/rt.h's YRT_S,
- *          YRT_MS, YRT_US, YRT_NS, YRT_TO_S and YRT_TO_MS under the same
- *          guard. ytl_close(). Every int call that fails writes
- *          ytl_error(), and so does a sequence call that sets q.err;
- *          ytl_peek(), ytl_clamped() and ytl_check_ops() take a non-const
- *          handle for it. The CHANGELOG moved to the end of this comment,
- *          and USAGE builds as C99 and C++17. Nothing else changes: the
- *          same calls give the same values, records and bytes.
- *   v0.4.0 - base rates: ytl_rate(tl, base, rt, num, den) runs a base at
- *          an exact rational rate from RT time rt on, with no jump and no
- *          rewind (GSAP's timeScale); ytl_get_rate(); ytl_rt_time(),
- *          the first RT time at which a running base reaches a base time.
- *          ytl_window(): the base time a frame's window reaches, the
- *          rule evaluate uses, for a scheduler or ysp/video.h. A time at
- *          or past +-2^62 is clamped only with a record: ytl_clamped()
- *          counts the evaluates and pauses that met one, and the queries
- *          refuse it (before, the sum could overflow). The report is
- *          ordered by when the base reaches each event, which is v0.3.0's
- *          onset - residual at rate 1. A timeline that sets no rate gives
- *          the same bytes as v0.3.0.
- *          Sequences: ytl_seq, a cursor on a base for building a trial
- *          in the order it plays, as a GSAP timeline is built (ytl_on,
- *          ytl_off, ytl_set_value, ytl_trigger, ytl_mark,
- *          ytl_wait, ytl_at, ytl_to, ytl_then, ytl_keyframes,
- *          ytl_on_n), with a sticky error; op tables (ytl_op, the
- *          YTL_ON() ... macros) applied all or none by ytl_run() and
- *          checked at load by ytl_check_ops(); ytl_seq_cancel(). A
- *          sequence's tweens on a channel become one keyed track in a key
- *          arena (desc.keys), so a channel takes any number of them and a
- *          rewind replays them. Every key of a track now reads its curve
- *          through one path (ytl_sample() is unchanged).
- *   v0.3.0 - ytl_skip(): a seek that marks the events it passes over
- *          YTL_EV_SKIPPED instead of firing them late on one frame, and
- *          returns how many; their channel values still apply. A skip
- *          back is an anchor's rewind. ytl_peek(): the pending events
- *          in an RT window, with their RT times, changing nothing, for
- *          the audio path's look-ahead. ytl_lead(): the lead in use.
- *          A rewind now makes skipped events pending again, and prune
- *          deletes skipped events with the fired ones. Nothing else
- *          changes: a timeline that never skips gives the same bytes as
- *          v0.2.0.
- *   v0.2.0 - tracks grow: ytl_track with a keyed or a SAMPLED form
- *          (floats at an integer rate, LINEAR, STEP or Catmull-Rom CUBIC,
- *          for long trajectories such as a sum-of-sines target), a REPEAT
- *          (period and count, for flicker and counterphase), the
- *          YTL_EASE_BEZIER easing (CSS cubic-bezier, from a per-track
- *          curve table), and ytl_tween() with a ytl_tween_desc: to,
- *          from, duration, start or delay, ease, cycles, yoyo, and
- *          keep_velocity (a Hermite takeover with no velocity step); a
- *          tween waits until its start while the old track runs on, and
- *          takes the old track's value there; its keys live in the
- *          handle. YTL_S() and YTL_MS() for literals. A STEP track is
- *          read at the end of the lead window, so its changes land where
- *          events at the same times land; other tracks are read at the
- *          onset. Breaking: the default lead is now half a frame (desc.lead
- *          0 means 0.5), and YTL_LEAD_NONE asks for the old never-early
- *          rule, because under onset noise never-early misplaced about
- *          12% of frame-aligned changes;
- *          ytl_sample() takes a ytl_track; ytl_key's reserved bytes
- *          are now reserved_ (1) and curve (2), so a key written as
- *          { time, value, ease } still compiles.
- *   v0.1.0 - first implementation: time bases with anchor, pause, resume
- *          and rewind (by anchor only); events in a caller-sized array;
- *          keyframe tracks with six easings; evaluate at the predicted
- *          onset with a lead window; late events by the base's reach;
- *          prune, remove and clear; the record of where every event
- *          landed.
- *
- *   STATUS: v0.9.0, 2026-12-15, the Linux desktop (Debian 12, GCC 12.2):
- *   periodic segments and ytl_value_at() in
- *   tests/adapt/timeline_test_periodic.h (every sample against a repeat
- *   track and the formula, time- and frame-locked; cycles, the takeover
- *   key, the close; the arena and curve-slot limits; slot grids at 60,
- *   144 and 500 Hz, QUAD4X, QUAD12X and 10^8 slots; value_at() against a
- *   twin's evaluate; a random model; the op table against the calls),
- *   the compile checks (C99, C11, C++17, C++20) and the new fuzz target
- *   (tests/fuzz/timeline_fuzz.c; 200,000 tables under ASan and UBSan, no
- *   report). The linux and sanitizers presets pass. 28 of 28 new mutants
- *   caught and the whole list as expected (140 caught, the 3 known
- *   equivalents survive). No light measured; not run on Windows or macOS.
- *   STATUS: v0.8.2, 2026-11-07, the Linux desktop (Debian 12, GCC 12.2):
- *   ytl_seq_at() and ytl_find_mark() in tests/adapt/timeline_test.c
- *   (test_seq_at: against ytl_seq_on(), ytl_base_time() and ytl_at(), at
- *   rate 1/2, paused, on base 0, and each refusal) and the compile checks
- *   (C99, C11, C++17); the test under ASan and UBSan as C and C++; 6 of 6
- *   new mutants caught and the whole list as expected (112 caught, the 3
- *   known equivalents survive). trial_srt, trial_posner and
- *   trial_visuomotor use both: their --sim files are byte-identical to
- *   v0.8.1's but the version string. Not run on Windows or macOS.
- *   STATUS: v0.8.0. Trigger channels and parameter tables, tested by the
- *   writer of the implementation (tests/adapt/timeline_test.c, 11e and
- *   11f): channels from the calls and the macros in the report and in a
- *   peek, negative ones refused all or none, the sequence model giving a
- *   trigger's ch as its target over 600 random tables; every table row
- *   against the ytl_op or ytl_desc field it names (type, order, unit,
- *   enum values against the C constants), its default against a zero
- *   field (same bytes, and the value in use for cycles and lead), the
- *   fields that are no row changing nothing, and each bound against
- *   ytl_check_ops() or ytl_open(). 14 of 14 new mutants caught. MinGW gcc
- *   16.1 (C11 -Werror test; compile checks C99, C++17, C++20) and MSVC
- *   (C, C++17, C++20); CI's examples on the simulated display pass
- *   (docs/timeline.md).
- *   v0.7.0. Yoyo, records and prune, tested by the writer of the
- *   implementation: every non-STEP ease as a channel, a sequence and a
- *   target yoyo, the same bits on the three paths, each within 2e-6 of
- *   the forward leg read at the mirrored time, the mirror within 1 float
- *   ulp; the record of a set on the frame of a SET event in 900 cases at
- *   three leads, and its rewind, skip, kill, overwrite, cancel and pool
- *   check; a prune of 58 of 76 tweens with rewinds and a skip inside the
- *   horizon replaying bit for bit, and a 100,000-frame retarget script in
- *   a pool of 16 tweens matching YTL_OVERWRITE_ALL bit for bit. The earlier
- *   models now read the return leg at the mirrored time. 26 of 26 new
- *   mutants caught; the whole list of 92 as expected. MinGW gcc 16.1 and
- *   MSVC (C, C++17); per-field cost unchanged within run-to-run spread
- *   (docs/timeline.md).
- *   v0.6.0. Targets, tested by the writer of the implementation
- *   (tests/adapt/timeline_test_targets.h): a target tween against
- *   ytl_tween() on a channel over 400 random descs, the second taking over
- *   from the first, the same bits on all 28,000 frames; every ease against
- *   pow()-based formulas, keys too; to, from, fromTo, set, n = 3, int32_t,
- *   stagger both ways, the overwrite rules, kill, clear, cancel, ownership;
- *   callbacks (landing, order, a post and a kill from one, skip, rewind,
- *   ytl_evaluate() refused); every pool refusal with its message, all or
- *   none; sets landing with events at three leads (900 cases); a trial
- *   replayed after a rewind and sought into from 11 places, the same bits,
- *   and two handles the same bytes; and a model of TARGETS over 12 random
- *   runs of 500 calls with rewinds, skips, pauses and kills. 3 model
- *   mutations of TARGETS are caught. The earlier tests pass unchanged
- *   apart from the first number that is not an ease (11, was 7), with the
- *   same model statistics. MinGW gcc 16.1 (C11, C99 and C++17 compile
- *   checks) and MSVC 19.44 (C, C++17).
- *   v0.4.0. Rates and the window, tested by the writer of the
- *   implementation against an exact reference written apart from the
- *   header's arithmetic (32-bit limbs, itself checked against __int128):
- *   200,000 random cases of the mapping and its inverse to +-2^62; rate
- *   grids at 60 to 1000 Hz, six rates, three leads; the change point swept
- *   across a frame at 500 and 1000 Hz (208,000 landings); directed checks
- *   of every RATE rule and clamp; 12 more model runs with rate, window and
- *   rt_time ops; replay. The v0.3.0 test passes unchanged, its 20 model
- *   runs give the same statistics, and the examples print the same bytes
- *   but the version. 9 model mutations of RATE are caught; of 24 header
- *   mutations, 21 are caught and 3 cannot change a result
- *   (docs/timeline.md). MinGW gcc 16.1 (C99, C11, C++17), gcc 11.4
- *   under WSL2 (ASan, UBSan, -O3), MSVC 19.44 (C, C11, C++17). An
- *   evaluate with 7 bases at rate 1 costs 37 to 40 ns against v0.3.0's 26
- *   to 43; a scaled base adds about 4 to 5 ns.
- *   Sequences, also by the writer of the implementation: the rig_spec
- *   4.5.1 trial by calls and as a table (both ramps against a keyed
- *   reference on every frame, a re-anchor replaying them bit for bit);
- *   every ytl_run refusal with the handle, storage and arena unchanged
- *   by memcmp and the same code and index from ytl_check_ops; one
- *   sequence tween against ytl_tween() on 400 random descs, the same
- *   bits; cancel, on_n, the cross-base stop, the arena under clears; and
- *   600 random tables built by the calls, by ytl_run and by hand with
- *   ytl_add and ytl_set_track, compared on 160 frames. 19 of 19
- *   header mutations of the sequence code are caught. The op macros
- *   compile as C99 and as C++20 (tests/compile/timeline_ops.cpp). 32
- *   keyed channels sample within this machine's run-to-run spread of
- *   v0.3.0 (docs/timeline.md, "Sequences").
- *   v0.3.0. Skip, peek and lead: tests/adapt/timeline_test.c
- *   has directed checks for each (the 30-minute seek against an anchor,
- *   skip back against an anchor back, a waiting late event, the reach and
- *   rewind after a skip, prune and remove of skipped events, tracks and a
- *   waiting tween, peek's window edges, order, cap, bases and purity by
- *   memcmp of the whole handle, and a 22 s audio look-ahead at 60 Hz), and
- *   skip and peek are ops of 10 more seeds of the random model check.
- *   Unlike the v0.1 and v0.2 checks, these were written by the writer of
- *   the implementation. Ten model mutations of skip and peek are each
- *   caught; of 23 mutations of the header, 20 are caught and 3 cannot
- *   change a result (docs/timeline.md). The v0.2.0 test, unchanged,
- *   passes with the same model counts, and the examples print the same
- *   bytes but the version. Built and run with gcc 11.4 (WSL2: C99, C11,
- *   C++17, ASan and UBSan), MinGW-w64 gcc 16.1 (C99, C11, C++17), MSVC
- *   19.44 (default C, C11, C++17) and emcc 6.0.10 under node.
- *   timeline_bench at 60 Hz (gcc): trial 51 ns, movie 322 ns mean and
- *   599 ns p99, script 60 ns, tracks 246 ns: inside v0.2.0's ranges.
- *   v0.2.0: Built and run on Linux (WSL2) with gcc 11.4 as C99
- *   and C11 under -Wall -Wextra -Wpedantic -Wshadow -Werror at -O2 and
- *   -O3, and under -fsanitize=address,undefined -fno-sanitize-recover=all
- *   with no diagnostic; the compile checks also as C++17. On Windows 11
- *   with MSVC 19.44 under /W4 /WX, in its default C dialect and as
- *   /std:c++17. examples/timeline/trial.c and timeline_tracking.c print
- *   the same bytes on both compilers.
- *   tests/adapt/timeline_test.c was written from this manual by
- *   writers who did not read the implementation, with its own model, and
- *   checks: every rejected desc and argument; quantization on grids of 60,
- *   144, 240, 360, 500 and 1000 Hz at lead 0, 0.25 and 0.5 against a
- *   ceiling-division model with times on the window edges, and period 0;
- *   base states, pause with a lead, base 0 refusals; channel values by
- *   (time, id), binding and YTL_ERR_BOUND, add_n all or none; the
- *   report's order, cap and total; late events and the reach; anchor
- *   rewinds; remove, prune and clear; next_due. Tracks: every easing
- *   against its own formulas, BEZIER against a bisection solver on ten
- *   curves; sampled placement over 600k samples at rates 1, 7, 60, 120,
- *   999983 and 1e9 in integer arithmetic, LINEAR, STEP and CUBIC with the
- *   phantom ends; REPEAT folding and the hold; the 7.5 Hz flicker against
- *   the frame count at 60 to 500 Hz under onset noise; every
- *   set_track and tween rejection alone; tweens: every desc field and
- *   default, YTL_S and YTL_MS, "now" after evaluates, anchors, pauses
- *   and resumes, the takeover's from at the start for keyed, sampled,
- *   repeating, tween and Hermite old tracks, identical across seven frame
- *   grids, no repeated position on a retarget, keep_velocity's value and
- *   slope continuity against a Hermite model, cycles, FOREVER and yoyo,
- *   cancellation, replacement, the cross-base stop; a STEP track's change landing on
- *   the same frame as an event at the same time over 300 random cases;
- *   replay of the calls into two handles, storages compared with memcmp;
- *   and a random model check, 10 seeds x 800 steps with set_track and
- *   tweens that wait and take over, comparing the whole storage and every
- *   value after each step.
- *   Deliberate mutations of the model (lead off by one, rewind bounds, the
- *   LATE flag, an evaluate-time un-fire, repeated instead of phantom end
- *   samples, a whole-ns sample step, the hold a cycle late or folded, the
- *   Bezier parameter used as x, STEP tracks read at the onset, a tween's
- *   from read at the call, keep_velocity's slope ignored, the yoyo
- *   return leg missing) are each caught, and so is the first version's
- *   rule for "now". examples/timeline/tracking.c runs a 10-minute 5 Hz
- *   sum-of-sines target at 500 Hz within 1.73e-5 of its peak and a 7.5 Hz
- *   flicker with no wrong frame in 300500. examples/timeline/bench.c
- *   measures a frame's evaluate at 46-527 ns mean and under 1.6 us p99 on
- *   the workloads docs/timeline.md lists, the same at 60, 500 and
- *   1000 Hz; at 500 Hz the worst p99 is 0.04% of the 2 ms budget. Rare
- *   slow frames (up to 1.4 ms at 500 Hz) are the machine's, not the
- *   header's: two identical timelines timed in lockstep are slow on
- *   different frames (docs/timeline.md). What is NOT done: no run on
- *   macOS, clang, the newer gcc of CI or under emscripten (CI covers
- *   those); nothing here is a timing measurement of a display: the header
- *   computes, ysp/screen.h and the photodiode measure.
- *
  */
 #ifndef YSP_TIMELINE_H_INCLUDED
 #define YSP_TIMELINE_H_INCLUDED
@@ -1561,14 +1266,14 @@ YTL_API int64_t ytl_ns(double seconds);
 typedef enum ytl_kind {
     YTL_MARK      = 0,   /* reported only                                */
     YTL_TRIGGER   = 1,   /* reported only; code is the port value, target
-                          * the trigger channel (v0.8.0)                 */
+                          * the trigger channel                          */
     YTL_ONSET     = 2,   /* channel target := 1                          */
     YTL_OFFSET    = 3,   /* channel target := 0                          */
     YTL_SET       = 4,   /* channel target := value                      */
     YTL_CALL_START    = 5, /* reported; a target tween's on_start (TARGETS):
                             * code is the tween id, user its user         */
     YTL_CALL_COMPLETE = 6, /* reported; a target tween's on_complete      */
-    YTL_TARGET_SET    = 7, /* v0.7.0, reported; a target set's record
+    YTL_TARGET_SET    = 7, /* reported; a target set's record
                             * (TARGETS): code is the tween id, value its
                             * value, user the field's address            */
     YTL_KIND_USER = 16   /* 16..255: reported only, the caller's meaning */
@@ -1611,7 +1316,7 @@ typedef enum ytl_ease {
     YTL_EASE_QUAD_OUT = 4,
     YTL_EASE_LOG      = 5,
     YTL_EASE_BEZIER   = 6,   /* key.curve indexes the track's curves[]   */
-    YTL_EASE_QUAD_IN_OUT  = 7,   /* v0.6.0; GSAP power1.inOut              */
+    YTL_EASE_QUAD_IN_OUT  = 7,   /* GSAP power1.inOut                      */
     YTL_EASE_CUBIC_IN     = 8,   /* GSAP power2.in                         */
     YTL_EASE_CUBIC_OUT    = 9,   /* GSAP power2.out                        */
     YTL_EASE_CUBIC_IN_OUT = 10   /* GSAP power2.inOut                      */
@@ -1683,13 +1388,13 @@ typedef struct ytl_tween_desc {
     bool        keep_velocity;  /* start at the track's velocity, end at rest */
 } ytl_tween_desc;
 
-/* v0.9.0: the waveform of a periodic segment (PERIODIC). */
+/* The waveform of a periodic segment (PERIODIC). */
 typedef enum ytl_wave {
     YTL_WAVE_SQUARE = 0,   /* hi for duty x period, then lo: 2 STEP keys    */
     YTL_WAVE_SINE   = 1    /* hi, lo half a period later, hi: 3 COSINE keys */
 } ytl_wave;
 
-/* v0.9.0: a periodic segment on a channel (PERIODIC): a frequency tag, a
+/* A periodic segment on a channel (PERIODIC): a frequency tag, a
  * flicker, a counterphase. The period is period_ns (time-locked) or slots
  * x slot_ns, a double that counts slots (frame-locked), never both. A zeroed desc
  * is refused: it has no period. */
@@ -1707,7 +1412,7 @@ typedef struct ytl_periodic_desc {
                          * 0 is 0.5                                          */
 } ytl_periodic_desc;
 
-/* v0.9.0: what a ytl_periodic_desc gives in whole ns, and its frequency in
+/* What a ytl_periodic_desc gives in whole ns, and its frequency in
  * base time (ytl_periodic_resolve). */
 typedef struct ytl_periodic_info {
     int64_t period_ns;  /* the period; frame-locked, slots x slot_ns rounded */
@@ -1783,7 +1488,7 @@ typedef struct ytl_tween_slot {
     uint8_t     ease;
     uint8_t     flags;
     uint8_t     due;       /* callbacks fired by this evaluate              */
-    uint8_t     xflags;    /* v0.7.0: a set's record; scratch for a prune   */
+    uint8_t     xflags;    /* a set's record; scratch for a prune           */
     int32_t     target;
     ytl_curve   curve;     /* BEZIER's curve, or keep_velocity's tangents   */
     int32_t     id;
@@ -1812,7 +1517,7 @@ typedef struct ytl_desc {
                                    * tweens (SEQUENCES); the caller's, used
                                    * while the handle is. NULL: none        */
     int          key_capacity;    /* >= 0                                   */
-    ytl_target_slot* targets;     /* v0.6.0: the target pool, target_capacity
+    ytl_target_slot* targets;     /* the target pool, target_capacity
                                    * entries (TARGETS); the caller's, used
                                    * while the handle is. NULL: none        */
     int          target_capacity; /* >= 0                                   */
@@ -1851,7 +1556,7 @@ typedef struct ytl__base {
     int64_t lim_n, lim_d;  /* (2^63 - 1 - 2^31) / num and / den: the quotient
                             * bounds that keep the scaled products from
                             * overflow (ytl__scale)                      */
-    int64_t horizon;       /* v0.7.0, with `pruned`: the oldest base time a
+    int64_t horizon;       /* with `pruned`: the oldest base time a
                             * rewind replays exactly (ytl_horizon)       */
     int32_t pruned;        /* a prune since the last clear               */
 } ytl__base;
@@ -1943,7 +1648,7 @@ typedef struct ytl_seq {
     int      n_calls;
     int32_t  id0;        /* the first event id the sequence can have added   */
     uint32_t id;
-    int64_t  prev_start; /* v0.6.0: the start and end of what the last call
+    int64_t  prev_start; /* the start and end of what the last call
                           * added (GSAP "<" and ">"); the cursor before any */
     int64_t  prev_end;
 } ytl_seq;
@@ -1951,17 +1656,17 @@ typedef struct ytl_seq {
 /* An op of a sequence table, for ytl_run(). Zero is no op: a zeroed
  * entry is YTL_ERR_ARG. Build them with the YTL_ON() ... macros. */
 enum {
-    YTL_OP_NONE = 0,   /* v0.8.0: named for the parameter tables; refused  */
+    YTL_OP_NONE = 0,   /* named for the parameter tables; refused          */
     YTL_OP_ON = 1,     /* ch                                              */
     YTL_OP_OFF,        /* ch                                              */
     YTL_OP_SET_VALUE,  /* ch, value                                       */
-    YTL_OP_TRIGGER,    /* ch: the trigger channel (v0.8.0), code          */
+    YTL_OP_TRIGGER,    /* ch: the trigger channel, code                   */
     YTL_OP_MARK,       /* code, user                                      */
     YTL_OP_WAIT,       /* t: a duration                                   */
     YTL_OP_AT,         /* t: a base time                                  */
     YTL_OP_TO,         /* ch, tween                                       */
     YTL_OP_THEN,       /* ch, tween                                       */
-    YTL_OP_PERIODIC    /* v0.9.0: ch, periodic (PERIODIC)                 */
+    YTL_OP_PERIODIC    /* ch, periodic (PERIODIC)                         */
 };
 
 typedef struct ytl_op {
@@ -1972,7 +1677,7 @@ typedef struct ytl_op {
     float            value;
     uint64_t         user;
     ytl_tween_desc tween;
-    ytl_periodic_desc periodic; /* v0.9.0: PERIODIC; 144 bytes in all     */
+    ytl_periodic_desc periodic; /* PERIODIC; 144 bytes in all             */
 } ytl_op;
 
 /* Designated initializers in declaration order, so they also compile as
@@ -2138,7 +1843,7 @@ YTL_API int ytl_tween(ytl_timeline* tl, int channel, int base,
 YTL_API ytl_seq ytl_seq_on(ytl_timeline* tl, int base);
 YTL_API ytl_seq ytl_seq_now(ytl_timeline* tl, int base);
 
-/* v0.8.2: a sequence on `base` with its cursor at the base's time at RT
+/* A sequence on `base` with its cursor at the base's time at RT
  * time rt_ns (ytl_base_time()), as ytl_seq_on() and ytl_at() with that
  * time: what a response adds from a frame's onset on. A stopped base, or
  * a time out of range there, sets err YTL_ERR_ARG (err_call -1), so the
@@ -2175,14 +1880,14 @@ YTL_API void    ytl_then(ytl_seq* q, int ch, const ytl_tween_desc* d);
 YTL_API int64_t ytl_keyframes(ytl_seq* q, int ch, const float* values,
                                   const int64_t* offsets_ns, int n, int ease);
 
-/* v0.9.0: a periodic segment on `ch` from the cursor (PERIODIC): the wave
+/* A periodic segment on `ch` from the cursor (PERIODIC): the wave
  * of `d`, folded into one cycle, not unrolled. The cursor stays. Returns
  * the end, the cursor + cycles x period, or the cursor with cycles 0 (the
  * segment then ends where the channel's next tween in the sequence
  * starts) and on an error. */
 YTL_API int64_t ytl_periodic(ytl_seq* q, int ch, const ytl_periodic_desc* d);
 
-/* v0.9.0: the period, the hi time, the phase in ns and the frequency `d`
+/* The period, the hi time, the phase in ns and the frequency `d`
  * gives (PERIODIC), into *out, and true; false when `d` is refused on its
  * own fields (a check that needs the start, the range of the times, is
  * ytl_periodic()'s). For the data file, beside the measured frequency. */
@@ -2258,7 +1963,7 @@ YTL_API int ytl_tween_set(ytl_seq* q, float* field, float value);
 
 /* Kill every tween of the target at `field` (GSAP's killTweensOf), or the
  * tween `id`: their callback events go, the field keeps its value, and a
- * target with no tween left is freed, so the timeline no longer writes the
+ * target with no tween left is freed, so the timeline stops writing the
  * field. ytl_kill() returns the number killed (0 when the field is not a
  * target); ytl_kill_tween() returns 0 or YTL_ERR_NOT_FOUND. */
 YTL_API int ytl_kill(ytl_timeline* tl, const void* field);
@@ -2276,7 +1981,7 @@ YTL_API int ytl_tween_count(const ytl_timeline* tl, int* n_targets);
 YTL_API int ytl_evaluate(ytl_timeline* tl, const ytl_frame* f,
                              ytl_event* fired, int cap);
 
-/* v0.8.2: the index in fired[0 .. n - 1] of the first MARK with `code`,
+/* The index in fired[0 .. n - 1] of the first MARK with `code`,
  * or -1: a trial's end mark among what ytl_evaluate() reported. n is at
  * most fired's size, min(ytl_evaluate()'s return, its cap). */
 YTL_API int ytl_find_mark(const ytl_event* fired, int n, int32_t code);
@@ -2306,7 +2011,7 @@ YTL_API double ytl_lead(const ytl_timeline* tl);
 YTL_API const float* ytl_values(const ytl_timeline* tl);
 YTL_API float        ytl_value(const ytl_timeline* tl, int channel);
 
-/* v0.9.0: channel `channel`'s value at frame or slot f (SLOTS): f->onset
+/* Channel `channel`'s value at frame or slot f (SLOTS): f->onset
  * is the slot's onset on the clock the evaluate gets (the vblank grid for
  * a frame-locked tag, SLOTS), f->period its length (a sub-frame's,
  * T / n), f->index is not read. A track is read as ytl_evaluate() reads
@@ -2370,7 +2075,7 @@ YTL_API const ytl_event* ytl_find(const ytl_timeline* tl, int id);
  * caller's keys, which stop at YTL_EASE_BEZIER. */
 #define YTL__EASE_HERMITE 255
 
-/* v0.9.0 (PERIODIC): a periodic segment's first key, square and sine. Its
+/* PERIODIC: a periodic segment's first key, square and sine. Its
  * curve indexes the arena block's curve slots: one holds the cycle's
  * origin and period, the next 2 (square) or 3 (sine) the cycle's keys.
  * Never accepted from a caller's keys, which stop at YTL_EASE_BEZIER. */
@@ -2536,7 +2241,7 @@ static int32_t ytl__tw_nc(const ytl_tween_desc* d) {
 }
 
 /* For HERMITE the curve's x1 is the start tangent. cslots is the end of
- * the keys, read only with curves NULL. The v0.5.0 eases keep their own
+ * the keys, read only with curves NULL. The first seven eases keep their own
  * cases (the same expressions as ytl__shape, so the same bits): sending
  * every ease through ytl__shape's switch measured 6% (gcc) and 8% (MSVC)
  * slower on 256 LINEAR keyed channels (docs/timeline.md, "Targets"). */
@@ -2841,7 +2546,7 @@ static YTL__INLINE int64_t ytl__add_clamp(int64_t a, int64_t x, bool* sat) {
 
 /* Base time at RT time rt: anchor_bt + floor((rt - anchor_rt) num / den).
  * Base 0 has anchor (0, 0) and rate 1, which is the identity. At rate 1
- * this is v0.3.0's sum, so a timeline without a rate keeps its bytes; the
+ * this is the plain sum, so a timeline without a rate gives the same bytes; the
  * sum is checked because an anchor near 2^62 can carry it past int64. */
 static int64_t ytl__bt_scaled(const ytl__base* b, int64_t rt, bool* sat) {
     bool s = false;
@@ -2855,7 +2560,7 @@ static int64_t ytl__bt_scaled(const ytl__base* b, int64_t rt, bool* sat) {
 
 /* Split from the scaled path so that compilers inline this part into the
  * evaluate: called out of line, it measured about 3 ns more per base per
- * frame at rate 1 than v0.3.0's inline sum (docs/timeline.md). */
+ * frame at rate 1 than the inline sum (docs/timeline.md). */
 static YTL__INLINE int64_t ytl__bt_s(const ytl__base* b, int64_t rt, bool* sat) {
     if (b->state == YTL__PAUSED) return b->anchor_bt;
     if (!b->scaled) return ytl__add_clamp(b->anchor_bt, rt - b->anchor_rt, sat);
@@ -3503,7 +3208,7 @@ static int ytl__tween_check(const ytl_timeline* tl, int base,
     if (!ytl__time_ok(start) || d->duration_ns < 0 || d->duration_ns >= YTL__LIMIT)
         return YTL_ERR_ARG;
     /* The end below 2^62, divided so that a yoyo's 2 x duration cannot
-     * overflow (v0.9.0; timeline_fuzz found the signed overflow). */
+     * overflow int64. */
     if (d->duration_ns > (YTL__LIMIT - 1 - start) / (d->yoyo ? 2 : 1)) return YTL_ERR_ARG;
     if (!ytl__finite(d->to) || (d->from_set && !ytl__finite(d->from))) return YTL_ERR_ARG;
     if (d->ease < 0 || d->ease > YTL__EASE_LAST) return YTL_ERR_ARG;
@@ -3641,7 +3346,7 @@ static void ytl__promote(ytl_timeline* tl, int ch) {
 /* key.reserved_ in an arena block: the key's value is the takeover's,
  * written when the block takes over (ytl__promote_block). */
 #define YTL__KEY_TAKE 1u
-/* v0.9.0: the end of a periodic segment with cycles 0, at 2^62 - 1 until
+/* The end of a periodic segment with cycles 0, at 2^62 - 1 until
  * the channel's next segment in the sequence closes it at its start. The
  * takeover keeps it: a sequence can still grow a block that took over. */
 #define YTL__KEY_OPEN 2u
@@ -5442,8 +5147,8 @@ YTL_API int ytl_tween_count(const ytl_timeline* tl, int* n_targets) {
  * its time. onset - residual is that on a base at rate 1 (and the peek
  * copies' RT time, with tl NULL), but residual is base ns, so on a scaled
  * base two bases at different rates would sort by lateness in base ns. A
- * paused base has no RT time for an event; onset - residual keeps v0.3.0's
- * order there. A clamped key (an event the base reached before -2^62 RT
+ * paused base has no RT time for an event; onset - residual keeps the
+ * rate-1 order there. A clamped key (an event the base reached before -2^62 RT
  * ns) only orders the report; no record holds it. */
 static int64_t ytl__target(const ytl_timeline* tl, const ytl_event* e) {
     if (tl) {
