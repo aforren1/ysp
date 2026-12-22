@@ -902,7 +902,7 @@ Not bound, and why:
 
 | Option | Measured | Decision |
 |---|---|---|
-| Drop a second report of one key in the collector | SDL 3.4 reports a virtual-key tap two times, -0.1 to 34.2 ms apart (518 taps, Windows 11, Iris Xe laptop). In the collector, a program that read the same events (`trial_adjustment`) stepped two times: every consumer of `yscr_event_input()` needs the rule, not only the collector. The filter costs 9.6 ns per key event at p50 (Iris Xe laptop, MinGW-w64 gcc 16.1 `-O2`) | The filter is in `ysp/screen.h`'s input bridge, for every reader of the events; the collector has no rule of its own. See [The double report](#the-double-report) |
+| Drop a second report of one key in the collector | SDL 3.4 reports a virtual-key tap two times, -0.1 to 34.2 ms apart (518 taps, Windows 11, Iris Xe laptop). In the collector, a program that read the same events (`trial_adjustment`) stepped two times: every consumer of `yscr_event_input()` needs the rule, not only the collector. The filter costs 9.6 ns per key event at p50 (MinGW-w64 gcc 16.1 `-O2` on Windows, machine not recorded) | The filter is in `ysp/screen.h`'s input bridge, for every reader of the events; the collector has no rule of its own. See [The double report](#the-double-report) |
 | Merge two reports of one key from any device | Injected input (SendInput) has device 0 on both SDL paths; a physical keyboard's raw report has its own handle (Windows 11, Iris Xe laptop) | Merge only when the devices are equal or one is 0. See [The double report](#the-double-report) |
 | Merge abort presses within 30 ms | One of the 518 measured gaps between a virtual-key tap's two reports is 34.2 ms (Windows 11, Iris Xe laptop), so two Shift+Esc presses injected by virtual key could count as four and trigger the panic watchdog | `ysp/screen.h` merges abort presses within 50 ms, as keys |
 | RT from the listener's start, as jsPsych | Not measured: the listener's start is not the stimulus's screen time | RT from the flip record's onset of the stimulus's frame, with its tier ([RT starts at the flip onset](#rt-starts-at-the-flip-onset)) |
@@ -919,7 +919,7 @@ chose between these.
 
 | Option | Measured | Decision |
 |---|---|---|
-| `yrsp_format_header()`, `yrsp_format_row()`, `desc.settle` | 0 of the seven examples used them: each writes its own columns, with jsPsych's names first. Removing them and the double-report rule took 128 lines of code out of `ysp/response.h` ([The trim: line counts](#the-trim-line-counts)). `settle` only delayed `YRSP_ENDED`: a press stamped before the deadline counts when it is fed after the end, until the next `yrsp_arm()` (the collector classifies by time), and each example's feedback and inter-trial interval give a late report that time | Removed |
+| `yrsp_format_header()`, `yrsp_format_row()`, `desc.settle` | Not measured on hardware: read and counted (`wc -l`) in the sources. 0 of the seven examples used them: each writes its own columns, with jsPsych's names first. Removing them and the double-report rule took 128 lines of code out of `ysp/response.h` ([The trim: line counts](#the-trim-line-counts)). `settle` only delayed `YRSP_ENDED`: a press stamped before the deadline counts when it is fed after the end, until the next `yrsp_arm()` (the collector classifies by time), and each example's feedback and inter-trial interval give a late report that time | Removed |
 | Remove `wait_for_key_release` and `max_hold` | Not measured: a jsPsych option that ported designs set; about 20 lines; tests and mutants cover it | Kept |
 | Remove `allow_held_key` | Not measured: a jsPsych option; 2 lines beyond the held table, which R1 and R2 need anyway | Kept |
 | Remove KEYCODE matching | Not measured: the only way to match the key a layout types (jsPsych's `KeyboardEvent.key`); about 10 lines | Kept |
@@ -988,7 +988,7 @@ chose between these.
 | Option | Measured | Decision |
 |---|---|---|
 | `YRSP_R_TIMEOUT` whenever the window ended with no response | Not measured: a trial aborted on an early press, before any onset, got TIMEOUT \| NO_ONSET, and the row said the participant was too slow (`trial_posner`) | `YRSP_R_TIMEOUT` only when the deadline ended the window (`ended_by` 2) |
-| A float position sum in `yrsp_cursor` | Drifted 0.033 px off the count grid in 160 reaches at gain 0.1 (machine not recorded), so the data depended on the gain's binary value; `trial_visuomotor` had to restrict its exact checks to powers of 2 | An `int64_t` count sum per axis; the position is the placed point plus gain x counts, rounded to float once |
+| A float position sum in `yrsp_cursor` | Drifted 0.033 px off the count grid in 160 reaches at gain 0.1 (the Linux desktop, Debian 12, GCC 12.2), so the data depended on the gain's binary value; `trial_visuomotor` had to restrict its exact checks to powers of 2 | An `int64_t` count sum per axis; the position is the placed point plus gain x counts, rounded to float once |
 | A position the cursor did not compute | Not measured: the struct's fields stay the API | Setting `x` and `y` places the cursor: a new origin, counts from 0. A gain change does the same, so the position does not jump |
 | The clamp | Not measured: the edge stays on the grid | The clamp holds the count sum on the last grid point inside the area; a move back leaves the edge at once |
 | `yrsp_data_set()` on a column bound to the caller's row | Not measured: a row struct with an `rt_ns` field has a column `rt_s`. Setting it failed, and the row was lost | It skips a column of one of its names that `ysp/trials.h`'s `ytr_data_col_settable()` says takes no per-row value (a bound column, a `YTR_COL_TEXT` column) |
@@ -1007,7 +1007,7 @@ chose between these.
 | The event's layout | Not measured: `feed()` takes any 16-tuple in that order (a structseq is a tuple) or any object with those attributes, so the other packages' events go in without an import, and a log read back into a namedtuple or a `SimpleNamespace` goes in too | One layout in `ysp.response`, `ysp.box` and `ysp.device`: a structseq `Event` (`t`, `t_ns`, `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc`, `x`, `y`, `value`, `aux`, `ticks`); in MATLAB a struct array with those fields |
 | `t_ns` against `t` | Not measured: a log keeps the exact ns; the seconds are for a person | `t_ns` wins over `t` when it is an int |
 | `unc`'s unit | Not measured: the one non-ns time in ysp (docs/conventions.md); the binding keeps its range and states its cap | Seconds, `unc_us / 1e6`; 0.065535 means "65.5 ms or more" |
-| An allocation per fed event | `tracemalloc` shows no growth over 4,000 feeds of each form (machine not recorded). A tuple's items are borrowed; an object's attributes are looked up with names interned once; the status is a `Status` member made at import | No allocation per fed event. A MEX `feed` reads a struct array in place, so one call per frame takes every event of the frame |
+| An allocation per fed event | `tracemalloc` shows no growth over 4,000 feeds of each form (Windows 11, MSVC 19.44, CPython 3.14.3 and 3.8.20; WSL2, gcc 11.4, CPython 3.12.14). A tuple's items are borrowed; an object's attributes are looked up with names interned once; the status is a `Status` member made at import | No allocation per fed event. A MEX `feed` reads a struct array in place, so one call per frame takes every event of the frame |
 | Read an object's fields with `getattr` | 10 missing fields raised 10 `AttributeError`s: 3.9 us per event, against 324 ns from the instance dict (Windows 11, i7-1360P, AC; median of 15 runs of 200,000 events) | The instance dict first; a field the dict lacks costs a lookup in a per-class cache, not an exception ([The bindings' cost per event](#the-bindings-cost-per-event)) |
 | The result's "none" | Not measured: a vector of RTs over trials keeps its rows in MATLAB; `None` is Python's null | `None` in Python; in MATLAB `NaN` in seconds and `intmin('int64')` (`YRSP_NO_TIME`) in ns, and an index 0 |
 | `Result.response` | Not measured: the data column `response` is the name (`YRSP_DATA_COLS`), as jsPsych's is | The choice's name; `choice` its index |
@@ -1038,8 +1038,8 @@ Every report had `which` 0.
 
 ### The double-report filter's cost
 
-2026-10-09, Windows 11, the Iris Xe laptop on AC, MinGW-w64 gcc 16.1
-`-O2`, under the timing guard. 15 runs of 1,000,000 events through a
+2026-10-09 (the date the numbers entered the docs), MinGW-w64 gcc 16.1
+`-O2` on Windows (machine not recorded), on AC, under the timing guard. 15 runs of 1,000,000 events through a
 full 16-key table: 9.6 ns per keyboard event at p50 (9.1 to 11.0 ns).
 
 ### The trim: line counts

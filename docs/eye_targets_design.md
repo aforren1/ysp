@@ -2,8 +2,8 @@
 
 Status: proposal, 2026-12-15. Step 1 of section 7 is built:
 `ysp/eye.h` v0.6.0 has `yeye_cal_shown()`, `YEYE_REC_CAL_TARGET` and
-the webcam's drift check ([eye.md](eye.md), "Decisions" and "Webcam:
-decisions"). Where the build departs from sections 3.1 to 3.3 and 3.6,
+the webcam's drift check ([eye.md](eye.md), "Decisions" and "Decisions:
+the webcam"). Where the build departs from sections 3.1 to 3.3 and 3.6,
 a note there says so; the header and eye.md win. The rest is not built.
 It answers
 "what is the path to animated targets and target sequences for eye

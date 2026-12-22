@@ -7,9 +7,8 @@ query and output. This page records why the header has its form, what its
 bytes were checked against, and what is not checked. The plan is
 `docs/devices_spec.md` (sections 4.3 and 10).
 
-No byte from or to a vendor device was checked. The machine for the
-numbers on this page is the Iris Xe laptop: Windows 11, an i7-1360P,
-MSVC 19.44 and MinGW-w64 gcc 16.1.
+No byte from or to a vendor device was checked. Each number on this page
+names its machine or compilers.
 
 ## Why a pure header
 
@@ -203,10 +202,10 @@ them), and `ybox_strerror()` (the exceptions carry the message).
 | A text line | Not measured: the rest of an overlong line must not read as a line of its own | At most 94 characters; printable ASCII only; an overlong line or a control byte drops the whole line |
 | Encoders | Not measured: the device layer asks what a family can do (who ends a pulse, lines or bytes) instead of naming families | One function, `ybox_encode()`, with an op; capabilities in `ybox_caps()` |
 | Output-only families | Not measured: one decoder path for every instance; a TriggerBox that reports its inputs cannot be mistaken for frames | `ybox_init()` takes them; every byte is garbage |
-| The output reserve | With a reserve of 2, mutant `box-11` (one entry less) passed every check (MSVC 19.44 and MinGW gcc 16.1, the Iris Xe laptop): the second entry was never needed. With 1, the mutant writes past the array and the test catches it | One entry of each array, not two |
+| The output reserve | With a reserve of 2, mutant `box-11` (one entry less) passed every check (MSVC 19.44 and MinGW gcc 16.1 on Windows): the second entry was never needed. With 1, the mutant writes past the array and the test catches it | One entry of each array, not two |
 | Try the baud rates one after another, as pyxid2 does | Not measured: a box's switches set its rate | 115200; `desc.baud` must be set for a box at another rate |
 | Comma-separated lines for the line protocol (`t,<us>,<button>,<0|1>`) | Not measured: one letter per line type lets one parser take every type and refuse the rest by name, and spaces are what `Serial.print` writes | One letter per line type, fields separated by spaces ([The ysp line protocol](#the-ysp-line-protocol)) |
-| A second identity line in one call replaces the first | The Python binding's test found it: `ysp.box.decode("line", b"I first\nI second\n").text` gave `["second"]` (the Iris Xe laptop) | `ybox_decode()` stops after an identity line, as after an `O` report ([One identity line per call](#one-identity-line-per-call)) |
+| A second identity line in one call replaces the first | The Python binding's test found it: `ysp.box.decode("line", b"I first\nI second\n").text` gave `["second"]` (CPython 3.14.3 with MSVC on Windows 11) | `ybox_decode()` stops after an identity line, as after an `O` report ([One identity line per call](#one-identity-line-per-call)) |
 | `ybox_init()` returns a bool | Not measured: it checks its arguments, and a code says which one failed | It returns 0 or `YBOX_ERR_ARG`; `ybox_strerror()` names the code |
 | Widths as `uint32_t` microseconds, the line protocol's unit | Not measured: every C time in ysp is `int64_t` ns | `int64_t width_ns`; the encoder converts and refuses a width out of the wire's range |
 | A fuzz target | Not measured: `box_test.c` decodes 200,000 random bytes per family against a counting model | No fuzz target |
@@ -215,7 +214,7 @@ them), and `ybox_strerror()` (the exceptions carry the message).
 
 ### The cost of ysp.box
 
-2026-10-25, CPython 3.14, Windows 11, the Iris Xe laptop (i7-1360P) on
+2026-10-25, CPython 3.14, Windows 11, an i7-1360P laptop on
 AC power, the shared timing guard, best of 5:
 
 | Capture | Whole | In 64-byte reads |
