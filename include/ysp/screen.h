@@ -2056,13 +2056,14 @@
  *   Timing runs: one machine a platform, at 60 Hz. Windows 11 x64 on an
  *   Intel Iris Xe; Linux X11 on an AMD RX 6600 (Mesa); macOS on an Apple
  *   M2, where the constants come from the probe's runs (60, 120, 144 Hz)
- *   and the header's own loop ran functional checks only. Not run: Windows
- *   10, x86 and ARM64 (COMPOSITION refuses them), two displays on Windows
- *   (the gap anchor is the primary display's), Wayland (a stub), variable
- *   refresh (refused), NVIDIA's X11 driver, XWayland, a compositor other
- *   than Xfwm4's, two X screens in one process (SDL 3 drives one). No
- *   device has read a code, and no light has shown a gamma ramp. Input
- *   times leave out the device's scan and polling. Tiers: docs/status.md.
+ *   and the header's own loop ran functional checks only. Refused:
+ *   variable refresh; two X screens in one process (SDL 3 drives one: one
+ *   process per desc.x_display). Not run on Windows: Windows 10, x86 and
+ *   ARM64 (COMPOSITION refuses them), two displays (the gap anchor is the
+ *   primary display's). Not run: Wayland (a stub), NVIDIA's X11 driver,
+ *   XWayland, a compositor other than Xfwm4's. No device has read a code,
+ *   and no light has shown a gamma ramp. Input times leave out the
+ *   device's scan and polling. Tiers: docs/status.md.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -8577,7 +8578,7 @@ typedef struct yscr__d3dcodes {
 } yscr__d3dcodes;
 
 /* Rows of up to this many pixels are drawn one ClearView per pixel; longer
- * ones with one UpdateSubresource (measured: see CODES in STATUS). */
+ * ones with one UpdateSubresource (measured: docs/screen.md, "Codes"). */
 static int yscr__row_clear_max = 8;
 
 static void yscr__d3d_color(uint32_t v, float c[4]) {
@@ -14226,9 +14227,9 @@ static void yscr__push_code(yscr_screen* s, const yscr__pend* p) {
 #define YSCR__WORKER_LATE_NS 1000000
 /* The worker re-arms itself this long before the next vblank's deadline
  * after a flip trigger fires, so the frame thread's arm for that vblank
- * finds the worker armed early enough and needs no submit (TRIGGERS in
- * STATUS: the submit was most of the arming cost). Wider than the drift
- * of the grid from one frame to the next. */
+ * finds the worker armed early enough and needs no submit (docs/screen.md,
+ * "The trigger tail": the submit was most of the arming cost). Wider than
+ * the drift of the grid from one frame to the next. */
 #define YSCR__SPEC_EARLY_NS 50000
 
 static void yscr__trig_run(yscr_screen* s, int64_t now, int flushed);
@@ -14276,7 +14277,8 @@ static bool yscr__worker_on_start(void* ctx, char* err, size_t cap) {
     }
 #if defined(_WIN32)
     /* Off the P-cores: there the display's vblank DPC took the CPU the
-     * worker spun on, 50 to 400 us at the deadline (TRIGGERS in STATUS).
+     * worker spun on, 50 to 400 us at the deadline (docs/screen.md,
+     * "Where the trigger worker runs").
      * A hard mask, because Windows ran the worker on P-cores with E-core
      * CPU sets selected; a set of cores, not one, so a busy core does not
      * hold it. */

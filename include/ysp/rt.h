@@ -1016,8 +1016,8 @@
  *              and 100 us (by browser and version) unless the page is
  *              cross-origin isolated (COOP and COEP headers), which also
  *              enables threads; an isolated page gets a finer clock, how much
- *              finer being the browser's decision, which is why it is
- *              measured below and not stated here. Every
+ *              finer being the browser's decision (measured: docs/rt.md,
+ *              "WebAssembly: clock and waits"). Every
  *              read is a call out to JavaScript, so it costs far more than a
  *              native read. Emscripten's clock_getres() reports 1 ns whatever
  *              the host does, so on this platform, and only here,
@@ -1088,9 +1088,10 @@
  *   log what yrt_describe() reports on your rig.
  *   No real device has fed the device clock fit. Its numbers come from
  *   synthetic devices.
- *   No browser has run the WebAssembly path, only node. The WEBASSEMBLY
- *   notes on the main thread, isolation and coarse clocks are the
- *   platform's documented rules, not measurements.
+ *   WebAssembly waits were timed under node only. In browsers only the
+ *   clock step and the correlation were measured (Chrome, Edge, Firefox),
+ *   and a -pthread build ran in Chrome (docs/rt.md, "WebAssembly: clock
+ *   and waits").
  *   Windows 10 is not measured (POWER THROTTLING, CORE TYPES).
  *   On macOS, a process run as a background task (taskpolicy -b) wakes its
  *   TIME_CONSTRAINT threads tens of ms late; the header does not detect it

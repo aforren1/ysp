@@ -54,7 +54,7 @@ The sections linked give the full runs.
 | The watchdog puts back the display mode (`ChangeDisplaySettingsExW`) | Iris Xe laptop: it waited more than 1 s on the hung window, and the mode came back no sooner; Windows puts it back as the process ends, 1.2 s after press 3 ([The panic watchdog](#the-panic-watchdog)) | Not called ([Left out on purpose](#left-out-on-purpose)) |
 | Reinstall the keyboard hook; `DisableProcessWindowsGhosting()` | Iris Xe laptop: a hook stalled for 1.5 s was still called after; the hook accepts the "Ghost" window's presses ([The panic watchdog](#the-panic-watchdog)) | Neither ([Left out on purpose](#left-out-on-purpose)) |
 | `RegisterHotKey` for the panic | Not measured: it takes the combination for the whole system and hides it from SDL | Not used; a low-level hook observes the keys ([Left out on purpose](#left-out-on-purpose)) |
-| Escape held for a time as the abort | Not measured: slow for an operator under stress, and needs state polled every frame | Shift+Esc, the user's choice ([Left out on purpose](#left-out-on-purpose)) |
+| Escape held for a time as the abort | Not measured: slow for an operator under stress, and needs state polled every frame | Shift+Esc: the operator presses it with one hand, and a participant does not press it by accident ([The abort combination](#the-abort-combination), [Left out on purpose](#left-out-on-purpose)) |
 | Partial presents (damage regions, dirty rectangles) | Not measured: the Windows backends do not swap through EGL; a fullscreen flip gains nothing; ysp/gfx.h redraws every pixel; the swapchains are flip-discard; one wrong rectangle leaves stale stimulus pixels with no record | Left out ([Left out on purpose](#left-out-on-purpose)) |
 | 30 ms between two reports of one abort press | Iris Xe laptop, keys injected by virtual-key code: SDL 3.4's second report came up to 34.2 ms after the first (518 taps) ([The double key report has one cause](#the-double-key-report-has-one-cause)) | 50 ms, for abort presses and as `desc.key_dedup_ns`'s default |
 | SDL's message path for keys on Windows | Iris Xe laptop, keys by `SendInput`: the message path stamped them from 6.2 ms before to 12.1 ms after the call, the raw path 0.18 to 0.67 ms after ([Input timestamps](#input-timestamps)) | The header turns on SDL's raw keyboard path and stops text input |
@@ -66,6 +66,7 @@ The sections linked give the full runs.
 | A ROW code by `UpdateSubresource` | Iris Xe laptop, fullscreen, 8 pixels: 5.31 us mean against 3.82 us with one `ClearView` per pixel ([Codes](#codes)) | `ClearView` per pixel up to 8 pixels, `UpdateSubresource` above |
 | Read the OS gamma ramp every frame | Iris Xe laptop: one `GetDeviceGammaRamp` 0.8 ms ([The OS gamma ramp](#the-os-gamma-ramp)) | Read at open only |
 | The trigger worker where ysp/rt.h puts it (P-cores) | Iris Xe laptop (i7-1360P), AC: the vblank DPC, 50 to 400 us from about 75 us before the vblank, ran on the worker's P-core; trigger p99 29 and 31 us fullscreen, 32 to 169 us in a window. A hard E-core mask: 1.6 to 2.6 us fullscreen, 1.0 to 3.2 us in a window. A soft E-core preference still ran on P-cores; a pinned worker was up to 48 ms late ([Where the trigger worker runs](#where-the-trigger-worker-runs-the-rule-and-this-machine)) | Windows, hybrid CPU: a hard mask of the E-cores by default. This machine's answer, not a rule |
+| A submit to the trigger worker for each trigger | Iris Xe laptop, AC, fullscreen, one trigger a frame, 3600 frames: `yscr.trigarm` 3.83 us mean (DXGI_FLIP) and 4.08 us (COMPOSITION), 3.3 us of it the submit's wake-up; with the worker re-armed 50 us early (and on the E-cores), 0.73 to 0.94 us and 0.64 to 1.16 us ([The trigger tail](#the-trigger-tail-v030-2026-10-05)) | The worker re-arms itself 50 us before the next deadline (`YSCR__SPEC_EARLY_NS`); the frame thread submits only for an earlier wake |
 | `desc.trigger_fence` on by default | Iris Xe laptop, 3 frames of 25 ms GPU work every 300: without it 72 of 72 triggers fired a frame early; with it 140 of 142 moved in time, 0 in error, no move in 10800 idle frames ([Triggers](#triggers)) | Off by default until it runs on more than one GPU |
 | Leave the shown buffer bound after a COMPOSITION present | Iris Xe laptop, in front: a prime or a clear and read of framebuffer 0 after `flip()` waited more than 90 s (4 of 4); with a free buffer bound, 0.7 to 102 ms; the bind costs 13 to 16 us p50 after the present call ([Between frames](#between-frames-v0103)) | `flip()` binds a buffer no present holds. A bind in `yscr_bind()` only: rejected, GL between frames without it still waits |
 | METAL: target a quarter period before the planned vblank | M2, the probe at 59.9505, 120 and 144 Hz: a drawable shows at the first `presentedTime` vblank at or after its target; targets 0.9 to 0.95 period before a vblank up to it showed on it, 2155 of 2160 ([The constants, measured](#the-constants-measured-v0120)) | The planned vblank minus half a period |
@@ -74,6 +75,8 @@ The sections linked give the full runs.
 | METAL: no limit on how far ahead a target is | M2, the probe: targets 2 and 5 s ahead did not show, and the layer dropped every present for 6.5 s ([The constants, measured](#the-constants-measured-v0120)) | `flip_at()` holds a target until it is 0.5 s ahead |
 | METAL: tier 3 for a shown flip | M2: `presentedTime` moved with 30 of 30 late frames per kind and rate and sat on its grid to 0.64 us. Not tier 1: no photodiode, and CVDisplayLink puts the vblank 0.40 to 0.45 period earlier ([The constants, measured](#the-constants-measured-v0120)) | Tier 2 |
 | METAL's period from the mode or from CVDisplayLink's nominal period | M2, the M27Q's "60 Hz" mode: CADisplayLink stepped 16680375 ns on `presentedTime`'s grid; CVDisplayLink's nominal period 16680417 ns; the mode says 60.000 Hz. With the display asleep, CADisplayLink gave no callback and CAMetalDisplayLink a 60.000 Hz grid (0.8 ms a second off) ([The period from CADisplayLink](#the-period-from-cadisplaylink-v0131), [The macOS 14 floor](#the-macos-14-floor-v0140)) | CADisplayLink at open; CVDisplayLink only after 250 ms with no callback; never the mode's rate |
+| METAL: the first CADisplayLink timestamp in the period | M2, the M27Q at "60 Hz", 7 processes, two opens each: in a process's first windowed open the first step was 15.8 to 25.2 ms (5 of 5), so the span was no whole number of periods and the open fell back to CVDisplayLink; every later step 16680375 ns (+-1) ([The first open's period](#the-first-opens-period-v0141)) | Leave the first timestamp out: the period is the span of the callbacks after it (at least 3) |
+| METAL: the layer's colorspace as SDL sets it | M2, the M27Q: SDL 3.4.0's `CAMetalLayer` read sRGB at open, so ColorSync converted every frame to the display's profile; Apple's header says nil means no color matching. Not checked with light or a capture ([The code risk state](#the-code-risk-state)) | Set it to nil at open and read it back for the code risk (`layer_cs=untagged`); the display's own colorspace changes with the profile the user picks |
 | SDL 3.4.0 on X11 | Linux desktop: 7 of 14 short GLX runs ended at open on an X error (`BadWindow`), a bare SDL program 2 of 10; SDL 3.4.18: 0 of 20 each ([SDL before 3.4.18 ends the process on an X error](#sdl-before-3418-ends-the-process-on-an-x-error)) | SDL 3.4.18 or later on X11; the describe line warns on an older one |
 | SDL's fullscreen window under a compositing manager | Linux desktop, Xfwm4's compositor on: SDL's fullscreen window was a copy, 600 of 600 tier 3; as an override-redirect window, 600 of 600 flips, tier 1; without `XSetInputFocus()` no key reached it ([A compositing manager](#a-compositing-manager)) | `desc.x11_override_redirect`, opt-in, with the focus set |
 | One process on two X screens, through a window SDL wraps | Linux desktop: SDL delivered 19 of 20 keys but reported the window on screen 0's display, so its mode switch would act on the wrong output ([Two X screens](#two-x-screens)) | One process per X screen (`desc.x_display`) |
@@ -1184,7 +1187,7 @@ the test's own window (or its ghost) was the foreground window.
 
 Psychtoolbox has no abort key by default. PsychoPy ends on Esc alone,
 which participants press by accident. v0.3.0 also ended on Esc alone.
-The default is now Shift+Esc, which the user chose: an operator presses
+The default is Shift+Esc: an operator presses
 it with one hand, and a participant does not press it by accident. The
 other reserved Esc combinations are taken by Windows: Ctrl+Esc opens
 Start, Alt+Esc switches windows, and Ctrl+Shift+Esc opens Task Manager.
@@ -1231,7 +1234,7 @@ caller can ignore it.
 
 ### The panic watchdog
 
-The user chose the gesture: Shift+Esc three times within 2 s, which is
+The gesture is Shift+Esc three times within 2 s, which is
 what people do when a program seems stuck. The abort and the panic use
 one combination.
 
@@ -2569,7 +2572,9 @@ the `yscr_open()` call:
 | Window, one after the other | 2503 to 2516 | 4683 (4628 to 4702; 1 run 7148) |
 | Window, compiles during settling | 2505 to 2516 | 2730 (2662 to 3361; 1 run 5237) |
 
-Decided 2026-10-10 (user): build it, for fullscreen and windows.
+Decision: compile during settling, fullscreen and in a window. The
+median time to gfx ready was 200 ms shorter fullscreen and 1.95 s shorter
+in a window.
 
 ### The hook
 

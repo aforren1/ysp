@@ -143,8 +143,8 @@
  *   CFF, a point-matched composite component, a seac accent, Type 2
  *   arithmetic operators, a CFF FontMatrix other than 1 / unitsPerEm, and
  *   a variation instance (desc.axes): the header builds the default
- *   instance of a variable font (flag YOL_FONT_VARIABLE). TrueType hinting is not
- *   run: value-exact text is exact area, not hinted.
+ *   instance of a variable font (flag YOL_FONT_VARIABLE). TrueType
+ *   hinting is not run: value-exact text is exact area, not hinted.
  *   Placement: a TrueType glyph sits where HarfBuzz puts it (HarfBuzz
  *   14.6.0, src/OT/glyf/Glyph.hh, Glyph::get_points). If its glyf xMin
  *   differs from its hmtx left side bearing (lsb), the outline moves in x
@@ -301,9 +301,9 @@
  *   Dashes. Atlas packing (the pack tool places the alpha images). In SVG:
  *   everything SVG lists as refused.
  *   Bars not met (docs/outline.md, "Cost"): a Latin stroke at 0.08 em
- *   takes 290 to 330 us a glyph against 200, and the curve sets of the two
- *   heaviest fonts tested (Nirmala UI, Source Han Sans JP) 77 to 106 us a
- *   glyph against 66.
+ *   takes 297 to 332 us a glyph against 200, and the curve sets of the two
+ *   heaviest fonts tested (Nirmala UI, Source Han Sans JP) 94 to 106 us a
+ *   glyph against 66 (MinGW gcc -O2, the Iris Xe laptop).
  *   Fonts tested: Segoe UI, Bahnschrift, Arial, Times New Roman, Nirmala
  *   UI, Microsoft YaHei and Source Han Sans JP, and the test's own
  *   TrueType, CFF and CID-keyed fonts.

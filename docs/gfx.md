@@ -5,7 +5,8 @@ was measured. The manual in the header tells you how to use it. The plan
 that asked for the header is section 4.3 of [rig_spec.md](rig_spec.md).
 
 Numbers come from a Windows 11 25H2 laptop, unless a section names the
-Linux desktop (i5-14500, AMD Radeon RX 6600 with Mesa 22.3.6, Debian 12):
+Linux desktop (i5-14500 with its Intel UHD 770, an AMD Radeon RX 6600,
+Mesa 22.3.6, Debian 12):
 the laptop has an Intel Iris Xe (driver 32.0.101.7088) that drives a
 1920 x 1200 panel at 60 Hz, and an NVIDIA RTX A500 with no outputs.
 ANGLE is the copy in Docker Desktop's Electron folder, `2.1.23876 git
@@ -15,8 +16,8 @@ was used, so no number here is a measurement of light.
 ## Decisions
 
 Options that a measurement chose, kept or reversed. "Laptop" is the Iris
-Xe machine above; "Linux desktop" is the i5-14500 with the RX 6600. The
-linked section has the method and the full table.
+Xe machine above; "Linux desktop" is the i5-14500 with the RX 6600 and
+the UHD 770. The linked section has the method and the full table.
 
 | Option | Measured | Decision |
 |---|---|---|
@@ -43,7 +44,7 @@ linked section has the method and the full table.
 | Specialized vector programs by feature (PLAIN, ALONG, FOLD over every kind) | Laptop: the kinds, not the features, make the cost ([Measured, then deleted](#measured-then-deleted-1)) | Not kept |
 | Specialized vector programs by kind | Laptop: RRECT, dashed CIRCLE and CIRCLE compounds closed half or more of their bars' gaps in every session; OKLAB paint did not ([Result per bar](#result-per-bar)) | The three built; OKLAB paint stays generic |
 | A specialized program for every size of stimulus | Laptop: a program switch costs 7 to 24 us of CPU; GPU time breaks even at 128 x 128 px and wins at 256 x 256 ([Program switches and the area rule](#program-switches-and-the-area-rule)) | Only quads of 65536 px or more |
-| Nested hash keys for NOISE; pcg_hash | The nested form gave 29 % of full-screen frames two rows that were copies; PractRand failed it at 256 MB, and pcg_hash at 128 MB on a counter. The index form with triple32 passes 16 GB at the same GPU cost ([The decision](#the-decision)) | The index form and triple32 |
+| Nested hash keys for NOISE; pcg_hash | The nested form gave 29 % of full-screen frames two rows that were copies (counted over 10000 seeds); PractRand 0.96 (WSL on the laptop) failed it at 256 MB, and pcg_hash at 128 MB on a counter. The index form with triple32 passes 16 GB at the same GPU cost (the laptop's Iris Xe, AC) ([The decision](#the-decision)) | The index form and triple32 |
 | Integer simplex against f32 simplex | Laptop, full screen: 1.33 to 1.37 times f32 per octave, under the 1.5 bar ([Integer or float: the harness first](#integer-or-float-the-harness-first)) | Integers, for an exact CPU twin |
 | ELLIPSE's quarter perimeter by a 1024-point quadrature | 1000 packs, gcc -O2: 35.6 to 38.1 ms against 0.053 to 0.071 ms by the arithmetic-geometric mean; the stored float equal in 40 of 40 cases ([v0.7: ELLIPSE's perimeter](#v07-ellipses-perimeter)) | The arithmetic-geometric mean |
 | No prime before the first trial | Laptop: each kind's first frame cost 2.5 to 12.9 ms more CPU in `ygfx_end()`, from a warm cache too; the prime of 20 programs 63 to 73 ms ([What the first use costs](#what-the-first-use-costs)) | `ygfx_prime()`; `ygfx_text_make()` primes a new text program |
@@ -51,11 +52,11 @@ linked section has the method and the full table.
 | The programs compiled after the screen settles | Laptop, cold cache, a window on AC: 4787 to 4832 ms to a ready gfx against 2567 ms with the compiles started in the context hook ([Measured](#measured)) | `ygfx_open_start()` |
 | Stored PNG for capture | Laptop, 1920 x 1200: 14.7 to 18.5 ms a file against 8.0 to 11.4 ms for PPM ([PPM only](#v0140-ppm-only), [Decisions](#decisions-1)) | PPM only; the format argument removed |
 | A curve run as an instanced draw of its own | Laptop, fullscreen, 500 one-word runs: 4.0 % of frames missed; headless 5.50 ms of GPU and 2634 us of CPU against 2.03 ms and 324 us batched ([v0.17.2: text runs batched](#v0172-text-runs-batched)) | Runs of one block batch, up to 16 |
-| A path's quad symmetric about the stimulus center | Intel UHD 770, headless: 224-point chunks off to one side 10.6 ms of GPU against 5.1 ms on the path's own box ([The quad on the path's box](#the-quad-on-the-paths-box)) | The path's box |
-| The row turn chosen per fragment in every image program | Intel UHD 770, headless: 4 % of a linear 1080p image, 10 % of an encoded one ([v0.21.0: rows bottom first and shared textures](#v0210-rows-bottom-first-and-shared-textures)) | Programs of its own, made at the first `BOTTOM_UP` texture |
+| A path's quad symmetric about the stimulus center | The Linux desktop's Intel UHD 770 (Mesa iris), headless: 224-point chunks off to one side 10.6 ms of GPU against 5.1 ms on the path's own box ([The quad on the path's box](#the-quad-on-the-paths-box)) | The path's box |
+| The row turn chosen per fragment in every image program | The Linux desktop's Intel UHD 770 (Mesa iris), headless: 4 % of a linear 1080p image, 10 % of an encoded one ([v0.21.0: rows bottom first and shared textures](#v0210-rows-bottom-first-and-shared-textures)) | Programs of its own, made at the first `BOTTOM_UP` texture |
 | A shared texture in `GL_SRGB8_ALPHA8` | Mesa llvmpipe: the GPU's decode within 1.19e-3 of the formula; `GL_RGBA8` with `TRC_SRGB` exact (same section) | Offered; the manual prefers `GL_RGBA8` and an encoding |
 | Gray textures linearized to 8 bits by the pack tool | The 256 sRGB codes become 183 linear codes ([v0.10.5](#v0105-a-packs-textures-load-as-stored-shader-contract-2)) | The stored codes and their encoding go to `ygfx_texture()` |
-| Paint records as a branch in the text programs | A per-fragment branch in a shared program cost 13 to 14 % ([How it fits](#how-it-fits)) | A third text program; the others keep their text |
+| Paint records as a branch in the text programs | A per-fragment branch in a shared program cost 13 to 14 %; the doc does not record the machine ([How it fits](#how-it-fits)) | A third text program; the others keep their text |
 | The 16-bit and sub-frame output branches in the 8-bit output program | Linux desktop, RX 6600: the empty frame from GPU p50 0.13 to 0.19 ms to about 0.20 ms ([How it fits](#how-it-fits-1)) | A second output program |
 | An RGBA16F scene for MONO_PP and COLOR_PP | 64 consecutive M16 codes from 0.9 gave 3 outputs, against 64 from RGBA32F ([How it fits](#how-it-fits-1)) | A 32-bit scene; refused without `GL_EXT_float_blend` |
 | A sub-frame as a viewport | Not measured: a viewport does not move `gl_FragCoord`, so each program would take the offset ([How it fits](#how-it-fits-1)) | A scissor and the offset on the CPU |

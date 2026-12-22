@@ -2,8 +2,8 @@
 
 Status: v0.5.0, 2026-11-18 (v0.2.1, 2026-10-07, for the measurements; v0.5.0: [texels no glyph references](#v050-texels-no-glyph-references)). v0.1.0 built the font reader, the sweep,
 exact alpha, strokes and curve sets; v0.2.0 adds the SVG subset reader and
-cheaper strokes; v0.2.1 places TrueType glyphs where HarfBuzz places them. The design was reviewed and approved by the coordinator
-on 2026-10-06; "Decisions" records the answers. The manual in the header
+cheaper strokes; v0.2.1 places TrueType glyphs where HarfBuzz places them. "Decisions" records the design
+decisions. The manual in the header
 says what the calls do; this note says why, and holds the measurements.
 
 ## Why an outline builder

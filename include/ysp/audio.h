@@ -1168,9 +1168,10 @@
  *   ---------------------------------------------------------------------
  *   LIMITS
  *   ---------------------------------------------------------------------
- *   No path is tier 1 (TIERS). Tier 2 is WASAPI shared mode on the one
- *   Windows laptop whose loopback capture checked it; every other path is
- *   tier 3 or lower. docs/status.md has the tier of each platform.
+ *   No path is tier 1 (TIERS). WASAPI shared mode reports tier 2 on any
+ *   machine, on the conditions a digital loopback capture checked on one
+ *   Windows laptop; every other path is tier 3 or lower. docs/status.md
+ *   has the tier of each platform.
  *   No delay to sound has been measured by cable on any machine: an onset
  *   is the position point's time plus desc.onset_offset_ns (0 by default),
  *   and the OS latency claims are unchecked. The loopback test's --line
@@ -1179,8 +1180,9 @@
  *   reference: every input is tier 3 or lower.
  *   Not run: CoreAudio capture (the Mac had no input); hog mode and stalls
  *   on HDMI; Web Audio capture (compiled only); Safari and phones;
- *   PipeWire; ALSA shared capture; WASAPI exclusive under load. Measured on
- *   one Windows laptop, one Linux desktop and one Mac (docs/audio.md).
+ *   PipeWire; ALSA shared capture; WASAPI exclusive output under load.
+ *   Measured on one Windows laptop, one Linux desktop and one Mac
+ *   (docs/audio.md).
  *
  *   ---------------------------------------------------------------------
  *   BUILDING

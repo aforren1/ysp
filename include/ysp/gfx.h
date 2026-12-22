@@ -1583,20 +1583,21 @@
  *   ---------------------------------------------------------------------
  *   LIMITS
  *   ---------------------------------------------------------------------
- *   Refused: 10-bit output (ysp/screen.h makes RGBA8 back buffers) and
- *   stereo. Not provided: a cubic Bezier kind (ysp/outline.h turns cubics
- *   into the quadratics of curve sets), band-limited noise on the GPU, and
- *   specialized vector programs past the three of VECTOR SHAPES.
- *   No number here is a measurement of light: no photometer,
- *   spectroradiometer, photodiode or Bits# was used. MONO++ and COLOR++
- *   match ysp/dpx.h's encoders code for code but never ran on a VPixx
- *   device; SUB-FRAMES never ran on a PROPixx.
- *   Ran on ANGLE's D3D11 (Iris Xe, WARP), SwiftShader, Mesa llvmpipe, Mesa
- *   iris (UHD 770, headless) and Mesa radeonsi (RX 6600, GLX_OML). ROWS,
- *   SHARED TEXTURES, PAINT RECORDS, SUB-FRAMES, MONO++, COLOR++ and
- *   YGFX_STIM_TRIM ran on Mesa only. macOS (METAL): the row order and
- *   the bindings' tests, no timing run. WebGL: Chrome only. Wayland:
- *   ysp/screen.h's stub. Timing tiers per platform: docs/status.md.
+ *   Refused: YGFX_OUT_10 (no 10-bit output stage; ysp/screen.h has a
+ *   10-bit back buffer on METAL only) and stereo. Not provided: a cubic
+ *   Bezier kind (ysp/outline.h makes quadratics), band-limited noise on
+ *   the GPU, vector programs past the three of VECTOR SHAPES.
+ *   No number here is a measurement of light (no photometer, photodiode
+ *   or Bits#). MONO++ and COLOR++ match ysp/dpx.h's encoders but never
+ *   ran on a VPixx device; SUB-FRAMES never ran on a PROPixx.
+ *   GPUs: Iris Xe (ANGLE D3D11), UHD 770 (Mesa iris, headless), RX 6600
+ *   (Mesa radeonsi, GLX_OML). ROWS, SHARED TEXTURES, PAINT RECORDS,
+ *   SUB-FRAMES, MONO++, COLOR++ and YGFX_STIM_TRIM ran on a GPU on Mesa
+ *   only; their pixel checks also run on WARP and SwiftShader (Windows
+ *   CI) and llvmpipe. macOS (METAL): row order and the bindings' tests,
+ *   no timing run. WebGL: the web demos in desktop Chrome and Firefox
+ *   (docs/web.md). Wayland: ysp/screen.h's stub. Timing tiers per
+ *   platform: docs/status.md.
  *
  *   ---------------------------------------------------------------------
  *   BUILDING
@@ -6305,7 +6306,8 @@ static int ygfx__make_pipe(ygfx_gfx* g, const char* defs, const char* body, int 
     return rc;
 }
 
-/* x: the 16-bit and sub-frame program (ygfx__glsl_output_x) into *id, not deferred */
+/* x: the 16-bit and sub-frame program (ygfx__glsl_output_x) into *id, not
+ * deferred */
 static int ygfx__make_output_to(ygfx_gfx* g, ygfx__prec* r, int x, uint32_t* id, int deferred) {
     const char* body = x ? ygfx__glsl_output_x : ygfx__glsl_output;
     size_t nv = strlen(ygfx__glsl_common) + strlen(ygfx__glsl_vs_output) + 1;
@@ -6382,7 +6384,8 @@ static void ygfx__paint_spaces(ygfx_gfx* g) {
 }
 
 /* The built-in programs. The defines change what a program holds, not what
- * it computes: SHAPE's offset is 0 for a stimulus without one, and d - 0 is d. */
+ * it computes: SHAPE's offset is 0 for a stimulus without one, and d - 0 is
+ * d. */
 static const struct ygfx__builtin_def {
     const char* defs; const char* body; int mode; int inst; const char* name;
 } ygfx__builtins[YGFX__N_BUILTIN] = {
@@ -10309,8 +10312,8 @@ YGFX_API int ygfx_cset_winding(const ygfx_cset_desc* d, uint32_t glyph, double x
 
 /* Test seams, not API: 0 takes the rays where the exact area applies (to
  * measure the rays on resolved glyphs); the cap (px) of the half-plane
- * coverage along a ray; the rays' mix's e (docs/gfx.md, "Curve runs: measured, then deleted or
- * not built"). */
+ * coverage along a ray; the rays' mix's e (docs/gfx.md, "Curve runs:
+ * measured, then deleted or not built"). */
 static int   ygfx__text_v3 = 1;
 /* Test seam: 0 keeps turned and aliased runs on the exact-area program */
 static int   ygfx__text_auto = 1;

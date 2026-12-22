@@ -24,7 +24,7 @@ full tables are in the linked sections.
 | The Tracy frame mark as a message with the ysp_rt time | 69 to 264 ns a mark, against 19 to 60 ns for a plot point (Tracy v0.14.1, MSVC and gcc in WSL2, on demand and buffering) ([Instrumentation](#instrumentation-one-record-per-zone-a-plot-for-tracys-clock)) | Deleted. The frame mark plots `yrt_ns` |
 | The QPC frequency cached in `yrt_now_ns()` | 5 runs, cached against not: 27/27, 32/34, 31/29, 36/37, 32/43 ns, no consistent gain (same laptop; same section) | Not kept. The clock asks for the frequency on each call |
 | 16 edges in edge-mode correlation | 4 edges of GetTickCount64 took 62 ms a call; 16 spin 250 ms at the default 15.6 ms tick ([Correlation](#correlation-the-width-is-never-0-and-edge-mode-is-short)) | 4 edges by default |
-| Least squares for device stamps that are late, never early | `ysp/audio.h`'s callback times: 207 us with the lower envelope, 359 us with least squares ([The device clock fit, Decisions](#decisions-1)) | LATE uses the lower envelope |
+| Least squares for device stamps that are late, never early | `ysp/audio.h`'s callback times (Windows laptop, Realtek, WASAPI shared, a 10-minute run replayed, prediction 1 s ahead, p99): 207 us with the lower envelope, 359 us with least squares ([The device clock fit, Decisions](#decisions-1); [audio.md](audio.md#the-fit)) | LATE uses the lower envelope |
 | A device-clock slope from a span shorter than 5 s | `ysp/audio.h` measured it worse than the drift it corrects (same table) | The nominal slope until the points span `slope_span_ns` (5 s) |
 | A refit for every pair under the line, UNBIASED too | 95,576 refits instead of 950 in the fit benchmark (same table) | A refit for a LATE or BRACKET pair under the line only |
 | BRACKET as LATE's hull edge over the bracket ends | Simulated EyeLink-style replies (whole ms, a query every 20 to 30 ms, 30 s, 10 seeds): slope after 10 s within 29 ppm, against 13 with the middle of the range; the map early by at most 201 us, against 61 ([Quantized replies](#quantized-replies-v0120)) | Replaced: the middle of the range of slopes between the bracket ends and the starts minus the quantum. The hull edge only when the range is empty |
@@ -1502,6 +1502,25 @@ B6, `yrt_correlate()` with the default tries:
 | GetTickCount64, edge mode | 100 to 200 ns | 62 ms |
 | CLOCK_MONOTONIC_RAW (WSL2) | 41 ns | 1.1 us |
 | yrt_now_ns itself (node) | 256 ns | 8.7 us |
+
+### WebAssembly: clock and waits
+
+emcc 6.0.10, node 24, `-pthread -sPROXY_TO_PTHREAD=1`, on the development
+machine, node inside Docker, the machine loaded by other work.
+
+- Clock: Emscripten's `clock_getres()` claims 1 ns. The smallest step
+  that two reads show is 0.26 us on a pthread and 0.48 us on the main
+  thread; one read costs 0.6 us and 3.4 us.
+- Waits (`examples/rt/jitter.c`, five runs of 2 ms waits on a pthread):
+  the median wake was 118 to 251 us late with no spin window, 0.1 to 47
+  us with the default 200 us, and 0.1 us with 1 ms. The p99 ranged from
+  0.1 ms to 20 ms; it is the host's, not wasm's.
+
+In a browser the clock step depends on isolation: 5 us isolated in
+Chrome 154 and Edge 155, 20 us in Firefox 154 to 157; 100 us and 1 ms
+not isolated ([web.md](web.md#isolation-and-the-service-worker), the
+self-test, which calls `yrt_get_clock_info()` and `yrt_correlate()`).
+The waits were not timed in a browser.
 
 ## Against the bars
 

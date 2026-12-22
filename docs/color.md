@@ -4,9 +4,8 @@ Status: v0.4.0, 2026-10-21 (`ycol_michelson()`, section "Michelson
 contrast in light"); v0.1.0, 2026-10-06. ysp/gfx.h v0.5.0 takes its calibration,
 PAINT's spaces and VIDEO's primaries from this header (stages A to C
 below, each checked bit for bit). The Python and MATLAB/Octave bindings
-exist, and a MATLAB run compares the header with Psychtoolbox. The design
-was reviewed and approved by the coordinator on 2026-10-06; section
-"Decisions" records the answers.
+exist, and a MATLAB run compares the header with Psychtoolbox. Section
+"Decisions" records the design decisions.
 
 ## Why a color header
 

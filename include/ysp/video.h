@@ -493,6 +493,23 @@
  *     backend knows it.
  *
  *   ---------------------------------------------------------------------
+ *   LIMITS
+ *   ---------------------------------------------------------------------
+ *   Every timing record is software: flip onsets and the audio clock's
+ *   fit, never light or sound. No photodiode or line-in has run, so no
+ *   timing tier is claimed from the records (docs/status.md).
+ *   Not built: YVID_PATH_SHARED; the GPU path on macOS and Linux; capture.
+ *   open() refuses the ones a desc can ask for, by name.
+ *   Not measured: the frame thread on macOS.
+ *   Ran on one machine a platform: Windows 11 on an Iris Xe laptop; macOS
+ *   on an Apple M2 (arm64; an x86_64 build compiled, not run); Linux on an
+ *   i5-14500 with an RX 6600 and its Intel UHD (docs/video.md). On Linux
+ *   only FFmpeg 5.1 (libavcodec.so.59) has run; another major's sonames are
+ *   refused.
+ *   HEVC's color comes from the desc on Windows: the SPS parser reads
+ *   H.264 only.
+ *
+ *   ---------------------------------------------------------------------
  *   BUILDING
  *   ---------------------------------------------------------------------
  *   Links what ysp/gfx.h links. On Windows, Media Foundation (mfplat.dll,
@@ -528,22 +545,6 @@
  *   With ysp/audio.h, the soundtrack calls audio.h's public functions
  *   only, so audio.h's implementation may be in another module.
  *   Define YVID_API to change the linkage.
- *
- *   ---------------------------------------------------------------------
- *   LIMITS
- *   ---------------------------------------------------------------------
- *   Every timing record is software: flip onsets and the audio clock's
- *   fit, never light or sound. No photodiode or line-in has run, so no
- *   timing tier is claimed from the records (docs/status.md).
- *   Not built: YVID_PATH_SHARED; the GPU path on macOS and Linux; capture.
- *   open() refuses the ones a desc can ask for, by name.
- *   Not measured: the frame thread on macOS.
- *   Ran on one machine a platform: Windows 11 on an Iris Xe laptop; macOS
- *   on an Apple M2 (x86_64 compiled, not run); Linux on an i5-14500 with
- *   an RX 6600 and its Intel UHD (docs/video.md). On Linux only FFmpeg 5.1
- *   (libavcodec.so.59) has run; another major's sonames are refused.
- *   HEVC's color comes from the desc on Windows: the SPS parser reads
- *   H.264 only.
  */
 #ifndef YSP_VIDEO_H_INCLUDED
 #define YSP_VIDEO_H_INCLUDED
@@ -1984,8 +1985,9 @@ static int yvid__fseek(FILE* f, int64_t off) {
 
 /* Paths are UTF-8 on every platform, as ysp/dataset.h and ysp/pack.h take
  * them. fopen() on Windows reads the ANSI code page, which cannot name a
- * folder with a character outside it (U+03A9, omega, on Windows-1252). A read denies no one and a write denies other writers, as
- * ysp/dataset.h opens its files. 0, or YVID_ERR_ARG (not UTF-8, or longer
+ * folder with a character outside it (U+03A9, omega, on Windows-1252). A
+ * read denies no one and a write denies other writers, as ysp/dataset.h
+ * opens its files. 0, or YVID_ERR_ARG (not UTF-8, or longer
  * than YVID__PATH_MAX - 1 characters), YVID_ERR_NOT_FOUND or YVID_ERR_IO. */
 #define YVID__PATH_MAX 1024
 static int yvid__fopen(FILE** out, const char* path, const char* mode) {

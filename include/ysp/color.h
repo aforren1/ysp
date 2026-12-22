@@ -348,7 +348,7 @@
  *   is a few 3 x 3 products and, for the uniform spaces, cube roots or
  *   trigonometry: about 5 to 75 ns a call with MSVC /O2, and about 110 ns
  *   for DEVICE to RGB (a binary search in the CLUT). MinGW's pow and cbrt
- *   are 2 to 5 times slower (docs/color.md, "Cost"). examples/color/bench.c
+ *   are 3 to 6 times slower (docs/color.md, "Cost"). examples/color/bench.c
  *   measures them on your machine.
  *
  *   ---------------------------------------------------------------------
