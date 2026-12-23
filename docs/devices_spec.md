@@ -1,19 +1,19 @@
 # Devices: specification draft
 
 Status: draft for review, 2026-10-08; decisions in section 16. State on
-2026-12-17, by the steps of section 14.2: step 1 is `ysp/rt.h` (the fit;
-v0.12.0 now), `ysp/input.h` (v0.7.0) and `ysp/response.h` (v0.9.0).
-Steps 2 and 3 are `ysp/device.h` (v0.7.0) and `ysp/box.h` (v0.3.1):
+2026-12-22, by the steps of section 14.2: step 1 is `ysp/rt.h` (the fit;
+v0.12.1 now), `ysp/input.h` (v0.7.0) and `ysp/response.h` (v0.9.0).
+Steps 2 and 3 are `ysp/device.h` (v0.9.3) and `ysp/box.h` (v0.3.1):
 inputs, outputs, the trigger channel, roles, `firmware/ysp_line/` and
 the tools in `examples/device/` (docs/device.md, docs/box.md); the
 `ysp/screen.h` match key (decision 11) is not built. The rig profile
-(section 11.2) is `ysp/rigfile.h` (v0.1.0 on 2026-10-09, v0.12.0 now) on
+(section 11.2) is `ysp/rigfile.h` (v0.1.0 on 2026-10-09, v0.13.0 now) on
 `ysp/json.h` (v0.2.1); its signal block has a raw mouse adapter (v0.6.0)
-and an eye adapter (v0.12.0). Step 4 is `ysp/net.h` (v0.4.0, LSL;
-docs/net.md). Step 5 is not built. Of step 6: `ysp/eye.h` (v0.8.1;
+and an eye adapter (v0.12.0). Step 4 is `ysp/net.h` (v0.4.3, LSL;
+docs/net.md). Step 5 is not built. Of step 6: `ysp/eye.h` (v0.12.3;
 EyeLink, Pupil Labs Neon and Core, the mouse emulation and a webcam
 backend; docs/eye.md), audio capture and the voice key in `ysp/audio.h`
-(v0.9.1), and `ysp/dpx.h` (v0.2.1, VPixx); Tobii, DAQ glue and
+(v0.10.3), and `ysp/dpx.h` (v0.2.1, VPixx); Tobii, DAQ glue and
 `ysp/hid.h` (designed in hid_design.md) are not built. docs/status.md
 has each header's state. One device was attached: a Teensy 4.0 echo
 board on native USB, which ran `ysp/serial.h` and `ysp/device.h`'s
@@ -359,18 +359,18 @@ crossings). Not measured: the bridge above 4 kHz in total.
 
 | Header | State | Adds | Needs |
 |---|---|---|---|
-| `ysp/rt.h` | v0.5.0 exists; v0.6 proposed | The device clock fit: FIT (lower envelope of late pairs) and BRACKET (minimum round trip) estimators, tick unwrapping, bounded memory; `YRT_SRC_DEVICE` (12) reserved | OS |
-| `ysp/input.h` | v0.2.0 exists; v0.3.0 proposed | `YIN_KIND_SYNC` (7); the raw device ticks in the event's tail padding; `YIN_DEVTICKS` flag; eye-event controls | nothing |
-| `ysp/box.h` | v0.2.0, built 2026-10-08 | Pure decoders, query bytes and output encoders for byte-stream devices: XID, the ysp line protocol, the photodiode frame, TriggerBox, BioSemi, MMBT-S, DTR and RTS, the parallel port (section 10) | `ysp/input.h` |
-| `ysp/device.h` | v0.2.0, built 2026-10-08 (inputs, outputs, the trigger channel, roles); stream rings and the analog edge detector later | Instance, match keys, identify, lifecycle with reconnect, a reader thread or manual polling, a BRACKET fit with timer queries, a sink, log records | `ysp/rt.h`, `ysp/input.h`, `ysp/box.h`, `ysp/serial.h` (required: every step-2 family is serial; `desc.transport` replaces it). The bridge is the caller's sink, not glue in the header |
-| `ysp/json.h` | v0.1.0, built 2026-10-09 | The strict JSON reader and canonical writer of the repository: the rig profile, the pack tool, later the experiment definition if it is JSON | nothing |
-| `ysp/rigfile.h` | v0.1.0, built 2026-10-09; v0.7.0 (2026-12-13) | The rig profile (11.2): load with errors that name the field, the SHA-256 check of each loopback file, the canonical write and the profile's hash, a role's desc and start, a binding, a stored loopback result; `lsl` roles (v0.2.0), the viewing geometry (v0.5.0), signal adapters (v0.6.0); eye tracker roles (`eyelink`, `pupil_neon`, `pupil_core`) and VPixx roles (`dpx`) with glue that fills their descs (v0.7.0) | `ysp/device.h`, `ysp/json.h`; the glue only when `ysp/eye.h` or `ysp/dpx.h` is included |
-| `ysp/screen.h` | v0.4.0 exists | Device path and match key in `YSCR_EV_DEVICE`; nothing else | SDL3 |
+| `ysp/rt.h` | v0.12.1; the fit since v0.6.0 | The device clock fit: FIT (lower envelope of late pairs) and BRACKET (minimum round trip) estimators, tick unwrapping, bounded memory; `YRT_SRC_DEVICE` (12) reserved | OS |
+| `ysp/input.h` | v0.7.0; built in v0.3.0 | `YIN_KIND_SYNC` (7); the raw device ticks in the event's tail padding; `YIN_DEVTICKS` flag; eye-event controls | nothing |
+| `ysp/box.h` | v0.3.1; built 2026-10-08 (v0.2.0) | Pure decoders, query bytes and output encoders for byte-stream devices: XID, the ysp line protocol, the photodiode frame, TriggerBox, BioSemi, MMBT-S, DTR and RTS, the parallel port (section 10) | `ysp/input.h` |
+| `ysp/device.h` | v0.9.3; built 2026-10-08 (v0.2.0: inputs, outputs, the trigger channel, roles); stream rings and the analog edge detector later | Instance, match keys, identify, lifecycle with reconnect, a reader thread or manual polling, a BRACKET fit with timer queries, a sink, log records | `ysp/rt.h`, `ysp/input.h`, `ysp/box.h`, `ysp/serial.h` (required: every step-2 family is serial; `desc.transport` replaces it). The bridge is the caller's sink, not glue in the header |
+| `ysp/json.h` | v0.2.1; built 2026-10-09 (v0.1.0) | The strict JSON reader and canonical writer of the repository: the rig profile, the pack tool, later the experiment definition if it is JSON | nothing |
+| `ysp/rigfile.h` | v0.13.0; built 2026-10-09 (v0.1.0) | The rig profile (11.2): load with errors that name the field, the SHA-256 check of each loopback file, the canonical write and the profile's hash, a role's desc and start, a binding, a stored loopback result; `lsl` roles (v0.2.0), the viewing geometry (v0.5.0), signal adapters (v0.6.0); eye tracker roles (`eyelink`, `pupil_neon`, `pupil_core`) and VPixx roles (`dpx`) with glue that fills their descs (v0.7.0); the eye adapter (v0.12.0); the sound device and the display (v0.13.0) | `ysp/device.h`, `ysp/json.h`; the glue only when `ysp/eye.h` or `ysp/dpx.h` is included |
+| `ysp/screen.h` | v0.24.2; this addition is not built | Device path and match key in `YSCR_EV_DEVICE`; nothing else | SDL3 |
 | `ysp/hid.h` | new, later; design proposed 2026-12-15 in [hid_design.md](hid_design.md), not built | HID enumeration, input reports on overlapped reads, output and feature reports | OS (SetupAPI and hid.dll; hidraw; IOKit on macOS) |
-| `ysp/net.h` | v0.1.0, built 2026-10-09 (LSL only) | LSL inlets and outlets with liblsl loaded at run time (docs/net.md); later: TCP and UDP transports, cross-machine clock offsets | `ysp/rt.h`, `ysp/input.h`; liblsl at run time |
-| `ysp/audio.h` | v0.9.1 exists; capture since v0.5.0 | Capture (`yau_capture`): sample blocks on the fit of the capture clock, alone or duplex; the voice key (`yau_vkey`) and the click finder (`yau_edge`) on its frames | miniaudio |
-| `ysp/eye.h` | v0.1.0, built 2026-12-13 (EyeLink, Pupil Labs Neon and Core) | Eye trackers, one header with a backend per vendor (decided 2026-12-13, user; it replaces the planned `ysp/eyelink.h` and `ysp/tobii.h`): EyeLink's library loaded at run time, the Pupil devices' network protocols written in the header, the lifecycle, BRACKET and SDK clock fits, samples to a stream ring and a newest slot, events to the sink, marks, recording, the tracker's file, calibration without drawing (docs/eye.md) | `ysp/rt.h`, `ysp/input.h`; the vendor library at run time |
-| `ysp/dpx.h` | v0.1.0, built 2026-12-13 (no device attached) | VPixx devices with libdpx loaded at run time (docs/dpx.md): the device clock (BRACKET), the DIN log as events, DOUT set, pulse and vsync outputs, Pixel Mode, pixel sync, video modes, the PROPixx sequencer, pure sub-frame layouts and M16 and C48 encoders; analog input later | `ysp/rt.h`, `ysp/input.h`; libdpx at run time |
+| `ysp/net.h` | v0.4.3; built 2026-10-09 (v0.1.0, LSL only) | LSL inlets and outlets with liblsl loaded at run time (docs/net.md); later: TCP and UDP transports, cross-machine clock offsets | `ysp/rt.h`, `ysp/input.h`; liblsl at run time |
+| `ysp/audio.h` | v0.10.3; capture since v0.5.0 | Capture (`yau_capture`): sample blocks on the fit of the capture clock, alone or duplex; the voice key (`yau_vkey`) and the click finder (`yau_edge`) on its frames | miniaudio |
+| `ysp/eye.h` | v0.12.3; built 2026-12-13 (v0.1.0: EyeLink, Pupil Labs Neon and Core) | Eye trackers, one header with a backend per vendor (decided 2026-12-13, user; it replaces the planned `ysp/eyelink.h` and `ysp/tobii.h`): EyeLink's library loaded at run time, the Pupil devices' network protocols written in the header, the lifecycle, BRACKET and SDK clock fits, samples to a stream ring and a newest slot, events to the sink, marks, recording, the tracker's file, calibration without drawing (docs/eye.md) | `ysp/rt.h`, `ysp/input.h`; the vendor library at run time |
+| `ysp/dpx.h` | v0.2.1; built 2026-12-13 (v0.1.0; no device attached) | VPixx devices with libdpx loaded at run time (docs/dpx.md): the device clock (BRACKET), the DIN log as events, DOUT set, pulse and vsync outputs, Pixel Mode, pixel sync, video modes, the PROPixx sequencer, pure sub-frame layouts and M16 and C48 encoders; analog input later | `ysp/rt.h`, `ysp/input.h`; libdpx at run time |
 | `ysp/labjack.h`, `ysp/daqmx.h` | new, later, one each | Vendor glue: the vendor library loaded at run time, only the functions used declared | the vendor library at run time |
 
 Why `ysp/device.h` and `ysp/box.h` are two headers: a decoder is pure
