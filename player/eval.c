@@ -288,7 +288,7 @@ int pl_val_text(const pl_val* v, char* buf, size_t cap) {
 static double pl_gamut(pl_player* p, const char* what) {
     const char* dot = strchr(what, '.');
     if (!dot || strcmp(dot + 1, "contrast") != 0) {
-        pl_fail(p, "{\"gamut\": \"%s\"}: only a contrast has a gamut in this version", what);
+        pl_fail(p, "{\"gamut\": \"%s\"}: the player supports a gamut for a contrast only", what);
         return NAN;
     }
     if (!p->have_cal) {

@@ -2130,12 +2130,13 @@ D20's rules 1 to 12 hold as written, with the user's amendment of rule 5
    one, a report can void a hit or change a drawn frame that the next
    report restores, and an at-once row or derived event handed out
    between two reports can change (docs/sig.md, "The batch").
-   Checked (2026-11-15, sig.h at 77e070b, Linux desktop, i5-14500):
+   Checked (2026-11-15, sig.h v0.7.0, Linux desktop, i5-14500):
    - The reference oracle (`tests/adapt/sig_arm_ref.c`) with `SIG_ORACLE_FEEDN=1`, seeds 20261115,
      20261123 and 20261124, late generator on and off, 1,000 cases each:
-     at 2dc806c, 131 cases where a batch lost its run again (`late_full`,
-     "the batch did not fit") and one `late_far`; the fix (77e070b):
-     none, and 14 cases with a different count, each lower batched.
+     without the overflow fix, 131 cases where a batch lost its run
+     again (`late_full`, "the batch did not fit") and one `late_far`;
+     with it: none, and 14 cases with a different count, each lower
+     batched.
    - The model harness, the player with `--test-feed-each` against
      batches, 60 and 500 Hz, 0 and 10 ms late, 1,000 cases each: the
      data files and the `sig_arms` counts equal in every case.
