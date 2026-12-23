@@ -3,7 +3,7 @@
 Status: proposal of 2026-09-24, revised 2026-10-06. It records the
 decisions made while planning the move from the transport and adaptive
 headers into graphics, audio, video and the tooling above them. Section
-11 gives the state of each step (updated 2026-12-22) and what comes
+11 gives the state of each step (updated 2026-12-23) and what comes
 next.
 Each header's design note in `docs/` records what was built and measured.
 When a note and this document disagree, the note is newer.
@@ -1320,7 +1320,7 @@ test first and Windows 10 second. The work went to Windows 11 first, on
 the one development machine, and Windows 10 became best effort
 (section 9).
 
-### State on 2026-12-22
+### State on 2026-12-23
 
 Details, versions and measurements per header are in
 [status.md](status.md). This table gives the state of each step.
@@ -1366,7 +1366,7 @@ Details, versions and measurements per header are in
    canonical definition leaves out (D2).
    The player's frame loop is the callback form of section 4.2.1 when
    that form is built.
-   State on 2026-12-22: native in part (player v0.24.1, the table
+   State on 2026-12-23: native in part (player v0.24.1, the table
    above); WebAssembly and the runner protocol are not built; 4.2.1 is
    not built. The first item is done: `ysp/experiment.h` maps each table
    name to its definition key and gives every default (docs/experiment.md,
