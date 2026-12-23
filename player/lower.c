@@ -1297,7 +1297,7 @@ static int pl_method_open(pl_player* p, pl_method* m) {
          * per stimulus axis (found by the fuzz target: a 3-axis quest read
          * past the value) */
         if (stim->value->n != 1) {
-            pl_fail(p, "method '%s': 'stim' has %u axes; $level and method_value carry one value, so this version lowers a quest with one stimulus axis", d->name, (unsigned)stim->value->n);
+            pl_fail(p, "method '%s': 'stim' has %u axes; $level and method_value carry one value, so the player takes a quest with one stimulus axis only", d->name, (unsigned)stim->value->n);
             return -1;
         }
         for (i = 0; i < stim->value->n; i++)
