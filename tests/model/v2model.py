@@ -1317,8 +1317,13 @@ class Run:
                 tr.outcome = st.over[1]
             self.go(st.over[0], t, k, phase, cands)
             return
-        # D20 rule 4, F21: instant exits are tested when the state starts,
-        # in list order, before its steps; the first true is taken.
+        # D20 rule 4: instant exits are tested when the state starts, in
+        # list order; the first true is taken. Their `if` reads the flags of
+        # earlier states (rule 10), so the test comes before the steps. F21,
+        # rule 5: the steps at the entry time still land, on this frame, in
+        # the chain's order; later ones go with the exit (3.11 rule 8). A
+        # flag among them holds for the next state at once, as at a steps'
+        # end.
         for e in st.exits:
             if e.kind != "instant":
                 continue
@@ -1326,6 +1331,15 @@ class Run:
             if e.cond is not None:
                 ok = self.flag_at(tr, e.cond[0]) != e.cond[1]
             if ok:
+                self.vid += 1
+                evs, _ = self.build(tr, st.parts[0], t, f, self.vid)
+                for ev in evs:
+                    if ev.t != t:
+                        continue
+                    if ev.kind == "flag":
+                        tr.flag_events.append((ev.t, ev.seq, ev.name, ev.val))
+                    else:
+                        self.pend.append(ev)
                 tr.rows.append((st.name, f, t, e.code))
                 if e.outcome is not None:
                     tr.outcome = e.outcome

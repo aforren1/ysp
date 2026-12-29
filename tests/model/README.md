@@ -45,7 +45,7 @@ Options:
   first onset for the first row, the row before's end for the others). A
   failure prints `INVARIANT model` or `INVARIANT player`, also on cases
   that reach a GAP.
-- `--fixed` runs only the fixed set of 50 seeds (`SEEDS` and
+- `--fixed` runs only the fixed set of seeds (`SEEDS` and
   `SEEDS_MULTI` in `diff.py`). `tests/player/player_test.py` runs the same
   set as `t_v2_model`, so it is part of ctest's `test_player_shapes`.
 - `GEN_MULTI=1` makes responses that take several presses

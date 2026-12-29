@@ -1353,13 +1353,14 @@ static int v2_template_checks(pl_player* p, pl_v2* v) {
     int cap = (t->states ? t->n_states : 1) + 1;
     const yexp_step** all = (const yexp_step**)pl_alloc(p, sizeof(yexp_step*) * (size_t)cap);
     int* n_all = (int*)pl_alloc(p, sizeof(int) * (size_t)cap);
-    int lists = 0, i, most = 0;
+    int lists = 0, i, most = 0, sum = 0;
     const char* stim = NULL, *prop = NULL;
     if (!all || !n_all) return -1;
     if (t->states)
         for (i = 0; i < t->n_states; i++) {
             int c = v2_tween_ops(t->states[i].steps, t->states[i].n_steps);
             if (c > most) most = c;
+            sum += c;
             all[lists] = t->states[i].steps;
             n_all[lists++] = t->states[i].n_steps;
         }
@@ -1378,7 +1379,7 @@ static int v2_template_checks(pl_player* p, pl_v2* v) {
         }
     v->cap_tw = most + 1;
     v->tw = (struct v2_tw*)pl_alloc(p, sizeof(struct v2_tw) * (size_t)v->cap_tw);
-    v->frz = (struct v2_frz*)pl_alloc(p, sizeof(struct v2_frz) * (size_t)v->cap_tw);
+    v->frz = (struct v2_frz*)pl_alloc(p, sizeof(struct v2_frz) * (size_t)(v->cap_tw + sum));   /* a chain's jumps add to the stops */
     return v->tw && v->frz ? 0 : -1;
 }
 
@@ -3005,6 +3006,66 @@ static int v2_disarm_state(pl_player* p, pl_v2* v, int64_t t) {
     return v2_guard(p, v, "a state's end", NULL, t);
 }
 
+/* The steps of a state whose instant exit is taken at its entry time t (D20
+ * rule 5): those at t land on this frame, before the next state's; later ones
+ * go with the exit (3.11 rule 8). At its time an exit that waits wins over
+ * the state's steps (reading F38); an instant one does not, else no step of
+ * such a state could land. */
+static int v2_entry_steps(pl_player* p, pl_v2* v, const v2_rs* r, int64_t t, const yscr_frame* f) {
+    ytl_op* ops = p->tmpl->ops;
+    int64_t cursor = t - v2_anchor(p), at = cursor, cur = cursor;
+    int64_t onset = f->onset - v2_anchor(p);
+    int n = 1, k, j, m, rc;
+    if (r->wait || r->n_steps == 0) return 0;
+    (void)ytl_prune(&p->tl, PL_BASE_TRIAL);
+    p->ops_latest = cursor;
+    p->ops_origin = cursor;
+    p->ops_entry = true;
+    m = pl_build_ops(p, r->steps, r->n_steps, ops + 1, p->tmpl->ops_cap - 1, &cursor);
+    p->ops_entry = false;
+    p->ops_origin = 0;
+    if (m < 0) return -1;
+    memset(&ops[0], 0, sizeof ops[0]);
+    ops[0].op = YTL_OP_AT;
+    ops[0].t_ns = at;
+    for (k = 1; k <= m; k++) {
+        const ytl_op* o = &ops[k];
+        if (o->op == YTL_OP_AT) { cur = o->t_ns; continue; }
+        if (o->op == YTL_OP_WAIT) { cur += o->t_ns; continue; }
+        if (cur != at) continue;
+        if (o->op == YTL_OP_ON && o->ch == v->from_ch) v->from_pending = true;
+        /* a flag holds when the next state's exits and table read it, though
+         * its mark lands later in the frame (as at a steps' end) */
+        if (o->op == YTL_OP_MARK && o->code >= PL_MARK_FLAG && o->code < PL_MARK_FLAG + 2 * 4096 && (o->code - PL_MARK_FLAG) / 2 < v->def->n_flags)
+            v->flags[(o->code - PL_MARK_FLAG) / 2] = ((o->code - PL_MARK_FLAG) & 1) != 0;
+        if (o->op == YTL_OP_TO || o->op == YTL_OP_THEN) {
+            /* a jump (a tween of no time). The next state's tween on this
+             * channel starts from its value, not from the one the last exit
+             * froze. A track starts when an onset reaches it, and the lead
+             * rule can put the entry time after this frame's: from the
+             * onset, the jump lands with the other steps */
+            ytl_op q[2];
+            for (j = 0; j < v->n_frz; j++)
+                if (v->frz[j].ch == o->ch) v->frz[j--] = v->frz[--v->n_frz];
+            v->frz[v->n_frz].ch = o->ch;
+            v->frz[v->n_frz++].v = o->tween.to;
+            memset(&q[0], 0, sizeof q[0]);
+            q[0].op = YTL_OP_AT;
+            q[0].t_ns = at < onset ? at : onset;
+            q[1] = *o;
+            p->q = ytl_seq_on(&p->tl, PL_BASE_TRIAL);
+            rc = ytl_run(&p->q, q, 2);
+            if (rc != 0 || p->q.err) { pl_fail(p, "template '%s': a jump: %s", v->def->name, ytl_strerror(rc ? rc : p->q.err)); return -1; }
+            continue;
+        }
+        ops[n++] = *o;
+    }
+    p->q = ytl_seq_on(&p->tl, PL_BASE_TRIAL);
+    rc = ytl_run(&p->q, ops, n);
+    if (rc != 0 || p->q.err) { pl_fail(p, "template '%s': a state's table: %s (op %d)", v->def->name, ytl_strerror(rc ? rc : p->q.err), p->q.err_call); return -1; }
+    return 0;
+}
+
 /* Enter runtime state rs at time t; f is the frame being made (the entry
  * frame, D35 and rule 2). */
 static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame* f, bool hit) {
@@ -3077,13 +3138,16 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
                 for (i = 0; i < r->n_exits; i++)
                     if (v2_arms(r, i, -1) && v2_arm_exit(p, v, &r->exits[i], t) < 0) return -1;
             if (v->resp_from_kind == YEXP_REF_STATE && v->resp_from_index == r->def) v2_resp_arm(p, v, t);
-            /* an instant exit is taken when the state starts, before its
-             * steps run (reading F21) */
+            /* an instant exit is taken when the state starts; its `if` reads
+             * the flags of earlier states (D20 rule 10), so the test comes
+             * before the state's own steps */
             for (i = 0; i < r->n_exits; i++)
                 if (r->exits[i].kind == X_INSTANT && v2_if_true(p, v, &r->exits[i])) break;
             if (p->failed) return -1;
             if (i < r->n_exits) {
                 const v2_exit* x = &r->exits[i];
+                if (v2_entry_steps(p, v, r, t, f) < 0) return -1;
+                v->arm_rs = -1;   /* its recenter lands after it has ended */
                 v2_outcome(v, x->outcome, x->outcome_text);
                 v2_srow_close(p, v, x->code, t);
                 rs = x->to;

@@ -476,7 +476,7 @@ int pl_build_ops(pl_player* p, const yexp_step* st, int n, ytl_op* ops, int cap,
             break;
         }
         case YEXP_TO: case YEXP_THEN: {
-            int k;
+            int k, c0 = c;
             int64_t dur = 0, delay = 0;
             for (k = 0; k < s->n_props; k++) {
                 int comp, n_comp = strcmp(s->props[k].key, "color") == 0 ? 3 : 1;
@@ -497,6 +497,17 @@ int pl_build_ops(pl_player* p, const yexp_step* st, int n, ytl_op* ops, int cap,
             }
             /* 2.5: only `then` moves time. A `to` still running at the
              * trial's end is cut there, so it does not hold back `after` */
+            if (p->ops_entry && delay + dur > 0) {
+                /* the exit is taken before the tween writes a value (3.11
+                 * rule 8). The selector clears go with it, else a form's
+                 * property would jump to its plain channel */
+                c = c0;
+                if (s->op == YEXP_THEN) {
+                    memset(&ops[c], 0, sizeof ops[c]);
+                    ops[c].op = YTL_OP_WAIT;
+                    ops[c++].t_ns = delay + dur;
+                }
+            }
             if (s->op == YEXP_THEN) {
                 *cursor += delay + dur;
                 if (*cursor > p->ops_latest) p->ops_latest = *cursor;

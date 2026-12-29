@@ -2320,6 +2320,76 @@ def t_v2_review4(ctx):
         check(r.rc != 0 and "nothing ends this response" in r.err and "F37" in r.err, "F37 v%d: refused at load: %s" % (ver, r.err[:200]))
 
 
+def t_v2_instant_steps(ctx):
+    # D20 rule 5: the steps of a state whose instant exit is taken land on
+    # its frame. p is that state, from 0.2 s; b shows what it left
+    hand = {"hand": {"type": "position2d_relative", "units": "display_px"}}
+    ka, kb, ke = fr(ctx, 0.1), fr(ctx, 0.2), fr(ctx, 0.5)
+
+    def one(nm, a, p, b, more=None, args=(), exits=None):
+        t = {"flags": ["f"], "states": [{"name": "a", "steps": a, "exits": [{"after_s": 0.2, "to": "p"}]},
+                                        {"name": "p", "steps": p, "exits": exits or [{"to": "b"}]},
+                                        {"name": "b", "steps": b, "exits": [{"after_s": 0.6, "to": "end"}]}]}
+        t.update(more or {})
+        r = Run(ctx, "v2_ins_" + nm, v2base({"t": t}, [{"name": "l", "trial": "t"}], roles=hand if more else None), args=["--trace-channels", "tr.csv", "--max-seconds", "20"] + list(args))
+        check(r.rc == 0 and len(r.trials) == 1, "instant %s: exit %d %s" % (nm, r.rc, r.err[:300]))
+        return r
+    # events: those at the entry time land, a later one goes with the exit;
+    # b's own step comes after p's on the same frame. p's `if` reads the flag
+    # as it was at p's entry, b's step reads what p set
+    r = one("events", [{"on": "s"}], [{"flag": "f", "value": True}, {"off": "s"}, {"set": "t", "props": {"x": 7}}, {"on": "t"}, {"mark": "now"}, {"wait_s": 0.1}, {"mark": "late"}, {"on": "s"}],
+            [{"set": "t", "props": {"x": 9}}, {"if": "$f", "steps": [{"mark": "saw"}]}], exits=[{"if": "$f", "to": "end", "outcome": "own_flag"}, {"to": "b"}])
+    sv, tv, tx = (trace_values(r, c) for c in ("s.visible", "t.visible", "t.x"))
+    got = [(d.get(k)) for k in (ka, kb, ke) for d in (sv, tv)]
+    check(got == [1, 0, 0, 1, 0, 1] and tx.get(kb) == 9, "instant: s off and t on at p's frame, b's set after p's: %s %s" % (got, tx.get(kb)))
+    marks = [(e["text"], int(e["frame"])) for e in r.events if e["kind"] == "mark"]
+    k0 = [int(e["frame"]) for e in r.events if e["kind"] == "state"]
+    check(len(k0) == 3 and marks == [("now", k0[1]), ("saw", k0[1])] and k0[1] == k0[2], "instant: p's mark and flag, and nothing after its wait: %s %s" % (marks, k0))
+    check(r.trials and r.trials[0]["outcome"] == "done" and r.trials[0]["f"] in ("1", "true"), "instant: the flag column: %s" % r.trials[:1])
+    # a stagger: only the stimulus with no delay
+    r = one("stagger", [], [{"on": ["s", "t"], "stagger_s": 0.1}, {"mark": "now"}], [])
+    got = [trace_values(r, c).get(ke) for c in ("s.visible", "t.visible")]
+    check(got == [1, 0] and [e["text"] for e in r.events if e["kind"] == "mark"] == ["now"], "instant: a staggered on: %s" % got)
+    # tweens: the exit stops a's; p's never writes, so b's starts from a's
+    # frozen value. A `then` holds back the steps after it
+    r = one("tween", [{"on": "s"}, {"to": "s", "props": {"x": 100}, "duration_s": 1}],
+            [{"to": "s", "props": {"x": 500}, "duration_s": 0.2}, {"then": "s", "props": {"y": 50}, "duration_s": 0.1}, {"on": "t"}],
+            [{"to": "s", "props": {"x": 0}, "duration_s": 0.2}])
+    xs, ys, tv = trace_values(r, "s.x"), trace_values(r, "s.y"), trace_values(r, "t.visible")
+    hold = xs.get(kb - 1)
+    check(hold is not None and 15 < hold < 25 and xs.get(kb) == hold and xs.get(kb + 1, 99) < hold and abs(xs.get(ke, 99)) < 1e-6,
+          "instant: a tween of p writes nothing: %s" % [xs.get(k) for k in (kb - 1, kb, kb + 1, ke)])
+    check(ys.get(ke) == 0 and tv.get(ke) == 0, "instant: a then and the step after it: %s %s" % (ys.get(ke), tv.get(ke)))
+    # a `to` of no time is a jump: it lands, and b's tween starts from it
+    r = one("jump", [{"on": "s"}, {"to": "s", "props": {"x": 100}, "duration_s": 1}], [{"to": "s", "props": {"x": 60}, "duration_s": 0}],
+            [{"to": "s", "props": {"x": 0}, "duration_s": 0.2}])
+    xs = trace_values(r, "s.x")
+    check(xs.get(kb) == 60 and 30 < xs.get(kb + 1, 0) < 60 and abs(xs.get(ke, 99)) < 1e-6, "instant: a jump of p lands: %s" % [xs.get(k) for k in (kb - 1, kb, kb + 1, ke)])
+    # the lead rule takes an exit on a frame whose onset is before it: the jump
+    # lands there with the `on`
+    P = period_ns(ctx)
+    t = {"states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"after_s": kb * P / 1e9 + 0.3 * P / 1e9, "to": "p"}]},
+                    {"name": "p", "steps": [{"to": "s", "props": {"x": 60, "y": 61}, "duration_s": 0}, {"on": "t"}], "exits": [{"to": "b"}]},
+                    {"name": "b", "exits": [{"after_s": 0.3, "to": "end"}]}]}
+    r = Run(ctx, "v2_ins_lead", v2base({"t": t}, [{"name": "l", "trial": "t"}]), args=["--trace-channels", "tr.csv", "--max-seconds", "20"])
+    got = [[trace_values(r, c).get(k) for c in ("s.x", "s.y", "t.visible")] for k in (kb - 1, kb, kb + 1)]
+    check(r.rc == 0 and got == [[0, 0, 0], [60, 61, 1], [60, 61, 1]], "instant lead: %s" % got)
+    # a form's property keeps its form when p's tween of it goes
+    smp = os.path.join(ctx.out, "v2_ins.csv")
+    write_samples(smp, [(0.0, "hand", 9, 0)])
+    r = one("form", [{"on": "s"}, {"set": "s", "props": {"x": {"signal": "cur.x"}}}], [{"to": "s", "props": {"x": 500}, "duration_s": 0.2}], [],
+            more={"controls": {"cur": {"control": "cursor", "role": "hand"}}}, args=["--sim-gain", "hand=1", "--samples", smp])
+    sel = trace_values(r, "s.\x01s:t:0:0")   # the form's channel (v2.c)
+    check(sel.get(ka) == 1 and sel.get(kb) == 1 and sel.get(ke) == 1, "instant: the form's selector stays on: %s" % [sel.get(k) for k in (ka, kb, ke)])
+    # p shows the response's from and leaves for the end at once: the window
+    # is open, so the end waits for the press (F34 rule 3)
+    t = {"states": [{"name": "a", "exits": [{"after_s": 0.2, "to": "p"}]}, {"name": "p", "steps": [{"on": "t"}], "exits": [{"to": "end"}]}],
+         "response": {"role": "r", "choices": ["left", "right"], "from": "t", "duration_s": 1, "key_answer": "left"}}
+    r = Run(ctx, "v2_ins_from", v2base({"t": t}, [{"name": "l", "trial": "t"}], extra={"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}),
+            args=["--rt", "0.3", "--max-seconds", "20"])
+    check(r.rc == 0 and [x["outcome"] for x in r.trials] == ["correct"], "instant: the response after a from that p shows: exit %d %s %s" % (r.rc, r.err[:200], [x["outcome"] for x in r.trials]))
+
+
 def t_v2_review5(ctx):
     # a fourth list of findings: F26 by SURE and MAYBE, the
     # response's end in rule 4's order (1, 6, 8), F37's run-time value (7)
@@ -3729,7 +3799,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
@@ -3781,7 +3851,7 @@ def main():
 
 
 def t_v2_model(ctx):
-    """The reference model's fixed set (tests/model): 50 generated version 2
+    """The reference model's fixed set (tests/model): generated version 2
     definitions whose rows the model computes from the format alone, run
     through ypak and the player and compared row by row."""
     sys.path.insert(0, os.path.join(HERE, "..", "model"))

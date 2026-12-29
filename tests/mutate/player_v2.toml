@@ -1535,3 +1535,69 @@ test = "real"
 why = "No default bound holds for a tracker's link; refused after the open, the tracker had connected and recorded."
 find = '''            if (!ro || ro->family_id != YRIG_FAMILY_MOUSE) {'''
 replace = '''            if (0) {'''
+
+[[mutant]]
+id = "ins-01"
+name = "a state left by an instant exit lands no step"
+test = "player"
+why = "D20 rule 5 (t_v2_instant_steps, the model)."
+find = '''                if (v2_entry_steps(p, v, r, t, f) < 0) return -1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "ins-02"
+name = "a step after a wait lands too"
+test = "player"
+why = "3.11 rule 8: it goes with the exit."
+find = '''        if (cur != at) continue;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "ins-03"
+name = "a flag of its steps waits for its mark"
+test = "player"
+why = "The next state's table and exits read it."
+find = '''            v->flags[(o->code - PL_MARK_FLAG) / 2] = ((o->code - PL_MARK_FLAG) & 1) != 0;
+        if (o->op == YTL_OP_TO'''
+replace = '''            ;
+        if (o->op == YTL_OP_TO'''
+
+[[mutant]]
+id = "ins-04"
+name = "its tween that takes time lands"
+test = "player"
+why = "The exit stops it before it writes."
+find = '''    p->ops_entry = true;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "ins-05"
+name = "the next tween starts from the last exit's value, not its jump's"
+test = "player"
+why = "t_v2_instant_steps, jump."
+find = '''            v->frz[v->n_frz].ch = o->ch;
+            v->frz[v->n_frz++].v = o->tween.to;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "ins-07"
+name = "the response's from shown by its steps does not open the window"
+test = "player"
+why = "F34 rule 3: the end waits for the response."
+find = '''        if (cur != at) continue;
+        if (o->op == YTL_OP_ON && o->ch == v->from_ch) v->from_pending = true;
+'''
+replace = '''        if (cur != at) continue;
+'''
+
+[[mutant]]
+id = "ins-06"
+name = "a jump lands a frame late after a lead-rule exit"
+test = "player"
+why = "D20 rule 5: with the other steps (t_v2_instant_steps, lead)."
+find = '''            q[0].t_ns = at < onset ? at : onset;'''
+replace = '''            q[0].t_ns = at;'''

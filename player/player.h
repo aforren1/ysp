@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.24.1"
+#define PL_VERSION_STRING "0.25.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -645,6 +645,8 @@ struct pl_player {
     float*    chan_base;      /* a literal key's value: every trial starts from it */
     bool*     chan_dyn;       /* the key holds a variable: read it per trial      */
     int64_t   ops_latest;     /* the latest time pl_build_ops() scheduled         */
+    bool      ops_entry;      /* the table of a state left as it starts (v2.c,
+                               * v2_entry_steps()): no tween that takes time */
     int64_t   ops_origin;     /* what at_s counts from: a version 2 state's entry
                                * (3.11 rule 6), else the trial's start (0)      */
     int       walk_steps, walk_frame_steps;
