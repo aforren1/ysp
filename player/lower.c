@@ -1042,7 +1042,6 @@ static const yau_device pl_check_audio = { YAU_DEVICE_VERSION, "pl_check", pl_ca
 static int pl_stim_make(pl_player* p, pl_stim* s) {
     const yexp_stim* d = s->def;
     memset(&s->gs, 0, sizeof s->gs);
-    s->sound_scheduled = -1;
     s->sound_id = 0;
     switch (d->kind) {
     case YEXP_SHAPE: { ygfx_shape_desc x; memset(&x, 0, sizeof x); s->gs = ygfx_shape(&x); break; }

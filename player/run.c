@@ -875,9 +875,7 @@ static int pl_stim_begin_trial(pl_player* p, const yscr_frame* f) {
             s->rdk_seed = ytr_trial_seed(&p->trials, p->ti.index);
         }
         if (s->def->kind == YEXP_SOUND) {
-            s->sound_scheduled = -1;
             s->sound_id = 0;
-            s->sound_first = -1;
         }
     }
     (void)f;
@@ -2022,6 +2020,7 @@ static int pl_response_trigger(pl_player* p, const yrsp_result* r) {
 
 /* The MARK fired: the trial is over. */
 static int pl_end_trial_(pl_player* p, const yscr_frame* f);
+static int pl_play_cancel(pl_player* p, bool all);
 /* the zone outside the body: the body returns at every failure */
 int pl_end_trial(pl_player* p, const yscr_frame* f) {
     int rc;
@@ -2036,12 +2035,14 @@ static int pl_end_trial_(pl_player* p, const yscr_frame* f) {
     const yexp_template* d = t->def;
     yrsp_result res;
     pl_row* row = pl_row_new(p);
+    int cancel_rc = pl_play_cancel(p, true);
     int outcome_val = YTR_INVALID;
     bool requeue = false;
     bool have_res = false;
     /* every read is under have_res, but MSVC's C4701 (an error under /WX)
      * does not follow that */
     memset(&res, 0, sizeof res);
+    if (cancel_rc < 0) return -1;
     if (t->collector) {
         /* the rule's codes, so the result flags a code its final response
          * does not match (SENT_MISMATCH in rsp_flags) */
@@ -2216,33 +2217,108 @@ static int pl_end_trial_(pl_player* p, const yscr_frame* f) {
 static int64_t pl_sound_ahead(int64_t period) {
     return 2 * period > PL_SOUND_LEAD_NS + period ? 2 * period : PL_SOUND_LEAD_NS + period;
 }
-static int pl_sounds(pl_player* p, const yscr_frame* f) {
+/* The row of play k, from the device's record, once its onset is known; at
+ * the session's end (all) with what is known. A canceled play that never
+ * started has none. 1 when the play is done, 0 when it waits. */
+static int pl_play_row(pl_player* p, const pl_play* k, bool all) {
+    yau_onset r;
+    yds_event ev;
+    int rc;
+    memset(&r, 0, sizeof r);
+    rc = yau_result(&p->audio, k->id, &r);
+    if (rc == YAU_PENDING && !all) return 0;
+    if (k->canceled) {
+        if (rc != YAU_OK || (r.flags & YAU_ONSET_CANCELED)) return 1;
+        if (!r.end_frame && !all) return 0;   /* it started: STOPPED comes with its end */
+    }
+    yds_event_init(&ev);
+    ev.trial_index = k->trial;
+    ev.kind = "sound";
+    ev.stimulus = k->s->def->name;
+    ev.planned_ns = k->due;
+    ev.flags = rc == YAU_OK || rc == YAU_PENDING ? (int)r.flags : (int)YAU_ONSET_LOST;
+    if (rc == YAU_OK && r.onset) {
+        ev.t_ns = r.onset;
+        ev.residual_ns = r.onset - k->due;
+        ev.tier = r.tier;
+    }
+    return pl_event_queue(p, &ev) < 0 ? -1 : 1;
+}
+
+/* The rows of the plays whose record is in, in the order they were made. */
+static int pl_play_rows(pl_player* p, bool all) {
+    int i, m = 0;
+    for (i = 0; i < p->n_plays; i++) {
+        /* a play whose step has not landed can still be canceled */
+        int rc = p->plays[i].event >= 0 && !all ? 0 : pl_play_row(p, &p->plays[i], all);
+        if (rc < 0) return -1;
+        if (!rc) p->plays[m++] = p->plays[i];
+    }
+    p->n_plays = m;
+    return 0;
+}
+
+static int pl_play_start(pl_player* p, pl_stim* s, int event, int64_t due) {
+    pl_play* k;
+    yau_id id;
+    if (p->n_plays == PL_SOUND_PLAYS) { pl_fail(p, "'%s': %d sounds wait for the device's record", s->def->name, PL_SOUND_PLAYS); return -1; }
+    id = yau_play_at(&p->audio, s->sound, due);
+    if (id < 0) { pl_fail(p, "'%s': %s", s->def->name, yau_error(&p->audio)); return -1; }
+    if (s->sound_id == 0) s->sound_id = id;
+    k = &p->plays[p->n_plays++];
+    k->id = id;
+    k->s = s;
+    k->trial = p->global_trial - 1;
+    k->event = event;
+    k->due = due;
+    k->canceled = false;
+    return 0;
+}
+
+/* A play made ahead whose step will not land (an exit took it, or the trial
+ * ended) must not sound. */
+static int pl_play_cancel(pl_player* p, bool all) {
     int i;
+    for (i = 0; i < p->n_plays; i++) {
+        pl_play* k = &p->plays[i];
+        if (k->event < 0 || (!all && ytl_find(&p->tl, k->event))) continue;
+        if (yau_cancel(&p->audio, k->id) < 0) { pl_fail(p, "'%s': %s", k->s->def->name, yau_error(&p->audio)); return -1; }
+        if (k->s->sound_id == k->id) k->s->sound_id = 0;
+        k->event = -1;
+        k->canceled = true;
+    }
+    return 0;
+}
+
+static int pl_sounds(pl_player* p, const yscr_frame* f) {
+    int i, j;
+    if (pl_play_cancel(p, false) < 0) return -1;
     for (i = 0; i < p->n_stims; i++) {
         pl_stim* s = &p->stims[i];
         int k, n;
         if (s->def->kind != YEXP_SOUND || s->ch_visible < 0) continue;
-        n = ytl_peek(&p->tl, PL_BASE_TRIAL, f->onset, f->onset + pl_sound_ahead(f->period) + 1, p->peek, p->fired_cap);
+        /* from the oldest pending event, not from this frame: a state's
+         * first step is due at the exit that led to it, before the frame */
+        n = ytl_peek(&p->tl, PL_BASE_TRIAL, -((int64_t)1 << 61), f->onset + pl_sound_ahead(f->period) + 1, p->peek, p->fired_cap);
         for (k = 0; k < n && k < p->fired_cap; k++) {
             /* every onset once: a sound can play more than once in a trial */
-            if (p->peek[k].kind == YTL_ONSET && p->peek[k].target == s->ch_visible && p->peek[k].onset > s->sound_scheduled) {
-                yau_id id = yau_play_at(&p->audio, s->sound, p->peek[k].onset);
-                if (id < 0) { pl_fail(p, "'%s': %s", s->def->name, yau_error(&p->audio)); return -1; }
-                if (s->sound_first < 0) { s->sound_first = 1; s->sound_id = id; }
-                {
-                    yds_event ev;
-                    yds_event_init(&ev);
-                    ev.t_ns = p->peek[k].onset;
-                    ev.trial_index = p->global_trial - 1;
-                    ev.kind = "sound";
-                    ev.stimulus = s->def->name;
-                    if (pl_event_queue(p, &ev) < 0) return -1;
-                }
-                s->sound_scheduled = p->peek[k].onset;
-            }
+            if (p->peek[k].kind != YTL_ONSET || p->peek[k].target != s->ch_visible) continue;
+            for (j = 0; j < p->n_plays; j++) if (p->plays[j].event == p->peek[k].id) break;
+            if (j == p->n_plays && pl_play_start(p, s, p->peek[k].id, p->peek[k].onset) < 0) return -1;
         }
     }
     return 0;
+}
+
+/* A sound's onset fired. One that no frame could see ahead (a state that a
+ * hit starts in the frame's evaluate) plays now, as soon as the device can. */
+static int pl_sound_fired(pl_player* p, pl_stim* s, const ytl_event* e) {
+    int64_t due = e->onset;
+    int j;
+    for (j = 0; j < p->n_plays; j++)
+        if (p->plays[j].event == e->id) { p->plays[j].event = -1; return 0; }
+    (void)ytl_rt_time(&p->tl, PL_BASE_TRIAL, e->time_ns, &due);
+    return pl_play_start(p, s, -1, due);
 }
 
 /* The audio onset of the response's `from`, when `from` is a sound. */
@@ -2251,7 +2327,7 @@ static int pl_from_sound(pl_player* p) {
     const pl_stim* s;
     if (!p->in_trial || !p->tmpl->collector || p->from_landed) return 0;
     s = pl_stim_by_name(p, p->tmpl->def->response->from);
-    if (!s || s->def->kind != YEXP_SOUND || s->sound_scheduled < 0) return 0;
+    if (!s || s->def->kind != YEXP_SOUND || s->sound_id == 0) return 0;
     if (yau_update(&p->audio) < 0) { pl_fail(p, "audio: %s", yau_error(&p->audio)); return -1; }
     if (yau_result(&p->audio, s->sound_id, &on) < 0) { pl_fail(p, "audio: %s", yau_error(&p->audio)); return -1; }
     if (on.onset) {
@@ -2279,6 +2355,7 @@ int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
             /* version 2 only: the stimulus's index is its place in the
              * definition (p->stims follows it), no search on version 1's path */
             if (p->v2s && e->kind == YTL_ONSET && !c->prop) pl_v2_on_onset(p, e, (int)(c->stim - p->def->stimuli));
+            if (e->kind == YTL_ONSET && !c->prop && c->stim->kind == YEXP_SOUND && pl_sound_fired(p, &p->stims[c->stim - p->def->stimuli], e) < 0) return -1;
             if (e->kind != YTL_SET && !c->prop) {
                 int k;
                 for (k = 0; k < p->tmpl->n_record; k++)
@@ -2658,6 +2735,7 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
         if (rc < 0) return -1;
     }
     if (p->in_trial && p->tmpl->v2 && pl_v2_frame_timed(p, f) < 0) return -1;
+    if (p->n_plays && pl_play_rows(p, false) < 0) return -1;
     if (p->in_trial && p->audio_open && (pl_sounds(p, f) < 0 || pl_from_sound(p) < 0)) return -1;
     n = 0;
     if (p->in_trial) {   /* false only on a frame where the walk yielded */
@@ -2682,6 +2760,8 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
             rc = pl_v2_frame_eval(p, f);
             YRT_ZONE_END(zg);
             if (rc < 0) return -1;
+            /* a state that a hit of this frame left or started */
+            if (p->in_trial && p->audio_open && pl_sounds(p, f) < 0) return -1;
         }
         pl_frame_vis(p, f);
     }
@@ -2996,6 +3076,7 @@ int pl_run(pl_player* p) {
     /* the trackers' recordings stopped, their last samples and marks in */
     if (!p->args.sim && (pl_xdev_end(p) < 0 || pl_devices_drain(p) < 0)) return -1;
     if (pl_v2_finish(p) < 0) return -1;
+    if (p->n_plays && pl_play_rows(p, true) < 0) return -1;
     /* by count, not head != tail: a full ring has head == tail */
     for (i = 0; i < PL_PENDING_ROWS; i++) {
         if (p->rows[p->row_tail].used && pl_row_hand(p, &p->rows[p->row_tail]) < 0) return -1;

@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.25.0"
+#define PL_VERSION_STRING "0.26.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -132,6 +132,8 @@ enum {
                                      * lead docs/audio.md measured at the
                                      * defaults (WASAPI shared queue 2, ALSA
                                      * exclusive 480-frame periods)          */
+    PL_SOUND_PLAYS = 128,           /* plays with no row yet: twice audio.h's
+                                     * most voices                           */
     PL_WORK_BIN_NS = 100,           /* --measure's histogram: 100 ns bins */
     PL_WORK_BINS = 200000,          /* up to 20 ms; more goes in the last */
     PL_WRITER_PERIOD_NS = 2000000   /* the writer looks at its queue this often:
@@ -253,11 +255,19 @@ typedef struct pl_stim {
     bool  text_after;           /* its text depends on the response         */
     /* sound */
     yau_buf sound;
-    yau_id sound_id;
-    int64_t sound_scheduled;   /* the RT time of the onset last played, -1  */
-    int     sound_first;       /* -1 until sound_id holds the first onset's id */
+    yau_id sound_id;            /* the trial's first play, 0 before it      */
     float last_color[3];
 } pl_stim;
+
+/* A sound's play, from its yau_play_at() to its row. */
+typedef struct pl_play {
+    yau_id   id;
+    pl_stim* s;
+    int      trial;
+    int      event;             /* its onset's event id, -1 once that fired */
+    int64_t  due;               /* the onset's RT time                      */
+    bool     canceled;
+} pl_play;
 
 /* --- methods (2.8) ---------------------------------------------------- */
 
@@ -691,6 +701,8 @@ struct pl_player {
     yscr_caps   caps;
     yau_audio   audio;
     bool        audio_open;
+    pl_play     plays[PL_SOUND_PLAYS];
+    int         n_plays;
     yrt_ring    ring;   /* device records (a real run) */
     unsigned char* ring_mem;
     bool        ring_open;
