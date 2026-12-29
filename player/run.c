@@ -2260,7 +2260,10 @@ static int pl_play_rows(pl_player* p, bool all) {
     return 0;
 }
 
-void pl_sounds_end(pl_player* p) { if (p->n_plays) (void)pl_play_rows(p, true); }
+/* pl_close() after a session that failed: the rows of what played. */
+void pl_sounds_end(pl_player* p) {
+    if (p->n_plays && pl_play_rows(p, true) == 0) (void)pl_events_flush(p, true);
+}
 
 static int pl_play_start(pl_player* p, pl_stim* s, int event, int64_t due) {
     pl_play* k;
@@ -2353,6 +2356,15 @@ static int pl_from_sound(pl_player* p) {
     if (yau_result(&p->audio, s->sound_id, &on) < 0) { pl_fail(p, "audio: %s", yau_error(&p->audio)); return -1; }
     if (on.onset) {
         yrsp_onset o = yrsp_onset_audio(&on);
+        if (o.final) {
+            /* the record can be in at the landing: the plan first, which the
+             * collector keeps the landing's residual from */
+            yrsp_onset plan = o;
+            plan.t_ns = on.target;
+            plan.residual_ns = 0;
+            plan.final = 0;
+            yrsp_set_onset(p->tmpl->collector, &plan);
+        }
         yrsp_set_onset(p->tmpl->collector, &o);
         if (o.final) {
             p->from_landed = true;

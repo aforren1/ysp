@@ -1027,3 +1027,21 @@ why = "t_v2_state_sounds, same_v2."
 find = '''        if (pl_play_same(p, s, due)) return 0;
 '''
 replace = ''''''
+
+[[mutant]]
+id = "snd-13"
+name = "a failed session loses the rows of its last sounds"
+test = "player"
+why = "t_v2_state_sounds, fail."
+find = '''pl_play_rows(p, true) == 0) (void)pl_events_flush(p, true);'''
+replace = '''pl_play_rows(p, true) == 0) return;'''
+
+[[mutant]]
+id = "snd-14"
+name = "no plan before a final audio onset"
+test = "player"
+why = "landing_residual_s (t_v2_state_sounds, from)."
+find = '''            yrsp_set_onset(p->tmpl->collector, &plan);
+'''
+replace = '''            (void)plan;
+'''
