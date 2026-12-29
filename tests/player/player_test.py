@@ -2390,6 +2390,137 @@ def t_v2_instant_steps(ctx):
     check(r.rc == 0 and [x["outcome"] for x in r.trials] == ["correct"], "instant: the response after a from that p shows: exit %d %s %s" % (r.rc, r.err[:200], [x["outcome"] for x in r.trials]))
 
 
+def t_v2_state_sounds(ctx):
+    # a sound plays once for each onset that lands, whatever started its
+    # state, and one queued ahead for a step that never lands does not
+    wav = make_wav(ctx)
+    stim = {"s": {"kind": "shape", "w": 10, "h": 10}, "beep": {"kind": "sound", "audio": "tone.wav"}}
+    hand = {"hand": {"type": "position2d_relative", "units": "display_px"}}
+    key = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
+    smp = os.path.join(ctx.out, "v2_snd.csv")
+    P = period_ns(ctx)
+    write_samples(smp, [(0.0, "hand", 0, 0), (0.2, "hand", 9, 0)])
+    still = os.path.join(ctx.out, "v2_snd_still.csv")
+    write_samples(still, [(0.005 * k, "hand", 0, 0) for k in range(200)])
+    CANCELED = 4
+
+    def one(nm, tm, reps=1, args=(), roles=None, extra=None, version=2):
+        d = v2base({"t": tm}, [{"name": "l", "trial": "t", "rules": ["reps %d" % reps]}], stimuli=stim, roles=roles, extra=extra)
+        d["version"] = version
+        sd = dict(Run.SOURCE_EXTRA)
+        Run.SOURCE_EXTRA["audio"] = {"rate": 48000, "channels": 2}
+        r = Run(ctx, "v2_snd_" + nm, d, pack_files=[{"name": "tone.wav", "kind": "audio", "source": "tone.wav"}], args=["--max-seconds", "20"] + list(args), copy_in=[wav])
+        Run.SOURCE_EXTRA.clear()
+        Run.SOURCE_EXTRA.update(sd)
+        check(r.rc == 0 and len(r.trials) == reps, "sounds %s: exit %d %s" % (nm, r.rc, r.err[:300]))
+        if r.rc:
+            return r, [], []
+        t0 = [min(float(e["t_s"]) for e in r.events if e["trial_index"] == str(k) and e["t_s"]) for k in range(reps)]
+        # per sound row: trial, planned time in the trial, error, flags
+        rows = [(int(e["trial_index"]), float(e["planned_s"]) - t0[int(e["trial_index"])], float(e["residual_s"]), int(e["flags"])) for e in r.events if e["kind"] == "sound"]
+        lands = [int(e["trial_index"]) for e in r.events if e["kind"] == "onset" and e["stimulus"] == "beep"]
+        check(len(rows) == len(lands) and [x[0] for x in rows] == lands, "sounds %s: a sound row for each onset: %s, onsets in trials %s" % (nm, rows, lands))
+        check(all(abs(float(e["t_s"]) - float(e["planned_s"]) - float(e["residual_s"])) < 2e-9 for e in r.events if e["kind"] == "sound"), "sounds %s: t_s is planned_s + residual_s" % nm)
+        return r, rows, lands
+    a = lambda after, to="b", steps=(): {"name": "a", "steps": [{"on": "s"}] + list(steps), "exits": [{"after_s": after, "to": to}]}
+    end = [{"after_s": 0.3, "to": "end"}]
+    b = {"name": "b", "steps": [{"on": "beep"}], "exits": end}
+    ahead = [{"wait_s": 0.23}, {"on": "beep"}]
+    near = lambda x, y: abs(x - y) < 1e-6
+    # the first step of a later state, on and off the frame grid; two trials
+    for nm, t in (("start", 0.2), ("off_grid", 0.205)):
+        r, rows, _ = one(nm, {"states": [a(t), b]}, reps=2)
+        check(len(rows) == 2 and all(near(x[1], t) and abs(x[2]) < 0.05 and not x[3] & CANCELED for x in rows), "sounds %s: at the state's start: %s" % (nm, rows))
+    # the state before had the sound queued for a step that the exit takes
+    r, rows, _ = one("removed", {"states": [a(0.2, steps=ahead), {"name": "b", "exits": end}]}, reps=2)
+    check(rows == [], "sounds removed: a queued sound of a state that ended: %s" % rows)
+    r, rows, _ = one("replaced", {"states": [a(0.2, steps=ahead), b]}, reps=2)
+    check([x[0] for x in rows] == [0, 1] and all(near(x[1], 0.2) for x in rows), "sounds replaced: once, at the next state's start: %s" % rows)
+    # a hit in the poll, and one that the frame finds: the state starts in the
+    # frame's evaluate, so no look ahead can see its sound
+    for nm, rate_ in (("hit", {}), ("hit_frame", {"rate": "frame"})):
+        far = dict({"control": "region", "of": "hand", "radius": 5, "outside": True}, **rate_)
+        r, rows, _ = one(nm, {"controls": {"far": far}, "states": [{"name": "a", "steps": [{"on": "s"}] + ahead, "exits": [{"on": "far", "to": "b"}]}, b]},
+                         args=["--sim-gain", "hand=1", "--samples", smp], roles=hand)
+        check(len(rows) == 1 and 0.2 - 1e-6 <= rows[0][1] <= 0.2 + P / 1e9 + 1e-6 and 0 <= rows[0][2] + 1e-6 < 0.05, "sounds %s: once, soon after the hit: %s" % (nm, rows))
+    # a response that ends the trial with a sound queued. Version 1's events
+    # run to their end after a response (2.5), so there it lands and plays
+    resp = {"role": "r", "choices": ["left", "right"], "from": "s", "duration_s": 1, "key_answer": "left"}
+    for ver, body in ((1, {"events": [{"on": "s"}] + ahead + [{"wait_s": 1}]}), (2, {"states": [{"name": "a", "steps": [{"on": "s"}] + ahead + [{"wait_s": 1}]}]})):
+        r, rows, _ = one("trial_end_v%d" % ver, dict(body, response=resp), reps=2, args=["--rt", "0.2"], extra=key, version=ver)
+        check(len(rows) == (2 if ver == 1 else 0), "sounds trial end v%d: %s" % (ver, rows))
+    # RT from a sound that starts a state: from the device's onset
+    r, rows, _ = one("from", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}, {"wait_s": 2}]}], "response": dict(resp, **{"from": "beep"})}, reps=2, args=["--rt", "0.3"], extra=key)
+    check([x["outcome"] for x in r.trials] == ["correct"] * 2 and all(near(float(x["rt_s"]), 0.3) and x["onset_src"] == "2" and float(x["landing_residual_s"] or 9) == 0 for x in r.trials), "sounds from: RT from the audio onset: %s" % [(x["outcome"], x["rt_s"], x["onset_src"]) for x in r.trials])
+    # the device's record can be in before the step lands (500 Hz): the row has
+    # the landing's residual all the same
+    for off_ms in (0.2, 0.9, 1.5):
+        r, rows, _ = one("from_early_%g" % off_ms, {"states": [{"name": "a", "steps": [{"on": "s"}, {"wait_s": 0.2 + off_ms / 1000}, {"on": "beep"}, {"wait_s": 2}]}],
+                                                    "response": dict(resp, **{"from": "beep"})}, args=["--rt", "0.3"] + ([] if ctx.hz else ["--sim-hz", "500"]), extra=key)
+        check([x["landing_residual_s"] for x in r.trials] == ["0.000000000"] and near(float(r.trials[0]["rt_s"]), 0.3), "sounds from_early %g ms: %s" % (off_ms, [(x["landing_residual_s"], x["rt_s"]) for x in r.trials]))
+    # `from` queued ahead by a state that ended, then shown by the next
+    r, rows, _ = one("from_replaced", {"states": [a(0.2, steps=ahead), {"name": "b", "steps": [{"on": "beep"}, {"wait_s": 2}]}], "response": dict(resp, **{"from": "beep"})}, args=["--rt", "0.3"], extra=key)
+    check([x["outcome"] for x in r.trials] == ["correct"] and near(float(r.trials[0]["rt_s"]), 0.3), "sounds from_replaced: RT from the sound that played: %s" % [(x["outcome"], x["rt_s"]) for x in r.trials])
+    # the press is 0.3 s after the onset, so the trial's end tells which one
+    check(r.trials and abs(float(r.trials[0]["time_elapsed_s"]) - 0.5) < 0.02, "sounds from_replaced: the window is from 0.2 s, not 0.23: %s" % [x["time_elapsed_s"] for x in r.trials])
+    # an events template's end removes no event: a sound still queued for the
+    # trial does not play into the next one
+    r, rows, _ = one("events_end", {"controls": {"far": {"control": "region", "of": "hand", "radius": 500, "outside": True}},
+                                    "events": [{"on": ["s", "beep"], "stagger_s": 0.23}, {"until": "far", "timeout_s": 0.2}]}, reps=2, args=["--sim-gain", "hand=1", "--samples", smp], roles=hand)
+    check(rows == [], "sounds events_end: a queued sound of a trial that ended: %s" % rows)
+    # a sound that has started goes on after its state
+    r, rows, _ = one("goes_on", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}], "exits": [{"after_s": 0.03, "to": "c"}]}, {"name": "c", "steps": [{"on": "s"}], "exits": end}]})
+    check(len(rows) == 1 and not rows[0][3] & 8, "sounds goes_on: not stopped by the exit: %s" % rows)
+    # the same with a hit that the frame finds: the new sound starts before the
+    # queued one is canceled
+    hits = {"far": {"control": "region", "of": "hand", "radius": 5, "outside": True, "rate": "frame"}}
+    go = ["--sim-gain", "hand=1", "--samples", smp]
+    leave = {"name": "a", "steps": [{"on": "s"}] + ahead, "exits": [{"on": "far", "to": "b"}]}
+    r, rows, _ = one("from_hit_frame", {"controls": hits, "states": [leave, {"name": "b", "steps": [{"on": "beep"}, {"wait_s": 2}]}], "response": dict(resp, **{"from": "beep"})},
+                     args=go + ["--rt", "0.3"], roles=hand, extra=key)
+    check([x["outcome"] for x in r.trials] == ["correct"] and near(float(r.trials[0]["rt_s"] or 0), 0.3) and abs(float(r.trials[0]["time_elapsed_s"]) - 0.5) < 0.02,
+          "sounds from_hit_frame: %s" % [(x["outcome"], x["rt_s"], x["time_elapsed_s"]) for x in r.trials])
+    # `from` queued and never played: no window (F34), so b ends by its own exit
+    for nm, st in (("timed", a(0.2, steps=ahead)), ("hit", leave)):
+        r, rows, _ = one("from_never_" + nm, {"controls": hits, "states": [st, {"name": "b", "exits": [{"after_s": 1, "to": "end", "outcome": "done_b"}]}],
+                                              "response": dict(resp, **{"from": "beep", "duration_s": 0.5})}, args=go + ["--participant", "silent"], roles=hand, extra=key)
+        check(rows == [] and [x["outcome"] for x in r.trials] == ["done_b"] and abs(float(r.trials[0]["time_elapsed_s"]) - 1.2) < 0.02,
+              "sounds from_never_%s: %s" % (nm, [(x["outcome"], x["time_elapsed_s"]) for x in r.trials]))
+    # due just after a timed exit: not queued at all, so nothing is cut off
+    # (at 500 Hz: at 60 Hz a cancel always comes before the sound's time)
+    for d_ms in (0, 1, 3, 6, 15):
+        r, rows, _ = one("just_after_%d" % d_ms, {"states": [a(0.2, steps=[{"wait_s": 0.2 + d_ms / 1000}, {"on": "beep"}]), {"name": "b", "exits": end}]},
+                         args=[] if ctx.hz else ["--sim-hz", "500"])
+        check(rows == [], "sounds just_after %d ms: %s" % (d_ms, rows))
+    # late input: the exit at 0.2 s is taken when the input is complete, 30 ms
+    # later, so the step at 0.22 s lands, and its sound was queued for it
+    r, rows, _ = one("late_exit", {"controls": hits, "states": [{"name": "a", "steps": [{"on": "s"}, {"wait_s": 0.22}, {"on": "beep"}],
+                                                                "exits": [{"on": "far", "to": "end"}, {"after_s": 0.2, "to": "b"}]}, {"name": "b", "exits": end}]},
+                     args=["--sim-gain", "hand=1", "--samples", still, "--test-sample-late", "hand=0.03"] + ([] if ctx.hz else ["--sim-hz", "500"]), roles=hand)
+    check(rate(ctx) == 60 and ctx.hz or len(rows) == 1 and near(rows[0][1], 0.22) and abs(rows[0][2]) < 1e-4 and not rows[0][3] & 2, "sounds late_exit: on time: %s" % rows)
+    # two onsets at one time are one sound
+    for nm, tm, ver in (("same_v1", {"events": [{"on": "beep"}, {"on": "beep"}, {"wait_s": 0.3}]}, 1),
+                        ("same_v2", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}], "exits": [{"to": "c"}]}, {"name": "c", "steps": [{"on": "beep"}], "exits": end}]}, 2)):
+        d = v2base({"t": tm}, [{"name": "l", "trial": "t"}], stimuli=stim)
+        d["version"] = ver
+        sd = dict(Run.SOURCE_EXTRA)
+        Run.SOURCE_EXTRA["audio"] = {"rate": 48000, "channels": 2}
+        r = Run(ctx, "v2_snd_" + nm, d, pack_files=[{"name": "tone.wav", "kind": "audio", "source": "tone.wav"}], args=["--max-seconds", "20"], copy_in=[wav])
+        # a session that fails keeps the rows of what played: too many voices
+        d["trials"]["t"] = {"events": [{"on": "beep"}, {"wait_s": 0.2}] + [x for _ in range(40) for x in ({"on": "beep"}, {"wait_s": 0.002})]}
+        d["version"] = 1
+        r3 = Run(ctx, "v2_snd_fail_" + nm, d, pack_files=[{"name": "tone.wav", "kind": "audio", "source": "tone.wav"}], args=["--max-seconds", "20"], copy_in=[wav])
+        Run.SOURCE_EXTRA.clear()
+        Run.SOURCE_EXTRA.update(sd)
+        check(r.rc == 0 and len([e for e in r.events if e["kind"] == "sound"]) == 1, "sounds %s: one play: %s" % (nm, r.err[:200] or [e["kind"] for e in r.events]))
+        ev = os.path.join(r3.data, "events.csv")
+        got = open(ev).read() if os.path.exists(ev) else ""
+        check(r3.rc != 0 and "voice" in r3.err and got.count(",sound,") >= got.count(",onset,") > 1, "sounds fail: exit %d %s, %d sound rows, %d onsets" % (r3.rc, r3.err[:200], got.count(",sound,"), got.count(",onset,")))
+    # a sound on the session's last frames still has its row
+    r, rows, _ = one("last", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}], "exits": [{"after_s": 0.001, "to": "end"}]}]})
+    check(len(rows) == 1, "sounds last: %s" % rows)
+
+
 def t_v2_review5(ctx):
     # a fourth list of findings: F26 by SURE and MAYBE, the
     # response's end in rule 4's order (1, 6, 8), F37's run-time value (7)
@@ -3799,7 +3930,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

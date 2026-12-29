@@ -5,6 +5,17 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-29: player 0.26.0
+
+- A sound on the first step of a state after the first one plays, as soon
+  as the device can. It was silent, with its `onset` row in the data.
+- A sound queued for a step that never lands (its state or trial ended
+  first) is canceled, and a response's `from` does not count from it. One
+  that had started when a hit was found is cut off.
+- Breaking for a reader of `events.csv`: a `sound` row comes from the
+  device's record. `t_s` is the real onset, not the plan, which is in
+  `planned_s`; `residual_s`, `tier` and `flags` are filled.
+
 ## 2026-12-29: player 0.25.0
 
 - Breaking for a definition with such a state: a state that an instant

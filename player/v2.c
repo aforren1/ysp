@@ -3648,6 +3648,26 @@ static int v2_timed_to(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t limi
 
 static int v2_timed(pl_player* p, pl_v2* v, const yscr_frame* f) { return v2_timed_to(p, v, f, INT64_MAX); }
 
+/* The time from which the current state's steps cannot land: its first timed
+ * exit, which wins at its time (F38). INT64_MAX with none. An events
+ * template's until removes no step. pl_sounds() queues nothing past it. With
+ * late input the exit is taken after its time, and steps due before it is
+ * taken land, so there is none. */
+int64_t pl_v2_steps_limit(pl_player* p) {
+    const pl_v2* v = p->tmpl ? p->tmpl->v2 : NULL;
+    int64_t lim = INT64_MAX;
+    int k;
+    if (!v || !v->def->states || v->late || v->cur < 0 || !v->entry_onset_known) return lim;
+    for (k = 0; k < v->rs[v->cur].n_exits; k++) {
+        const v2_exit* x = &v->rs[v->cur].exits[k];
+        int64_t a = 0, t;
+        if (x->kind != X_AFTER || pl_eval_ns(p, &p->env, x->after, &a) < 0) continue;
+        t = v2_after_t(v, x, a);
+        if (t < lim) lim = t;
+    }
+    return lim;
+}
+
 /* After the response's collector this frame (run.c): the timed exits, so a
  * response's end and an after_s exit at one time go by rule 4's list order
  * (pl_v2_response()) rather than by which the frame met first. */

@@ -1601,3 +1601,11 @@ test = "player"
 why = "D20 rule 5: with the other steps (t_v2_instant_steps, lead)."
 find = '''            q[0].t_ns = at < onset ? at : onset;'''
 replace = '''            q[0].t_ns = at;'''
+
+[[mutant]]
+id = "snd-20"
+name = "the sound limit holds with late input too"
+test = "player"
+why = "A step that lands before the late exit is taken (t_v2_state_sounds, late_exit)."
+find = '''!v->def->states || v->late || v->cur < 0'''
+replace = '''!v->def->states || v->cur < 0'''

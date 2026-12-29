@@ -1042,7 +1042,6 @@ static const yau_device pl_check_audio = { YAU_DEVICE_VERSION, "pl_check", pl_ca
 static int pl_stim_make(pl_player* p, pl_stim* s) {
     const yexp_stim* d = s->def;
     memset(&s->gs, 0, sizeof s->gs);
-    s->sound_scheduled = -1;
     s->sound_id = 0;
     switch (d->kind) {
     case YEXP_SHAPE: { ygfx_shape_desc x; memset(&x, 0, sizeof x); s->gs = ygfx_shape(&x); break; }
@@ -3063,6 +3062,7 @@ static void pl_close_ring(pl_player* p) {
 
 void pl_close(pl_player* p) {
     int i;
+    if (p->ds_open && p->audio_open) pl_sounds_end(p);   /* a session that failed */
     (void)pl_writer_close(p);   /* its last writes go to the data set, still open */
     pl_v2_close(p);
     for (i = 0; i < p->n_stims && p->stims; i++) {

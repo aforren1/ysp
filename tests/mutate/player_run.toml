@@ -186,8 +186,9 @@ id = "r-19"
 name = "a sound plays once"
 test = "player"
 why = "Item 9: every onset plays."
-find = '''p->peek[k].onset > s->sound_scheduled'''
-replace = '''s->sound_scheduled < 0'''
+find = '''    id = yau_play_at(&p->audio, s->sound, due);'''
+replace = '''    if (s->sound_id) return 0;
+    id = yau_play_at(&p->audio, s->sound, due);'''
 
 [[mutant]]
 id = "r-21"
@@ -639,6 +640,8 @@ find = '''        if (p->tmpl->v2) {
             rc = pl_v2_frame_eval(p, f);
             YRT_ZONE_END(zg);
             if (rc < 0) return -1;
+            /* a state that a hit of this frame left or started */
+            if (p->in_trial && p->audio_open && pl_sounds(p, f) < 0) return -1;
         }
         pl_frame_vis(p, f);'''
 replace = '''        pl_frame_vis(p, f);
@@ -926,3 +929,119 @@ why = "The devices row names the port and which device (real_test.py, check_iden
 find = '''                pl_dev_session(r, &a, o);   /* a box: its port and which device (devices.c) */'''
 replace = ''''''
 
+[[mutant]]
+id = "snd-01"
+name = "the look ahead starts at the frame"
+test = "player"
+expect = "survived"
+note = "Equivalent in the data: the sound plays from its landing, later in the same frame's work."
+why = "t_v2_state_sounds, start."
+find = '''-((int64_t)1 << 61), f->onset + pl_sound_ahead'''
+replace = '''f->onset, f->onset + pl_sound_ahead'''
+
+[[mutant]]
+id = "snd-02"
+name = "a sound that no frame saw ahead does not play"
+test = "player"
+why = "t_v2_state_sounds, hit_frame."
+find = '''        if (pl_play_start(p, s, -1, due) < 0) return -1;
+'''
+replace = '''        return 0;
+'''
+
+[[mutant]]
+id = "snd-03"
+name = "a queued sound of a state that ended plays"
+test = "player"
+why = "t_v2_state_sounds, removed."
+find = '''    if (pl_play_cancel(p, false) < 0) return -1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "snd-04"
+name = "a queued sound of a trial that ended plays"
+test = "player"
+why = "t_v2_state_sounds, trial_end_v2."
+find = '''    int cancel_rc = pl_play_cancel(p, true);'''
+replace = '''    int cancel_rc = 0;'''
+
+[[mutant]]
+id = "snd-06"
+name = "a queued sound is the response's from before it lands"
+test = "player"
+why = "t_v2_state_sounds, from_replaced, from_hit_frame and from_never."
+find = '''    k = &p->plays[p->n_plays++];
+'''
+replace = '''    if (s->sound_id == 0) s->sound_id = id;
+    k = &p->plays[p->n_plays++];
+'''
+
+[[mutant]]
+id = "snd-07"
+name = "a canceled play has a row"
+test = "player"
+why = "t_v2_state_sounds, removed."
+find = '''        if (rc != YAU_OK || (r.flags & YAU_ONSET_CANCELED)) return 1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "snd-08"
+name = "the row has the plan for the onset"
+test = "player"
+why = "t_s is planned_s + residual_s."
+find = '''        ev.t_ns = r.onset;'''
+replace = '''        ev.t_ns = k->due;'''
+
+[[mutant]]
+id = "snd-09"
+name = "a play that landed can still be canceled"
+test = "player"
+why = "t_v2_state_sounds, goes_on: the next state's prune would cut it."
+find = '''    p->plays[j].event = -1;
+    /* a response's'''
+replace = '''    /* a response's'''
+
+[[mutant]]
+id = "snd-10"
+name = "a sound due after a timed exit is queued, then cut"
+test = "player"
+why = "t_v2_state_sounds, just_after."
+find = '''            if (p->peek[k].onset >= limit) continue;'''
+replace = '''            if (false) continue;'''
+
+[[mutant]]
+id = "snd-11"
+name = "a sound seen ahead plays again on every frame, and for each onset at one time"
+test = "player"
+why = "t_v2_state_sounds, same_v1."
+find = '''!pl_play_same(p, s, p->peek[k].onset) && '''
+replace = ''''''
+
+[[mutant]]
+id = "snd-12"
+name = "a second landing at a play's time plays again"
+test = "player"
+why = "t_v2_state_sounds, same_v2."
+find = '''        if (pl_play_same(p, s, due)) return 0;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "snd-13"
+name = "a failed session loses the rows of its last sounds"
+test = "player"
+why = "t_v2_state_sounds, fail."
+find = '''pl_play_rows(p, true) == 0) (void)pl_events_flush(p, true);'''
+replace = '''pl_play_rows(p, true) == 0) return;'''
+
+[[mutant]]
+id = "snd-14"
+name = "no plan before a final audio onset"
+test = "player"
+why = "landing_residual_s (t_v2_state_sounds, from)."
+find = '''            yrsp_set_onset(p->tmpl->collector, &plan);
+'''
+replace = '''            (void)plan;
+'''
