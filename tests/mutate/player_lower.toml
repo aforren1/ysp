@@ -826,3 +826,21 @@ test = "devices"
 why = "pl_run()'s end wrote it with the trackers' state as the trials ended; an error after it closed the trackers would replace it with the closed state."
 find = '''    xs = p->devices_end_set ? NULL : pl_xdev_session_end(p, &a);'''
 replace = '''    xs = pl_xdev_session_end(p, &a);'''
+
+[[mutant]]
+id = "pl-49"
+name = "the selector clears of a dropped tween stay"
+test = "player"
+why = "The property would jump from its form to its plain channel (t_v2_instant_steps, form)."
+find = '''                c = c0;
+                if (s->op == YEXP_THEN) {'''
+replace = '''                c = c - c0 > 0 ? (memmove(&ops[c0], &ops[c0 + 1], sizeof(ytl_op) * (size_t)(c - c0 - 1)), c - 1) : c;
+                if (s->op == YEXP_THEN) {'''
+
+[[mutant]]
+id = "pl-50"
+name = "a dropped then holds back nothing"
+test = "player"
+why = "The steps after it are later than the exit (t_v2_instant_steps, tween)."
+find = '''                    ops[c++].t_ns = delay + dur;'''
+replace = '''                    ops[c++].t_ns = 0;'''

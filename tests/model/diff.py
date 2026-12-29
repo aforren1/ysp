@@ -59,10 +59,13 @@ def setup(hz, late, extra=None):
 # GEN_MULTI (several presses a trial).
 SEEDS = [27, 113, 690, 733, 1001, 1855, 2631, 3474, 3707, 4011, 4275, 4486, 4573, 4588, 5380, 7303,
          8425, 8822, 9175, 9583, 9609, 10572, 10691, 11790, 12002, 12109, 12293, 13099, 13106,
-         13442, 13858, 14230, 14376, 14595, 14598, 14782, 15915, 16003, 16433, 16442,
+         13442, 13858, 14230, 14376, 14595, 14782, 15915, 16003, 16433, 16442,
          # sig.h's semantics of an arm in the past: a disarm of every control
          # of a state left must not end the next state's arm
-         62160, 63378, 65482]
+         62160, 63378, 65482,
+         # D20 rule 5: a state left by an instant exit lands its steps (a flag
+         # that a later branch reads, stimuli)
+         137, 237, 486]
 SEEDS_MULTI = [187, 504, 523, 814, 1242, 1445, 2737, 3665, 4018, 4762, 24301, 25201, 26962, 27583]
 
 

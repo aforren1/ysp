@@ -5,6 +5,12 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-29: player 0.25.0
+
+- Breaking for a definition with such a state: a state that an instant
+  exit leaves lands the steps at its entry time (`on`, `off`, `set`,
+  `flag`, `mark`, triggers), as the format says. They were dropped.
+
 ## 2026-12-23: player 0.24.1
 
 - The refusals of a gamut for a property that is not a contrast, and of a
