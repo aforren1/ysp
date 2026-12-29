@@ -2021,6 +2021,7 @@ static int pl_response_trigger(pl_player* p, const yrsp_result* r) {
 /* The MARK fired: the trial is over. */
 static int pl_end_trial_(pl_player* p, const yscr_frame* f);
 static int pl_play_cancel(pl_player* p, bool all);
+static int pl_from_sound(pl_player* p);
 /* the zone outside the body: the body returns at every failure */
 int pl_end_trial(pl_player* p, const yscr_frame* f) {
     int rc;
@@ -2227,6 +2228,7 @@ static int pl_play_row(pl_player* p, const pl_play* k, bool all) {
     memset(&r, 0, sizeof r);
     rc = yau_result(&p->audio, k->id, &r);
     if (rc == YAU_PENDING && !all) return 0;
+    if (k->event >= 0 && rc != YAU_OK) return 1;   /* a session that failed: queued, not heard */
     if (k->canceled) {
         if (rc != YAU_OK || (r.flags & YAU_ONSET_CANCELED)) return 1;
         if (!r.end_frame && !all) return 0;   /* it started: STOPPED comes with its end */
@@ -2258,13 +2260,14 @@ static int pl_play_rows(pl_player* p, bool all) {
     return 0;
 }
 
+void pl_sounds_end(pl_player* p) { if (p->n_plays) (void)pl_play_rows(p, true); }
+
 static int pl_play_start(pl_player* p, pl_stim* s, int event, int64_t due) {
     pl_play* k;
     yau_id id;
     if (p->n_plays == PL_SOUND_PLAYS) { pl_fail(p, "'%s': %d sounds wait for the device's record", s->def->name, PL_SOUND_PLAYS); return -1; }
     id = yau_play_at(&p->audio, s->sound, due);
     if (id < 0) { pl_fail(p, "'%s': %s", s->def->name, yau_error(&p->audio)); return -1; }
-    if (s->sound_id == 0) s->sound_id = id;
     k = &p->plays[p->n_plays++];
     k->id = id;
     k->s = s;
@@ -2275,6 +2278,15 @@ static int pl_play_start(pl_player* p, pl_stim* s, int event, int64_t due) {
     return 0;
 }
 
+/* Whether s already plays at due: seen on an earlier frame, or the second of
+ * two onsets at one time, which are one sound, not one twice as loud. */
+static bool pl_play_same(const pl_player* p, const pl_stim* s, int64_t due) {
+    int i;
+    for (i = 0; i < p->n_plays; i++)
+        if (p->plays[i].s == s && p->plays[i].due == due && !p->plays[i].canceled) return true;
+    return false;
+}
+
 /* A play made ahead whose step will not land (an exit took it, or the trial
  * ended) must not sound. */
 static int pl_play_cancel(pl_player* p, bool all) {
@@ -2283,7 +2295,6 @@ static int pl_play_cancel(pl_player* p, bool all) {
         pl_play* k = &p->plays[i];
         if (k->event < 0 || (!all && ytl_find(&p->tl, k->event))) continue;
         if (yau_cancel(&p->audio, k->id) < 0) { pl_fail(p, "'%s': %s", k->s->def->name, yau_error(&p->audio)); return -1; }
-        if (k->s->sound_id == k->id) k->s->sound_id = 0;
         k->event = -1;
         k->canceled = true;
     }
@@ -2291,8 +2302,10 @@ static int pl_play_cancel(pl_player* p, bool all) {
 }
 
 static int pl_sounds(pl_player* p, const yscr_frame* f) {
-    int i, j;
+    int64_t limit;
+    int i;
     if (pl_play_cancel(p, false) < 0) return -1;
+    limit = pl_v2_steps_limit(p);
     for (i = 0; i < p->n_stims; i++) {
         pl_stim* s = &p->stims[i];
         int k, n;
@@ -2303,8 +2316,8 @@ static int pl_sounds(pl_player* p, const yscr_frame* f) {
         for (k = 0; k < n && k < p->fired_cap; k++) {
             /* every onset once: a sound can play more than once in a trial */
             if (p->peek[k].kind != YTL_ONSET || p->peek[k].target != s->ch_visible) continue;
-            for (j = 0; j < p->n_plays; j++) if (p->plays[j].event == p->peek[k].id) break;
-            if (j == p->n_plays && pl_play_start(p, s, p->peek[k].id, p->peek[k].onset) < 0) return -1;
+            if (p->peek[k].onset >= limit) continue;   /* a timed exit will take it: not queued, then cut */
+            if (!pl_play_same(p, s, p->peek[k].onset) && pl_play_start(p, s, p->peek[k].id, p->peek[k].onset) < 0) return -1;
         }
     }
     return 0;
@@ -2316,9 +2329,17 @@ static int pl_sound_fired(pl_player* p, pl_stim* s, const ytl_event* e) {
     int64_t due = e->onset;
     int j;
     for (j = 0; j < p->n_plays; j++)
-        if (p->plays[j].event == e->id) { p->plays[j].event = -1; return 0; }
-    (void)ytl_rt_time(&p->tl, PL_BASE_TRIAL, e->time_ns, &due);
-    return pl_play_start(p, s, -1, due);
+        if (p->plays[j].event == e->id) break;
+    if (j == p->n_plays) {
+        (void)ytl_rt_time(&p->tl, PL_BASE_TRIAL, e->time_ns, &due);
+        if (pl_play_same(p, s, due)) return 0;
+        if (pl_play_start(p, s, -1, due) < 0) return -1;
+    }
+    p->plays[j].event = -1;
+    /* a response's `from` is the first sound that landed: one queued ahead
+     * can still be canceled, and its plan must open no window */
+    if (s->sound_id == 0) s->sound_id = p->plays[j].id;
+    return pl_from_sound(p);
 }
 
 /* The audio onset of the response's `from`, when `from` is a sound. */
@@ -2982,6 +3003,7 @@ int pl_run(pl_player* p) {
             p->abort_ns = f.abort_ns;
             p->abort_trial = p->in_trial ? p->global_trial - 1 : -1;
             p->in_trial = false;
+            (void)pl_play_cancel(p, true);
             break;
         }
         if (rc != YSCR_OK) { pl_fail(p, "the screen: %s", yscr_error(&p->scr)); return -1; }

@@ -10,7 +10,8 @@ version, and what changed for a caller. Newest first. Entries before
 - A sound on the first step of a state after the first one plays, as soon
   as the device can. It was silent, with its `onset` row in the data.
 - A sound queued for a step that never lands (its state or trial ended
-  first) does not play. It did.
+  first) is canceled, and a response's `from` does not count from it. One
+  that had started when a hit was found is cut off.
 - Breaking for a reader of `events.csv`: a `sound` row comes from the
   device's record. `t_s` is the real onset, not the plan, which is in
   `planned_s`; `residual_s`, `tier` and `flags` are filled.

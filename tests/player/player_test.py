@@ -2463,6 +2463,45 @@ def t_v2_state_sounds(ctx):
     # a sound that has started goes on after its state
     r, rows, _ = one("goes_on", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}], "exits": [{"after_s": 0.03, "to": "c"}]}, {"name": "c", "steps": [{"on": "s"}], "exits": end}]})
     check(len(rows) == 1 and not rows[0][3] & 8, "sounds goes_on: not stopped by the exit: %s" % rows)
+    # the same with a hit that the frame finds: the new sound starts before the
+    # queued one is canceled
+    hits = {"far": {"control": "region", "of": "hand", "radius": 5, "outside": True, "rate": "frame"}}
+    go = ["--sim-gain", "hand=1", "--samples", smp]
+    leave = {"name": "a", "steps": [{"on": "s"}] + ahead, "exits": [{"on": "far", "to": "b"}]}
+    r, rows, _ = one("from_hit_frame", {"controls": hits, "states": [leave, {"name": "b", "steps": [{"on": "beep"}, {"wait_s": 2}]}], "response": dict(resp, **{"from": "beep"})},
+                     args=go + ["--rt", "0.3"], roles=hand, extra=key)
+    check([x["outcome"] for x in r.trials] == ["correct"] and near(float(r.trials[0]["rt_s"] or 0), 0.3) and abs(float(r.trials[0]["time_elapsed_s"]) - 0.5) < 0.02,
+          "sounds from_hit_frame: %s" % [(x["outcome"], x["rt_s"], x["time_elapsed_s"]) for x in r.trials])
+    # `from` queued and never played: no window (F34), so b ends by its own exit
+    for nm, st in (("timed", a(0.2, steps=ahead)), ("hit", leave)):
+        r, rows, _ = one("from_never_" + nm, {"controls": hits, "states": [st, {"name": "b", "exits": [{"after_s": 1, "to": "end", "outcome": "done_b"}]}],
+                                              "response": dict(resp, **{"from": "beep", "duration_s": 0.5})}, args=go + ["--participant", "silent"], roles=hand, extra=key)
+        check(rows == [] and [x["outcome"] for x in r.trials] == ["done_b"] and abs(float(r.trials[0]["time_elapsed_s"]) - 1.2) < 0.02,
+              "sounds from_never_%s: %s" % (nm, [(x["outcome"], x["time_elapsed_s"]) for x in r.trials]))
+    # due just after a timed exit: not queued at all, so nothing is cut off
+    # (at 500 Hz: at 60 Hz a cancel always comes before the sound's time)
+    for d_ms in (0, 1, 3, 6, 15):
+        r, rows, _ = one("just_after_%d" % d_ms, {"states": [a(0.2, steps=[{"wait_s": 0.2 + d_ms / 1000}, {"on": "beep"}]), {"name": "b", "exits": end}]},
+                         args=[] if ctx.hz else ["--sim-hz", "500"])
+        check(rows == [], "sounds just_after %d ms: %s" % (d_ms, rows))
+    # two onsets at one time are one sound
+    for nm, tm, ver in (("same_v1", {"events": [{"on": "beep"}, {"on": "beep"}, {"wait_s": 0.3}]}, 1),
+                        ("same_v2", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}], "exits": [{"to": "c"}]}, {"name": "c", "steps": [{"on": "beep"}], "exits": end}]}, 2)):
+        d = v2base({"t": tm}, [{"name": "l", "trial": "t"}], stimuli=stim)
+        d["version"] = ver
+        sd = dict(Run.SOURCE_EXTRA)
+        Run.SOURCE_EXTRA["audio"] = {"rate": 48000, "channels": 2}
+        r = Run(ctx, "v2_snd_" + nm, d, pack_files=[{"name": "tone.wav", "kind": "audio", "source": "tone.wav"}], args=["--max-seconds", "20"], copy_in=[wav])
+        # a session that fails keeps the rows of what played: too many voices
+        d["trials"]["t"] = {"events": [{"on": "beep"}, {"wait_s": 0.2}] + [x for _ in range(40) for x in ({"on": "beep"}, {"wait_s": 0.002})]}
+        d["version"] = 1
+        r3 = Run(ctx, "v2_snd_fail_" + nm, d, pack_files=[{"name": "tone.wav", "kind": "audio", "source": "tone.wav"}], args=["--max-seconds", "20"], copy_in=[wav])
+        Run.SOURCE_EXTRA.clear()
+        Run.SOURCE_EXTRA.update(sd)
+        check(r.rc == 0 and len([e for e in r.events if e["kind"] == "sound"]) == 1, "sounds %s: one play: %s" % (nm, r.err[:200] or [e["kind"] for e in r.events]))
+        ev = os.path.join(r3.data, "events.csv")
+        got = open(ev).read() if os.path.exists(ev) else ""
+        check(r3.rc != 0 and "voice" in r3.err and got.count(",sound,") >= 1, "sounds fail: exit %d %s, %d sound rows" % (r3.rc, r3.err[:200], got.count(",sound,")))
     # a sound on the session's last frames still has its row
     r, rows, _ = one("last", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}], "exits": [{"after_s": 0.001, "to": "end"}]}]})
     check(len(rows) == 1, "sounds last: %s" % rows)

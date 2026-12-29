@@ -3062,6 +3062,7 @@ static void pl_close_ring(pl_player* p) {
 
 void pl_close(pl_player* p) {
     int i;
+    if (p->ds_open && p->audio_open) pl_sounds_end(p);   /* a session that failed */
     (void)pl_writer_close(p);   /* its last writes go to the data set, still open */
     pl_v2_close(p);
     for (i = 0; i < p->n_stims && p->stims; i++) {

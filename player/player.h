@@ -255,7 +255,7 @@ typedef struct pl_stim {
     bool  text_after;           /* its text depends on the response         */
     /* sound */
     yau_buf sound;
-    yau_id sound_id;            /* the trial's first play, 0 before it      */
+    yau_id sound_id;            /* the trial's first play whose onset landed, or 0 */
     float last_color[3];
 } pl_stim;
 
@@ -1038,6 +1038,8 @@ int  pl_v2_events_response(pl_player* p, int64_t bt);
 void pl_v2_record_times(pl_player* p, pl_row* r, const yscr_record* rec);
 int  pl_v2_finish(pl_player* p);
 int  pl_v2_frame_timed(pl_player* p, const yscr_frame* f);
+int64_t pl_v2_steps_limit(pl_player* p);
+void pl_sounds_end(pl_player* p);
 int  pl_window_check(pl_player* p, const yexp_template* d, int64_t dur, int64_t minrt);
 int  pl_writer_close(pl_player* p);
 /* Eye trackers and VPixx devices as roles (devices.c). */

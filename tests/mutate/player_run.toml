@@ -944,8 +944,10 @@ id = "snd-02"
 name = "a sound that no frame saw ahead does not play"
 test = "player"
 why = "t_v2_state_sounds, hit_frame."
-find = '''    return pl_play_start(p, s, -1, due);'''
-replace = '''    return 0;'''
+find = '''        if (pl_play_start(p, s, -1, due) < 0) return -1;
+'''
+replace = '''        return 0;
+'''
 
 [[mutant]]
 id = "snd-03"
@@ -965,21 +967,15 @@ find = '''    int cancel_rc = pl_play_cancel(p, true);'''
 replace = '''    int cancel_rc = 0;'''
 
 [[mutant]]
-id = "snd-05"
-name = "a sound seen ahead plays again on every frame"
-test = "player"
-why = "t_v2_state_sounds, every case counts rows."
-find = '''            for (j = 0; j < p->n_plays; j++) if (p->plays[j].event == p->peek[k].id) break;'''
-replace = '''            j = p->n_plays;'''
-
-[[mutant]]
 id = "snd-06"
-name = "RT from a play that was canceled"
+name = "a queued sound is the response's from before it lands"
 test = "player"
-why = "t_v2_state_sounds, from_replaced."
-find = '''        if (k->s->sound_id == k->id) k->s->sound_id = 0;
+why = "t_v2_state_sounds, from_replaced, from_hit_frame and from_never."
+find = '''    k = &p->plays[p->n_plays++];
 '''
-replace = ''''''
+replace = '''    if (s->sound_id == 0) s->sound_id = id;
+    k = &p->plays[p->n_plays++];
+'''
 
 [[mutant]]
 id = "snd-07"
@@ -1003,5 +999,31 @@ id = "snd-09"
 name = "a play that landed can still be canceled"
 test = "player"
 why = "t_v2_state_sounds, goes_on: the next state's prune would cut it."
-find = '''        if (p->plays[j].event == e->id) { p->plays[j].event = -1; return 0; }'''
-replace = '''        if (p->plays[j].event == e->id) return 0;'''
+find = '''    p->plays[j].event = -1;
+    /* a response's'''
+replace = '''    /* a response's'''
+
+[[mutant]]
+id = "snd-10"
+name = "a sound due after a timed exit is queued, then cut"
+test = "player"
+why = "t_v2_state_sounds, just_after."
+find = '''            if (p->peek[k].onset >= limit) continue;'''
+replace = '''            if (false) continue;'''
+
+[[mutant]]
+id = "snd-11"
+name = "a sound seen ahead plays again on every frame, and for each onset at one time"
+test = "player"
+why = "t_v2_state_sounds, same_v1."
+find = '''!pl_play_same(p, s, p->peek[k].onset) && '''
+replace = ''''''
+
+[[mutant]]
+id = "snd-12"
+name = "a second landing at a play's time plays again"
+test = "player"
+why = "t_v2_state_sounds, same_v2."
+find = '''        if (pl_play_same(p, s, due)) return 0;
+'''
+replace = ''''''
