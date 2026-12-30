@@ -20,6 +20,8 @@ version, and what changed for a caller. Newest first. Entries before
   channel. It was replaced as if never posted, so a tween of no time at
   "now" did not stop a channel. One that has not started, or that has the
   same start, is replaced as before.
+- `ytl_seq_cancel()` keeps a `ytl_tween()` that waits on a channel of the
+  sequence. It was removed with the sequence's block.
 
 ## 2026-12-29: player 0.26.0
 

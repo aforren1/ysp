@@ -778,9 +778,11 @@
  *     built, and returns how many events. Ids rise in add order; the
  *     storage is sorted by time, so it cannot be cut at a mark. So events
  *     that other code added to the same base after the sequence began go
- *     too. A block that an evaluate already took over is removed and its
- *     channel holds its value; the track or tween it replaced is not
- *     brought back. After a cancel the sequence does nothing more.
+ *     too. A block that already took over (at an evaluate, or at a later
+ *     post: THE TAKEOVER) is removed and its channel holds its value; the
+ *     track or tween it replaced is not brought back. A ytl_tween() that
+ *     waits on the channel stays. After a cancel the sequence does nothing
+ *     more.
  *     TWEENS IN A SEQUENCE: all the tweens of one sequence on a channel
  *     become one keyed track in the KEY ARENA, a block of keys grown with
  *     each call: a key at the start and at the end of each segment (cycles
@@ -3274,6 +3276,9 @@ static int ytl__tween(ytl_timeline* tl, int channel, int base,
         memset(&c->tr, 0, sizeof(c->tr));
     }
     ytl__pend_due(tl, channel, base, r.start_ns);
+    /* The sequence's block is gone, so its handle must not find the track
+     * under it, which another sequence may have built. */
+    if (c->has_pend && c->pend_arena) c->seq_id = 0;
     c->pend = r;
     c->has_pend = 1;
     c->pend_arena = 0;
@@ -4518,7 +4523,17 @@ YTL_API int ytl_seq_cancel(ytl_seq* q) {
             c->pend_arena = 0;
             if (!c->has_track) tl->track_base[ch] = 0;
         } else if (c->has_track && c->own == 2) {
+            /* A waiting tween here is ytl_tween()'s, not the sequence's. */
+            bool other = c->has_pend != 0;
+            ytl_tween_desc p = c->pend;
+            uint8_t base = tl->track_base[ch], st = c->pend_stepped;
             ytl__free_chan(tl, ch, false);
+            if (other) {
+                c->pend = p;
+                c->has_pend = 1;
+                c->pend_stepped = st;
+                tl->track_base[ch] = base;
+            }
         }
         c->seq_id = 0;
     }

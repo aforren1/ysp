@@ -5660,6 +5660,59 @@ static void test_seq_cancel(void) {
     CHECK_I(ytl_seq_cancel(&q), YTL_ERR_CLOSED);
 }
 
+/* A ytl_tween() on a channel of a sequence outlives the sequence's cancel,
+ * with or without a frame between the posts. */
+static void test_seq_cancel_other(void) {
+    static ytl_key ramp[2];
+    int frame, i;
+    ramp[0] = mkkey(0, 0.0f, 0);
+    ramp[1] = mkkey(S_NS, 100.0f, 0);
+    for (frame = 0; frame < 2; frame++) {
+        ytl_tween_desc stop = sq_tw(20.0f, 0, 0), b = sq_tw(0.0f, YRT_MS(100), 0);
+        ytl_seq q;
+        CHECK(seq_open(&g_tl, g_store, 64, g_ka, 64, 2, NULL));
+        CHECK_I(ytl_set_keys(&g_tl, 0, 1, ramp, 2), 0);
+        CHECK_I(ytl_anchor(&g_tl, 1, T0, 0), 0);
+        (void)eval_at(&g_tl, T0 + YRT_MS(200), P60, 0, NULL, 0);
+        q = ytl_seq_now(&g_tl, 1);
+        ytl_to(&q, 0, &stop);
+        CHECK_I(q.err, 0);
+        if (frame) (void)eval_at(&g_tl, T0 + YRT_MS(210), P60, 1, NULL, 0);
+        b.start_set = true;
+        b.start_ns = YRT_MS(500);
+        CHECK_I(ytl_tween(&g_tl, 0, 1, &b), 0);
+        CHECK_I(ytl_seq_cancel(&q), 0);
+        for (i = 0; i < 3; i++) {
+            static const int ms[3] = { 400, 550, 700 };
+            static const double want[3] = { 20.0, 10.0, 0.0 };
+            (void)eval_at(&g_tl, T0 + YRT_MS(ms[i]), P60, 2 + i, NULL, 0);
+            CHECK_F(ytl_value(&g_tl, 0), want[i], 1e-5);
+        }
+    }
+    /* The tween replaced a's waiting block: a's cancel leaves the track
+     * under it, which z built. */
+    {
+        ytl_tween_desc z = sq_tw(100.0f, S_NS, 0), a = sq_tw(5.0f, 0, 0), b = sq_tw(0.0f, YRT_MS(100), 0);
+        ytl_seq qz, qa;
+        CHECK(seq_open(&g_tl, g_store, 64, g_ka, 64, 2, NULL));
+        CHECK_I(ytl_anchor(&g_tl, 1, T0, 0), 0);
+        qz = ytl_seq_on(&g_tl, 1);
+        ytl_to(&qz, 0, &z);
+        (void)eval_at(&g_tl, T0, P60, 0, NULL, 0);
+        qa = ytl_seq_on(&g_tl, 1);
+        ytl_at(&qa, YRT_MS(300));
+        ytl_to(&qa, 0, &a);
+        b.start_set = true;
+        b.start_ns = YRT_MS(500);
+        CHECK_I(ytl_tween(&g_tl, 0, 1, &b), 0);
+        CHECK_I(ytl_seq_cancel(&qa), 0);
+        (void)eval_at(&g_tl, T0 + YRT_MS(400), P60, 1, NULL, 0);
+        CHECK_F(ytl_value(&g_tl, 0), 40.0, 1e-4);
+        (void)eval_at(&g_tl, T0 + YRT_MS(550), P60, 2, NULL, 0);
+        CHECK_F(ytl_value(&g_tl, 0), 25.0, 1e-4);
+    }
+}
+
 /* A waiting tween that is due when a later one is posted (THE TAKEOVER). */
 enum { TD_NONE, TD_ANCHOR, TD_HALF, TD_PAUSE, TD_CLOCK };
 static void td_post(ytl_timeline* tl, int ch, int base, bool block, const ytl_tween_desc* d, int64_t start) {
@@ -8024,6 +8077,7 @@ int main(void) {
     test_seq_trial();
     test_seq_run();
     test_seq_cancel();
+    test_seq_cancel_other();
     test_tween_due();
     test_seq_at();
     test_seq_vs_tween();

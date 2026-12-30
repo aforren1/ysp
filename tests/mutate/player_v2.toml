@@ -1614,7 +1614,7 @@ replace = '''!v->def->states || v->cur < 0'''
 id = "stop-01"
 name = "a tween's stop at the time it was last drawn"
 test = "player"
-why = "A tween that starts at the exit's time then replaces it and starts from the old track (t_v2_tween_stop, through_signal and through_frame)."
+why = "A tween that starts at the exit's time then replaces it and starts from the old track (t_v2_tween_stop, through_late)."
 find = '''    int64_t at = (v->last_eval_rel < rel ? v->last_eval_rel : rel) - 1;'''
 replace = '''    int64_t at = v->last_eval_rel < rel ? v->last_eval_rel : rel;'''
 

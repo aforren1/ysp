@@ -788,7 +788,7 @@ The rules below also settle these points of the draft:
   - Events that other code added to the same base meanwhile are deleted
     too.
   - A block that already took over is removed, and its channel holds its
-    value.
+    value. A `ytl_tween()` that waits on the channel stays.
 - **ytl_run is all or none.** It checks the whole table first. On an
   error it changes nothing: the handle, the storage and the arena keep
   their bytes.

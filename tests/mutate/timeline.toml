@@ -398,6 +398,22 @@ find = '    removed = ytl__compact(tl, q->base, false, true, q->id0);'
 replace = '    removed = ytl__compact(tl, q->base, false, true, 0);'
 
 [[mutant]]
+id = "seq-cancel-01"
+name = "cancel takes another tween with the block"
+test = "timeline"
+why = "A ytl_tween() that waits on the channel is not the sequence's, so a cancel must keep it."
+find = '            bool other = c->has_pend != 0;'
+replace = '            bool other = false;'
+
+[[mutant]]
+id = "seq-cancel-02"
+name = "a replaced block's sequence keeps the channel"
+test = "timeline"
+why = "The sequence whose waiting block a ytl_tween() replaced must not cancel the track under it."
+find = '    if (c->has_pend && c->pend_arena) c->seq_id = 0;'
+replace = ''
+
+[[mutant]]
 id = "seq-12"
 name = "check_ops without room for a copy"
 test = "timeline"
