@@ -1609,3 +1609,19 @@ test = "player"
 why = "A step that lands before the late exit is taken (t_v2_state_sounds, late_exit)."
 find = '''!v->def->states || v->late || v->cur < 0'''
 replace = '''!v->def->states || v->cur < 0'''
+
+[[mutant]]
+id = "stop-01"
+name = "a tween's stop at the time it was last drawn"
+test = "player"
+why = "A tween that starts at the exit's time then replaces it and starts from the old track (t_v2_tween_stop, through_late)."
+find = '''    int64_t at = (v->last_eval_rel < rel ? v->last_eval_rel : rel) - 1;'''
+replace = '''    int64_t at = v->last_eval_rel < rel ? v->last_eval_rel : rel;'''
+
+[[mutant]]
+id = "stop-02"
+name = "a tween's stop at the exit's time"
+test = "player"
+why = "No frame has reached it, so the next table replaces it and the tween runs on (t_v2_tween_stop)."
+find = '''    int64_t at = (v->last_eval_rel < rel ? v->last_eval_rel : rel) - 1;'''
+replace = '''    int64_t at = rel;'''

@@ -5,6 +5,24 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-29: player 0.26.1
+
+- An exit stops a state's tween until a later state's tween of that
+  property starts, which starts from the value last drawn. After a wait,
+  the stopped tween had run on until then, and the value went back.
+- A jump in a state left at once, after an exit that a frame's evaluate
+  found, shows on that frame, also when the next state tweens it later.
+
+## 2026-12-29: timeline.h 0.9.2, ysp-timeline 0.9.2
+
+- A waiting tween or sequence block whose start the last evaluated onset
+  has reached takes over when a tween that starts later is posted on its
+  channel. It was replaced as if never posted, so a tween of no time at
+  "now" did not stop a channel. One that has not started, or that has the
+  same start, is replaced as before.
+- `ytl_seq_cancel()` keeps a `ytl_tween()` that waits on a channel of the
+  sequence. It was removed with the sequence's block.
+
 ## 2026-12-29: player 0.26.0
 
 - A sound on the first step of a state after the first one plays, as soon

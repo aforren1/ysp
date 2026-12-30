@@ -3248,11 +3248,12 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
 static int v2_tweens_stop(pl_player* p, pl_v2* v, int64_t t) {
     int64_t rel = t - v2_anchor(p);
     /* the jump starts where the value was written, the last evaluated
-     * frame: a tween the next state starts at t then starts from it */
-    int64_t at = v->last_eval_rel < rel ? v->last_eval_rel : rel;
+     * frame, so it is due and a tween posted later does not replace it
+     * (timeline.h, THE TAKEOVER); 1 ns before, since one that starts at the
+     * same time would (a state of no time between, then a tween at t) */
+    int64_t at = (v->last_eval_rel < rel ? v->last_eval_rel : rel) - 1;
     const float* vals = ytl_values(&p->tl);
     int k;
-    if (at < 0) at = 0;
     v->n_frz = 0;
     for (k = 0; k < v->n_tw; k++) {
         ytl_op o[2];

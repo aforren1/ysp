@@ -1,4 +1,4 @@
-/* ysp/timeline.h - v0.9.1 - public domain single-header timeline library
+/* ysp/timeline.h - v0.9.2 - public domain single-header timeline library
  *
  *   What a frame shows, as a function of when the frame appears. Events
  *   (onsets, offsets, value changes, triggers, annotations) at times on a
@@ -404,9 +404,14 @@
  *     the start. A channel with no track starts from its value; a channel
  *     whose track is on another base stops that track at once, at its last
  *     value, because the two bases' times do not compare. A second tween
- *     before the first has started replaces it. ytl_set_track() on the
- *     channel cancels a waiting tween. A rewind does not undo a takeover:
- *     the takeover replaced the channel's track, which is not an event.
+ *     before the first has started replaces it. The first has started once
+ *     the last evaluated onset has reached its start, though no frame has
+ *     shown it yet: when the second starts later, the first takes over and
+ *     runs until then. So a tween of no time posted at "now" stops the
+ *     channel, and a fade posted after it for later does not undo the
+ *     stop. ytl_set_track() on the channel cancels a waiting tween. A
+ *     rewind does not undo a takeover: the takeover replaced the channel's
+ *     track, which is not an event.
  *     Rejected with YTL_ERR_ARG: d NULL; a negative duration; a start,
  *     a delay, start + delay, or start + delay + duration (x 2 with yoyo)
  *     at or past +-2^62 (cycles do not count: a repeat folds time); a
@@ -773,9 +778,11 @@
  *     built, and returns how many events. Ids rise in add order; the
  *     storage is sorted by time, so it cannot be cut at a mark. So events
  *     that other code added to the same base after the sequence began go
- *     too. A block that an evaluate already took over is removed and its
- *     channel holds its value; the track or tween it replaced is not
- *     brought back. After a cancel the sequence does nothing more.
+ *     too. A block that already took over (at an evaluate, or at a later
+ *     post: THE TAKEOVER) is removed and its channel holds its value; the
+ *     track or tween it replaced is not brought back. A ytl_tween() that
+ *     waits on the channel stays. After a cancel the sequence does nothing
+ *     more.
  *     TWEENS IN A SEQUENCE: all the tweens of one sequence on a channel
  *     become one keyed track in the KEY ARENA, a block of keys grown with
  *     each call: a key at the start and at the end of each segment (cycles
@@ -1198,8 +1205,8 @@
 /* The version of this header, for a log line or a compile-time check. */
 #define YTL_VERSION_MAJOR 0
 #define YTL_VERSION_MINOR 9
-#define YTL_VERSION_PATCH 1
-#define YTL_VERSION_STRING "0.9.1"
+#define YTL_VERSION_PATCH 2
+#define YTL_VERSION_STRING "0.9.2"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -3234,6 +3241,23 @@ static int ytl__tween_check(const ytl_timeline* tl, int base,
     return 0;
 }
 
+static void ytl__promote(ytl_timeline* tl, int ch);
+
+/* Before a driver that starts at s replaces the channel's waiting one. One
+ * whose start the last onset has reached is due on every later frame, so
+ * only the lack of a frame since its call keeps it waiting; dropped, the
+ * track that it ended would run on until s. With the same start it would
+ * show for no time, and it would hide the old track's slope from a
+ * keep_velocity tween. */
+static void ytl__pend_due(ytl_timeline* tl, int ch, int base, int64_t s) {
+    const ytl__chan* c = &tl->chans[ch];
+    const ytl__base* b = &tl->bases[base];
+    bool sat = false;
+    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)
+        ytl__promote(tl, ch);
+}
+
 static int ytl__tween(ytl_timeline* tl, int channel, int base,
                           const ytl_tween_desc* d) {
     int rc = ytl__chan_arg(tl, channel, base);
@@ -3251,6 +3275,10 @@ static int ytl__tween(ytl_timeline* tl, int channel, int base,
         c->own = 0;
         memset(&c->tr, 0, sizeof(c->tr));
     }
+    ytl__pend_due(tl, channel, base, r.start_ns);
+    /* The sequence's block is gone, so its handle must not find the track
+     * under it, which another sequence may have built. */
+    if (c->has_pend && c->pend_arena) c->seq_id = 0;
     c->pend = r;
     c->has_pend = 1;
     c->pend_arena = 0;
@@ -3732,12 +3760,13 @@ static void ytl__seq_fin(ytl_seq* q, int ch, int32_t off, int32_t nk, int32_t nc
     if (!offp) {
         /* A track on another base cannot run on until a start on this one,
          * whose time does not compare: it stops here, as for ytl_tween().
-         * A waiting tween is replaced. */
+         * A waiting tween is replaced, unless it is due. */
         if (c->has_track && c->base != q->base) {
             c->has_track = 0;
             c->own = 0;
             memset(&c->tr, 0, sizeof(c->tr));
         }
+        ytl__pend_due(tl, ch, q->base, k[0].time_ns);
         memset(&c->pend, 0, sizeof(c->pend));
         c->pend.start_ns = k[0].time_ns;
         c->poff = off;
@@ -4494,7 +4523,17 @@ YTL_API int ytl_seq_cancel(ytl_seq* q) {
             c->pend_arena = 0;
             if (!c->has_track) tl->track_base[ch] = 0;
         } else if (c->has_track && c->own == 2) {
+            /* A waiting tween here is ytl_tween()'s, not the sequence's. */
+            bool other = c->has_pend != 0;
+            ytl_tween_desc p = c->pend;
+            uint8_t base = tl->track_base[ch], st = c->pend_stepped;
             ytl__free_chan(tl, ch, false);
+            if (other) {
+                c->pend = p;
+                c->has_pend = 1;
+                c->pend_stepped = st;
+                tl->track_base[ch] = base;
+            }
         }
         c->seq_id = 0;
     }

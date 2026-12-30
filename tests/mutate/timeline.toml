@@ -4,7 +4,8 @@
 # trigger channels and parameter tables (v08-*), the negative trigger
 # channel check in ytl_add() (v081-*), ytl_seq_at() and ytl_find_mark()
 # (v082-*), and periodic segments, ytl_value_at(), the curve-slot limit
-# and the yoyo range check (v09-*). rate-01, rate-03 and rate-15 are
+# and the yoyo range check (v09-*), and a due tween that a later one
+# would replace (due-*). rate-01, rate-03 and rate-15 are
 # equivalent; each `why` says why.
 header = "ysp/timeline.h"
 
@@ -395,6 +396,22 @@ test = "timeline"
 why = "Cancel must delete the events of its sequence only, not every event of the base."
 find = '    removed = ytl__compact(tl, q->base, false, true, q->id0);'
 replace = '    removed = ytl__compact(tl, q->base, false, true, 0);'
+
+[[mutant]]
+id = "seq-cancel-01"
+name = "cancel takes another tween with the block"
+test = "timeline"
+why = "A ytl_tween() that waits on the channel is not the sequence's, so a cancel must keep it."
+find = '            bool other = c->has_pend != 0;'
+replace = '            bool other = false;'
+
+[[mutant]]
+id = "seq-cancel-02"
+name = "a replaced block's sequence keeps the channel"
+test = "timeline"
+why = "The sequence whose waiting block a ytl_tween() replaced must not cancel the track under it."
+find = '    if (c->has_pend && c->pend_arena) c->seq_id = 0;'
+replace = ''
 
 [[mutant]]
 id = "seq-12"
@@ -1325,3 +1342,91 @@ test = "timeline"
 why = "A yoyo ends 2 x duration after its start, below 2^62."
 find = '''    if (d->duration_ns > (YTL__LIMIT - 1 - start) / (d->yoyo ? 2 : 1)) return YTL_ERR_ARG;'''
 replace = '''    if (d->duration_ns > (YTL__LIMIT - 1 - start)) return YTL_ERR_ARG;'''
+
+[[mutant]]
+id = "due-01"
+name = "a due tween dropped by ytl_tween()"
+test = "timeline"
+why = "The track it ended runs on until the second tween (test_tween_due, the model)."
+find = '''    ytl__pend_due(tl, channel, base, r.start_ns);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "due-02"
+name = "a due tween dropped by a sequence's block"
+test = "timeline"
+why = "As due-01, for a block (test_tween_due)."
+find = '''        ytl__pend_due(tl, ch, q->base, k[0].time_ns);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "due-03"
+name = "a waiting tween with the same start takes over"
+test = "timeline"
+why = "It would show for no time, and keep_velocity would lose the old track's slope."
+find = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+replace = '''    if (c->has_pend && c->base == base && c->pend.start_ns <= s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+
+[[mutant]]
+id = "due-04"
+name = "a waiting tween that starts after the second takes over"
+test = "timeline"
+why = "The second starts first: it replaces the waiting one."
+find = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+replace = '''    if (c->has_pend && c->base == base && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+
+[[mutant]]
+id = "due-05"
+name = "due with no onset evaluated"
+test = "timeline"
+why = "last_onset is 0 then, and an anchor before RT 0 would make every start due."
+find = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+replace = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+
+[[mutant]]
+id = "due-06"
+name = "due on a stopped base"
+test = "timeline"
+why = "Its next anchor sets its time, and the old track is still there to show."
+find = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+replace = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+
+[[mutant]]
+id = "due-07"
+name = "due by the base's now"
+test = "timeline"
+why = "An anchor at a future RT time puts now at the start before any frame reaches it."
+find = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+replace = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && b->now_bt >= c->pend.start_ns)'''
+
+[[mutant]]
+id = "due-08"
+name = "due from another base's track"
+test = "timeline"
+why = "The two times do not compare: the channel stops at its last value."
+find = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+replace = '''    if (c->has_pend && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+
+[[mutant]]
+id = "due-09"
+name = "a waiting tween always takes over"
+test = "timeline"
+why = "A tween that has not started is replaced, and the old track runs on."
+find = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)'''
+replace = '''    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED)'''
