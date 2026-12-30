@@ -5660,6 +5660,165 @@ static void test_seq_cancel(void) {
     CHECK_I(ytl_seq_cancel(&q), YTL_ERR_CLOSED);
 }
 
+/* A waiting tween that is due when a later one is posted (THE TAKEOVER). */
+enum { TD_NONE, TD_ANCHOR, TD_HALF, TD_PAUSE, TD_CLOCK };
+static void td_post(ytl_timeline* tl, int ch, int base, bool block, const ytl_tween_desc* d, int64_t start) {
+    if (block) {
+        ytl_seq q = ytl_seq_on(tl, base);
+        ytl_at(&q, start);
+        ytl_to(&q, ch, d);
+        CHECK_I(q.err, 0);
+    } else {
+        ytl_tween_desc e = *d;
+        e.start_ns = start;
+        e.start_set = true;
+        CHECK_I(ytl_tween(tl, ch, base, &e), 0);
+    }
+}
+
+/* Two timelines with one ramp get the same two tweens after the frame at
+ * base time bt0. The twin evaluates that frame again between them, so its
+ * first tween has taken over. When `due`, every later frame is the same on
+ * both; when not, the first tween is as if never posted. */
+static void td_case(int line, int setup, int kind, int forms, int64_t P, int64_t w, int64_t n, bool due) {
+    static ytl_key ramp[2];
+    int base = setup == TD_CLOCK ? YTL_BASE_RT : 1, k, bad = 0;
+    int64_t on = T0, off = base ? 0 : T0;   /* off: base time 0 of the case */
+    ytl_tween_desc a = sq_tw(20.0f, 0, 0), b = sq_tw(0.0f, YRT_MS(100), 0);
+    ytl_frame f;
+    float va = -1.0f;
+    if (kind == 1) a = sq_tw(200.0f, YRT_MS(150), YTL_EASE_COSINE);
+    if (kind == 2) { a = sq_tw(5.0f, YRT_MS(80), 0); a.keep_velocity = true; b.keep_velocity = true; }
+    if (kind == 3) { a = sq_tw(7.0f, YRT_MS(60), 0); a.from = 3.0f; a.from_set = true; }
+    ramp[0] = mkkey(off, 0.0f, 0);
+    ramp[1] = mkkey(off + S_NS, 100.0f, 0);
+    CHECK(seq_open(&g_tl, g_store, 8, g_ka, 64, 1, NULL));
+    CHECK(seq_open(&g_tl2, g_store2, 8, g_kb, 64, 1, NULL));
+    for (k = 0; k < 2; k++) {
+        ytl_timeline* tl = k ? &g_tl2 : &g_tl;
+        CHECK_I(ytl_set_keys(tl, 0, base, ramp, 2), 0);
+        if (base) CHECK_I(ytl_anchor(tl, 1, T0, 0), 0);
+        if (setup == TD_HALF) CHECK_I(ytl_rate(tl, 1, T0, 1, 2), 0);
+    }
+    for (k = 0; k * P <= YRT_MS(200); k++) {
+        on = T0 + k * P;
+        (void)eval_at(&g_tl, on, P, k, NULL, 0);
+        (void)eval_at(&g_tl2, on, P, k, NULL, 0);
+    }
+    {
+        /* w and n count from the base time of the last onset */
+        int64_t now = setup == TD_HALF ? (on - T0) / 2 : on - T0 + off;
+        if (setup == TD_PAUSE) {
+            CHECK_I(ytl_pause(&g_tl, 1, on), 0);
+            CHECK_I(ytl_pause(&g_tl2, 1, on), 0);
+        }
+        td_post(&g_tl, 0, base, forms & 1, &a, now + w);
+        if (due) {
+            td_post(&g_tl2, 0, base, forms & 1, &a, now + w);
+            (void)eval_at(&g_tl2, on, P, k, NULL, 0);
+        }
+        td_post(&g_tl, 0, base, forms >> 1, &b, now + n);
+        td_post(&g_tl2, 0, base, forms >> 1, &b, now + n);
+        if (setup == TD_PAUSE) {
+            CHECK_I(ytl_resume(&g_tl, 1, on), 0);
+            CHECK_I(ytl_resume(&g_tl2, 1, on), 0);
+        }
+    }
+    for (; k * P <= YRT_MS(1100); k++) {
+        on = T0 + k * P;
+        f.onset = on;
+        f.period = P;
+        f.index = k;
+        CHECK(ytl_value_at(&g_tl, 0, &f, &va));
+        (void)eval_at(&g_tl, on, P, k, NULL, 0);
+        (void)eval_at(&g_tl2, on, P, k, NULL, 0);
+        bad += ytl_value(&g_tl, 0) != ytl_value(&g_tl2, 0) || va != ytl_value(&g_tl, 0);
+    }
+    CHECK_F(ytl_value(&g_tl, 0), 0.0, 0.0);
+    if (bad) fail_i(line, "values after a tween posted over a waiting one", bad, 0);
+}
+
+static void test_tween_due(void) {
+    static ytl_key ramp[2];
+    const int64_t M = MS_NS;
+    ytl_tween_desc stop = sq_tw(20.0f, 0, 0), back = sq_tw(0.0f, YRT_MS(100), 0), kv;
+    int setup, kind, forms, hz, k;
+    int64_t bt;
+    for (hz = 0; hz < 2; hz++)
+        for (setup = 0; setup <= TD_CLOCK; setup++)
+            for (kind = 0; kind < 4; kind++)
+                for (forms = 0; forms < 4; forms++) {
+                    const int64_t P = hz ? 2 * M : P60;
+                    /* due at the last onset or before it, the second at once, later, or soon */
+                    td_case(__LINE__, setup, kind, forms, P, 0, 300 * M, true);
+                    td_case(__LINE__, setup, kind, forms, P, -5 * M, 40 * M, true);
+                    td_case(__LINE__, setup, kind, forms, P, -1, 0, true);
+                    /* not yet, or it would show for no time */
+                    td_case(__LINE__, setup, kind, forms, P, 1, 100 * M, false);
+                    td_case(__LINE__, setup, kind, forms, P, 0, 0, false);
+                    td_case(__LINE__, setup, kind, forms, P, -1, -2, false);
+                }
+
+    /* Literal: a ramp at 20 stopped there stays until the later tween, and
+     * goes from there. In a small arena the stops and tweens are posted
+     * again and again, as a player's states on one frame. */
+    ramp[0] = mkkey(0, 0.0f, 0);
+    ramp[1] = mkkey(S_NS, 100.0f, 0);
+    CHECK(seq_open(&g_tl, g_store, 8, g_ka, 16, 1, NULL));
+    CHECK_I(ytl_set_keys(&g_tl, 0, 1, ramp, 2), 0);
+    CHECK_I(ytl_anchor(&g_tl, 1, T0, 0), 0);
+    for (bt = 0; bt <= 200 * M; bt += 10 * M) (void)eval_at(&g_tl, T0 + bt, 10 * M, bt / (10 * M), NULL, 0);
+    CHECK_F(ytl_value(&g_tl, 0), 20.0, 1e-5);
+    for (k = 0; k < 40; k++) {
+        td_post(&g_tl, 0, 1, true, &stop, 200 * M - 1);
+        td_post(&g_tl, 0, 1, true, &back, 500 * M);
+    }
+    for (; bt <= 700 * M; bt += 10 * M) {
+        (void)eval_at(&g_tl, T0 + bt, 10 * M, bt / (10 * M), NULL, 0);
+        CHECK_F(ytl_value(&g_tl, 0), bt <= 500 * M ? 20.0 : bt >= 600 * M ? 0.0 : 20.0 - (double)(bt - 500 * M) / 5e6, 1e-5);
+    }
+
+    /* No onset evaluated, a base that the last one has not reached yet, or
+     * a stopped one: the first has not started, and the second replaces it. */
+    for (k = 0; k < 4; k++) {
+        CHECK(seq_open(&g_tl, g_store, 8, g_ka, 64, 1, NULL));
+        CHECK_I(ytl_set_keys(&g_tl, 0, 1, ramp, 2), 0);
+        CHECK_I(ytl_anchor(&g_tl, 1, k == 3 ? -S_NS : T0, 0), 0);
+        if (k == 1 || k == 2) (void)eval_at(&g_tl, T0 + 200 * M, 10 * M, 0, NULL, 0);
+        if (k == 1) CHECK_I(ytl_anchor(&g_tl, 1, T0 + 300 * M, 0), 0);   /* 0 is 100 ms after the last onset */
+        if (k == 2) CHECK_I(ytl_stop(&g_tl, 1), 0);
+        td_post(&g_tl, 0, 1, false, &stop, 0);
+        td_post(&g_tl, 0, 1, false, &back, 500 * M);
+        CHECK_I(ytl_anchor(&g_tl, 1, T0 + 300 * M, 0), 0);
+        (void)eval_at(&g_tl, T0 + 600 * M, 10 * M, 1, NULL, 0);
+        CHECK_F(ytl_value(&g_tl, 0), 30.0, 1e-5);
+    }
+
+    /* Another base: the times do not compare, so the track and the waiting
+     * tween stop at the last value. */
+    CHECK(seq_open(&g_tl, g_store, 8, g_ka, 64, 1, NULL));
+    CHECK_I(ytl_set_keys(&g_tl, 0, 1, ramp, 2), 0);
+    CHECK_I(ytl_anchor(&g_tl, 1, T0, 0), 0);
+    CHECK_I(ytl_anchor(&g_tl, 2, T0, 0), 0);
+    (void)eval_at(&g_tl, T0 + 200 * M, 10 * M, 0, NULL, 0);
+    kv = sq_tw(90.0f, 0, 0);
+    td_post(&g_tl, 0, 1, false, &kv, 200 * M);
+    td_post(&g_tl, 0, 2, false, &back, 500 * M);
+    (void)eval_at(&g_tl, T0 + 300 * M, 10 * M, 1, NULL, 0);
+    CHECK_F(ytl_value(&g_tl, 0), 20.0, 1e-5);
+
+    /* The first is a takeover: a rewind does not bring the ramp back. */
+    CHECK(seq_open(&g_tl, g_store, 8, g_ka, 64, 1, NULL));
+    CHECK_I(ytl_set_keys(&g_tl, 0, 1, ramp, 2), 0);
+    CHECK_I(ytl_anchor(&g_tl, 1, T0, 0), 0);
+    (void)eval_at(&g_tl, T0 + 200 * M, 10 * M, 0, NULL, 0);
+    td_post(&g_tl, 0, 1, false, &stop, 200 * M);
+    td_post(&g_tl, 0, 1, false, &back, 500 * M);
+    CHECK_I(ytl_anchor(&g_tl, 1, T0 + 210 * M, 0), 0);
+    (void)eval_at(&g_tl, T0 + 310 * M, 10 * M, 1, NULL, 0);
+    CHECK_F(ytl_value(&g_tl, 0), 20.0, 1e-5);
+}
+
 /* v0.8.2: ytl_seq_at() is ytl_seq_on(), ytl_base_time() and ytl_at() in
  * one call, at rate 1, at another rate and paused; it refuses a base with
  * no time there (stopped, out of range) instead of leaving the cursor at
@@ -6282,7 +6441,7 @@ static int m_step;
 /* What the randomized check exercised, printed on a pass so that a
  * vacuous run shows. */
 static long m_stat_eval, m_stat_fired, m_stat_late, m_stat_arew, m_stat_wrew, m_stat_unfired, m_stat_err, m_stat_wait, m_stat_trk;
-static long m_stat_tw, m_stat_twrej, m_stat_promo, m_stat_kv, m_stat_xbase, m_stat_twnow;
+static long m_stat_tw, m_stat_twrej, m_stat_promo, m_stat_kv, m_stat_xbase, m_stat_twnow, m_stat_due;
 static long m_stat_skip, m_stat_skipped, m_stat_skipback, m_stat_skiplate, m_stat_peek, m_stat_peeked, m_stat_peektrunc;
 static long m_stat_rate, m_stat_rate_run, m_stat_rate_behind, m_stat_rate_fired, m_stat_win, m_stat_rtt;
 static const char* m_op;
@@ -6404,6 +6563,22 @@ static int store_cmp(const void* a, const void* b) {
     return key_cmp(&((const mev*)a)->e, &((const mev*)b)->e);
 }
 
+/* The waiting tween of ch takes over; bt_on is for the trace. */
+static void m_takeover(int ch, int64_t bt_on) {
+    rdrv nd;
+    rdrv_tween(&nd, &m_pd[ch], m_ps[ch], m_has_drv[ch] ? &m_drv[ch] : NULL, (double)m_trackv[ch],
+               (double)m_pcall[ch]);
+    if (m_trace_seed == m_seed)
+        fprintf(stderr, "  [%d] takeover ch%d b%d at %lld (onset bt %lld) old %s %.9g -> from %.9g\n", m_step,
+                ch, m_tb[ch], (long long)m_ps[ch], (long long)bt_on, m_has_drv[ch] ? "track" : "held",
+                m_has_drv[ch] ? rdrv_value(&m_drv[ch], m_ps[ch]) : (double)m_trackv[ch],
+                nd.herm ? nd.hf : (double)nd.k[0].value);
+    m_drv[ch] = nd;
+    m_has_drv[ch] = 1;
+    m_pend[ch] = 0;
+    m_stat_promo++;
+}
+
 static void m_evaluate(int64_t onset, int64_t index) {
     int b, i, ch;
     m_nf = 0;
@@ -6450,20 +6625,7 @@ static void m_evaluate(int64_t onset, int64_t index) {
          * window's end, any other at the onset. */
         for (ch = 6; ch < M_NCH; ch++) {
             if (m_tb[ch] != b) continue;
-            if (m_pend[ch] && (m_pstep[ch] ? hi : bt_on) >= m_ps[ch]) {
-                rdrv nd;
-                rdrv_tween(&nd, &m_pd[ch], m_ps[ch], m_has_drv[ch] ? &m_drv[ch] : NULL, (double)m_trackv[ch],
-                           (double)m_pcall[ch]);
-                if (m_trace_seed == m_seed)
-                    fprintf(stderr, "  [%d] takeover ch%d b%d at %lld (onset bt %lld) old %s %.9g -> from %.9g\n", m_step,
-                            ch, b, (long long)m_ps[ch], (long long)bt_on, m_has_drv[ch] ? "track" : "held",
-                            m_has_drv[ch] ? rdrv_value(&m_drv[ch], m_ps[ch]) : (double)m_trackv[ch],
-                            nd.herm ? nd.hf : (double)nd.k[0].value);
-                m_drv[ch] = nd;
-                m_has_drv[ch] = 1;
-                m_pend[ch] = 0;
-                m_stat_promo++;
-            }
+            if (m_pend[ch] && (m_pstep[ch] ? hi : bt_on) >= m_ps[ch]) m_takeover(ch, bt_on);
             if (m_has_drv[ch])
                 m_trackv[ch] = (float)rdrv_value(&m_drv[ch], rdrv_step(&m_drv[ch]) ? hi : bt_on);
         }
@@ -7090,6 +7252,13 @@ static int model_run(uint64_t seed, int lead_num, int lead_den, int64_t period, 
                     if (m_has_drv[tch] && m_tb[tch] != b) {   /* another base: stopped at its value */
                         m_has_drv[tch] = 0;
                         m_stat_xbase++;
+                    }
+                    /* A waiting one whose start the last onset has reached
+                     * takes over before a tween that starts later. */
+                    if (m_pend[tch] && m_tb[tch] == b && m_has_onset && (b == 0 || m_b[b].state != 0)
+                        && m_bt(b, m_onset) >= m_ps[tch] && (d.start_set ? d.start_ns : bn) + d.delay_ns > m_ps[tch]) {
+                        m_takeover(tch, m_bt(b, m_onset));
+                        m_stat_due++;
                     }
                     m_pend[tch] = 1;
                     m_pd[tch] = d;
@@ -7855,6 +8024,7 @@ int main(void) {
     test_seq_trial();
     test_seq_run();
     test_seq_cancel();
+    test_tween_due();
     test_seq_at();
     test_seq_vs_tween();
     test_seq_arena();
@@ -7866,8 +8036,8 @@ int main(void) {
     test_targets();
     test_periodic();
     test_model();
-    if (m_stat_promo < 100 || m_stat_kv < 20 || m_stat_xbase < 20 || m_stat_twnow < 50 || m_stat_twrej < 20)
-        fail(__LINE__, "model: too few tween takeovers, keep_velocity, cross-base, now or rejected tweens (vacuous)");
+    if (m_stat_promo < 100 || m_stat_due < 1 || m_stat_kv < 20 || m_stat_xbase < 20 || m_stat_twnow < 50 || m_stat_twrej < 20)
+        fail(__LINE__, "model: too few tween takeovers, early takeovers, keep_velocity, cross-base, now or rejected tweens (vacuous)");
     if (m_stat_skip < 300 || m_stat_skipped < 300 || m_stat_skipback < 50 || m_stat_skiplate < 20
         || m_stat_peek < 300 || m_stat_peeked < 300 || m_stat_peektrunc < 50)
         fail(__LINE__, "model: too few skips, skipped events, skips back, late skips or peeks (vacuous)");
@@ -7880,13 +8050,13 @@ int main(void) {
             "timeline_test: %s (model: %ld evaluates, %ld fired, %ld late, "
             "%ld anchor rewinds, %ld windows behind reach, %ld un-fired, %ld rejected adds, %ld late waits, "
             "%ld track ops; tweens %ld accepted, %ld rejected, %ld took over, %ld keep_velocity, "
-            "%ld cross-base, %ld from now; %ld skips (%ld back) skipped %ld events (%ld late); "
+            "%ld cross-base, %ld from now, %ld early takeovers; %ld skips (%ld back) skipped %ld events (%ld late); "
             "%ld peeks listed %ld events, %ld over the cap; %ld rate changes (%ld running, %ld windows "
             "behind the reach after one, %ld fired on scaled bases), %ld windows, %ld rt_times; "
             "%lld reference checks against __int128, %lld bad)\n",
             g_failures ? "FAILED" : "all checks passed",
             m_stat_eval, m_stat_fired, m_stat_late, m_stat_arew, m_stat_wrew, m_stat_unfired, m_stat_err, m_stat_wait,
-            m_stat_trk, m_stat_tw, m_stat_twrej, m_stat_promo, m_stat_kv, m_stat_xbase, m_stat_twnow,
+            m_stat_trk, m_stat_tw, m_stat_twrej, m_stat_promo, m_stat_kv, m_stat_xbase, m_stat_twnow, m_stat_due,
             m_stat_skip, m_stat_skipback, m_stat_skipped, m_stat_skiplate, m_stat_peek, m_stat_peeked,
             m_stat_peektrunc, m_stat_rate, m_stat_rate_run, m_stat_rate_behind, m_stat_rate_fired,
             m_stat_win, m_stat_rtt, g_ref_checks, g_ref_bad);

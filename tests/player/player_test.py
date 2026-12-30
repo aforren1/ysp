@@ -2390,6 +2390,76 @@ def t_v2_instant_steps(ctx):
     check(r.rc == 0 and [x["outcome"] for x in r.trials] == ["correct"], "instant: the response after a from that p shows: exit %d %s %s" % (r.rc, r.err[:200], [x["outcome"] for x in r.trials]))
 
 
+def t_v2_tween_stop(ctx):
+    # 3.11 rule 8: an exit stops the state's tweens. A stopped property keeps
+    # the value last drawn until a later state's tween of it starts, and that
+    # tween starts from this value: every frame's value is known from the
+    # exit's time. Every exit is at 0.2 s or within a frame of it
+    P = period_ns(ctx)
+    kb = fr(ctx, 0.2)
+    grow = [{"on": "s"}, {"to": "s", "props": {"x": 100, "y": 200}, "duration_s": 1}]
+    back = [{"to": "s", "props": {"x": 0, "y": 0}, "duration_s": 0.1}]
+    late = [{"wait_s": 0.1}] + back
+    end = [{"after_s": 0.6, "to": "end"}]
+    met = [{"on": "out", "to": "c"}]
+    smp = os.path.join(ctx.out, "v2_stop.csv")
+    # out is met from the start, so an arm finds it at once; far just before 0.2 s
+    write_samples(smp, [(0.0, "hand", 9, 0), (round((kb - 0.4) * P / 1e9, 6), "hand", 40, 0)])
+    ctl = {"out": {"control": "region", "of": "hand", "radius": 5, "outside": True},
+           "far": {"control": "region", "of": "hand", "radius": 20, "outside": True},
+           "farf": {"control": "region", "of": "hand", "radius": 20, "outside": True, "rate": "frame"}}
+    dev = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
+    resp = {"role": "r", "choices": ["left", "right"], "from": "s", "duration_s": 2, "key_answer": "left"}
+    after = lambda k: [{"after_s": round(k * P / 1e9, 9), "to": "b"}]
+    sig, sigf, key = ([{"on": n, "to": "b"}] for n in ("far", "farf", "response"))
+    slow = ["--test-sample-late", "hand=0.05"]
+    for nm, exits, rest, wait, args in (
+            ("timer", after(kb), [("b", late, end)], 0.1, []),
+            ("early", after(kb - 0.3), [("b", late, end)], 0.1, []),   # between two onsets
+            ("lead", after(kb + 0.3), [("b", late, end)], 0.1, []),    # the lead rule: a frame whose onset is before it
+            ("signal", sig, [("b", late, end)], 0.1, []),
+            ("signal_late", sig, [("b", late, end)], 0.1, slow),       # taken frames after its time
+            # found after the frame's evaluate, which is run again
+            ("frame", sigf, [("b", late, end)], 0.1, []),
+            ("through_frame", sigf, [("b", [], None), ("c", back, end)], 0, []),
+            ("chain_frame", sigf, [("b", late, met), ("c", late, end)], 0.1, []),
+            # b's jump lands on that frame, and c's table does not replace it
+            ("jump_frame", sigf, [("b", [{"to": "s", "props": {"x": 60, "y": 120}, "duration_s": 0}], [{"to": "c"}]), ("c", late, end)], 0.1, []),
+            ("key", key, [("b", late, end)], 0.1, ["--rt", "0.1951"]),
+            ("now", after(kb), [("b", back, end)], 0, []),
+            # states of no time in between, on the exit's frame
+            ("through", after(kb), [("b", [], None), ("c", late, end)], 0.1, []),
+            ("through_now", after(kb), [("b", [], None), ("c", back, end)], 0, []),
+            ("through_signal", sig, [("b", [], None), ("c", back, end)], 0, []),
+            ("through_late", sig, [("b", [], None), ("c", back, end)], 0, slow),
+            ("instant", after(kb), [("b", [], [{"to": "c"}]), ("c", late, end)], 0.1, []),
+            # b is left on its entry frame: its own tween goes too
+            ("chain", after(kb), [("b", late, met), ("c", late, end)], 0.1, []),
+            ("chain_now", after(kb), [("b", back, met), ("c", late, end)], 0.1, []),
+            ("chain_signal", sig, [("b", late, met), ("c", late, end)], 0.1, []),
+            ("alone", after(kb), [("b", [], end)], None, [])):
+        states = [{"name": "a", "steps": grow, "exits": exits}]
+        states += [dict({"name": n, "steps": st}, **({"exits": ex} if ex else {})) for n, st, ex in rest]
+        t = {"controls": ctl, "states": states}
+        if nm == "key":
+            t["response"] = resp
+        r = Run(ctx, "v2_stop_" + nm, v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d_relative", "units": "display_px"}}, extra=dev if nm == "key" else None),
+                args=["--trace-channels", "tr.csv", "--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp] + args)
+        rows = [e for e in r.events if e["kind"] == "state"] if r.rc == 0 else []
+        xs, ys = trace_values(r, "s.x"), trace_values(r, "s.y")
+        if not check(r.rc == 0 and len(rows) == 1 + len(rest) and xs and ys, "tween stop %s: exit %d %s" % (nm, r.rc, r.err[:300])):
+            continue
+        k0, kx = int(rows[0]["frame"]), int(rows[1]["frame"])
+        t0, tx = ns_of(rows[0]["planned_s"] or rows[0]["t_s"]), ns_of(rows[0]["end_s"])
+        # drawn on the frame before the exit's, or on it when that frame found the exit
+        hold = 60 if nm == "jump_frame" else (kx - k0 - (0 if exits is sigf else 1)) * P / 1e7
+        for k in range(kx, kx + fr(ctx, 0.4)):
+            u = 0.0 if wait is None else min(max((t0 + (k - k0) * P - tx - int(round(wait * 1e9))) / 1e8, 0.0), 1.0)
+            got, want = (xs.get(k, -1), ys.get(k, -1)), hold * (1 - u)
+            if not check(abs(got[0] - want) < 1e-3 and abs(got[1] - 2 * want) < 2e-3, "tween stop %s: %d frames after the exit x, y are %s, want %.4f, %.4f" % (nm, k - kx, got, want, 2 * want)):
+                break
+
+
 def t_v2_state_sounds(ctx):
     # a sound plays once for each onset that lands, whatever started its
     # state, and one queued ahead for a step that never lands does not
@@ -3930,7 +4000,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

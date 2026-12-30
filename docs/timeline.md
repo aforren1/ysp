@@ -308,6 +308,29 @@ asks for) with the takeover, and 0.10 /s with `keep_velocity`
 target velocity is a confound for smooth pursuit, which responds to
 velocity steps. `keep_velocity` removes it.
 
+A channel holds one waiting tween, so a second tween replaces a first one
+that has not started. The first one has started when the last evaluated
+onset has reached its start, though no frame has shown it: every later
+frame would let it take over. When the second tween starts later than
+that, the first one takes over at the call. Thus a tween of no time at
+"now" stops a channel, and a tween that is then posted for later does not
+undo the stop. If the second call dropped the first tween, the old track
+would run on until the second start, and then the value would go back.
+The result would also depend on whether a frame came between the two
+calls.
+
+Two cases stay replacements:
+- **The same start.** The first tween would show for no time. If it took
+  over, a second tween with `keep_velocity` would find no slope: two
+  retargets between two frames would start from rest.
+- **A start after the last evaluated onset.** A frame can still come
+  before that start, and it must show the old track. An anchor at a
+  future RT time is such a case: the base's "now" is at the start, but
+  the next frames are before it.
+
+The test is one base time at a call that posts a tween. An evaluate does
+the same work with it as without it.
+
 The "now" of a tween is per base: the base time of the last evaluated
 onset, or the time that a later anchor, pause or resume set. The
 furthest evaluated base time, and the time just before a rewinding
@@ -1476,6 +1499,7 @@ without a measurement.
 | A cubic table's end: the end sample repeated, or a sample extrapolated in a line | Computed, set B at 120 samples/s, first and last segment: 5.55e-5 of the peak repeated, 1.73e-5 extrapolated; interior 7.3e-6 | Extrapolated (v_-1 = 2 v_0 - v_1). See "The ends of a cubic table" |
 | The table to recommend: LINEAR or CUBIC, and its rate | Computed, two 10-minute sums of seven sines, 60 to 1000 samples/s: CUBIC at 120/s within 1.0e-6 and 7.4e-6 of the peak; LINEAR needs about 8 times the rate for the same error ([Sampled tracks](#sampled-tracks)) | CUBIC at 120 samples/s or more. See "How fine a table must be" |
 | A tween that replaces the track at the call, or one that waits and takes over | Simulated, a dot retargeted from 10 to 15 units/s at 500 Hz: replace at the call 1 repeated position and a 15.0 /s velocity step; takeover 0 and 5.0 /s; with `keep_velocity` 0 and 0.10 /s ([The takeover's velocity step](#the-takeovers-velocity-step)) | The takeover, with `keep_velocity` as an option. See "The takeover" |
+| A due waiting tween when a later one is posted: replaced, or it takes over; or a separate call that stops a channel | Simulated (`ysp_player --sim`, 60 Hz), a 100 px/s tween stopped at a state's exit, the next state's tween 0.1 s later. Replaced: 18.3 px at the exit, 28.3 px before the second tween, then back to 18.3 px. Takes over: 18.3 px on every frame until the second tween | It takes over. A stop call would add an API and a second rule for a state that the takeover already describes. See "The takeover" |
 | A yoyo's return leg: the reverse ease, or private ease codes that read the forward leg at the mirrored time | Computed, every non-STEP ease at 1 ms steps over two cycles: the reverse ease is within 1 float ulp of the mirror (on BEZIER). Laptop, 2026-10-12, 1000 yoyo target fields: 7.95 against 7.94 ns per field (gcc), 10.71 against 10.73 ns (MSVC), the current build against an older one that also had no set records, no prune of overridden tweens and one curve per channel; inside the 2 ns spread between runs ([Yoyo cost](#yoyo-cost)) | The reverse ease; the private codes would add a compare to every keyed channel on every frame. See "Yoyo plays the forward leg backward" |
 
 ### Decisions: base rates

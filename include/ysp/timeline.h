@@ -1,4 +1,4 @@
-/* ysp/timeline.h - v0.9.1 - public domain single-header timeline library
+/* ysp/timeline.h - v0.9.2 - public domain single-header timeline library
  *
  *   What a frame shows, as a function of when the frame appears. Events
  *   (onsets, offsets, value changes, triggers, annotations) at times on a
@@ -404,9 +404,14 @@
  *     the start. A channel with no track starts from its value; a channel
  *     whose track is on another base stops that track at once, at its last
  *     value, because the two bases' times do not compare. A second tween
- *     before the first has started replaces it. ytl_set_track() on the
- *     channel cancels a waiting tween. A rewind does not undo a takeover:
- *     the takeover replaced the channel's track, which is not an event.
+ *     before the first has started replaces it. The first has started once
+ *     the last evaluated onset has reached its start, though no frame has
+ *     shown it yet: when the second starts later, the first takes over and
+ *     runs until then. So a tween of no time posted at "now" stops the
+ *     channel, and a fade posted after it for later does not undo the
+ *     stop. ytl_set_track() on the channel cancels a waiting tween. A
+ *     rewind does not undo a takeover: the takeover replaced the channel's
+ *     track, which is not an event.
  *     Rejected with YTL_ERR_ARG: d NULL; a negative duration; a start,
  *     a delay, start + delay, or start + delay + duration (x 2 with yoyo)
  *     at or past +-2^62 (cycles do not count: a repeat folds time); a
@@ -1198,8 +1203,8 @@
 /* The version of this header, for a log line or a compile-time check. */
 #define YTL_VERSION_MAJOR 0
 #define YTL_VERSION_MINOR 9
-#define YTL_VERSION_PATCH 1
-#define YTL_VERSION_STRING "0.9.1"
+#define YTL_VERSION_PATCH 2
+#define YTL_VERSION_STRING "0.9.2"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -3234,6 +3239,23 @@ static int ytl__tween_check(const ytl_timeline* tl, int base,
     return 0;
 }
 
+static void ytl__promote(ytl_timeline* tl, int ch);
+
+/* Before a driver that starts at s replaces the channel's waiting one. One
+ * whose start the last onset has reached is due on every later frame, so
+ * only the lack of a frame since its call keeps it waiting; dropped, the
+ * track that it ended would run on until s. With the same start it would
+ * show for no time, and it would hide the old track's slope from a
+ * keep_velocity tween. */
+static void ytl__pend_due(ytl_timeline* tl, int ch, int base, int64_t s) {
+    const ytl__chan* c = &tl->chans[ch];
+    const ytl__base* b = &tl->bases[base];
+    bool sat = false;
+    if (c->has_pend && c->base == base && c->pend.start_ns < s && tl->has_onset
+        && b->state != YTL__STOPPED && ytl__bt_s(b, tl->last_onset, &sat) >= c->pend.start_ns)
+        ytl__promote(tl, ch);
+}
+
 static int ytl__tween(ytl_timeline* tl, int channel, int base,
                           const ytl_tween_desc* d) {
     int rc = ytl__chan_arg(tl, channel, base);
@@ -3251,6 +3273,7 @@ static int ytl__tween(ytl_timeline* tl, int channel, int base,
         c->own = 0;
         memset(&c->tr, 0, sizeof(c->tr));
     }
+    ytl__pend_due(tl, channel, base, r.start_ns);
     c->pend = r;
     c->has_pend = 1;
     c->pend_arena = 0;
@@ -3732,12 +3755,13 @@ static void ytl__seq_fin(ytl_seq* q, int ch, int32_t off, int32_t nk, int32_t nc
     if (!offp) {
         /* A track on another base cannot run on until a start on this one,
          * whose time does not compare: it stops here, as for ytl_tween().
-         * A waiting tween is replaced. */
+         * A waiting tween is replaced, unless it is due. */
         if (c->has_track && c->base != q->base) {
             c->has_track = 0;
             c->own = 0;
             memset(&c->tr, 0, sizeof(c->tr));
         }
+        ytl__pend_due(tl, ch, q->base, k[0].time_ns);
         memset(&c->pend, 0, sizeof(c->pend));
         c->pend.start_ns = k[0].time_ns;
         c->poff = off;
