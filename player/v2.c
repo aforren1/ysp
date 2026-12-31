@@ -19,6 +19,7 @@
 #define V2_END (-1)
 #define V2_MAX_FORMS 8           /* distinct forms of one property         */
 #define V2_HITQ 64
+#define V2_WAIT_VISITS 64        /* a state's visits whose staggers wait at once */
 #define V2_TRACE_ROWS 65536      /* a sample trace's rows in one trial      */
 /* a frame trace's rows that wait for records: the rows' bound, the test
  * delay of 8 frames and margin, and never fewer than 64 */
@@ -726,6 +727,33 @@ int pl_v2_ops_bound(const yexp_template* t) {
         for (s = 0; s < t->n_states; s++) b += 4 * pl_ops_bound(t->states[s].steps, t->states[s].n_steps) + 8;
     b += 4 * (pl_ops_bound(t->events, t->n_events) + pl_ops_bound(t->after, t->n_after));
     return b;
+}
+
+static int v2_waiting(const pl_v2* v, const yexp_step* st, int n) {
+    int i, j, k, c = 0;
+    for (i = 0; i < n; i++) {
+        c += v2_waiting(v, st[i].steps, st[i].n_steps);
+        if (!st[i].stagger) continue;
+        for (k = 1; k < st[i].n_stims; k++) {
+            c++;
+            for (j = 0; j < v->n_props; j++)   /* its selector clears */
+                if (strcmp(v->props[j].stim, st[i].stims[k]) == 0 && strcmp(v->props[j].prop, "visible") == 0) c += v->props[j].n_forms;
+        }
+    }
+    return c;
+}
+
+/* The timeline's room for steps that outlive their state's steps (3.11 rule
+ * 7): each visit of the state can leave its staggers' events. */
+int pl_v2_waiting(const pl_player* p) {
+    int i, s, c, most = 0;
+    for (i = 0; p->v2s && i < p->v2s->n_t; i++) {
+        const pl_v2* v = p->v2s->t[i];
+        if (!v || !v->def->states) continue;
+        for (s = c = 0; s < v->def->n_states; s++) c += v2_waiting(v, v->def->states[s].steps, v->def->states[s].n_steps);
+        if (c > most) most = c;
+    }
+    return most * V2_WAIT_VISITS;
 }
 
 static bool v2_needs(const yexp_template* t) {
@@ -3064,32 +3092,39 @@ static void v2_tween_drop(pl_v2* v, int* at) {
 }
 
 /* A table's tweens go to the lists, its other ops stay: their count. A step
- * after `last` never lands (3.11 rule 7). */
-static int v2_tweens_take(pl_player* p, pl_v2* v, ytl_op* ops, int n, int64_t last) {
-    int64_t cur = 0;
+ * whose own time is after `last` never lands (3.11 rule 7), so it goes here:
+ * late input can put a frame between its time and the frame that finds the
+ * steps' end. A step's own time is its cursor: a `delay_s` and a stagger
+ * count from it, so what they put after `last` stays (rule 7, the decision
+ * of 2026-12-31). */
+static int v2_table_take(pl_player* p, pl_v2* v, ytl_op* ops, int n, int64_t last) {
+    int64_t cur = 0, step = 0;
     int k, m = 0, i;
     v->tw_table++;
     for (k = 0; k < n; k++) {
         ytl_op o = ops[k];
-        if (o.op == YTL_OP_AT) cur = o.t_ns;
-        else if (o.op == YTL_OP_WAIT) cur += o.t_ns;
-        else if (o.op == YTL_OP_TO || o.op == YTL_OP_THEN) {
-            if (cur <= last) {
+        if (o.op == YTL_OP_AT) cur = step = o.t_ns;
+        else if (o.op == YTL_OP_WAIT) {
+            cur += o.t_ns;
+            if (o.code != PL_WAIT_STAGGER) step = cur;
+        } else if (o.op == YTL_OP_TO || o.op == YTL_OP_THEN) {
+            if (step <= last) {
                 if ((i = v2_tween_add(p, v, o.ch, cur + o.tween.delay_ns, &o.tween)) < 0) return -1;
                 v->tw[i].visit = v->visit;
             }
             if (o.op == YTL_OP_TO) continue;
             o.t_ns = o.tween.delay_ns + o.tween.duration_ns;
             o.op = YTL_OP_WAIT;
-            cur += o.t_ns;
-        }
+            o.code = 0;
+            step = cur += o.t_ns;
+        } else if (step > last) continue;
         ops[m++] = o;
     }
     return m;
 }
 
 int pl_v2_tweens_take(pl_player* p, ytl_op* ops, int n) {
-    return p->tmpl->v2 ? v2_tweens_take(p, p->tmpl->v2, ops, n, INT64_MAX) : n;
+    return p->tmpl->v2 ? v2_table_take(p, p->tmpl->v2, ops, n, INT64_MAX) : n;
 }
 
 /* Whether entry i's table has only STEP tweens on the channel: such a block
@@ -3373,15 +3408,23 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
         n += m;
         v->ev0 = ytl_add_n(&p->tl, &dummy, 0);
         if (r->first || v->visit_ev0 < 0) v->visit_ev0 = v->ev0;
-        for (i = 0; i < n; i++) if (ops[i].op == YTL_OP_ON && ops[i].ch == v->from_ch) v->from_pending = true;
         {
             /* the whole table, before its tweens go to the lists */
             int bad = -1;
             rc = ytl_check_ops(&p->tl, PL_BASE_TRIAL, ops, n, &bad);
+            int waiting = 0;
+            (void)ytl_events(&p->tl, PL_BASE_TRIAL, &waiting);
+            if (rc == YTL_ERR_FULL && waiting > 0) {
+                pl_fail(p, "template '%s': a state's steps do not fit beside the %d events that wait: a state's staggers can wait for %d of its visits at once",
+                        v->def->name, waiting, V2_WAIT_VISITS);
+                return -1;
+            }
             if (rc != 0) { pl_fail(p, "template '%s': a state's table: %s (op %d)", v->def->name, ytl_strerror(rc), bad); return -1; }
         }
-        n = v2_tweens_take(p, v, ops, n, r->next != -2 && r->def >= 0 ? cursor : INT64_MAX);
+        /* an events template's part is no state: all of it runs on */
+        n = v2_table_take(p, v, ops, n, r->next != -2 && r->def >= 0 ? cursor : INT64_MAX);
         if (n < 0) return -1;
+        for (i = 0; i < n; i++) if (ops[i].op == YTL_OP_ON && ops[i].ch == v->from_ch) v->from_pending = true;
         p->q = ytl_seq_on(&p->tl, PL_BASE_TRIAL);
         rc = ytl_run(&p->q, ops, n);
         if (rc != 0 || p->q.err) { pl_fail(p, "template '%s': a state's table: %s (op %d)", v->def->name, ytl_strerror(rc ? rc : p->q.err), p->q.err_call); return -1; }
@@ -3543,20 +3586,10 @@ static int v2_steps_end(pl_player* p, pl_v2* v, const yscr_frame* f) {
         if (e->code < PL_MARK_FLAG || e->code >= PL_MARK_FLAG + 2 * 4096 || v2_anchor(p) + e->time_ns > t) continue;
         if ((e->code - PL_MARK_FLAG) / 2 < v->def->n_flags) v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
     }
-    if (r->def >= 0) {
-        bool recount = false;
-        /* rule 7: the steps end at the cursor; a step a backward at_s put
-         * after it belongs to a part that has ended (rule 9 makes an
-         * until's wait a state of its own), so it never lands */
-        for (id = v->ev0; id < v->ev1; id++) {
-            const ytl_event* e = ytl_find(&p->tl, id);
-            if (!e || (e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED)) || v2_anchor(p) + e->time_ns <= t) continue;
-            if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;
-            (void)ytl_remove(&p->tl, id);
-        }
-        if (recount && !p->from_landed) v->from_pending = v2_from_due(p, v);
-        if (to < 0 || v->rs[to].def != r->def || v->rs[to].first) v2_srow_close(p, v, -1, t);
-    }
+    /* rule 7: what a `delay_s` or a stagger puts after the end still runs; an
+     * exit of the state takes it (rule 8). v2_table_take() left out what
+     * never lands */
+    if (r->def >= 0 && (to < 0 || v->rs[to].def != r->def || v->rs[to].first)) v2_srow_close(p, v, -1, t);
     v2_took(p, v, t, f, r->n_exits);
     return v2_enter(p, v, to, t, f, false);
 }
@@ -3818,15 +3851,18 @@ static int v2_timed_to(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t limi
 static int v2_timed(pl_player* p, pl_v2* v, const yscr_frame* f) { return v2_timed_to(p, v, f, INT64_MAX); }
 
 /* The time from which the current state's steps cannot land: its first timed
- * exit, which wins at its time (F38). INT64_MAX with none. An events
+ * exit, which wins at its time (F38). INT64_MAX with none. Its events are
+ * those from id *first on: a sound that an earlier state's stagger left
+ * waiting plays after that exit too. An events
  * template's until removes no step. pl_sounds() queues nothing past it. With
  * late input the exit is taken after its time, and steps due before it is
  * taken land, so there is none. */
-int64_t pl_v2_steps_limit(pl_player* p) {
+int64_t pl_v2_steps_limit(pl_player* p, int* first) {
     const pl_v2* v = p->tmpl ? p->tmpl->v2 : NULL;
     int64_t lim = INT64_MAX;
     int k;
     if (!v || !v->def->states || v->late || v->cur < 0 || !v->entry_onset_known) return lim;
+    *first = v->visit_ev0;
     for (k = 0; k < v->rs[v->cur].n_exits; k++) {
         const v2_exit* x = &v->rs[v->cur].exits[k];
         int64_t a = 0, t;

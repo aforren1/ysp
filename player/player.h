@@ -152,6 +152,9 @@ enum {
  * list) act when they land. */
 #define PL_MARK_FLAG     ((int32_t)0x7f000000)
 #define PL_MARK_RECENTER ((int32_t)0x7e000000)
+/* in a YTL_OP_WAIT's code, which the timeline does not read: the wait is a
+ * step's stagger (v2_table_take()) */
+#define PL_WAIT_STAGGER  1
 
 typedef struct pl_v2 pl_v2;          /* a template's version 2 runtime (v2.c) */
 typedef struct pl_v2_row pl_v2_row;  /* a row's version 2 cells (v2.c)        */
@@ -924,6 +927,7 @@ int  pl_v2_channels(pl_player* p);
 int  pl_v2_load(pl_player* p);
 void pl_v2_close(pl_player* p);
 int  pl_v2_ops_bound(const yexp_template* t);
+int  pl_v2_waiting(const pl_player* p);   /* events that states can leave waiting */
 /* A leaf's run: its `uniform` draws (D29). */
 int  pl_v2_leaf_open(pl_player* p, uint64_t leaf_seed);
 /* A walk2d or uniform variable's value, or 0 when name is none of them. */
@@ -1040,7 +1044,7 @@ int  pl_v2_finish(pl_player* p);
 int  pl_v2_frame_timed(pl_player* p, const yscr_frame* f);
 int  pl_v2_tweens_take(pl_player* p, ytl_op* ops, int n);
 int  pl_v2_tweens_post(pl_player* p, const yscr_frame* f);
-int64_t pl_v2_steps_limit(pl_player* p);
+int64_t pl_v2_steps_limit(pl_player* p, int* first);
 void pl_sounds_end(pl_player* p);
 int  pl_window_check(pl_player* p, const yexp_template* d, int64_t dur, int64_t minrt);
 int  pl_writer_close(pl_player* p);

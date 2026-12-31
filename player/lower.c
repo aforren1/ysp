@@ -399,6 +399,7 @@ int pl_build_ops(pl_player* p, const yexp_step* st, int n, ytl_op* ops, int cap,
                     memset(o, 0, sizeof *o);
                     o->op = YTL_OP_WAIT;
                     o->t_ns = stagger;
+                    o->code = PL_WAIT_STAGGER;
                     t += stagger;
                 }
                 o = &ops[c++];
@@ -2889,10 +2890,12 @@ static int pl_load_pack(pl_player* p, const ypak_desc* pd) {
         }
     }
     {
-        int cap = 8;
+        int cap = 8, n_keys;
         for (i = 0; i < p->n_tmpls; i++) cap += p->tmpls[i].ops_cap;
+        n_keys = cap * 4;
+        if (p->def->format_version >= 2) cap += pl_v2_waiting(p);
         p->tl_events = (ytl_event*)pl_alloc(p, sizeof(ytl_event) * (size_t)cap);
-        p->tl_keys = (ytl_key*)pl_alloc(p, sizeof(ytl_key) * (size_t)(cap * 4));
+        p->tl_keys = (ytl_key*)pl_alloc(p, sizeof(ytl_key) * (size_t)n_keys);
         p->fired = (ytl_event*)pl_alloc(p, sizeof(ytl_event) * (size_t)cap);
         if (!p->tl_events || !p->tl_keys || !p->fired) return -1;
         p->fired_cap = cap;
@@ -2902,7 +2905,7 @@ static int pl_load_pack(pl_player* p, const ypak_desc* pd) {
         p->tl_desc.n_channels = p->n_channels;
         p->tl_desc.initial = p->tl_initial;
         p->tl_desc.keys = p->tl_keys;
-        p->tl_desc.key_capacity = cap * 4;
+        p->tl_desc.key_capacity = n_keys;
     }
 
     /* version 2: the graphs, the forms' binds, the samples (v2.c) */

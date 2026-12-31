@@ -34,6 +34,13 @@ AVOID = set(filter(None, os.environ.get("GEN_AVOID", "").split(",")))
 # with up to 4 presses a trial (player.md, script:FILE).
 MULTI_ENV = os.environ.get("GEN_MULTI", "") not in ("", "0")
 MULTI = MULTI_ENV
+# GEN_STAGGER=1: on and off steps of two to four stimuli with a stagger_s.
+# GEN_DENSE=1: the hand moves up to four times in a frame, also between an
+# onset and the lead rule's edge, and the arm-order windows keep their
+# samples (a case that reaches that GAP still shows a guard stop).
+# Both draw more, so a seed gives another case.
+STAGGER = os.environ.get("GEN_STAGGER", "") not in ("", "0")
+DENSE = os.environ.get("GEN_DENSE", "") not in ("", "0")
 STIMS = ["st0", "st1", "st2", "st3"]
 FLAGS = ["f0", "f1"]
 MARKS = ["m0", "m1", "m2"]
@@ -78,6 +85,11 @@ class Gen:
         n = rng.choice([0, 1, 1, 2, 2, 3, 4])
         for _ in range(n):
             c = rng.random()
+            if STAGGER and rng.random() < 0.3:
+                out.append({rng.choice(["on", "on", "off"]): rng.sample(STIMS, rng.randint(2, 4)), "stagger_s": dur(rng, 1, 12)})
+                if rng.random() < 0.4:
+                    out.append({"wait_s": dur(rng, 1, 6)})
+                continue
             if c < 0.28:
                 out.append({"on": rng.choice(STIMS)})
             elif c < 0.38:
@@ -280,6 +292,13 @@ class Gen:
         out = [(M.FRAME0, *rng.choice(pts))]
         t = M.FRAME0
         while t < M.FRAME0 + span_ns:
+            if DENSE:
+                if rng.random() < 0.3:
+                    t += rng.randint(1, 20) * P
+                for _ in range(rng.randint(1, 4)):
+                    t += rng.randint(1, P // 2)
+                    out.append((t, *rng.choice(pts)))
+                continue
             c = rng.random()
             if c < 0.4:
                 t = M.onset(M.hit_frame(t + rng.randint(1, 20) * P))
@@ -384,7 +403,7 @@ def make_case(seed):
         for _ in range(12):
             run = M.Run(defn, script, samples)
             run.run()
-            if "arm-order" not in run.gaps or not run.amb:
+            if DENSE or "arm-order" not in run.gaps or not run.amb:
                 break
             samples = [s for s in samples if s[0] not in run.amb or s[0] == M.FRAME0]
         trials, gaps = M.simulate(defn, script, samples)

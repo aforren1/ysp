@@ -2308,9 +2308,9 @@ static int pl_play_cancel(pl_player* p, bool all) {
 
 static int pl_sounds(pl_player* p, const yscr_frame* f) {
     int64_t limit;
-    int i;
+    int i, first = 0;
     if (pl_play_cancel(p, false) < 0) return -1;
-    limit = pl_v2_steps_limit(p);
+    limit = pl_v2_steps_limit(p, &first);
     for (i = 0; i < p->n_stims; i++) {
         pl_stim* s = &p->stims[i];
         int k, n;
@@ -2321,7 +2321,7 @@ static int pl_sounds(pl_player* p, const yscr_frame* f) {
         for (k = 0; k < n && k < p->fired_cap; k++) {
             /* every onset once: a sound can play more than once in a trial */
             if (p->peek[k].kind != YTL_ONSET || p->peek[k].target != s->ch_visible) continue;
-            if (p->peek[k].onset >= limit) continue;   /* a timed exit will take it: not queued, then cut */
+            if (p->peek[k].onset >= limit && p->peek[k].id >= first) continue;   /* a timed exit will take it: not queued, then cut */
             if (!pl_play_same(p, s, p->peek[k].onset) && pl_play_start(p, s, p->peek[k].id, p->peek[k].onset) < 0) return -1;
         }
     }

@@ -1008,7 +1008,7 @@ id = "snd-10"
 name = "a sound due after a timed exit is queued, then cut"
 test = "player"
 why = "t_v2_state_sounds, just_after."
-find = '''            if (p->peek[k].onset >= limit) continue;'''
+find = '''            if (p->peek[k].onset >= limit && p->peek[k].id >= first) continue;'''
 replace = '''            if (false) continue;'''
 
 [[mutant]]
@@ -1045,6 +1045,14 @@ find = '''            yrsp_set_onset(p->tmpl->collector, &plan);
 '''
 replace = '''            (void)plan;
 '''
+
+[[mutant]]
+id = "snd-15"
+name = "a sound of an earlier state's stagger is not queued past the current state's exit"
+test = "player"
+why = "3.11 rule 7 (t_v2_state_sounds, stagger_exit)."
+find = ''' && p->peek[k].id >= first) continue;'''
+replace = ''') continue;'''
 
 [[mutant]]
 id = "tw-16"

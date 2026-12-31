@@ -53,6 +53,11 @@ Options:
   `wait_for_key_release`) and scripts of up to 4 presses a trial.
 - `GEN_AVOID=state_at,until_timeout,release` leaves those features out
   of the generated cases, so that a known difference does not hide others.
+- `GEN_STAGGER=1` makes `on` and `off` steps of two to four stimuli with
+  a `stagger_s`.
+- `GEN_DENSE=1` moves the hand up to four times in a frame. The samples
+  stay in the windows of the GAP `arm-order`, so more cases differ at a
+  GAP, but a stop of the player's guard still shows.
 - `--hz HZ` runs the player at that display rate (`--sim-hz`) and the
   model and the generator on its frames (`v2model.set_period()`; `gen.py
   SEED --hz HZ`, `v2model.py ... --hz HZ`). The generator makes its
@@ -79,7 +84,7 @@ Options:
   display: 60 Hz, frame k at 1000 s + (k + 7) x 16,666,667 ns (measured);
   at `--hz`, the same grid with that period (measured at 500 Hz: 2,000
   cases line up).
-- States: the steps `on`, `off`, `wait_s`, `at_s`, `mark`, `flag`, `set`
+- States: the steps `on` and `off` (with a `stagger_s` too), `wait_s`, `at_s`, `mark`, `flag`, `set`
   (a constant), `if` and `unless` on a flag, and `until` with and without
   `timeout_s`.
 - Exits: `after_s`, `on` a region, `on: "response"`, instant exits with and
@@ -111,8 +116,8 @@ frame, `t_s`, `end_s`, code), the landing rows (`onset`, `offset`, `mark`,
 
 ## Not covered
 
-Variables and tables, requeue, `to` and `then` tweens, triggers, the
-stagger, `recenter`, controls other than a region, `rate` frame, relative
+Variables and tables, requeue, `to` and `then` tweens, triggers,
+`recenter`, controls other than a region, `rate` frame, relative
 roles, signal-choice responses, columns, traces, `allow_held_key`, more
 and real (not `--sim`) runs.
 

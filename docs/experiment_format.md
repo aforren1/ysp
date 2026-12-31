@@ -2157,7 +2157,20 @@ D20's rules 1 to 12 hold as written, with the user's amendment of rule 5
    trial time, as in version 1; the loader refuses an `at_s` after an
    `until`, whose split time it cannot know.
 7. **When steps end.** At the end of the state's op table's cursor:
-   `wait_s`, `then` and `at_s` move it; `to` does not.
+   `wait_s`, `then` and `at_s` move it; `to` does not, and neither does a
+   `stagger_s`.
+
+   DECIDED (2026-12-31, the user), on what starts after the end: a step
+   whose own time (the cursor at the step) is at or before the end still
+   runs when its `delay_s` or its `stagger_s` makes a tween, an onset or
+   an offset start after the end, also while later states run. The steps'
+   end is no exit: only an exit of the step's own state (rule 8) cancels
+   it, and the trial's end ends it. For example,
+   `{"on": ["s", "t"], "stagger_s": 0.05}` in a state whose steps end at
+   0.02 s shows t at 0.05 s, in the next state. A step whose own time is
+   after the end, which only a backward `at_s` makes, never lands. A
+   state with exits has no steps' end after its last `until` (rule 10),
+   so there such a step lands.
 8. **Leaving a state while its steps run.** Taking an exit removes the
    state's events that have not fired: the player keeps their ids and
    calls `ytl_remove()` on each. It does not call `ytl_seq_cancel()`,

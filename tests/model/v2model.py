@@ -184,7 +184,7 @@ def _steps(lst):
         if "on" in s or "off" in s:
             k = "on" if "on" in s else "off"
             names = s[k] if isinstance(s[k], list) else [s[k]]
-            out.append((k, names))
+            out.append((k, names, ns_of(s.get("stagger_s", 0))))
         elif "wait_s" in s:
             out.append(("wait", ns_of(s["wait_s"])))
         elif "at_s" in s:
@@ -391,11 +391,12 @@ def predict_refusal(defn):
 
 class Ev:
     """A timeline event of a step (2.5): it lands on the frame its time gives
-    by the lead rule, not before the frame that built its table."""
-    __slots__ = ("t", "kind", "name", "val", "built", "visit", "seq", "landed", "removed", "frame")
+    by the lead rule, not before the frame that built its table. own: the
+    step's time, the cursor, which a stagger counts from."""
+    __slots__ = ("t", "own", "kind", "name", "val", "built", "visit", "seq", "landed", "removed", "frame")
 
-    def __init__(self, t, kind, name, val, built, visit, seq):
-        self.t, self.kind, self.name, self.val = t, kind, name, val
+    def __init__(self, t, kind, name, val, built, visit, seq, own):
+        self.t, self.kind, self.name, self.val, self.own = t, kind, name, val, own
         self.built, self.visit, self.seq = built, visit, seq
         self.landed = self.removed = False
         self.frame = None
@@ -556,8 +557,8 @@ class Run:
             for s in lst:
                 k = s[0]
                 if k in ("on", "off"):
-                    for nm in s[1]:
-                        evs.append(self._ev(cur, k, nm, None, frame, visit))
+                    for i, nm in enumerate(s[1]):
+                        evs.append(self._ev(cur + i * s[2], k, nm, None, frame, visit, cur))
                 elif k == "wait":
                     cur += s[1]
                 elif k == "at":
@@ -577,9 +578,17 @@ class Run:
         walk(steps)
         return evs, cur
 
-    def _ev(self, t, kind, name, val, frame, visit):
+    def _ev(self, t, kind, name, val, frame, visit, own=None):
         self.seq += 1
-        return Ev(t, kind, name, val, frame, visit, self.seq)
+        return Ev(t, kind, name, val, frame, visit, self.seq, t if own is None else own)
+
+    def lasting(self, v, evs, end):
+        """3.11 rule 7: in a part whose steps end, a step whose own time a
+        backward at_s puts after the end never lands (with late input, not
+        on a frame before the end is found either)."""
+        if v.state is not None and v.state.authored and v.part == len(v.state.parts) - 1:
+            return evs
+        return [e for e in evs if v.state is None or e.own <= end]
 
     def flag_window(self, x):
         """GAP (arm order), now for a future arm only: an arm at a time x
@@ -1258,6 +1267,7 @@ class Run:
             # until's hit.
             self.gap("at-after-until")
         evs, end = self.build(self.tr, parts[v.part], t, f, v.vid)
+        evs = self.lasting(v, evs, end)
         v.events.extend(evs)
         self.pend.extend(evs)
         v.part_end = end
@@ -1267,12 +1277,14 @@ class Run:
         or after the exit's time; events before it happen (a flag among them
         holds at once). GAP: at a steps' end (code -1) or a part's end an
         event at the end's time stays (measured: probe 1's mark at the
-        steps' end lands), so only later ones go."""
+        steps' end lands), so only the steps whose own time is later go:
+        what a stagger puts after the end still runs (rule 7, the decision
+        of 2026-12-31), and goes with an exit of its state."""
         tr = self.tr
         for ev in v.events:
             if ev.landed or ev.removed:
                 continue
-            if ev.t > t or (not strict and ev.t >= t):
+            if ev.own > t or (not strict and ev.t >= t):
                 ev.removed = True
             elif ev.kind == "flag":
                 tr.flag_events.append((ev.t, ev.seq, ev.name, ev.val))
@@ -1365,6 +1377,7 @@ class Run:
                 # the evaluate.
                 cands.append(("hit", h, nm, v.vid))
         evs, end = self.build(tr, st.parts[0], t, f, v.vid)
+        evs = self.lasting(v, evs, end)
         v.events.extend(evs)
         self.pend.extend(evs)
         v.part_end = end
@@ -1452,7 +1465,10 @@ class Run:
             evs, end = self.build(tr, tpl.after, start, k, -1)
             self.pend.extend(evs)
             tr.after_built = (start, end, k)
-            # The end MARK at the after's end.
+            # The end MARK at the after's end; version 1 puts it at the
+            # latest of its steps, so a stagger that ends later is not cut.
+            end = max([end] + [e.t for e in evs])
+            tr.after_built = (start, end, k)
             tr.after_end = end
             self.evaluate(k)
         start, end, kb = tr.after_built
