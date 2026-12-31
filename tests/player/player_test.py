@@ -2601,6 +2601,29 @@ def t_v2_last_change(ctx):
         one("first_" + nm, 0, st, ops, k0=0)
 
 
+def t_v2_then_form(ctx):
+    # 3.10: a constant step on a property that a form drives clears the form
+    # at the step's time, a `then` as a `to`
+    P = period_ns(ctx)
+    sec = lambda k: round(k * P / 1e9, 9)
+    form = lambda a, b: {"when": "far", "then": a, "else": b}
+    ctl = {"far": {"control": "region", "of": "hand", "radius": 5, "outside": True}}
+    smp = os.path.join(ctx.out, "v2_then.csv")
+    write_samples(smp, [(0.0, "hand", 0, 0)])
+    sels = {}
+    for op in ("to", "then"):
+        for nm, props, to in (("x", {"x": form(30, 40)}, {"x": 99}), ("y_x", {"x": form(30, 40)}, {"y": 9, "x": 99}),
+                              ("color", {"color": form([1, 0, 0], [0, 1, 0])}, {"color": [0, 0, 1]})):
+            t = {"controls": ctl, "states": [{"name": "a", "steps": [{"on": "s"}, {"set": "s", "props": props}, {"wait_s": sec(2)}, {op: "s", "props": to, "duration_s": sec(4), "delay_s": sec(1)}],
+                                              "exits": [{"after_s": sec(12), "to": "end"}]}]}
+            r = Run(ctx, "v2_then_%s_%s" % (op, nm), v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d_relative", "units": "display_px"}}),
+                    args=["--trace-channels", "tr.csv", "--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp])
+            # the forms' selectors, one a component
+            n = 3 if nm == "color" else 1
+            got = [trace_values(r, "s.\x01s:t:%d:0" % k) for k in range(n)]
+            check(r.rc == 0 and all([g.get(k) for k in range(8)] == [1, 1] + [0] * 6 for g in got), "then on a form, %s %s: exit %d %s, the form's selectors: %s" % (op, nm, r.rc, r.err[-300:] if r.rc else "", got))
+
+
 def t_v2_state_sounds(ctx):
     # a sound plays once for each onset that lands, whatever started its
     # state, and one queued ahead for a step that never lands does not
@@ -4141,7 +4164,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_then_form, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

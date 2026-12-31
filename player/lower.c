@@ -480,6 +480,9 @@ int pl_build_ops(pl_player* p, const yexp_step* st, int n, ytl_op* ops, int cap,
             int64_t dur = 0, delay = 0;
             for (k = 0; k < s->n_props; k++) {
                 int comp, n_comp = strcmp(s->props[k].key, "color") == 0 ? 3 : 1;
+                /* before the tween: a `then` moves the cursor, and the step
+                 * clears a form at its own time (3.10) */
+                if (p->v2s && (c = pl_v2_clear_ops(p, s->stims[0], s->props[k].key, ops, c, cap)) < 0) return -1;
                 for (comp = 0; comp < n_comp; comp++) {
                     static const char* const cn[3] = { "color_r", "color_g", "color_b" };
                     int ch = pl_channel(p, s->stims[0], n_comp == 3 ? cn[comp] : s->props[k].key);
@@ -493,7 +496,6 @@ int pl_build_ops(pl_player* p, const yexp_step* st, int n, ytl_op* ops, int cap,
                     delay = ops[c].tween.delay_ns;
                     c++;
                 }
-                if (p->v2s && (c = pl_v2_clear_ops(p, s->stims[0], s->props[k].key, ops, c, cap)) < 0) return -1;
             }
             /* 2.5: only `then` moves time. A `to` still running at the
              * trial's end is cut there, so it does not hold back `after` */
