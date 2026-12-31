@@ -5,6 +5,15 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-31: player 0.26.2
+
+- A jump (`to` or `then` with `duration_s` 0) at the end of a state's
+  steps shows when the next state tweens the same property, and that tween
+  starts from it. The jump was lost. The same holds for a tween that
+  starts as the steps end, for a step due between the last frame and an
+  exit, for an `until`'s or an events template's next part, and for a
+  jump in a state that an instant exit leaves.
+
 ## 2026-12-29: player 0.26.1
 
 - An exit stops a state's tween until a later state's tween of that

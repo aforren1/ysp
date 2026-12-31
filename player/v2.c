@@ -231,10 +231,14 @@ struct pl_v2 {
     bool* det_now;             /* per node: entry now this trial (no hold)  */
     /* the visit's tweens, every part's: rule 8 stops one still running at
      * the value it last wrote (a track is no event ytl_remove() takes) */
-    struct v2_tw { int ch; int64_t end; }* tw; int n_tw, cap_tw;   /* sized at load */
-    struct v2_frz { int ch; float v; }* frz; int n_frz;   /* the last exit's stopped
-                                * channels: the next table's first tween on one
-                                * starts from its frozen value */
+    struct v2_tw { int ch; int64_t start, end; ytl_tween_desc d; }* tw; int n_tw, cap_tw;   /* sized at load */
+    int tw0;                   /* the current table's first in tw            */
+    bool tab_new;              /* no frame was evaluated since that table    */
+    /* the channels that a state which has ended changed since the last
+     * evaluated frame: a stop keeps the change, not the value last drawn.
+     * lead: an instant exit's jump at t, after the frame's onset, shows on
+     * the frame; hold is what the frame shows without it */
+    struct v2_due { int ch; int64_t t; float hold; bool lead; }* due; int n_due;
     int arm_wait;              /* an until whose arm waits for a recenter's mark, -1 */
     int arm_wait_id;           /* that mark's event id                       */
     int from_ch;               /* the response's from: its visible channel, -1 */
@@ -1353,14 +1357,13 @@ static int v2_template_checks(pl_player* p, pl_v2* v) {
     int cap = (t->states ? t->n_states : 1) + 1;
     const yexp_step** all = (const yexp_step**)pl_alloc(p, sizeof(yexp_step*) * (size_t)cap);
     int* n_all = (int*)pl_alloc(p, sizeof(int) * (size_t)cap);
-    int lists = 0, i, most = 0, sum = 0;
+    int lists = 0, i, most = 0;
     const char* stim = NULL, *prop = NULL;
     if (!all || !n_all) return -1;
     if (t->states)
         for (i = 0; i < t->n_states; i++) {
             int c = v2_tween_ops(t->states[i].steps, t->states[i].n_steps);
             if (c > most) most = c;
-            sum += c;
             all[lists] = t->states[i].steps;
             n_all[lists++] = t->states[i].n_steps;
         }
@@ -1379,8 +1382,8 @@ static int v2_template_checks(pl_player* p, pl_v2* v) {
         }
     v->cap_tw = most + 1;
     v->tw = (struct v2_tw*)pl_alloc(p, sizeof(struct v2_tw) * (size_t)v->cap_tw);
-    v->frz = (struct v2_frz*)pl_alloc(p, sizeof(struct v2_frz) * (size_t)(v->cap_tw + sum));   /* a chain's jumps add to the stops */
-    return v->tw && v->frz ? 0 : -1;
+    v->due = (struct v2_due*)pl_alloc(p, sizeof(struct v2_due) * (size_t)(p->n_channels + 1));
+    return v->tw && v->due ? 0 : -1;
 }
 
 /* The nodes a column's form reads at the row's fill (3.15): made at load,
@@ -3006,6 +3009,128 @@ static int v2_disarm_state(pl_player* p, pl_v2* v, int64_t t) {
     return v2_guard(p, v, "a state's end", NULL, t);
 }
 
+/* --- a change that no frame has drawn ------------------------------------
+ *
+ * A timeline channel holds one waiting tween, and one that no onset has
+ * reached is replaced by a later table's (timeline.h, THE TAKEOVER). A state
+ * is entered before the frame that shows it is evaluated, so a tween that
+ * started since the last frame would go when the next state tweens the
+ * property, however much later. Posted again after a jump that the last
+ * onset has reached, it takes over instead and runs until the next one. */
+
+static struct v2_due* v2_due_find(pl_v2* v, int ch) {
+    int k;
+    for (k = 0; k < v->n_due; k++) if (v->due[k].ch == ch) return &v->due[k];
+    return NULL;
+}
+
+static struct v2_due* v2_due_add(pl_v2* v, int ch, int64_t t) {
+    struct v2_due* d = v2_due_find(v, ch);
+    if (!d) {
+        d = &v->due[v->n_due++];
+        memset(d, 0, sizeof *d);
+        d->ch = ch;
+        d->t = t;
+    } else if (!d->lead && t > d->t) d->t = t;
+    return d;
+}
+
+/* The frame's values are written. The lead rule enters a state on a frame
+ * whose onset is before the change's time: that change is still undrawn. */
+static void v2_drawn(pl_player* p, pl_v2* v, const yscr_frame* f) {
+    int k, m = 0;
+    v->last_eval_rel = f->onset - v2_anchor(p);
+    v->tab_new = false;
+    for (k = 0; k < v->n_due; k++) {
+        if (v->due[k].t <= v->last_eval_rel) continue;
+        v->due[m] = v->due[k];
+        v->due[m++].lead = false;
+    }
+    v->n_due = m;
+}
+
+/* What the channel's drivers give at a trial time, a tween's start value at
+ * its start; and on frame f. */
+static float v2_ch_at(pl_player* p, int ch, int64_t rel) {
+    float x = 0;
+    (void)ytl_value_at(&p->tl, ch, &(ytl_frame){ v2_anchor(p) + rel, 0, 0 }, &x);
+    return x;
+}
+static float v2_ch_on(pl_player* p, int ch, const yscr_frame* f) {
+    float x = 0;
+    (void)ytl_value_at(&p->tl, ch, &(ytl_frame){ f->onset, f->period, f->index }, &x);
+    return x;
+}
+
+static bool v2_undrawn(const pl_v2* v, int k) {
+    return k >= v->tw0 && (v->tab_new || v->tw[k].start > v->last_eval_rel);
+}
+
+/* ch holds `hold`, then d from t (NULL: no more). The hold starts at a time
+ * that the last onset has reached, so a table posted later does not replace
+ * it; 1 ns before, since one that starts at that same time would. It is a
+ * STEP, so that a block of STEP tweens is still read where an event lands. */
+static int v2_post(pl_player* p, pl_v2* v, int ch, float hold, int64_t t, const ytl_tween_desc* d) {
+    ytl_op o[4];
+    int n = 2, rc;
+    memset(o, 0, sizeof o);
+    o[0].op = YTL_OP_AT;
+    o[0].t_ns = (v->last_eval_rel < t ? v->last_eval_rel : t) - 1;
+    o[1].op = YTL_OP_TO;
+    o[1].ch = ch;
+    o[1].tween.to = hold;
+    o[1].tween.ease = YTL_EASE_STEP;
+    if (d) {
+        o[2].op = YTL_OP_AT;
+        o[2].t_ns = t;
+        o[3].op = YTL_OP_TO;
+        o[3].ch = ch;
+        o[3].tween = *d;
+        n = 4;
+    }
+    p->q = ytl_seq_on(&p->tl, PL_BASE_TRIAL);
+    rc = ytl_run(&p->q, o, n);
+    if (rc != 0 || p->q.err) { pl_fail(p, "template '%s': a state's change: %s", v->def->name, ytl_strerror(rc ? rc : p->q.err)); return -1; }
+    return 0;
+}
+
+/* The current state ends at rel: the changes that its table started by then
+ * (before it, when an exit ends it: F38) and no frame has drawn are kept. A
+ * tween that has not started by rel is the next one's to replace. */
+static int v2_keep(pl_player* p, pl_v2* v, int64_t rel, const yscr_frame* f, bool exit) {
+    int k, j;
+    for (k = v->tw0; k < v->n_tw; k++) {
+        const struct v2_tw* w = &v->tw[k];
+        ytl_tween_desc d = w->d;
+        bool skip = false;
+        /* a channel once, with all of its tweens */
+        for (j = v->tw0; j < k && !skip; j++) skip = v->tw[j].ch == w->ch;
+        if (skip) continue;
+        for (j = k; j < v->n_tw; j++) {
+            const struct v2_tw* u = &v->tw[j];
+            if (u->ch == w->ch && v2_undrawn(v, j) && u->end <= rel && !(exit && u->start == rel)) (void)v2_due_add(v, u->ch, u->start);
+        }
+        /* a track that has started holds the later ones too */
+        if (!v2_undrawn(v, k) || w->start > rel || (exit && w->start == rel)) continue;
+        if (d.duration_ns > 0) { d.from = v2_ch_at(p, w->ch, w->start); d.from_set = true; }
+        if (v2_post(p, v, w->ch, v2_ch_on(p, w->ch, f), w->start, &d) < 0) return -1;
+        for (j = k + 1; j < v->n_tw; j++) {
+            ytl_op o[2];
+            int rc;
+            if (v->tw[j].ch != w->ch) continue;
+            memset(o, 0, sizeof o);
+            o[0].op = YTL_OP_AT;
+            o[0].t_ns = v->tw[j].start;
+            o[1].op = YTL_OP_TO;
+            o[1].ch = w->ch;
+            o[1].tween = v->tw[j].d;
+            rc = ytl_run(&p->q, o, 2);
+            if (rc != 0 || p->q.err) { pl_fail(p, "template '%s': a state's change: %s", v->def->name, ytl_strerror(rc ? rc : p->q.err)); return -1; }
+        }
+    }
+    return 0;
+}
+
 /* The steps of a state whose instant exit is taken at its entry time t (D20
  * rule 5): those at t land on this frame, before the next state's; later ones
  * go with the exit (3.11 rule 8). At its time an exit that waits wins over
@@ -3015,7 +3140,7 @@ static int v2_entry_steps(pl_player* p, pl_v2* v, const v2_rs* r, int64_t t, con
     ytl_op* ops = p->tmpl->ops;
     int64_t cursor = t - v2_anchor(p), at = cursor, cur = cursor;
     int64_t onset = f->onset - v2_anchor(p);
-    int n = 1, k, j, m, rc;
+    int n = 1, k, m, rc;
     if (r->wait || r->n_steps == 0) return 0;
     (void)ytl_prune(&p->tl, PL_BASE_TRIAL);
     p->ops_latest = cursor;
@@ -3039,23 +3164,20 @@ static int v2_entry_steps(pl_player* p, pl_v2* v, const v2_rs* r, int64_t t, con
         if (o->op == YTL_OP_MARK && o->code >= PL_MARK_FLAG && o->code < PL_MARK_FLAG + 2 * 4096 && (o->code - PL_MARK_FLAG) / 2 < v->def->n_flags)
             v->flags[(o->code - PL_MARK_FLAG) / 2] = ((o->code - PL_MARK_FLAG) & 1) != 0;
         if (o->op == YTL_OP_TO || o->op == YTL_OP_THEN) {
-            /* a jump (a tween of no time). The next state's tween on this
-             * channel starts from its value, not from the one the last exit
-             * froze. A track starts when an onset reaches it, and the lead
-             * rule can put the entry time after this frame's: from the
-             * onset, the jump lands with the other steps */
-            ytl_op q[2];
-            for (j = 0; j < v->n_frz; j++)
-                if (v->frz[j].ch == o->ch) v->frz[j--] = v->frz[--v->n_frz];
-            v->frz[v->n_frz].ch = o->ch;
-            v->frz[v->n_frz++].v = o->tween.to;
-            memset(&q[0], 0, sizeof q[0]);
-            q[0].op = YTL_OP_AT;
-            q[0].t_ns = at < onset ? at : onset;
-            q[1] = *o;
-            p->q = ytl_seq_on(&p->tl, PL_BASE_TRIAL);
-            rc = ytl_run(&p->q, q, 2);
-            if (rc != 0 || p->q.err) { pl_fail(p, "template '%s': a jump: %s", v->def->name, ytl_strerror(rc ? rc : p->q.err)); return -1; }
+            /* a jump (a tween of no time). A track starts when an onset
+             * reaches it, and the lead rule can put the entry time after
+             * this frame's: from before the onset, the jump lands with the
+             * other steps, unless the next state jumps at the same time
+             * (v2_enter()) */
+            struct v2_due* u = v2_due_find(v, o->ch);
+            if (!u || !u->lead || u->t != at) {
+                float hold = v2_ch_on(p, o->ch, f);
+                u = v2_due_add(v, o->ch, at);
+                u->t = at;
+                u->hold = hold;
+                u->lead = at > onset;
+            }
+            if (v2_post(p, v, o->ch, o->tween.to, at, NULL) < 0) return -1;
             continue;
         }
         ops[n++] = *o;
@@ -3197,25 +3319,14 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
         p->ops_origin = 0;
         if (m < 0) return -1;
         n += m;
-        {
-            /* a tween on a channel the exit froze starts from the frozen
-             * value, not from the stopped track's at the start (which the
-             * jump would only reach once it started) */
-            int k, j;
-            for (j = 0; j < v->n_frz; j++)
-                for (k = 0; k < n; k++)
-                    if ((ops[k].op == YTL_OP_TO || ops[k].op == YTL_OP_THEN) && ops[k].ch == v->frz[j].ch) {
-                        if (!ops[k].tween.from_set) { ops[k].tween.from = v->frz[j].v; ops[k].tween.from_set = true; }
-                        break;
-                    }
-            v->n_frz = 0;
-        }
         v->ev0 = ytl_add_n(&p->tl, &dummy, 0);
         if (r->first || v->visit_ev0 < 0) { v->visit_ev0 = v->ev0; v->n_tw = 0; }
+        v->tw0 = v->n_tw;
+        v->tab_new = true;
         {
             /* the table's tweens and their ends, on the trial's base */
             int64_t cur = 0;
-            int k;
+            int k, j;
             for (k = 0; k < n; k++) {
                 const ytl_op* o = &ops[k];
                 if (o->op == YTL_OP_ON && o->ch == v->from_ch) v->from_pending = true;
@@ -3226,7 +3337,23 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
                     int64_t end = o->tween.cycles == YTL_FOREVER ? INT64_MAX : cur + o->tween.delay_ns + o->tween.duration_ns * legs;
                     if (v->n_tw >= v->cap_tw) { pl_fail(p, "template '%s': internal: a visit has more than its %d tweens", v->def->name, v->cap_tw); return -1; }
                     v->tw[v->n_tw].ch = o->ch;
+                    v->tw[v->n_tw].start = cur + o->tween.delay_ns;
                     v->tw[v->n_tw].end = end;
+                    v->tw[v->n_tw].d = o->tween;
+                    v->tw[v->n_tw].d.delay_ns = 0;
+                    /* D20 rule 5: at one time the later change wins, so an
+                     * instant exit's jump that this one overwrites does not
+                     * show on a frame before it */
+                    for (j = v->tw0; j < v->n_tw && v->tw[j].ch != o->ch; j++) {}
+                    if (j == v->n_tw && o->tween.duration_ns == 0) {
+                        const struct v2_due* u = v2_due_find(v, o->ch);
+                        if (u && u->lead && u->t == v->tw[j].start) {
+                            ytl_tween_desc d;
+                            memset(&d, 0, sizeof d);
+                            d.to = v2_ch_at(p, o->ch, u->t);
+                            if (v2_post(p, v, o->ch, u->hold, u->t, &d) < 0) return -1;
+                        }
+                    }
                     v->n_tw++;
                     if (o->op == YTL_OP_THEN) cur += o->tween.delay_ns + o->tween.duration_ns;
                 }
@@ -3245,35 +3372,29 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
 
 /* Rule 8: a tween of the visit still running at t keeps the value it last
  * wrote: a jump to that value takes its channel over at t. */
-static int v2_tweens_stop(pl_player* p, pl_v2* v, int64_t t) {
-    int64_t rel = t - v2_anchor(p);
-    /* the jump starts where the value was written, the last evaluated
-     * frame, so it is due and a tween posted later does not replace it
-     * (timeline.h, THE TAKEOVER); 1 ns before, since one that starts at the
-     * same time would (a state of no time between, then a tween at t) */
-    int64_t at = (v->last_eval_rel < rel ? v->last_eval_rel : rel) - 1;
+static int v2_tweens_stop(pl_player* p, pl_v2* v, int64_t t, const yscr_frame* f) {
+    int64_t rel = t - v2_anchor(p), onset = f->onset - v2_anchor(p);
     const float* vals = ytl_values(&p->tl);
-    int k;
-    v->n_frz = 0;
+    int k, j;
+    if (v2_keep(p, v, rel, f, true) < 0) return -1;
     for (k = 0; k < v->n_tw; k++) {
-        ytl_op o[2];
-        int rc;
+        int ch = v->tw[k].ch;
+        int64_t at = rel;
+        ytl_tween_desc d;
         if (v->tw[k].end <= rel) continue;
-        memset(o, 0, sizeof o);
-        o[0].op = YTL_OP_AT;
-        o[0].t_ns = at;
-        o[1].op = YTL_OP_TO;
-        o[1].ch = v->tw[k].ch;
-        o[1].tween.to = vals[v->tw[k].ch];
-        o[1].tween.duration_ns = 0;
-        p->q = ytl_seq_on(&p->tl, PL_BASE_TRIAL);
-        rc = ytl_run(&p->q, o, 2);
-        if (rc != 0 || p->q.err) { pl_fail(p, "template '%s': a tween's stop: %s", v->def->name, ytl_strerror(rc ? rc : p->q.err)); return -1; }
-        v->frz[v->n_frz].ch = v->tw[k].ch;
-        v->frz[v->n_frz].v = vals[v->tw[k].ch];
-        v->n_frz++;
+        if (!v2_due_find(v, ch)) {
+            if (v2_post(p, v, ch, vals[ch], rel, NULL) < 0) return -1;
+            continue;
+        }
+        /* no frame has drawn what the channel was changed to before the
+         * stopped tween, so the value last drawn is older than that */
+        for (j = v->tw0; j < v->n_tw; j++)
+            if (v->tw[j].ch == ch && v->tw[j].end > rel && v2_undrawn(v, j) && v->tw[j].start < at) at = v->tw[j].start;
+        memset(&d, 0, sizeof d);
+        d.to = v2_ch_at(p, ch, at);
+        if (v2_post(p, v, ch, at > onset ? v2_ch_on(p, ch, f) : d.to, at, &d) < 0) return -1;
     }
-    v->n_tw = 0;
+    v->n_tw = v->tw0 = 0;
     return 0;
 }
 
@@ -3360,7 +3481,7 @@ static int v2_take(pl_player* p, pl_v2* v, const v2_exit* x, int64_t t, const ys
         if (!stays && v->def->states) {
             v->arm_rs = -1;
             v->arm_wait = -1;
-            if (v2_tweens_stop(p, v, t) < 0) return -1;
+            if (v2_tweens_stop(p, v, t, f) < 0) return -1;
         }
         v2_outcome(v, x->outcome, x->outcome_text);
         if (r && r->def >= 0 && !stays) v2_srow_close(p, v, x->code, t);
@@ -3398,6 +3519,7 @@ static int v2_steps_end(pl_player* p, pl_v2* v, const yscr_frame* f) {
         if (recount && !p->from_landed) v->from_pending = v2_from_due(p, v);
         if (to < 0 || v->rs[to].def != r->def || v->rs[to].first) v2_srow_close(p, v, -1, t);
     }
+    if (v2_keep(p, v, t - v2_anchor(p), f, false) < 0) return -1;
     v2_took(p, v, t, f, r->n_exits);
     return v2_enter(p, v, to, t, f, false);
 }
@@ -3724,12 +3846,16 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
         v->trial_ev0 = ytl_add_n(&p->tl, &dummy, 0);
     }
     v->n_tw = 0;
-    v->n_frz = 0;
+    v->tw0 = v->n_due = 0;
+    v->tab_new = false;
     v->from_pending = false;
     v->resp_ended = v->end_wait = false;
     v->resp_tie_t = INT64_MIN;
     v->resp_taken = false;
-    v->last_eval_rel = 0;
+    /* a state that the first frame leaves has changes to keep too, so an
+     * onset before it must have been evaluated; nothing is posted yet */
+    v->last_eval_rel = -1;
+    if (ytl_evaluate(&p->tl, &(ytl_frame){ f->onset - 1, 0, f->index }, NULL, 0) < 0) { pl_fail(p, "ytl_evaluate: %s", ytl_error(&p->tl)); return -1; }
     v->events_end_rel = v->resp_bt = 0;
     for (i = 0; i < v->n_states; i++) { v->visits[i] = 0; v->state_onset[i] = -1; v->state_frame[i] = v->state_recf[i] = -1; }
     for (i = 0; i < p->n_stims; i++) { v->stim_onset[i] = -1; v->stim_frame[i] = v->stim_recf[i] = -1; }
@@ -4574,7 +4700,7 @@ int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
     pl_v2* v = p->tmpl ? p->tmpl->v2 : NULL;
     int guard = 0;
     if (!v || !p->in_trial) return 0;
-    v->last_eval_rel = f->onset - v2_anchor(p);   /* the frame's values are written */
+    v2_drawn(p, v, f);
     if (v->has_graph) {
         ysig_frame_in fi;
         memset(&fi, 0, sizeof fi);
@@ -4615,6 +4741,7 @@ int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
                  * added since), its late flags cleared */
                 int n = ytl_evaluate(&p->tl, &(ytl_frame){ f->onset, f->period, f->index }, p->fired, p->fired_cap), k;
                 if (n < 0) { pl_fail(p, "ytl_evaluate: %s", ytl_strerror(n)); return -1; }
+                v2_drawn(p, v, f);
                 for (k = 0; k < n; k++) { p->fired[k].flags = (uint16_t)(p->fired[k].flags & ~YTL_EV_LATE); p->fired[k].residual = 0; }
                 if (pl_on_fired(p, f, n) < 0) return -1;
                 pl_v2_values(p, ytl_values(&p->tl));

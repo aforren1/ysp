@@ -2460,6 +2460,109 @@ def t_v2_tween_stop(ctx):
                 break
 
 
+def t_v2_last_change(ctx):
+    # A change that a state's steps make since the last frame shows from its
+    # time until a later state's tween of the property starts, which starts
+    # from it (3.11 rules 5, 7 and 8; F38). At one time the later change wins,
+    # so an overwritten jump shows on no frame
+    P = period_ns(ctx)
+    kb = fr(ctx, 0.2)
+    sec = lambda k: round(k * P / 1e9, 9)
+    wait = lambda k: {"wait_s": sec(k)}
+    jump = lambda v, op="to", **kw: dict({op: "s", "props": {"x": v}, "duration_s": 0}, **kw)
+    to = lambda v, k: {"to": "s", "props": {"x": v}, "duration_s": sec(k)}
+    on, late, end = [{"on": "s"}], [wait(3), to(0, 4)], [{"after_s": sec(12), "to": "end"}]
+    pq, pb, met = [{"to": "q"}], [{"to": "b"}], [{"on": "out", "to": "b"}]
+    ctl = {"out": {"control": "region", "of": "hand", "radius": 5, "outside": True},
+           "far": {"control": "region", "of": "hand", "radius": 20, "outside": True}}
+    smp = os.path.join(ctx.out, "v2_last.csv")
+    write_samples(smp, [(0.0, "hand", 9, 0), (sec(kb - 0.4), "hand", 40, 0)])
+
+    def val(ops, t):
+        for i in range(len(ops) - 1, -1, -1):
+            s, dur, v = ops[i]
+            if t >= s:
+                was = val(ops[:i], s)
+                return v if t >= s + dur else was + (v - was) * (t - s) / dur
+        return 0.0
+
+    def one(nm, T, states, ops, first=None, args=(), k0=None, before=None):
+        """ops: the tweens that run, (start, duration) in frames and value;
+        first: what the entry frame shows when its onset is before T;
+        before: the value until the second state's frame."""
+        t = {"controls": ctl, "states": [dict({"name": n, "steps": st}, **({"exits": ex} if ex else {})) for n, st, ex in states]}
+        r = Run(ctx, "v2_last_" + nm, v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d_relative", "units": "display_px"}}),
+                args=["--trace-channels", "tr.csv", "--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp] + list(args))
+        xs = trace_values(r, "s.x")
+        if not check(r.rc == 0 and xs, "last change %s: exit %d %s" % (nm, r.rc, r.err[:300])):
+            return
+        ks = range(max(kb - 2, 0) if k0 is None else k0, (kb if k0 is None else k0) + 10)
+        want = [val(ops, k) for k in ks]
+        if first is not None and kb < T:
+            want[ks.index(kb)] = first
+        if before is not None:
+            fs = [int(e["frame"]) for e in r.events if e["kind"] == "state"]
+            ks = range(kb - 2, fs[1] - fs[0] + 10)
+            want = [before if k < fs[1] - fs[0] else val(ops, k) for k in ks]
+        got = [xs.get(k, -1) for k in ks]
+        check(all(abs(a - b) < 1e-3 for a, b in zip(got, want)), "last change %s: x is %s, want %s" % (nm, got, [round(w, 3) for w in want]))
+
+    for lab, T in (("at", kb), ("lead", kb + 0.3), ("early", kb - 0.3)):
+        a, ex = on + [wait(T)], [{"after_s": sec(T), "to": "p"}]
+        down, now = (T + 3, 4, 0), (T, 4, 0)
+        for nm, states, ops, first in (
+                ("end", [("a", a + [jump(50)], None), ("b", late, end)], [(T, 0, 50), down], None),
+                ("end_then", [("a", a + [jump(50, "then")], None), ("b", late, end)], [(T, 0, 50), down], None),
+                ("end_now", [("a", a + [jump(50)], None), ("b", [to(0, 4)], end)], [(T, 0, 50), now], None),
+                ("end_jump", [("a", a + [jump(50)], None), ("b", [jump(90)], end)], [(T, 0, 90)], None),
+                ("end_two", [("a", a + [jump(20), jump(50)], None), ("q", [], None), ("b", late, end)], [(T, 0, 50), down], None),
+                ("end_over", [("z", on + [to(100, 30), wait(2)], None), ("a", [wait(T - 2), jump(50)], None), ("b", late, end)], [(0, 30, 100), (T, 0, 50), down], None),
+                # a STEP jump lands where an event does
+                ("end_step", [("a", a + [jump(50, ease="step")], None), ("b", late, end)], [(T, 0, 50), down], 50),
+                ("end_step_later", [("a", a + [dict(to(90, 2.3), ease="step")], None), ("b", late, end)], [(math.ceil(T + 1.8), 0, 90), down], None),
+                ("end_tween", [("a", a + [to(90, 9)], None), ("b", late, end)], [(T, 9, 90), down], None),
+                ("end_over_tween", [("z", on + [to(100, 30), wait(2)], None), ("a", [wait(T - 2), to(0, 9)], None), ("b", late, end)], [(0, 30, 100), (T, 9, 0), down], None),
+                ("until", [("a", a + [jump(50), {"until": "out"}] + late, [{"after_s": sec(T + 12), "to": "end"}])], [(T, 0, 50), down], None),
+                # b's own tween is stopped as it starts: a's jump stays
+                ("end_met", [("a", a + [jump(50)], None), ("q", [to(90, 9)], met), ("b", late, end)], [(T, 0, 50), down], None),
+                ("ran_met", [("a", on + [to(30, 5), wait(T), jump(50)], None), ("q", [to(90, 9)], met), ("b", late, end)], [(0, 5, 30), (T, 0, 50), down], None),
+                # a tween stopped frames later keeps the value last drawn
+                ("end_stop", [("a", a + [jump(50)], None), ("q", [to(90, 9)], [{"after_s": sec(3), "to": "b"}]), ("b", [], end)],
+                 [(T, 0, 50), (T, 9, 90), (kb + 2, 0, 50 + 40 * (kb + 2 - T) / 9)], None),
+                ("inst", [("a", on, ex), ("p", [jump(60)], pb), ("b", late, end)], [(T, 0, 60), down], 60),
+                ("inst_now", [("a", on, ex), ("p", [jump(60)], pb), ("b", [to(0, 4)], end)], [(T, 0, 60), now], 60),
+                ("inst_jump", [("a", on, ex), ("p", [jump(60)], pb), ("b", [jump(90)], end)], [(T, 0, 90)], None),
+                ("inst_empty_jump", [("a", on, ex), ("p", [jump(60)], pq), ("q", [], None), ("b", [jump(90)], end)], [(T, 0, 90)], None),
+                ("inst_two", [("a", on, ex), ("p", [jump(60)], pq), ("q", [jump(70)], pb), ("b", late, end)], [(T, 0, 70), down], 70),
+                ("inst_two_jump", [("a", on, ex), ("p", [jump(60)], pq), ("q", [jump(70)], pb), ("b", [jump(90)], end)], [(T, 0, 90)], None),
+                # q's jump is at the time of its exit, which wins (F38)
+                ("inst_met", [("a", on, ex), ("p", [jump(60)], pq), ("q", [jump(42)], met), ("b", late, end)], [(T, 0, 60), down], None),
+                # an exit: a step before its time stays, one at or after it goes
+                ("exit_after", [("a", on + [wait(T - 0.1), jump(50)], [{"after_s": sec(T), "to": "b"}]), ("b", late, end)], [(T - 0.1, 0, 50), down], None),
+                ("exit_two", [("a", on + [wait(T - 0.1), jump(50), to(90, 9)], [{"after_s": sec(T), "to": "b"}]), ("b", late, end)], [(T - 0.1, 0, 50), down], None),
+                ("exit_two_met", [("a", on + [wait(T - 0.1), jump(50), to(90, 9)], [{"after_s": sec(T), "to": "q"}]), ("q", [to(9, 9)], met), ("b", late, end)], [(T - 0.1, 0, 50), down], None),
+                ("exit_at", [("a", a + [jump(50)], [{"after_s": sec(T), "to": "b"}]), ("b", late, end)], [], None),
+                ("exit_before", [("a", on + [wait(T + 0.1), jump(50)], [{"after_s": sec(T), "to": "b"}]), ("b", late, end)], [], None)):
+            one(nm + "_" + lab, T, states, ops, first)
+    # a hit between two frames, taken on the next or frames after its time
+    T = kb - 0.4
+    sig = [("a", on + [wait(T - 0.2), jump(50)], [{"on": "far", "to": "b"}]), ("b", [wait(40), to(0, 4)], [{"after_s": sec(50), "to": "end"}])]
+    one("hit", T, sig, [(T - 0.2, 0, 50)])
+    slow = ("--test-sample-late", "hand=0.05")
+    one("hit_late", T, sig, [(T - 0.2, 0, 50)], args=slow)
+    # states of no time that start and end in the past
+    far, long_ = [{"on": "far", "to": "p"}], [{"after_s": sec(12), "to": "end"}]
+    for nm, st, ops in (("late_now", [("p", [jump(60)], None), ("b", [to(0, 90)], long_)], [(T, 0, 60), (T, 90, 0)]),
+                        ("late_met", [("p", [jump(60)], None), ("q", [to(9, 90)], met), ("b", [], long_)], [(T, 0, 60)]),
+                        ("late_exit", [("p", [jump(60), to(9, 90)], met), ("b", [], long_)], [])):
+        one(nm, T, [("a", on, far)] + st, ops, args=slow, before=0)
+    # states that the trial's first frame leaves: no frame came before
+    for nm, st, ops in (("end", [("a", on + [jump(60)], None), ("b", late, end)], [(0, 0, 60), (3, 4, 0)]),
+                        ("tween", [("a", on + [to(90, 9)], None), ("b", late, end)], [(0, 9, 90), (3, 4, 0)]),
+                        ("inst", [("a", on + [jump(60)], pb), ("b", late, end)], [(0, 0, 60), (3, 4, 0)])):
+        one("first_" + nm, 0, st, ops, k0=0)
+
+
 def t_v2_state_sounds(ctx):
     # a sound plays once for each onset that lands, whatever started its
     # state, and one queued ahead for a step that never lands does not
@@ -4000,7 +4103,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
