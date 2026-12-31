@@ -598,10 +598,8 @@ id = "v2-71"
 name = "a step after the steps' end lands"
 test = "player"
 why = "Model run 2 (seed 510, vm_backward_at): rule 7."
-find = '''            if (!e || (e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED)) || v2_anchor(p) + e->time_ns <= t) continue;
-            if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;
-            (void)ytl_remove(&p->tl, id);'''
-replace = '''            continue;'''
+find = '''        } else if (step > last) continue;'''
+replace = '''        }'''
 
 [[mutant]]
 id = "v2-72"
@@ -768,8 +766,11 @@ id = "v2-93"
 name = "a response taken before the hits an exit in its batch queued"
 test = "player"
 why = "D20 rule 4 at the response's time: the next visit's arm met by a sample at that time has a hit after the batch; it competes with the response (t_v2_ties, reentry; the model's seed 89320)."
-find = '''            if (best->kind == X_RESPONSE && n < V2_HITQ) {'''
-replace = '''            if (best->kind == X_RESPONSE && n < 0) {'''
+find = '''            armed = true;
+        }
+    }'''
+replace = '''        }
+    }'''
 
 [[mutant]]
 id = "v2-94"
@@ -1589,17 +1590,17 @@ id = "ins-06"
 name = "a jump lands a frame late after a lead-rule exit"
 test = "player"
 why = "D20 rule 5: with the other steps (t_v2_instant_steps, lead)."
-find = '''                due = true;
-'''
-replace = '''                due = false;
-'''
+find = '''            due = true;
+            for (j'''
+replace = '''            due = false;
+            for (j'''
 
 [[mutant]]
 id = "tw-01"
 name = "a step that a backward at_s puts after the steps' end lands"
 test = "player"
 why = "3.11 rule 7 (t_v2_last_change, back)."
-find = '''            if (cur <= last) {'''
+find = '''            if (step <= last) {'''
 replace = '''            if (1) {'''
 
 [[mutant]]
@@ -1647,8 +1648,8 @@ id = "tw-07"
 name = "a tween starts from the driver before the last"
 test = "player"
 why = "t_v2_last_change, end_now."
-find = '''        if (first && w->d.duration_ns > 0) {'''
-replace = '''        if (0) {'''
+find = '''                if (i == first && w->d.duration_ns > 0) {'''
+replace = '''                if (0) {'''
 
 [[mutant]]
 id = "tw-08"
@@ -1678,6 +1679,8 @@ replace = '''    *at = rel;'''
 id = "tw-11"
 name = "a jump shown before its time does not take the channel from a delayed tween"
 test = "player"
+expect = "survived"
+note = "Equivalent: v2_tween_next() does not post a tween that a posted later table's took the channel before; the list only drops it a frame later."
 why = "t_v2_last_change, delay_inst_lead."
 find = '''v->tw[i].posted && (v->tw[i].entry || v->tw[i].start'''
 replace = '''v->tw[i].posted && (0 || v->tw[i].start'''
@@ -1725,3 +1728,71 @@ find = '''            if (!q) return -1;
             memcpy(q, v->tw'''
 replace = '''            return -1;
             memcpy(q, v->tw'''
+
+[[mutant]]
+id = "tw-18"
+name = "a frame posts one table's tweens of a property"
+test = "player"
+why = "Two tables' tweens on one frame (t_v2_last_change, end_now)."
+find = '''            if (v2_tween_next(v, ch, onset, wend) >= 0) more = true;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "ord-01"
+name = "a hit later than the input is taken"
+test = "player"
+why = "The lead rule's early exit makes the until's arm on the held value (t_v2_exit_order, the hand leaves)."
+find = '''    return v->late ? v2_horizon(p, v) : v->g.t_cover;'''
+replace = '''    return v->late ? v2_horizon(p, v) : INT64_MAX;'''
+
+[[mutant]]
+id = "ord-02"
+name = "a steps' end in a batch of hits does not drain the until that it arms"
+test = "player"
+why = "Rule 4 (t_v2_exit_order, until at 1.7)."
+find = '''                if (v2_steps_end(p, v, f) < 0) return -1;
+                armed = true;'''
+replace = '''                if (v2_steps_end(p, v, f) < 0) return -1;'''
+
+[[mutant]]
+id = "ord-03"
+name = "a response's end in a batch of hits does not drain what it arms"
+test = "player"
+why = "Rule 4 (t_v2_exit_order, a state left at once)."
+find = '''                    armed = true;
+                    continue;'''
+replace = '''                    continue;'''
+
+[[mutant]]
+id = "ord-04"
+name = "the hits taken stay in the batch, so 64 fill it"
+test = "player"
+why = "t_v2_exit_order, 70 untils."
+find = '''                    if (h[i].node >= 0) { h[m] = h[i]; hg[m++] = hg[i]; }'''
+replace = '''                    { h[m] = h[i]; hg[m++] = hg[i]; }'''
+
+[[mutant]]
+id = "stg-01"
+name = "a stagger's steps after the steps' end never land"
+test = "player"
+why = "3.11 rule 7 (t_v2_after_steps_end)."
+find = '''            if (o.code != PL_WAIT_STAGGER) step = cur;'''
+replace = '''            step = cur;'''
+
+[[mutant]]
+id = "stg-02"
+name = "no room for the staggers that wait"
+test = "player"
+why = "t_v2_after_steps_end, many."
+find = '''    return most * V2_WAIT_VISITS;'''
+replace = '''    return 0;'''
+
+[[mutant]]
+id = "stg-03"
+name = "`from` in a step that never lands opens a window"
+test = "player"
+why = "F34 (t_v2_after_steps_end, rt_back)."
+find = '''        n = v2_table_take(p, v, ops, n, r->next'''
+replace = '''        for (i = 0; i < n; i++) if (ops[i].op == YTL_OP_ON && ops[i].ch == v->from_ch) v->from_pending = true;
+        n = v2_table_take(p, v, ops, n, r->next'''
