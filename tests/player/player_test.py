@@ -2699,6 +2699,68 @@ def t_v2_then_form(ctx):
             check(r.rc == 0 and all([g.get(k) for k in range(8)] == [1, 1] + [0] * 6 for g in got), "then on a form, %s %s: exit %d %s, the form's selectors: %s" % (op, nm, r.rc, r.err[-300:] if r.rc else "", got))
 
 
+def t_v2_step_order(ctx):
+    # rule 7: on a property the step with the latest own time wins, at one
+    # time the later state's, whichever lands first and whatever else waits.
+    # A step that lands before an earlier exit of its state is found (rule 8)
+    # wins over none
+    P = period_ns(ctx)
+    sec = lambda k: round(k * P / 1e9, 9)
+    wait = lambda k: {"wait_s": sec(k)}
+    ctl = {n: {"control": "region", "of": "hand", "radius": rad, "outside": True} for n, rad in (("far", 5), ("vfar", 20))}
+    stag = lambda k, op="on", names=("s", "t"): {op: list(names), "stagger_s": sec(k)}
+    vfar = [{"on": "vfar", "to": "d"}]
+    on, off, setx = {"on": "t"}, {"off": "t"}, lambda v: {"set": "t", "props": {"x": v}}
+    form = {"set": "t", "props": {"visible": {"when": "far", "then": 1, "else": 0}}}
+    a, b, far = {"name": "a", "steps": [stag(4.2)]}, {"name": "b", "exits": [{"on": "far", "to": "c"}]}, [{"on": "far", "to": "c"}]
+    c = lambda *st: {"name": "c", "steps": list(st) + [wait(8)]}
+    gone = lambda *st: {"name": "b", "steps": [on, setx(1)] + list(st), "exits": far}
+    more = {"name": "w", "steps": [stag(9)]}      # an event of t that waits
+    # when the hand is in far (and vfar; and how late), the states, what t's `visible` (or x, or its form's
+    # selector) is on frames 0 to 11
+    for nm, hit, states, prop, want in (
+            ("older", 4.1, [a, b, c(off)], "visible", "000011111111"),
+            ("same_time", 4.2, [a, b, c(off)], "visible", "000010000000"),
+            ("newer", 4.3, [a, b, c(off)], "visible", "000010000000"),
+            ("older_on", 4.1, [{"name": "o", "steps": [on]}, {"name": "a", "steps": [stag(4.2, "off")]}, b, c(on)], "visible", "111100000000"),
+            ("form", 4.1, [a, b, c(form)], "\x01s:t:0:0", "000000000000"),
+            ("form_shown", 4.1, [a, b, c(form)], "visible", "000011111111"),
+            ("instant", 4.1, [a, b, {"name": "c", "steps": [off], "exits": [{"to": "d"}]}, dict(c(), name="d")], "visible", "000011111111"),
+            ("two_states", 4.1, [a, b, {"name": "c", "steps": [off]}, dict(c(off), name="d")], "visible", "000011111111"),
+            ("until", 4.1, [{"name": "a", "steps": [stag(4.2), {"until": "far"}, off, wait(8)], "exits": [{"after_s": sec(12), "to": "end"}]}], "visible", "000011111111"),
+            ("events", 4.1, {"events": [stag(4.2), {"until": "far"}, off, wait(8)]}, "visible", "000011111111"),
+            ("after", 4.1, {"events": [stag(4.2), {"until": "far"}], "after": [off, wait(8)]}, "visible", "000011111111"),
+            # frame 3 shows a step at 3.4 (the lead rule); the exit is at 3.2
+            ("gone", 3.2, [gone(wait(3.4), off), c(on)], "visible", "111011111111"),
+            ("gone_waits", 3.2, [more, gone(wait(3.4), off), c(on)], "visible", "111011111111"),
+            ("gone_stays", 3.2, [more, gone(wait(3.4), off), c()], "visible", "111000000111"),
+            ("gone_x", 3.2, [gone(wait(3.4), setx(2)), c(setx(3))], "x", "111233333333"),
+            ("gone_stands", 4.1, [a, {"name": "b", "steps": [wait(4.4), off], "exits": far}, c()], "visible", "000001111111"),
+            ("gone_ties", 4.2, [a, {"name": "b", "steps": [wait(4.4), off], "exits": far}, c()], "visible", "000001111111"),
+            # the same, a's step in no table when b's exit is found
+            ("gone_pruned", (4.1, 4.18, 0.85), [a, b, {"name": "c", "steps": [wait(1.2), off], "exits": vfar}, dict(c(), name="d")], "visible", "000010111111"),
+            # c is left on the frame that starts it
+            ("kept", (4.1, 4.15, 0), [a, b, {"name": "c", "steps": [off], "exits": vfar}, dict(c(off), name="d")], "visible", "000011111111"),
+            ("gone_part", (3.1, 3.2, 0), [{"name": "b", "steps": [on, stag(3.45, "off"), {"until": "far"}, {"mark": "m"}, wait(9)], "exits": vfar}, dict(c(on), name="d")], "visible", "111011111111")):
+        hit, hit2, slow = hit if isinstance(hit, tuple) else (hit, 0, None)
+        smp = os.path.join(ctx.out, "v2_step_order.csv")
+        with open(smp, "w", newline="\n") as f:
+            f.write("t_s,role,x,y\n0,hand,0,0\n%.9f,hand,9,0\n" % sec(hit) + ("%.9f,hand,30,0\n" % sec(hit2) if hit2 else ""))
+        for late in (0, 0.3, 1.3) if slow is None else (slow,):
+            if late and hit < 4:
+                continue      # the exit is found later, so more frames show the step
+            t = dict({"controls": ctl}, **(states if isinstance(states, dict) else {"states": states}))
+            r = Run(ctx, "v2_order_%s" % nm, v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d_relative", "units": "display_px"}}),
+                    args=["--trace-channels", "tr.csv", "--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp] + (["--test-sample-late", "hand=%.9f" % sec(late)] if late else []))
+            xs = trace_values(r, "t." + prop)
+            got = "".join("%d" % xs.get(k, 9) for k in range(12))
+            # a later take shows a newer step later; the last frame is the same
+            check(r.rc == 0 and (got == want or late and slow is None and got[-1] == want[-1] and got.count("9") == 0), "step order %s, %g frames late: exit %d %s, t's %r is %s, want %s" % (nm, late, r.rc, r.err[-200:] if r.rc else "", prop, got, want))
+            # each row is a step's: b's `set` of x, and the ones named here
+            n = [e["stimulus"] for e in r.events if e["kind"] == "set"]
+            check(n == ["t"] * {"gone_x": 3}.get(nm, int(nm in ("gone", "gone_waits", "gone_stays"))), "step order %s: %d set rows" % (nm, len(n)))
+
+
 def t_v2_after_steps_end(ctx):
     # rule 7 (the decision of 2026-12-31): what a stagger puts after its
     # state's steps have ended still runs, and an exit of its state takes it.
@@ -4339,7 +4401,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

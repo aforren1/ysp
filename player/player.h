@@ -155,6 +155,8 @@ enum {
 /* in a YTL_OP_WAIT's code, which the timeline does not read: the wait is a
  * step's stagger (v2_table_take()) */
 #define PL_WAIT_STAGGER  1
+/* in an event's user: no step of the definition, so it has no landing row */
+#define PL_EV_OWN        1u
 
 typedef struct pl_v2 pl_v2;          /* a template's version 2 runtime (v2.c) */
 typedef struct pl_v2_row pl_v2_row;  /* a row's version 2 cells (v2.c)        */

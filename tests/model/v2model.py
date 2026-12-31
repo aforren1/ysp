@@ -194,7 +194,7 @@ def _steps(lst):
         elif "flag" in s:
             out.append(("flag", s["flag"], bool(s["value"])))
         elif "set" in s:
-            out.append(("set", s["set"]))
+            out.append(("set", s["set"], s["props"]["x"]))
         elif "until" in s:
             to = s.get("timeout_s")
             out.append(("until", s["until"], ns_of(to) if to is not None else None))
@@ -490,6 +490,9 @@ class Trial:
         self.gaps = set()         # the GAPs this trial reached
         self.rows = []            # state rows
         self.lands = []           # (kind, name, frame)
+        self.steps = {}           # (stimulus, prop) -> [key, value, Ev], landed
+        self.moved = set()        # the ones whose last step may have changed
+        self.shows = {}           # (stimulus, prop) -> [[frame, value]], its changes
         self.outcome = None       # D36: the latest set
         self.flag_events = []     # (t, seq, name, value) that happened
         self.visits = {}
@@ -568,7 +571,7 @@ class Run:
                 elif k == "flag":
                     evs.append(self._ev(cur, "flag", s[1], s[2], frame, visit))
                 elif k == "set":
-                    evs.append(self._ev(cur, "set", s[1], None, frame, visit))
+                    evs.append(self._ev(cur, "set", s[1], s[2], frame, visit))
                 elif k == "if":
                     # 2.5: the steps go in the table when the variable is
                     # true as the table is built; F14: a flag reads there.
@@ -945,6 +948,12 @@ class Run:
                    for ev in self.pend)
 
     # ------------------------------------------------------------ evaluate
+    def drives(self, ev):
+        """The (stimulus, property) and value that a landed step sets."""
+        if ev.kind == "set":
+            return [((ev.name, "x"), ev.val)]
+        return [((ev.name, "visible"), 1 if ev.kind == "on" else 0)]
+
     def evaluate(self, k):
         tr = self.tr
         landed = []
@@ -962,6 +971,12 @@ class Run:
             else:
                 kind = {"on": "onset", "off": "offset"}.get(ev.kind, ev.kind)
                 tr.lands.append((kind, ev.name, k))
+                if ev.kind != "mark":
+                    # 3.11 rule 7: the step with the latest own time wins, at
+                    # one time the later one, whichever lands first
+                    for ch, val in self.drives(ev):
+                        tr.steps.setdefault(ch, []).append([(ev.t, 1, 0, ev.seq), val, ev])
+                        tr.moved.add(ch)
             r = self.tpl.response
             if ev.kind == "on" and r is not None and ev.name == r.frm and tr.L is None:
                 tr.L = k
@@ -972,6 +987,20 @@ class Run:
                     tr.press = [(onset(k) + ns_of(rt_s), name, ns_of(rt_s), ns_of(hold_s))
                                 for (name, rt_s, hold_s) in rows]
         self.pend = [e for e in self.pend if not (e.landed or e.removed)]
+        for ch in sorted(tr.moved):
+            lst = tr.steps[ch]
+            val = max(lst, key=lambda s: s[0])[1]
+            # the running visit's exit can still take its steps; of the
+            # others' only the last matters from here on
+            vid = self.cur.vid if self.cur is not None else None
+            tr.steps[ch] = ([s for s in lst if s[2].visit == vid]
+                            + sorted((s for s in lst if s[2].visit != vid), key=lambda s: s[0])[-1:])
+            seen = tr.shows.setdefault(ch, [[tr.k0, 0]])
+            if seen[-1][0] == k:
+                seen.pop()        # evaluated again on this frame (rule 5)
+            if not seen or seen[-1][1] != val:
+                seen.append([k, val])
+        tr.moved.clear()
 
     # ------------------------------------------------------------ states
     def visit_timed(self, v):
@@ -1281,6 +1310,19 @@ class Run:
         what a stagger puts after the end still runs (rule 7, the decision
         of 2026-12-31), and goes with an exit of its state."""
         tr = self.tr
+        if not strict:
+            # A step that landed before the exit was found, though its time
+            # is at or after the exit's: the exit took it, so it wins over
+            # no step at that time or later; what it shows stays until one.
+            for ch, lst in tr.steps.items():
+                for s in lst:
+                    if s[2].visit == v.vid and s[0][1] == 1 and s[2].t >= t:
+                        s[0] = (t, 0, s[2].t, s[2].seq)
+                        tr.moved.add(ch)
+            gone = {ev.seq for ev in v.events if ev.landed and ev.kind == "flag" and ev.t >= t}
+            if gone:
+                tr.flag_events = [(t, q - self.seq - 1, n, val) if q in gone else (ft, q, n, val)
+                                  for (ft, q, n, val) in tr.flag_events]
         for ev in v.events:
             if ev.landed or ev.removed:
                 continue
@@ -1516,6 +1558,7 @@ def simulate(defn, script=None, samples=None):
             "states": [{"text": n, "frame": f, "t_s": fmt(onset(f)), "end_s": fmt(e), "code": c}
                        for (n, f, e, c) in tr.rows],
             "lands": [{"kind": kd, "name": nm, "frame": f, "t_s": fmt(onset(f))} for (kd, nm, f) in tr.lands],
+            "shows": {"%s.%s" % ch: s for ch, s in sorted(tr.shows.items())},
             "outcome": run.outcome_of(tr),
             "response": tr.resp_valid[0] if tr.resp_valid else "",
             "rt_s": fmt(tr.resp_valid[1]) if tr.resp_valid else "",

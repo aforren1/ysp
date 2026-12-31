@@ -2385,6 +2385,7 @@ int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
             const pl_chan* c = &p->channels[e->target];
             yds_event ev;
             if (c->prop && c->prop[0] == '\x01') break;   /* version 2's selector or value channel: no landing row */
+            if (e->user == PL_EV_OWN) break;
             yds_event_from_timeline(&ev, e, c->stim->name, p->global_trial - 1);
             if (pl_event_queue(p, &ev) < 0) return -1;
             /* version 2 only: the stimulus's index is its place in the

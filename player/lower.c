@@ -2893,7 +2893,7 @@ static int pl_load_pack(pl_player* p, const ypak_desc* pd) {
         int cap = 8, n_keys;
         for (i = 0; i < p->n_tmpls; i++) cap += p->tmpls[i].ops_cap;
         n_keys = cap * 4;
-        if (p->def->format_version >= 2) cap += pl_v2_waiting(p);
+        if (p->def->format_version >= 2) cap += pl_v2_waiting(p) + p->n_channels;   /* v2_step_back() */
         p->tl_events = (ytl_event*)pl_alloc(p, sizeof(ytl_event) * (size_t)cap);
         p->tl_keys = (ytl_key*)pl_alloc(p, sizeof(ytl_key) * (size_t)n_keys);
         p->fired = (ytl_event*)pl_alloc(p, sizeof(ytl_event) * (size_t)cap);

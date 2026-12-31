@@ -1062,3 +1062,12 @@ why = "t_v2_last_change, events_after."
 find = '''    n = pl_v2_tweens_take(p, ops, n);
 '''
 replace = ''''''
+
+[[mutant]]
+id = "ev-09"
+name = "the player's own events get landing rows"
+test = "player"
+why = "t_v2_step_order: a row is a step's."
+find = '''            if (e->user == PL_EV_OWN) break;
+'''
+replace = ''''''

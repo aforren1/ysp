@@ -1796,3 +1796,68 @@ why = "F34 (t_v2_after_steps_end, rt_back)."
 find = '''        n = v2_table_take(p, v, ops, n, r->next'''
 replace = '''        for (i = 0; i < n; i++) if (ops[i].op == YTL_OP_ON && ops[i].ch == v->from_ch) v->from_pending = true;
         n = v2_table_take(p, v, ops, n, r->next'''
+
+[[mutant]]
+id = "ev-01"
+name = "a step that a prune took no longer wins over an older one"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, older)."
+find = '''        l->has = true;'''
+replace = '''        l->has = false;'''
+
+[[mutant]]
+id = "ev-02"
+name = "an older step of a state left at its entry wins"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, instant)."
+find = '''        if (v2_event_op(o) && v2_step_back(p, v, o->ch, at) < 0) return -1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "ev-03"
+name = "a step that its state's exit took wins over the next state's"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, gone_waits)."
+find = '''        if (landed && !stays && v2_steps_undo'''
+replace = '''        if (0 && v2_steps_undo'''
+
+[[mutant]]
+id = "ev-04"
+name = "a step that its state's exit took stays over an earlier state's later one"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, gone_pruned)."
+find = '''        if (v->last[ch].has && v->last[ch].t > t) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "ev-05"
+name = "a step that its state's exit took stays over a landed one at the exit's time"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, gone_ties)."
+find = '''        int64_t t = rel - 1, latest;'''
+replace = '''        int64_t t = rel, latest;'''
+
+[[mutant]]
+id = "ev-06"
+name = "an exit takes the player's own events"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, kept)."
+find = '''                if (!e || e->user == PL_EV_OWN) continue;   /* no step of the visit */'''
+replace = '''                if (!e) continue;'''
+
+[[mutant]]
+id = "ev-07"
+name = "an until's part prunes the steps that its state's exit can take"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, gone_part)."
+find = '''        if (r->first || r->def < 0) v2_prune(p, v);'''
+replace = '''        v2_prune(p, v);'''
+
+[[mutant]]
+id = "ev-08"
+name = "an `after` step older than a landed one wins"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, after)."
+find = '''        else if (v2_event_op(&o) && v2_step_back('''
+replace = '''        else if (last != INT64_MAX && v2_event_op(&o) && v2_step_back('''
