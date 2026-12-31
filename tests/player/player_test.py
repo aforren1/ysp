@@ -2490,7 +2490,10 @@ def t_v2_last_change(ctx):
         """ops: the tweens that run, (start, duration) in frames and value;
         first: what the entry frame shows when its onset is before T;
         before: the value until the second state's frame."""
-        t = {"controls": ctl, "states": [dict({"name": n, "steps": st}, **({"exits": ex} if ex else {})) for n, st, ex in states]}
+        if isinstance(states, dict):   # an events template
+            t = dict({"controls": ctl}, **states)
+        else:
+            t = {"controls": ctl, "states": [dict({"name": n, "steps": st}, **({"exits": ex} if ex else {})) for n, st, ex in states]}
         r = Run(ctx, "v2_last_" + nm, v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d_relative", "units": "display_px"}}),
                 args=["--trace-channels", "tr.csv", "--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp] + list(args))
         xs = trace_values(r, "s.x")
@@ -2542,6 +2545,28 @@ def t_v2_last_change(ctx):
                 ("exit_two", [("a", on + [wait(T - 0.1), jump(50), to(90, 9)], [{"after_s": sec(T), "to": "b"}]), ("b", late, end)], [(T - 0.1, 0, 50), down], None),
                 ("exit_two_met", [("a", on + [wait(T - 0.1), jump(50), to(90, 9)], [{"after_s": sec(T), "to": "q"}]), ("q", [to(9, 9)], met), ("b", late, end)], [(T - 0.1, 0, 50), down], None),
                 ("exit_at", [("a", a + [jump(50)], [{"after_s": sec(T), "to": "b"}]), ("b", late, end)], [], None),
+                ("delay_then", [("a", a + [jump(50, "then", delay_s=sec(1)), to(90, 9)], None), ("b", [], end)], [(T + 1, 0, 50), (T + 1, 9, 90)], None),
+                # a tween that has not started when a later state's takes the property
+                ("delay_inst", [("a", a + [jump(50, delay_s=sec(0.4))], None), ("p", [jump(60)], pb), ("b", [], end)], [(T, 0, 60)], 60),
+                ("delay_dead", [("a", a + [jump(20)], None), ("p", [jump(50, delay_s=sec(0.2))], None), ("b", [wait(0.1), to(0, 9)], end)], [(T, 0, 20), (T + 0.1, 9, 0)], None),
+                ("events_until", {"events": a + [jump(50), {"until": "out"}] + late + [wait(9)]}, [(T, 0, 50), down], None),
+                ("events_after", {"events": a + [jump(50)], "after": late + [wait(9)]}, [(T, 0, 50), down], None),
+                ("exit_at_alone", [("a", a + [jump(50)], [{"after_s": sec(T), "to": "b"}]), ("b", [], end)], [], None),
+                # a state left at its entry: its own steps change nothing
+                ("own_end", [("a", a + [jump(50)], None), ("q", [jump(20), to(90, 9)], met), ("b", [], end)], [(T, 0, 50)], None),
+                ("own_inst", [("a", on, ex), ("p", [jump(60)], pq), ("q", [jump(20), wait(2), to(0, 4)], met), ("b", [], end)], [(T, 0, 60)], None),
+                # a step that never starts changes nothing
+                ("never_ended", [("a", on + [to(90, T - 0.5), wait(T + 4), to(0, 4)], [{"after_s": sec(T), "to": "b"}]), ("b", [], end)], [(0, T - 0.5, 90)], None),
+                ("never_running", [("a", a + [to(90, 9)], None), ("q", [wait(5), to(0, 4)], [{"after_s": sec(3), "to": "b"}]), ("b", [], end)], [(T, 9, 90)], None),
+                ("ended_met", [("a", on + [to(90, T - 0.5), wait(T)], None), ("q", [to(0, 9)], met), ("b", [], end)], [(0, T - 0.5, 90)], None),
+                # a delayed `to` outlives its state's steps, not an exit
+                ("delay_end", [("a", a + [jump(50, delay_s=sec(1.7))], None), ("q", [wait(2)], None), ("b", late, end)], [(T + 1.7, 0, 50), (T + 5, 4, 0)], None),
+                ("delay_exit", [("a", a + [jump(50, delay_s=sec(1.7))], None), ("q", [], [{"after_s": sec(2), "to": "b"}]), ("b", late, end)], [(T + 1.7, 0, 50), (kb + 5, 4, 0)], None),
+                ("delay_until", [("a", a + [jump(50, delay_s=sec(1.7)), {"until": "out"}] + late, [{"after_s": sec(T + 12), "to": "end"}])], [(T + 1.7, 0, 50), down], None),
+                ("delay_never", [("a", a + [jump(50, delay_s=sec(4))], None), ("q", [wait(6), to(0, 4)], [{"after_s": sec(2), "to": "b"}]), ("b", [], end)], [(T + 4, 0, 50)], None),
+                ("delay_own", [("a", a + [jump(50, delay_s=sec(1.7))], [{"after_s": sec(T + 1), "to": "b"}]), ("b", [], end)], [], None),
+                # a step that a backward at_s puts after the steps' end (rule 7)
+                ("back", [("a", on + [{"at_s": sec(T + 3)}, jump(50), {"at_s": sec(T)}], None), ("b", [], end)], [], None),
                 ("exit_before", [("a", on + [wait(T + 0.1), jump(50)], [{"after_s": sec(T), "to": "b"}]), ("b", late, end)], [], None)):
             one(nm + "_" + lab, T, states, ops, first)
     # a hit between two frames, taken on the next or frames after its time
@@ -2556,6 +2581,19 @@ def t_v2_last_change(ctx):
                         ("late_met", [("p", [jump(60)], None), ("q", [to(9, 90)], met), ("b", [], long_)], [(T, 0, 60)]),
                         ("late_exit", [("p", [jump(60), to(9, 90)], met), ("b", [], long_)], [])):
         one(nm, T, [("a", on, far)] + st, ops, args=slow, before=0)
+    # a tween that starts after the hit is drawn before the hit is known: it
+    # stops at the value last drawn
+    t = {"controls": ctl, "states": [{"name": "a", "steps": on + [wait(T + 1), to(90, 90)], "exits": [{"on": "far", "to": "b"}]}, {"name": "b", "exits": long_}]}
+    r = Run(ctx, "v2_last_late_drawn", v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d_relative", "units": "display_px"}}),
+            args=["--trace-channels", "tr.csv", "--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp] + list(slow))
+    xs, fs = trace_values(r, "s.x"), [int(e["frame"]) for e in r.events if e["kind"] == "state"]
+    check(len(fs) == 2 and xs[fs[1] - 1] > 0 and all(xs[k] == xs[fs[1] - 1] for k in range(fs[1], fs[1] + 9)), "last change late_drawn: %s %s" % (fs, sorted(xs.items())))
+    # 40 visits, each with a tween that waits past the last: the first lands
+    t = {"states": [{"name": "a", "steps": on + [jump(50, delay_s=sec(60))]},
+                    {"name": "b", "max_visits": 40, "over": {"to": "end"}, "exits": [{"after_s": sec(2), "to": "a"}]}]}
+    r = Run(ctx, "v2_last_many", v2base({"t": t}, [{"name": "l", "trial": "t"}]), args=["--trace-channels", "tr.csv", "--max-seconds", "20"])
+    xs = trace_values(r, "s.x")
+    check(r.rc == 0 and len(xs) > 75 and all(xs[k] == (50 if k >= 60 else 0) for k in xs), "last change many: exit %d %s %s" % (r.rc, r.err[:300], sorted(xs.items())))
     # states that the trial's first frame leaves: no frame came before
     for nm, st, ops in (("end", [("a", on + [jump(60)], None), ("b", late, end)], [(0, 0, 60), (3, 4, 0)]),
                         ("tween", [("a", on + [to(90, 9)], None), ("b", late, end)], [(0, 9, 90), (3, 4, 0)]),

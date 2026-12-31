@@ -7,12 +7,10 @@ version, and what changed for a caller. Newest first. Entries before
 
 ## 2026-12-31: player 0.26.2
 
-- A jump (`to` or `then` with `duration_s` 0) at the end of a state's
-  steps shows when the next state tweens the same property, and that tween
-  starts from it. The jump was lost. The same holds for a tween that
-  starts as the steps end, for a step due between the last frame and an
-  exit, for an `until`'s or an events template's next part, and for a
-  jump in a state that an instant exit leaves.
+- Format version 2: a jump or tween at a state's end, or just before an
+  exit, is no longer lost when a later state tweens the property.
+- Format version 2: a `to` or `then` that has not started by its state's
+  exit, or that a backward `at_s` puts after the steps' end, has no effect.
 
 ## 2026-12-29: player 0.26.1
 

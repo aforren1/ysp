@@ -194,7 +194,7 @@ id = "v2-20"
 name = "rule 8 takes only the current part's events and no tween"
 test = "player"
 why = "A tween of an earlier part runs on (rv11)."
-find = '''            if (v2_tweens_stop(p, v, t, f) < 0) return -1;'''
+find = '''            if (v2_tweens_stop(p, v, t - v2_anchor(p)) < 0) return -1;'''
 replace = ''''''
 
 [[mutant]]
@@ -1533,7 +1533,7 @@ id = "ins-01"
 name = "a state left by an instant exit lands no step"
 test = "player"
 why = "D20 rule 5 (t_v2_instant_steps, the model)."
-find = '''                if (v2_entry_steps(p, v, r, t, f) < 0) return -1;
+find = '''                if (v2_entry_steps(p, v, r, t) < 0) return -1;
 '''
 replace = ''''''
 
@@ -1589,163 +1589,139 @@ id = "ins-06"
 name = "a jump lands a frame late after a lead-rule exit"
 test = "player"
 why = "D20 rule 5: with the other steps (t_v2_instant_steps, lead)."
-find = '''            if (v2_post(p, v, o->ch, o->tween.to, at, NULL) < 0) return -1;'''
-replace = '''            if (v2_post(p, v, o->ch, u->hold, at, &o->tween) < 0) return -1;'''
-
-[[mutant]]
-id = "stop-01"
-name = "a stop and a kept change at the time last drawn"
-test = "player"
-why = "A tween that starts at the exit's time then replaces it and starts from the old track (t_v2_tween_stop, through_late)."
-find = '''    o[0].t_ns = (v->last_eval_rel < t ? v->last_eval_rel : t) - 1;'''
-replace = '''    o[0].t_ns = v->last_eval_rel < t ? v->last_eval_rel : t;'''
-
-[[mutant]]
-id = "stop-02"
-name = "a stop and a kept change at their own time"
-test = "player"
-why = "No frame has reached it, so the next table replaces it (t_v2_tween_stop, t_v2_last_change)."
-find = '''    o[0].t_ns = (v->last_eval_rel < t ? v->last_eval_rel : t) - 1;'''
-replace = '''    o[0].t_ns = t - 1;'''
-
-[[mutant]]
-id = "last-01"
-name = "a change at a state's end goes when the next state tweens it"
-test = "player"
-why = "t_v2_last_change, end."
-find = '''    if (v2_keep(p, v, t - v2_anchor(p), f, false) < 0) return -1;
+find = '''                due = true;
 '''
-replace = ''''''
-
-[[mutant]]
-id = "last-02"
-name = "a step just before an exit goes when the next state tweens it"
-test = "player"
-why = "F38: it happened (t_v2_last_change, exit_after)."
-find = '''    if (v2_keep(p, v, rel, f, true) < 0) return -1;
+replace = '''                due = false;
 '''
-replace = ''''''
 
 [[mutant]]
-id = "last-03"
-name = "a jump at the exit's own time shows until the next state's tween"
+id = "tw-01"
+name = "a step that a backward at_s puts after the steps' end lands"
 test = "player"
-why = "F38: the exit wins (t_v2_last_change, exit_at)."
-find = '''w->start > rel || (exit && w->start == rel)) continue;'''
-replace = '''w->start > rel) continue;'''
-
-[[mutant]]
-id = "last-04"
-name = "a jump at the exit's own time counts as made"
-test = "player"
-why = "F38: the exit wins (t_v2_last_change, inst_met)."
-find = '''u->end <= rel && !(exit && u->start == rel)) (void)'''
-replace = '''u->end <= rel) (void)'''
-
-[[mutant]]
-id = "last-05"
-name = "an instant exit's jump shows on a frame before the next state's jump at its time"
-test = "player"
-why = "The later change wins (t_v2_last_change, inst_jump_lead)."
-find = '''if (u && u->lead && u->t == v->tw[j].start) {'''
-replace = '''if (0) {'''
-
-[[mutant]]
-id = "last-06"
-name = "an overwritten jump is lost when the state that overwrites it is left at once"
-test = "player"
-why = "t_v2_last_change, inst_met_lead."
-find = '''if (v2_post(p, v, o->ch, u->hold, u->t, &d) < 0) return -1;'''
-replace = '''if (v2_post(p, v, o->ch, u->hold, u->t, NULL) < 0) return -1;'''
-
-[[mutant]]
-id = "last-07"
-name = "an overwritten jump holds an earlier jump of the chain"
-test = "player"
-why = "t_v2_last_change, inst_two_jump_lead."
-find = '''            if (!u || !u->lead || u->t != at) {'''
+why = "3.11 rule 7 (t_v2_last_change, back)."
+find = '''            if (cur <= last) {'''
 replace = '''            if (1) {'''
 
 [[mutant]]
-id = "last-08"
-name = "a kept change shows on a frame before its time"
+id = "tw-02"
+name = "a state's tween at the exit's own time starts"
 test = "player"
-why = "t_v2_last_change, end_lead."
-find = '''if (v2_post(p, v, w->ch, v2_ch_on(p, w->ch, f), w->start, &d) < 0) return -1;'''
-replace = '''if (v2_post(p, v, w->ch, d.to, w->start, &d) < 0) return -1;'''
+why = "F38: the exit wins (t_v2_last_change, exit_at_alone)."
+find = '''v->tw[*at].start >= rel) v2'''
+replace = '''v->tw[*at].start > rel) v2'''
 
 [[mutant]]
-id = "last-09"
-name = "a kept tween starts from the frame's value, not its start's"
+id = "tw-03"
+name = "a tween at the exit's own time is taken for the channel's driver"
 test = "player"
-why = "t_v2_last_change, end_over_tween_lead."
-find = '''        if (d.duration_ns > 0) { d.from = v2_ch_at(p, w->ch, w->start); d.from_set = true; }
+why = "t_v2_last_change, ended_met."
+find = '''v->tw[i].drawn || v->tw[i].start < rel) now'''
+replace = '''v->tw[i].drawn || v->tw[i].start <= rel) now'''
+
+[[mutant]]
+id = "tw-04"
+name = "a tween that frames have drawn does not stop at an earlier exit"
+test = "player"
+why = "Late input (t_v2_last_change, late_drawn)."
+find = '''v->tw[i].drawn || v->tw[i].start < rel) now'''
+replace = '''v->tw[i].start < rel) now'''
+
+[[mutant]]
+id = "tw-05"
+name = "an instant exit's jump shows on a frame before the next state's jump at its time"
+test = "player"
+why = "The later change wins (t_v2_last_change, inst_jump_lead)."
+find = '''v->tw[j].d.duration_ns == 0) due = false;'''
+replace = '''v->tw[j].d.duration_ns == 0) due = true;'''
+
+[[mutant]]
+id = "tw-06"
+name = "a tween that a later state's took the property from hides the one under both"
+test = "player"
+why = "t_v2_last_change, delay_dead."
+find = '''< v->tw[i].start) dead = true;'''
+replace = '''< v->tw[i].start) dead = false;'''
+
+[[mutant]]
+id = "tw-07"
+name = "a tween starts from the driver before the last"
+test = "player"
+why = "t_v2_last_change, end_now."
+find = '''        if (first && w->d.duration_ns > 0) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "tw-08"
+name = "a STEP tween lands a frame late"
+test = "player"
+why = "t_v2_last_change, end_step_lead."
+find = '''if (v->tw[i].d.ease != YTL_EASE_STEP) return false;'''
+replace = '''return false;'''
+
+[[mutant]]
+id = "tw-09"
+name = "a stop goes back to the value last drawn"
+test = "player"
+why = "t_v2_last_change, exit_two."
+find = '''        if (v->tw[i].end <= cut) { *at'''
+replace = '''        if (0) { *at'''
+
+[[mutant]]
+id = "tw-10"
+name = "a stop waits for the exit's time"
+test = "player"
+why = "The lead rule (t_v2_tween_stop, lead)."
+find = '''    *at = v->last_eval_rel < rel ? v->last_eval_rel : rel;'''
+replace = '''    *at = rel;'''
+
+[[mutant]]
+id = "tw-11"
+name = "a jump shown before its time does not take the channel from a delayed tween"
+test = "player"
+why = "t_v2_last_change, delay_inst_lead."
+find = '''v->tw[i].posted && (v->tw[i].entry || v->tw[i].start'''
+replace = '''v->tw[i].posted && (0 || v->tw[i].start'''
+
+[[mutant]]
+id = "tw-12"
+name = "a tween of a state that a frame's hit starts waits for the next frame"
+test = "player"
+why = "3.11 rule 5 (t_v2_tween_stop, jump_frame)."
+find = '''                if (pl_v2_tweens_post(p, f) < 0) return -1;
 '''
 replace = ''''''
 
 [[mutant]]
-id = "last-10"
-name = "only a table's first change of a property is kept"
+id = "tw-13"
+name = "a stopped tween is not replaced by its value"
 test = "player"
-why = "t_v2_last_change, end_two."
-find = '''            if (v->tw[j].ch != w->ch) continue;
-            memset'''
-replace = '''            if (1) continue;
-            memset'''
-
-[[mutant]]
-id = "last-11"
-name = "a kept STEP tween lands a frame late"
-test = "player"
-why = "t_v2_last_change, end_step_later."
-find = '''    o[1].tween.ease = YTL_EASE_STEP;'''
-replace = '''    o[1].tween.ease = YTL_EASE_LINEAR;'''
-
-[[mutant]]
-id = "last-12"
-name = "a stopped tween undoes the change before it"
-test = "player"
-why = "t_v2_last_change, end_met."
-find = '''        if (!v2_due_find(v, ch)) {'''
-replace = '''        if (1) {'''
-
-[[mutant]]
-id = "last-13"
-name = "a change after its entry frame's onset is forgotten on that frame"
-test = "player"
-why = "t_v2_last_change, end_met_lead."
-find = '''        if (v->due[k].t <= v->last_eval_rel) continue;'''
-replace = '''        continue;'''
-
-[[mutant]]
-id = "last-14"
-name = "a change stays undrawn for ever"
-test = "player"
-why = "Rule 8: a later stop keeps the value last drawn (t_v2_last_change, end_stop)."
-find = '''        if (v->due[k].t <= v->last_eval_rel) continue;
+why = "Rule 8 (t_v2_tween_stop)."
+find = '''        if (v2_tween_add(p, v, ch, from, &d) < 0) return -1;
 '''
 replace = ''''''
 
 [[mutant]]
-id = "last-15"
-name = "a change of a state that started in the past is taken as drawn"
+id = "tw-14"
+name = "an exit stops an earlier state's tween"
 test = "player"
-why = "Late input (t_v2_last_change, late_now)."
-find = '''(v->tab_new || v->tw[k].start > v->last_eval_rel)'''
-replace = '''(v->tw[k].start > v->last_eval_rel)'''
+why = "t_v2_last_change, never_running."
+find = '''        mine = now >= 0 && v->tw[now].visit == v->visit;'''
+replace = '''        mine = now >= 0;'''
 
 [[mutant]]
-id = "last-16"
-name = "the trial's first frame keeps no change"
+id = "tw-15"
+name = "a delay counts twice"
 test = "player"
-why = "t_v2_last_change, first_end."
-find = '''    if (ytl_evaluate(&p->tl, &(ytl_frame){ f->onset - 1, 0, f->index }, NULL, 0) < 0) {'''
-replace = '''    if (0) {'''
+why = "delay_s (t_v2_last_change, delay_end)."
+find = '''            o.t_ns = o.tween.delay_ns + o.tween.duration_ns;'''
+replace = '''            o.t_ns = 2 * o.tween.delay_ns + o.tween.duration_ns;'''
 
 [[mutant]]
-id = "last-17"
-name = "a stopped tween's change shows on a frame before its time"
+id = "tw-17"
+name = "more waiting tweens than the first room end the session"
 test = "player"
-why = "t_v2_last_change, end_met_lead."
-find = '''at > onset ? v2_ch_on(p, ch, f) : d.to, at, &d)'''
-replace = '''d.to, at, &d)'''
+why = "t_v2_last_change, many."
+find = '''            if (!q) return -1;
+            memcpy(q, v->tw'''
+replace = '''            return -1;
+            memcpy(q, v->tw'''

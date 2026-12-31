@@ -1045,3 +1045,12 @@ find = '''            yrsp_set_onset(p->tmpl->collector, &plan);
 '''
 replace = '''            (void)plan;
 '''
+
+[[mutant]]
+id = "tw-16"
+name = "a version 2 events template's `after` replaces a change that no frame has reached"
+test = "player"
+why = "t_v2_last_change, events_after."
+find = '''    n = pl_v2_tweens_take(p, ops, n);
+'''
+replace = ''''''
