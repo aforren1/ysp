@@ -2386,7 +2386,8 @@ void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s) {
             if (e->kind == YTL_ONSET && st->onset_frame < 0) st->onset_frame = e->frame;
             if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;
         }
-    if (e->kind == YTL_ONSET && !p->from_landed && p->tmpl->collector &&
+    /* one that shows after the response has ended opens no window */
+    if (e->kind == YTL_ONSET && !p->from_landed && p->tmpl->collector && (p->responding || !p->tmpl->v2) &&
         s->kind != YEXP_SOUND && strcmp(p->tmpl->def->response->from, s->name) == 0) {
         yrsp_onset o = yrsp_onset_landing(e);
         /* tests: a plan earlier than the flip record will say, as
@@ -2396,6 +2397,29 @@ void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s) {
         p->from_landed = true;
         p->from_frame = e->frame;
     }
+}
+
+/* The response has ended, on frame f: what follows it. */
+int pl_response_end(pl_player* p, const yscr_frame* f) {
+    yrsp_result live;
+    int64_t bt = 0;
+    yrsp_finish(p->tmpl->collector, &live);
+    p->live_res = live;   /* what `after` shows; the row keeps it (pl_end_trial()) */
+    p->have_live = true;
+    pl_env_response(p, &live);
+    if (pl_response_trigger(p, &live) < 0) return -1;
+    if (p->tmpl->v2) {
+        /* version 2: an exit on the response (3.11 rule 11); an
+         * events template's `after` once its events are done too */
+        if (pl_v2_response(p, &live, f) < 0) return -1;
+        ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
+        if (pl_v2_events_response(p, bt) < 0) return -1;
+    } else {
+        ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
+        if (pl_build_after(p, bt > p->events_end ? bt : p->events_end) < 0) return -1;
+    }
+    p->responding = false;
+    return 0;
 }
 
 int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
@@ -2741,35 +2765,16 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     }
     if (p->in_trial && p->tmpl->collector) {
         int st;
+        /* a signal choice's clock is the horizon when its template
+         * waits for late input (docs/player.md, "The response window") */
+        yscr_frame fc = *f;
         {
             YRT_ZONE(zu, "pl.update_frame");
-            /* a signal choice's clock is the horizon when its template
-             * waits for late input (docs/player.md, "The response window") */
-            yscr_frame fc = *f;
             if (p->tmpl->v2) fc.onset = pl_v2_collector_now(p, f->onset);
             st = yrsp_update_frame(p->tmpl->collector, &fc);
             YRT_ZONE_END(zu);
         }
-        if (p->responding && st == YRSP_ENDED) {
-            yrsp_result live;
-            int64_t bt = 0;
-            yrsp_finish(p->tmpl->collector, &live);
-            p->live_res = live;   /* what `after` shows; the row keeps it (pl_end_trial()) */
-            p->have_live = true;
-            pl_env_response(p, &live);
-            if (pl_response_trigger(p, &live) < 0) return -1;
-            if (p->tmpl->v2) {
-                /* version 2: an exit on the response (3.11 rule 11); an
-                 * events template's `after` once its events are done too */
-                if (pl_v2_response(p, &live, f) < 0) return -1;
-                ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
-                if (pl_v2_events_response(p, bt) < 0) return -1;
-            } else {
-                ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
-                if (pl_build_after(p, bt > p->events_end ? bt : p->events_end) < 0) return -1;
-            }
-            p->responding = false;
-        }
+        if (p->responding && (st == YRSP_ENDED || pl_v2_lost_due(p, &fc)) && pl_response_end(p, f) < 0) return -1;
     }
     /* version 2: the timed exits after the response's collector, so a
      * response's end and an after_s exit at one time go by list order */

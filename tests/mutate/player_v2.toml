@@ -112,8 +112,8 @@ test = "player"
 expect = "survived"
 note = "Equivalent: v2_timed_to() and pl_v2_frame_timed() take an arm's hit at once, so one round of hits and timed exits settles a frame; the later rounds stay as a guard."
 why = "Rule 5: a hit that starts a state lands on its frame; the loop runs again (F26's named stop)."
-find = '''            if (++guard > 64) { pl_fail(p, "template '%s': a frame's hits never settle", v->def->name); return -1; }'''
-replace = '''            if (++guard > 1) break;'''
+find = '''        if (++guard > 64) { pl_fail(p, "template '%s': a frame's hits never settle", v->def->name); return -1; }'''
+replace = '''        if (++guard > 1) break;'''
 
 [[mutant]]
 id = "v2-11"
@@ -1906,38 +1906,75 @@ find = '''        if (!v2_visible(p, stim)) { v->show_list[m++] = stim; continue
 replace = '''        if (!v2_visible(p, stim)) { s->on_waits = false; continue; }'''
 
 [[mutant]]
-id = "shw-04"
-name = "a value form does not hide a `from`"
+id = "lst-01"
+name = "nothing ends a response whose `from` lost"
 test = "player"
-why = "t_v2_from_shown, form."
-find = '''    return ch >= 0 && (at < p->n_channels ? ytl_values(&p->tl)[ch] : p->v2s->vals[at]) >= 0.5f;'''
-replace = '''    return ch >= 0 && ytl_values(&p->tl)[ch] >= 0.5f;'''
+why = "The reading beside F34 (t_v2_from_shown, exit)."
+find = '''        v->lost = true;'''
+replace = '''        v->lost = false;'''
 
 [[mutant]]
-id = "shw-05"
-name = "the trial's end waits for a `from` that lost"
+id = "lst-02"
+name = "a later frame starts the deadline of a lost `from` again"
 test = "player"
-why = "F34 (t_v2_from_shown, never_end, waits)."
-find = '''    if (v->end_wait) {
-        v->end_wait = false;
-        return v2_end_mark'''
-replace = '''    if (v->end_wait) return 0;
-    if (0) {
-        return v2_end_mark'''
+why = "The reading beside F34 (t_v2_from_shown, two)."
+find = '''    if (!v->lost) {
+        v->lost = true;'''
+replace = '''    if (1) {
+        v->lost = true;'''
 
 [[mutant]]
-id = "shw-06"
-name = "`after` starts before the `from` that it waited for has lost"
+id = "lst-03"
+name = "a response with no deadline does not end when its `from` lost"
 test = "player"
-why = "F35 (t_v2_from_shown, after)."
-find = '''    v->events_end_rel = t;
-    return v2_after'''
-replace = '''    return v2_after'''
+why = "The reading beside F34 (t_v2_from_shown, free)."
+find = '''    if (v->resp_dur > 0) return 0;
+    e = ytl_events'''
+replace = '''    return 0;
+    e = ytl_events'''
 
 [[mutant]]
-id = "shw-07"
-name = "a `from` that waits is taken for one that lost"
+id = "lst-04"
+name = "a response with no deadline ends though a step can still show its `from`"
 test = "player"
-why = "t_v2_from_shown, waits_shown."
-find = '''        if (!(e[i].flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) return 0;'''
+why = "The reading beside F34 (t_v2_from_shown, free_waits)."
+find = '''        if (e[i].kind == YTL_ONSET && e[i].target == v->from_ch && !(e[i].flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) return 0;
+    return pl_response_end'''
+replace = '''        if (0) return 0;
+    return pl_response_end'''
+
+[[mutant]]
+id = "lst-05"
+name = "the exit at a lost `from`'s deadline is at the frame"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, exit_between)."
+find = '''    if (!r->t_onset && v->lost && v->resp_dur > 0) return v->lost_t + v->resp_dur;
+'''
 replace = ''''''
+
+[[mutant]]
+id = "lst-06"
+name = "a lost `from`'s deadline counts from the plan, not the flip record"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, exit_record)."
+find = '''            v->lost_t = yrsp_onset_flip(&f->done[i]).t_ns;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "lst-07"
+name = "a lost `from`'s deadline stands when a frame shows it before"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, later_long)."
+find = '''    if (!v || !v->lost || p->from_landed || v->resp_ended'''
+replace = '''    if (!v || !v->lost || v->resp_ended'''
+
+[[mutant]]
+id = "lst-09"
+name = "a state that a response's end on its landing frame starts lands a frame late"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, free_after)."
+find = '''            if (!lost) break;
+'''
+replace = '''            break;
+'''

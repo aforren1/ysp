@@ -6,7 +6,9 @@ For each seed: gen.py writes a case, `ypak build` packs it, `ysp_player
 mark, set), the frames where a stimulus's `visible` or `x` changes, end
 times, outcomes, responses, RTs and flags are compared with v2model's,
 exactly at the CSV's 9 decimals. A loader refusal is compared with
-v2model.predict_refusal(). A failing case is shrunk (states, exits,
+v2model.predict_refusal(). A session that runs out of time on both sides is
+a failure too, unless the definition gives that trial no way to end
+(v2model.Run.stuck()); the trials before it are compared. A failing case is shrunk (states, exits,
 steps dropped while it still fails) and printed with its seed.
 
   uv run --no-project python tests/model/diff.py --bin BUILD --seeds 0:2000 \\
@@ -114,10 +116,12 @@ def run_player(bin_dir, d, defn, script, samples):
         cmd += ["--sim-hz", str(HZ)]
     cmd += EXTRA
     p = subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=300)
+    refused = None
     if p.returncode != 0:
-        if os.path.exists(trace):
-            os.remove(trace)   # a session that ran out of time: up to 25 MB
-        return {"refused": ["player exit %d: %s" % (p.returncode, (p.stdout + p.stderr).strip()[-300:])]}
+        refused = ["player exit %d: %s" % (p.returncode, (p.stdout + p.stderr).strip()[-300:])]
+        if "budget" not in refused[0] or not os.path.exists(os.path.join(out, "events.csv")):
+            return {"refused": refused}
+    # a session that ran out of time has the rows of the trials before
     trials = {}
     with open(os.path.join(out, "trials.csv"), newline="") as f:
         for row in csv.DictReader(f):
@@ -152,6 +156,8 @@ def run_player(bin_dir, d, defn, script, samples):
             now[trial, stim, prop] = value
             if int(trial) in trials:
                 trials[int(trial)]["shows"].setdefault("%s.%s" % (stim, prop), []).append([int(frame), float(value)])
+    if refused:
+        os.remove(trace)   # up to 25 MB
     arms = lag = None
     try:
         with open(os.path.join(out, "session.json")) as f:
@@ -159,7 +165,7 @@ def run_player(bin_dir, d, defn, script, samples):
             arms, lag = js.get("sig_arms"), js.get("exit_lag")
     except (OSError, ValueError):
         pass
-    return {"refused": None, "trials": [trials[i] for i in sorted(trials)], "out": out, "sig_arms": arms, "exit_lag": lag}
+    return {"refused": refused, "trials": [trials[i] for i in sorted(trials)], "out": out, "sig_arms": arms, "exit_lag": lag}
 
 
 def invariant(trials):
@@ -211,13 +217,19 @@ def compare(exp, got):
     budget = got["refused"] is not None and "budget" in " ".join(got["refused"])
     if hang or budget:
         if hang and budget:
-            return None
+            why = exp["trials"][-1]["stuck"]
+            if why:
+                return "stuck: %s" % why
+            return compare_trials(exp["trials"][:-1], got.get("trials", []))
         return "hang: model %s, player %r" % (bool(hang), got["refused"])
     if (exp["refused"] is None) != (got["refused"] is None):
         return "refusal: model %r, player %r" % (exp["refused"], got["refused"])
     if exp["refused"] is not None:
         return None
-    et, gt = exp["trials"], got["trials"]
+    return compare_trials(exp["trials"], got["trials"])
+
+
+def compare_trials(et, gt):
     for i in range(max(len(et), len(gt))):
         if i >= len(et) or i >= len(gt):
             return "trial %d: model has %d trials, player %d" % (i, len(et), len(gt))
@@ -548,7 +560,7 @@ def main(argv):
                                                   r.get("min_diff", r["diff"])))
                 print("  case %s" % r.get("min_dir", r["dir"]))
                 sys.stdout.flush()
-    print("cases %d, refused by the model %d (agreed %d), hangs both agree on %d (rows not compared), "
+    print("cases %d, refused by the model %d (agreed %d), hangs both agree on %d (rows before that trial compared), "
           "mismatches %d (%d at a GAP); invariant failures: model %d, player %d" %
           (n, refused, agreed_ref, hangs, bad, gap_bad, inv_m, inv_p))
     print("guard stops %d (cases with a count above 0: %s); sessions with sig_arms %d, summed: %s" %

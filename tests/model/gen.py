@@ -38,9 +38,12 @@ MULTI = MULTI_ENV
 # GEN_DENSE=1: the hand moves up to four times in a frame, also between an
 # onset and the lead rule's edge, and the arm-order windows keep their
 # samples (a case that reaches that GAP still shows a guard stop).
-# Both draw more, so a seed gives another case.
+# GEN_WAIT=1: states whose only exit is the response, and an `off` of the
+# response's `from` soon after its `on`.
+# Each draws more, so a seed gives another case.
 STAGGER = os.environ.get("GEN_STAGGER", "") not in ("", "0")
 DENSE = os.environ.get("GEN_DENSE", "") not in ("", "0")
+WAIT = os.environ.get("GEN_WAIT", "") not in ("", "0")
 STIMS = ["st0", "st1", "st2", "st3"]
 FLAGS = ["f0", "f1"]
 MARKS = ["m0", "m1", "m2"]
@@ -265,6 +268,8 @@ class Gen:
         # response's from"): add one in the first state or the events.
         if resp:
             on = {"on": resp["from"]}
+            if WAIT:
+                self.waits(t, resp["from"])
             if events_tpl:
                 t["events"].insert(rng.randint(0, len(t["events"])) if not any("until" in s for s in t["events"]) else 0, on)
             else:
@@ -282,6 +287,26 @@ class Gen:
         if regions:
             d["roles"] = {"hand": {"type": "position2d", "units": "display_px"}}
         return d
+
+    def waits(self, t, frm):
+        rng = self.rng
+        hide = {"off": frm}
+        if rng.random() < 0.5:
+            other = rng.choice([s for s in STIMS if s != frm])
+            hide = {"off": [other, frm], "stagger_s": sec(rng.randint(1, 2 * P))}
+        lists = [t["events"]] if "events" in t else [st.setdefault("steps", []) for st in t["states"]]
+        for steps in lists:
+            if rng.random() < 0.5:
+                steps.insert(0, hide)
+                if rng.random() < 0.5:
+                    steps.insert(0, {"wait_s": sec(rng.randint(1, P))})
+        only = [st for st in t.get("states", []) if rng.random() < 0.5]
+        for st in only:
+            st["exits"] = [{"on": "response", "to": "end" if rng.random() < 0.7 else rng.choice([s["name"] for s in t["states"]])}]
+        names = {st["name"] for st in only}
+        t["exits"] = [e for e in t.get("exits", []) if not names & set(e["in"])]
+        if not t["exits"]:
+            del t["exits"]
 
     def samples(self, regions, span_ns):
         """A hand path: positions inside, on the edge of and outside the

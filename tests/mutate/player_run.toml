@@ -657,7 +657,7 @@ id = "r-v2-03"
 name = "an events template's response does not build after"
 test = "player"
 why = "An events template's response builds its after (rv3)."
-find = '''                if (pl_v2_events_response(p, bt) < 0) return -1;'''
+find = '''        if (pl_v2_events_response(p, bt) < 0) return -1;'''
 replace = ''''''
 
 [[mutant]]
@@ -1071,3 +1071,11 @@ why = "t_v2_step_order: a row is a step's."
 find = '''            if (e->user == PL_EV_OWN) break;
 '''
 replace = ''''''
+
+[[mutant]]
+id = "lst-10"
+name = "a `from` shown after the response has ended opens a window"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, later_past)."
+find = ''' && (p->responding || !p->tmpl->v2) &&'''
+replace = ''' &&'''

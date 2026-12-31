@@ -256,7 +256,11 @@ struct pl_v2 {
     int from_ch;               /* the response's from: its visible channel, -1 */
     int from_stim, from_sound; /* its stimulus, one of the two; else -1     */
     bool from_pending;         /* a table of this trial shows `from`         */
-    bool resp_ended;           /* the key response's window ended            */
+    bool resp_ended;           /* the response's window ended                */
+    /* `from`'s first `on` that landed and lost to a later step: its frame,
+     * and that frame's onset, the plan until its flip record is in */
+    bool lost, lost_in;
+    int64_t lost_frame, lost_t;
     bool end_wait;             /* F34: the states reached `end`; the trial
                                 * waits for the response's end              */
     int64_t end_wait_t, resp_dur, resp_minrt;
@@ -4076,7 +4080,7 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     memset(v->last, 0, sizeof *v->last * (size_t)p->n_channels);
     v->visit = 0;
     v->from_pending = false;
-    v->resp_ended = v->end_wait = false;
+    v->resp_ended = v->end_wait = v->lost = v->lost_in = false;
     v->resp_tie_t = INT64_MIN;
     v->resp_taken = false;
     v->last_eval_rel = 0;
@@ -4937,12 +4941,12 @@ static int v2_eval_again(pl_player* p, pl_v2* v, const yscr_frame* f) {
     return 0;
 }
 
-/* Whether the frame just evaluated draws a stimulus: a value form of
- * `visible` is the graph's. */
+/* Whether a stimulus's steps show it on the frame just evaluated. A value
+ * form of `visible` can still hide it: that is the experiment's signal, not
+ * the lost step of another state, and an onset does not wait for it. */
 static bool v2_visible(const pl_player* p, int stim) {
-    const pl_v2* v = p->tmpl->v2;
-    int ch = p->stims[stim].ch_visible, at = ch >= 0 ? v->binds[ch].channel : -1;
-    return ch >= 0 && (at < p->n_channels ? ytl_values(&p->tl)[ch] : p->v2s->vals[at]) >= 0.5f;
+    int ch = p->stims[stim].ch_visible;
+    return ch >= 0 && ytl_values(&p->tl)[ch] >= 0.5f;
 }
 
 /* An `on` of a stimulus landed (pl_on_fired()). */
@@ -4955,9 +4959,9 @@ void pl_v2_landed(pl_player* p, const ytl_event* e, int stim) {
     s->on_waits = true;
 }
 
-/* After frame f's last evaluate: a stimulus's onset is the first frame that
- * draws it once an `on` of it has landed. One that lost to a later step
- * gives none until a frame draws the stimulus. */
+/* After frame f's last evaluate: a stimulus's onset is the first frame whose
+ * steps show it once an `on` of it has landed. One that lost to a later step
+ * gives none until a step shows the stimulus. */
 static void v2_shown(pl_player* p, pl_v2* v, const yscr_frame* f) {
     int i, m = 0;
     for (i = 0; i < v->n_show; i++) {
@@ -4977,28 +4981,40 @@ static void v2_shown(pl_player* p, pl_v2* v, const yscr_frame* f) {
     v->n_show = m;
 }
 
-/* The trial's end, or `after`, waits for the response while a step can still
- * show its `from` (F34, F35). The last such step landed on this frame and
- * lost: no window opens, and nothing waits. 1 when that was so. */
-static int v2_from_lost(pl_player* p, pl_v2* v) {
-    int64_t t = v->events_end_rel;
+/* A response whose `from` landed and lost has no onset, so its window cannot
+ * open; what waits for its end must still get one. It is the deadline from
+ * that frame's onset (pl_v2_lost_due()), as when no one responds. With no
+ * deadline it is this frame, once no step that waits can show `from`: 1 when
+ * the response ended here. */
+static int v2_from_lost(pl_player* p, pl_v2* v, const yscr_frame* f) {
     const ytl_event* e;
     int i, n = 0;
-    if (p->from_landed || !(v->end_wait || (v->events_done && !v->after_built)) || v->from_ch < 0 || v->from_stim < 0) return 0;
-    if (v->show[v->from_stim].on_waits && v2_visible(p, v->from_stim)) return 0;
+    if (v->from_stim < 0 || !p->responding || v->resp_ended || !v->show[v->from_stim].on_waits || v2_visible(p, v->from_stim)) return 0;
+    if (!v->lost) {
+        v->lost = true;
+        v->lost_frame = f->index;
+        v->lost_t = f->onset - p->args.plan_early_ns;   /* tests: as pl_stim_landed()'s */
+    }
+    if (v->resp_dur > 0) return 0;
     e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
-    for (i = 0; i < n; i++) {
-        if (e[i].kind != YTL_ONSET || e[i].target != v->from_ch) continue;
-        if (!(e[i].flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) return 0;
-        if (e[i].time_ns > t) t = e[i].time_ns;
-    }
-    v->from_pending = false;
-    if (v->end_wait) {
-        v->end_wait = false;
-        return v2_end_mark(p, v, v->end_wait_t) < 0 ? -1 : 1;
-    }
-    v->events_end_rel = t;
-    return v2_after(p, v) < 0 ? -1 : 1;
+    for (i = 0; i < n; i++)
+        if (e[i].kind == YTL_ONSET && e[i].target == v->from_ch && !(e[i].flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) return 0;
+    return pl_response_end(p, f) < 0 ? -1 : 1;
+}
+
+/* Whether that deadline has passed at f's onset. It is a window's
+ * (yrsp_update_frame()): from the flip record of its frame, and not before
+ * that is in. */
+bool pl_v2_lost_due(pl_player* p, const yscr_frame* f) {
+    pl_v2* v = p->tmpl->v2;
+    int i;
+    if (!v || !v->lost || p->from_landed || v->resp_ended || v->resp_dur <= 0) return false;
+    for (i = 0; !v->lost_in && i < f->n_done; i++)
+        if (f->done[i].index == v->lost_frame) {
+            v->lost_t = yrsp_onset_flip(&f->done[i]).t_ns;
+            v->lost_in = true;
+        }
+    return f->onset >= v->lost_t + v->resp_dur && (v->lost_in || f->onset >= v->lost_t + PL_WAIT_FINAL_NS);
 }
 
 /* After ytl_evaluate(): the graph's frame (3.6), the hits it found (rule 5),
@@ -5035,21 +5051,20 @@ int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
             YRT_ZONE_END(zs);
             if (rf < 0) { pl_fail(p, "template '%s': ysig_frame", v->def->name); return -1; }
         }
-        for (;;) {
-            int ev0 = v->ev0, ev1 = v->ev1, cur = v->cur;
-            bool endp = v->cur == V2_END;
-            if (++guard > 64) { pl_fail(p, "template '%s': a frame's hits never settle", v->def->name); return -1; }
-            if (v2_hits(p, v, f) < 0) return -1;
-            if (v2_timed(p, v, f) < 0) return -1;
-            if (v->cur == cur && v->ev0 == ev0 && v->ev1 == ev1 && (v->cur == V2_END) == endp) break;
-            if (v2_eval_again(p, v, f) < 0) return -1;
+    }
+    for (;;) {
+        int ev0 = v->ev0, ev1 = v->ev1, cur = v->cur, lost;
+        bool endp = v->cur == V2_END;
+        if (++guard > 64) { pl_fail(p, "template '%s': a frame's hits never settle", v->def->name); return -1; }
+        if (v->has_graph && v2_hits(p, v, f) < 0) return -1;
+        if ((v->has_graph || guard > 1) && v2_timed(p, v, f) < 0) return -1;
+        if (v->cur == cur && v->ev0 == ev0 && v->ev1 == ev1 && (v->cur == V2_END) == endp) {
+            if ((lost = v2_from_lost(p, v, f)) < 0) return -1;
+            if (!lost) break;
         }
+        if (v2_eval_again(p, v, f) < 0) return -1;
     }
-    {
-        int lost = v2_from_lost(p, v);
-        if (lost < 0 || (lost && v2_eval_again(p, v, f) < 0)) return -1;
-        v2_shown(p, v, f);
-    }
+    v2_shown(p, v, f);
     {
         int rc;
         YRT_ZONE(zq, "pl.v2_frame_rows");
@@ -5138,6 +5153,7 @@ static int64_t v2_resp_end_time(pl_player* p, pl_v2* v, const yrsp_result* r, co
             if (rd->wait_for_key_release && (e[i].flags & YRSP_E_RELEASED) && !(e[i].flags & YRSP_E_CROSSING)) return e[i].t_release;
             return e[i].t;
         }
+    if (!r->t_onset && v->lost && v->resp_dur > 0) return v->lost_t + v->resp_dur;
     return r->t_onset && v->resp_dur > 0 ? r->t_onset + v->resp_dur : f->onset;
 }
 
