@@ -1408,18 +1408,18 @@ same pass, so a chain of states runs at one frame.
   a step (`v2_prune_exit()`, `v2_gone_back()`). The lead rule makes the same case with
   input on time: a step lands up to half a frame before its time, and the
   next frame finds a hit between the two.
-- **A stimulus's onset**: the first frame that draws it once an `on` of it
-  has landed. An `on` can land and lose to a later step (3.11 rule 7), and
-  a value form of `visible` can hide the stimulus, so `v2_shown()` looks
-  after the frame's last evaluate and its `ysig_frame()`, before the
+- **A stimulus's onset**: the first frame whose steps show it once an `on`
+  of it has landed. An `on` can land and lose to a later step (3.11 rule
+  7), so `v2_shown()` looks after the frame's last evaluate, before the
   frame's trace rows and the trial's end. The onset is that frame's.
   `<stimulus>_onset_s`, a `time` column, the window of a response from the
   stimulus and a movement's arm at it all start there. A stimulus that no
-  frame draws has no onset, and as a response's `from` it opens no window:
-  a trial's end or an `after` that waited for it goes on, on the frame
-  where its last `on` loses (`v2_from_lost()`). `<stimulus>_offset_s` is
-  from the last `off` that landed, and `<stimulus>_frames` does not see a
-  value form. A sound's onset is each landing's.
+  step shows has no onset; as a response's `from`, see
+  [The response window](#the-response-window). An onset does not see a
+  value form of `visible`, and neither does `<stimulus>_frames`: a
+  stimulus that its form hides has the onset of its `on`.
+  `<stimulus>_offset_s` is from the last `off` that landed. A sound's
+  onset is each landing's.
 - **The trial's end**: the exit to `end` is taken when `G` reaches its
   time. The flush and the next trial's reset are barriers: sig.h drops a
   report stamped before a barrier that arrives after it (`late_barrier`;
@@ -1465,10 +1465,21 @@ same pass, so a chain of states runs at one frame.
   back after the arm. Without it the window never gets an onset again,
   and a state that waits on the response never ends (`player_test`
   `t_v2_signal_from_first`, with `from` after the arm as its control). A
-  `from` that is never shown (a state left at its entry, so its steps do
-  not land) opens no window: a state whose only exit is on the response
+  `from` with no `on` that lands (a state left at its entry, so its steps
+  do not land) opens no window: a state whose only exit is on the response
   then waits until the session's budget. That is the definition's, not
   the wait's.
+- **A `from` whose `on` landed and lost** (a reading beside F34, not
+  decided): the frame has no onset, so the window cannot open, but the
+  response ends, and with it what waits for it: an exit on the response,
+  the trial's end (F34), `after` (F35) and a movement response. The
+  deadline counts from the flip record of the frame where the first such
+  `on` landed (`pl_v2_lost_due()`), so these go on when they do with no
+  press. With no `duration_s` the response ends on the frame where the
+  last `on` that waits loses (`v2_from_lost()`); the frame settles again,
+  so a state that starts there lands on it. A step that shows `from` first
+  opens the window as usual. The row is a `timeout`, which `requeue` sees
+  as no response.
 - A derived event that a run again changes after the player took it
   (at or before `G`) counts `arm_derived_stale`, and the guard stops: a
   report came later than its bound.

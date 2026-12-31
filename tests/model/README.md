@@ -55,6 +55,8 @@ Options:
   of the generated cases, so that a known difference does not hide others.
 - `GEN_STAGGER=1` makes `on` and `off` steps of two to four stimuli with
   a `stagger_s`.
+- `GEN_WAIT=1` makes states whose only exit is on the response, and an
+  `off` of the response's `from` near its `on`, so that the `on` can lose.
 - `GEN_DENSE=1` moves the hand up to four times in a frame. The samples
   stay in the windows of the GAP `arm-order`, so more cases differ at a
   GAP, but a stop of the player's guard still shows.
@@ -115,6 +117,11 @@ frame, `t_s`, `end_s`, code), the landing rows (`onset`, `offset`, `mark`,
 changes and the value (`--trace-channels`), each stimulus's
 `<name>_onset_s`, and `time_elapsed_s`,
 `outcome`, `response`, `rt_s` and the flags of `trials.csv`.
+
+A session that hangs (it passes its budget of virtual time) agrees only
+when the model hangs too and the definition gives the trial no end
+(`Run.stuck()` in `v2model.py`). A hang where the definition gives an end
+is a mismatch, also when both sides hang. The trials before the hang are compared.
 
 ## Not covered
 

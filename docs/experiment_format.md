@@ -598,6 +598,23 @@ that structure; it does not invent a new one.
      no deadline cannot end on its own; the trial's end closes it, as
      before (the player's reading, as the decision does not say).
 
+  NOT DECIDED by the user, the player's reading beside F34: an `on` of
+  the response's `from` that lands and loses to a later step (3.11 rule
+  7) shows nothing. It gives no onset, no RT and no window, but the
+  response still ends, so nothing waits for it without end:
+  - With a `duration_s`, the deadline counts from the onset of the frame
+    where that `on` landed. A second lost `on` does not start it again.
+    At the deadline the response ends as when no one responds.
+  - With no `duration_s`, the response ends on that frame with outcome
+    `"timeout"`. If another `on` of `from` still waits in the timeline,
+    the response ends on the frame where the last one loses or is
+    removed.
+  - If a step shows `from` before the response has ended, that frame is
+    the onset, and the window and its deadline count from it. A later
+    one opens no window.
+  - Only steps count. A value form of `visible` that hides `from` does
+    not change its onset or the window.
+
   DECIDED (2026-11-13, the user; format finding F41 of experiment.md),
   "clamp to entry", qualifying rule 2 and the F40 note above: a timed
   exit's time is the later of its entry frame's onset plus its duration
