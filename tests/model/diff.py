@@ -125,6 +125,7 @@ def run_player(bin_dir, d, defn, script, samples):
                 "time_elapsed_s": row["time_elapsed_s"], "outcome": row.get("outcome", ""),
                 "response": row.get("response", ""), "rt_s": row.get("rt_s", ""),
                 "flags": {k: int(row[k]) for k in gen.FLAGS if k in row and row[k] != ""},
+                "onsets": {s: row[s + "_onset_s"] for s in gen.STIMS if row.get(s + "_onset_s")},
                 "states": [], "lands": [], "shows": {}}
     with open(os.path.join(out, "events.csv"), newline="") as f:
         for row in csv.DictReader(f):
@@ -239,6 +240,9 @@ def compare(exp, got):
                 continue
             if es != gs:
                 return "trial %d shows %s: model %s, player %s" % (i, ch, es, gs)
+        es = {s: M.fmt(M.onset(k)) for s, k in e["onsets"].items()}
+        if es != g["onsets"]:
+            return "trial %d onsets: model %s, player %s" % (i, es, g["onsets"])
         for k in ("time_elapsed_s", "outcome", "response", "rt_s", "flags"):
             if e[k] != g[k]:
                 return "trial %d %s: model %r, player %r" % (i, k, e[k], g[k])

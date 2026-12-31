@@ -170,8 +170,8 @@ id = "r-17"
 name = "offset is the first offset"
 test = "player"
 why = "Item 7: _offset_s is the last offset."
-find = '''                        if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;'''
-replace = '''                        if (e->kind == YTL_OFFSET && st->offset_frame < 0) st->offset_frame = e->frame;'''
+find = '''            if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;'''
+replace = '''            if (e->kind == YTL_OFFSET && st->offset_frame < 0) st->offset_frame = e->frame;'''
 
 [[mutant]]
 id = "r-18"

@@ -270,6 +270,7 @@ class Gen:
             else:
                 st = t["states"][rng.randrange(len(t["states"]))]
                 st.setdefault("steps", []).insert(0, on)
+        t["record"] = list(STIMS)
         d = {
             "format": "ysp-experiment", "version": 2, "name": "gen%d" % self.seed,
             "stimuli": {s: {"kind": "shape", "shape": "rect", "w": 10, "h": 10} for s in STIMS},

@@ -970,6 +970,8 @@ int  pl_v2_eye_roles(pl_player* p);
 bool pl_v2_gaze_wanted(const pl_player* p, const char* role);
 int  pl_v2_response(pl_player* p, const yrsp_result* r, const yscr_frame* f);
 void pl_v2_on_onset(pl_player* p, const ytl_event* e, int stim);
+void pl_v2_landed(pl_player* p, const ytl_event* e, int stim);
+void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s);
 int  pl_v2_step_ops(pl_player* p, const yexp_step* s, ytl_op* ops, int c, int cap);
 int  pl_v2_clear_ops(pl_player* p, const char* stim, const char* prop, ytl_op* ops, int c, int cap);
 bool pl_v2_reads(pl_player* p, const yexp_template* t, const char* name);

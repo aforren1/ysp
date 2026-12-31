@@ -2376,6 +2376,28 @@ static int pl_from_sound(pl_player* p) {
     return 0;
 }
 
+/* A stimulus's onset or offset: its record, and the window of a response
+ * from it. */
+void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s) {
+    int k;
+    for (k = 0; k < p->tmpl->n_record; k++)
+        if (p->tmpl->record_stims[k] >= 0 && p->stims[p->tmpl->record_stims[k]].def == s) {
+            pl_stim_stats* st = &p->stats_now[k];
+            if (e->kind == YTL_ONSET && st->onset_frame < 0) st->onset_frame = e->frame;
+            if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;
+        }
+    if (e->kind == YTL_ONSET && !p->from_landed && p->tmpl->collector &&
+        s->kind != YEXP_SOUND && strcmp(p->tmpl->def->response->from, s->name) == 0) {
+        yrsp_onset o = yrsp_onset_landing(e);
+        /* tests: a plan earlier than the flip record will say, as
+         * a landing frame shown late gives (player_test.py) */
+        o.t_ns -= p->args.plan_early_ns;
+        yrsp_set_onset(p->tmpl->collector, &o);
+        p->from_landed = true;
+        p->from_frame = e->frame;
+    }
+}
+
 int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
     int i;
     for (i = 0; i < n; i++) {
@@ -2388,29 +2410,16 @@ int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
             if (e->user == PL_EV_OWN) break;
             yds_event_from_timeline(&ev, e, c->stim->name, p->global_trial - 1);
             if (pl_event_queue(p, &ev) < 0) return -1;
-            /* version 2 only: the stimulus's index is its place in the
-             * definition (p->stims follows it), no search on version 1's path */
-            if (p->v2s && e->kind == YTL_ONSET && !c->prop) pl_v2_on_onset(p, e, (int)(c->stim - p->def->stimuli));
-            if (e->kind == YTL_ONSET && !c->prop && c->stim->kind == YEXP_SOUND && pl_sound_fired(p, &p->stims[c->stim - p->def->stimuli], e) < 0) return -1;
-            if (e->kind != YTL_SET && !c->prop) {
-                int k;
-                for (k = 0; k < p->tmpl->n_record; k++)
-                    if (p->tmpl->record_stims[k] >= 0 && p->stims[p->tmpl->record_stims[k]].def == c->stim) {
-                        pl_stim_stats* st = &p->stats_now[k];
-                        if (e->kind == YTL_ONSET && st->onset_frame < 0) st->onset_frame = e->frame;
-                        if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;
-                    }
-                if (e->kind == YTL_ONSET && !p->from_landed && p->tmpl->collector &&
-                    c->stim->kind != YEXP_SOUND && strcmp(p->tmpl->def->response->from, c->stim->name) == 0) {
-                    yrsp_onset o = yrsp_onset_landing(e);
-                    /* tests: a plan earlier than the flip record will say, as
-                     * a landing frame shown late gives (player_test.py) */
-                    o.t_ns -= p->args.plan_early_ns;
-                    yrsp_set_onset(p->tmpl->collector, &o);
-                    p->from_landed = true;
-                    p->from_frame = e->frame;
-                }
+            if (c->prop || e->kind == YTL_SET) break;
+            /* version 2: a later step can win over an `on`, so whether the
+             * frame shows it is known after its last evaluate (v2_shown()).
+             * A sound plays for each landing */
+            if (p->tmpl->v2 && e->kind == YTL_ONSET && c->stim->kind != YEXP_SOUND) { pl_v2_landed(p, e, (int)(c->stim - p->def->stimuli)); break; }
+            if (e->kind == YTL_ONSET && c->stim->kind == YEXP_SOUND) {
+                if (p->tmpl->v2) pl_v2_on_onset(p, e, (int)(c->stim - p->def->stimuli));
+                if (pl_sound_fired(p, &p->stims[c->stim - p->def->stimuli], e) < 0) return -1;
             }
+            pl_stim_landed(p, e, c->stim);
             break;
         }
         case YTL_TRIGGER: {

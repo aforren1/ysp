@@ -187,6 +187,10 @@ struct pl_v2 {
     int64_t* state_onset;      /* per state: its latest entry frame's onset, -1 */
     int64_t* stim_onset;       /* per stimulus: first onset in the trial, -1 */
     int64_t* stim_frame;
+    /* per stimulus, its `on` that has landed and not shown it yet; and the
+     * stimuli that have one */
+    struct v2_show { ytl_event on; bool on_waits, shown; }* show;
+    int* show_list; int n_show;
     bool* flags;
     const yexp_value* outcome; const char* outcome_text; bool outcome_set;
     bool end_pending, ended;
@@ -206,7 +210,6 @@ struct pl_v2 {
                                 * exits arm at that call (3.12), -1 none      */
     const yexp_step* arm_after;/* the visit's last head recenter             */
     int visit_ev0;             /* the visit's first event: rule 8 takes all its parts' */
-    int trial_ev0;             /* the trial's first event                   */
     uint32_t* arm_gen;         /* per node: arms so far, so a drained hit of
                                 * an arm since made is the old arm's        */
     int64_t arm_bad;           /* sig.h's retracted, stale and fallback
@@ -246,11 +249,12 @@ struct pl_v2 {
     int* tw_ch;                /* per channel: its list's first, -1         */
     /* per channel, the step that is an event and that won before the latest
      * prune; back: in the timeline again (v2_step_back()) */
-    struct v2_last { int64_t t; float value; bool has, back; }* last;
+    struct v2_last { int64_t t; float value; bool has, back; float gone_value; bool gone, waits; }* last;
     uint32_t tw_table, visit;  /* the latest table's and visit's numbers    */
     int arm_wait;              /* an until whose arm waits for a recenter's mark, -1 */
     int arm_wait_id;           /* that mark's event id                       */
     int from_ch;               /* the response's from: its visible channel, -1 */
+    int from_stim, from_sound; /* its stimulus, one of the two; else -1     */
     bool from_pending;         /* a table of this trial shows `from`         */
     bool resp_ended;           /* the key response's window ended            */
     bool end_wait;             /* F34: the states reached `end`; the trial
@@ -2334,6 +2338,9 @@ int pl_v2_load(pl_player* p) {
         if (!v->state_frame || !v->state_recf || !v->state_rec || !v->stim_recf || !v->stim_rec) return -1;
         v->dcap = 2 * 64 * 3 * 8;
         v->data = (double*)pl_alloc(p, sizeof(double) * (size_t)v->dcap);
+        v->show = (struct v2_show*)pl_alloc(p, sizeof(struct v2_show) * (size_t)(p->n_stims + 1));
+        v->show_list = (int*)pl_alloc(p, sizeof(int) * (size_t)(p->n_stims + 1));
+        if (!v->show || !v->show_list) return -1;
         if (!v->ctl || !v->role_node || !v->visits || !v->state_onset || !v->stim_onset || !v->stim_frame || !v->flags || !v->data) return -1;
         for (k = 0; k < p->def->n_sigroles; k++) v->role_node[k] = -1;
         for (k = 0; k < t->n_controls; k++) v->ctl[v->n_ctl++].def = &t->controls[k];
@@ -2354,6 +2361,12 @@ int pl_v2_load(pl_player* p) {
             for (s2 = 0; s2 < v->n_states; s2++) if (t->states[s2].max_visits > 0) v->take_cap++;
         }
         v->from_ch = t->response && t->response->from ? pl_channel(p, t->response->from, NULL) : -1;
+        v->from_stim = v->from_sound = -1;
+        for (k = 0; v->from_ch >= 0 && k < p->n_stims; k++) {
+            if (p->stims[k].ch_visible != v->from_ch) continue;
+            if (p->stims[k].def->kind == YEXP_SOUND) v->from_sound = k;
+            else v->from_stim = k;
+        }
         for (k = 0; k < v->n_traces; k++) if (v->traces[k].frame) S->cap_fpend++;
         if (v2_collector(p, v, &p->tmpls[ti]) < 0) return -1;
         if (v->nn > 0) {
@@ -3087,20 +3100,74 @@ static int v2_step_back(pl_player* p, pl_v2* v, int ch, int64_t t) {
     return v2_own_event(p, ch, l->t, l->value);
 }
 
+static void v2_note(pl_v2* v, const ytl_event* e) {
+    struct v2_last* l = &v->last[e->target];
+    l->back = false;
+    if (l->has && l->t > e->time_ns) return;
+    l->t = e->time_ns;
+    l->value = v2_event_value(e);
+    l->has = true;
+}
+
 static void v2_prune(pl_player* p, pl_v2* v) {
     int i, n = 0;
     const ytl_event* e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
-    for (i = 0; i < n; i++) {   /* in time order, at one time as they were added */
-        struct v2_last* l;
-        if (!v2_drives(&e[i])) continue;
-        l = &v->last[e[i].target];
-        l->back = false;
-        if (l->has && l->t > e[i].time_ns) continue;
-        l->t = e[i].time_ns;
-        l->value = v2_event_value(&e[i]);
-        l->has = true;
+    /* in time order, at one time as they were added */
+    for (i = 0; i < n; i++) if (v2_drives(&e[i])) v2_note(v, &e[i]);
+    (void)ytl_prune(&p->tl, PL_BASE_TRIAL);
+}
+
+/* The prune at the exit of a visit, whose events have ids from `from` on. An
+ * event of it that landed though the exit, found later, is at rel or before:
+ * the exit took it (rule 8), so it wins over no step at rel or later, one
+ * that has landed or one to come. What it shows stays until such a step, as
+ * a step just before the exit does (v2_gone_back()). True when one did. */
+static bool v2_prune_exit(pl_player* p, pl_v2* v, int from, int64_t rel) {
+    int i, n = 0, ch;
+    bool gone = false, waits = false;
+    const ytl_event* e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
+    for (ch = 0; ch < p->n_channels; ch++) v->last[ch].gone = v->last[ch].waits = false;
+    for (i = 0; i < n; i++) {
+        bool taken = e[i].id >= from && e[i].id < v->ev1 && e[i].user != PL_EV_OWN && e[i].time_ns >= rel;
+        if (e[i].kind != YTL_ONSET && e[i].kind != YTL_OFFSET && e[i].kind != YTL_SET) continue;
+        if (!v2_drives(&e[i])) v->last[e[i].target].waits |= !taken;
+        else if (!taken) v2_note(v, &e[i]);
+        else {
+            v->last[e[i].target].gone_value = v2_event_value(&e[i]);
+            v->last[e[i].target].gone = gone = true;
+        }
+    }
+    for (ch = 0; gone && ch < p->n_channels; ch++) waits |= v->last[ch].gone && v->last[ch].waits;
+    /* a channel with an event that waits keeps its last one's time past a
+     * prune, so there the taken ones go one at a time */
+    for (i = 0; waits && i < n;) {
+        if (v2_drives(&e[i]) && e[i].id >= from && e[i].id < v->ev1 && e[i].user != PL_EV_OWN && e[i].time_ns >= rel && v->last[e[i].target].waits) {
+            (void)ytl_remove(&p->tl, e[i].id);
+            e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
+        } else i++;
     }
     (void)ytl_prune(&p->tl, PL_BASE_TRIAL);
+    return gone;
+}
+
+/* After it, and after the visit's events that wait are out: a channel with
+ * none left has forgotten the taken step's time and keeps its value. */
+static int v2_gone_back(pl_player* p, pl_v2* v, int64_t rel) {
+    int ch;
+    for (ch = 0; ch < p->n_channels; ch++) {
+        struct v2_last* l = &v->last[ch];
+        if (!l->gone) continue;
+        if (!l->has || l->t < rel) {
+            l->has = true;
+            l->t = rel - 1;
+            l->value = l->gone_value;
+            l->back = false;
+            if (!l->waits) continue;
+        }
+        l->back = true;
+        if (v2_own_event(p, ch, l->t, l->value) < 0) return -1;
+    }
+    return 0;
 }
 
 /* --- tweens ---------------------------------------------------------------
@@ -3303,33 +3370,6 @@ static void v2_tweens_drawn(pl_player* p, pl_v2* v, const yscr_frame* f) {
     }
 }
 
-/* The visit's events from id `from` on that landed though its exit, found
- * later, is at rel or before: the exit took them (rule 8), so they win over
- * no step at rel or later, one that has landed or one to come. What they show
- * stays until such a step, so it lands again just before the exit. */
-static int v2_steps_undo(pl_player* p, pl_v2* v, int from, int64_t rel) {
-    int id, j;
-    for (id = from; id < v->ev1; id++) {
-        const ytl_event* e = ytl_find(&p->tl, id);
-        int ch;
-        int64_t t = rel - 1, latest;
-        float value;
-        if (!e || !v2_drives(e) || e->time_ns < rel || e->user == PL_EV_OWN) continue;
-        ch = e->target;
-        latest = e->time_ns;
-        value = v2_event_value(e);
-        for (j = id; j < v->ev1; j++) {
-            e = ytl_find(&p->tl, j);
-            if (!e || !v2_drives(e) || e->time_ns < rel || e->target != ch || e->user == PL_EV_OWN) continue;
-            if (e->time_ns >= latest) { latest = e->time_ns; value = v2_event_value(e); }
-            (void)ytl_remove(&p->tl, j);
-        }
-        if (v->last[ch].has && v->last[ch].t > t) { t = v->last[ch].t; value = v->last[ch].value; }
-        if (v2_own_event(p, ch, t, value) < 0) return -1;
-    }
-    return 0;
-}
-
 /* The steps of a state whose instant exit is taken at its entry time t (D20
  * rule 5): those at t land on this frame, before the next state's; later ones
  * go with the exit (3.11 rule 8). At its time an exit that waits wins over
@@ -3472,12 +3512,11 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
             /* the until's control arms when the steps before it end (D35
              * (h)); after a recenter among them, at that call (3.12), when
              * its mark lands later in this frame */
-            int id, rid = -1;
-            for (id = v->ev0; id < v->ev1; id++) {
-                const ytl_event* e = ytl_find(&p->tl, id);
-                if (e && e->kind == YTL_MARK && !(e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED)) &&
-                    e->code >= PL_MARK_RECENTER && e->code < PL_MARK_RECENTER + 4096 && v2_anchor(p) + e->time_ns <= t) rid = id;
-            }
+            int k, n = 0, rid = -1;
+            const ytl_event* e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
+            for (k = 0; k < n; k++, e++)
+                if (e->id >= v->ev0 && e->id < v->ev1 && e->kind == YTL_MARK && !(e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED)) &&
+                    e->code >= PL_MARK_RECENTER && e->code < PL_MARK_RECENTER + 4096 && v2_anchor(p) + e->time_ns <= t && e->id > rid) rid = e->id;
             v->arm_wait = -1;
             if (rid >= 0) { v->arm_wait = rs; v->arm_wait_id = rid; }
             else
@@ -3587,16 +3626,14 @@ static int v2_tweens_stop(pl_player* p, pl_v2* v, int64_t rel) {
 }
 
 /* Take exit x at time t (rule 8: the state's events not yet fired go). */
-/* An onset of `from` this trial that has landed or is still due. */
+/* An onset of `from` this trial that is still due, or that has landed and
+ * not shown it yet (v2_from_lost()); a sound's that has landed. */
 static bool v2_from_due(pl_player* p, const pl_v2* v) {
-    ytl_event dummy;
-    int id, end;
-    memset(&dummy, 0, sizeof dummy);
-    end = ytl_add_n(&p->tl, &dummy, 0);
-    for (id = v->trial_ev0; id < end; id++) {
-        const ytl_event* e = ytl_find(&p->tl, id);
-        if (e && e->kind == YTL_ONSET && e->target == v->from_ch && !(e->flags & YTL_EV_SKIPPED)) return true;
-    }
+    int i, n = 0;
+    const ytl_event* e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
+    if (v->from_stim >= 0 ? v->show[v->from_stim].on_waits : v->from_sound >= 0 && p->stims[v->from_sound].sound_id != 0) return true;
+    for (i = 0; i < n; i++)
+        if (e[i].kind == YTL_ONSET && e[i].target == v->from_ch && !(e[i].flags & YTL_EV_SKIPPED)) return true;
     return false;
 }
 
@@ -3625,7 +3662,7 @@ static void v2_took(pl_player* p, pl_v2* v, int64_t t, const yscr_frame* f, int 
 
 static int v2_take(pl_player* p, pl_v2* v, const v2_exit* x, int64_t t, const yscr_frame* f, bool hit) {
     const v2_rs* r = v->cur >= 0 ? &v->rs[v->cur] : NULL;
-    int id;
+    int i = 0, n = 0;
     if (t == v->take_t) {
         /* the loader refuses every cycle with no SURE wait (D20 rule 6,
          * F26) and a hit is taken once, so one time's changes are bounded
@@ -3643,29 +3680,30 @@ static int v2_take(pl_player* p, pl_v2* v, const v2_exit* x, int64_t t, const ys
     {
         /* rule 8: the state's events not yet fired go, every part's (a
          * tween of an earlier part too), unless the exit stays in the state */
-        bool stays = r && r->def >= 0 && x->to >= 0 && v->rs[x->to].def == r->def && !v->rs[x->to].first, recount = false, landed = false;
+        bool stays = r && r->def >= 0 && x->to >= 0 && v->rs[x->to].def == r->def && !v->rs[x->to].first, recount = false, gone;
         int from = !stays && v->visit_ev0 >= 0 ? v->visit_ev0 : v->ev0;
         /* an events template has no exits: a part's change, or an until's
          * timeout to the events' end, removes nothing and stops no tween,
          * as version 1's `to` runs on into `after` */
-        if (v->def->states)
-            for (id = from; id < v->ev1; id++) {
-                const ytl_event* e = ytl_find(&p->tl, id);
-                if (!e || e->user == PL_EV_OWN) continue;   /* no step of the visit */
-                if (v2_drives(e) && v2_anchor(p) + e->time_ns >= t) landed = true;
-                if (e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED)) continue;
-                if (v2_anchor(p) + e->time_ns < t) {
-                    /* reading F38: due before the exit's time, it happened
-                     * and lands in this frame's evaluate (a flag holds for
-                     * the next state now); at the exit's time the exit wins */
-                    if (e->kind == YTL_MARK && e->code >= PL_MARK_FLAG && e->code < PL_MARK_FLAG + 2 * 4096 && (e->code - PL_MARK_FLAG) / 2 < v->def->n_flags)
-                        v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
-                    continue;
-                }
-                if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;
-                (void)ytl_remove(&p->tl, id);
+        gone = v->def->states && !stays && v2_prune_exit(p, v, from, t - v2_anchor(p));
+        while (v->def->states) {
+            const ytl_event* e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
+            if (i >= n) break;
+            e += i++;
+            if (e->id < from || e->id >= v->ev1 || e->user == PL_EV_OWN || (e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) continue;
+            if (v2_anchor(p) + e->time_ns < t) {
+                /* reading F38: due before the exit's time, it happened
+                 * and lands in this frame's evaluate (a flag holds for
+                 * the next state now); at the exit's time the exit wins */
+                if (e->kind == YTL_MARK && e->code >= PL_MARK_FLAG && e->code < PL_MARK_FLAG + 2 * 4096 && (e->code - PL_MARK_FLAG) / 2 < v->def->n_flags)
+                    v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
+                continue;
             }
-        if (landed && !stays && v2_steps_undo(p, v, from, t - v2_anchor(p)) < 0) return -1;
+            if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;
+            (void)ytl_remove(&p->tl, e->id);
+            i--;
+        }
+        if (gone && v2_gone_back(p, v, t - v2_anchor(p)) < 0) return -1;
         /* F34 rule 3: the window is open while `from` has shown or is
          * still due in this trial, whichever visit's step shows it */
         if (recount && !p->from_landed) v->from_pending = v2_from_due(p, v);
@@ -3686,13 +3724,13 @@ static int v2_steps_end(pl_player* p, pl_v2* v, const yscr_frame* f) {
     const v2_rs* r = &v->rs[v->cur];
     int64_t t = v->steps_end;
     int to = r->next;
-    int id;
+    int i, n = 0;
+    const ytl_event* e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
     v->steps_pending = false;
     /* 3.12: a flag the steps set by their end holds when the next state's
      * exits and table read it, though its mark lands later in the frame */
-    for (id = v->ev0; id < v->ev1; id++) {
-        const ytl_event* e = ytl_find(&p->tl, id);
-        if (!e || e->kind != YTL_MARK || (e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) continue;
+    for (i = 0; i < n; i++, e++) {
+        if (e->id < v->ev0 || e->id >= v->ev1 || e->kind != YTL_MARK || (e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) continue;
         if (e->code < PL_MARK_FLAG || e->code >= PL_MARK_FLAG + 2 * 4096 || v2_anchor(p) + e->time_ns > t) continue;
         if ((e->code - PL_MARK_FLAG) / 2 < v->def->n_flags) v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
     }
@@ -4032,11 +4070,6 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     v->arm_rs = -1;
     v->arm_wait = -1;
     v->visit_ev0 = -1;
-    {
-        ytl_event dummy;
-        memset(&dummy, 0, sizeof dummy);
-        v->trial_ev0 = ytl_add_n(&p->tl, &dummy, 0);
-    }
     v->n_tw = 0;
     v->tw_free = -1;
     for (i = 0; i < p->n_channels; i++) v->tw_ch[i] = -1;
@@ -4049,7 +4082,12 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     v->last_eval_rel = 0;
     v->events_end_rel = v->resp_bt = 0;
     for (i = 0; i < v->n_states; i++) { v->visits[i] = 0; v->state_onset[i] = -1; v->state_frame[i] = v->state_recf[i] = -1; }
-    for (i = 0; i < p->n_stims; i++) { v->stim_onset[i] = -1; v->stim_frame[i] = v->stim_recf[i] = -1; }
+    for (i = 0; i < p->n_stims; i++) {
+        v->stim_onset[i] = -1;
+        v->stim_frame[i] = v->stim_recf[i] = -1;
+        v->show[i].on_waits = v->show[i].shown = false;
+    }
+    v->n_show = 0;
     v->end_frame = v->end_recf = -1;
     for (i = 0; i < v->def->n_flags; i++) v->flags[i] = false;
     for (i = 0; i < v->n_ctl; i++) v->ctl[i].has_hit = false;
@@ -4885,6 +4923,84 @@ int pl_v2_on_record(pl_player* p, const yscr_record* rec) {
     return v2_srow_flush(p, false);
 }
 
+/* The timeline again on frame f, for what was added since: a state that a
+ * frame's hit started lands on this frame (rule 5), its late flags cleared. */
+static int v2_eval_again(pl_player* p, pl_v2* v, const yscr_frame* f) {
+    int n, k;
+    if (pl_v2_tweens_post(p, f) < 0) return -1;
+    n = ytl_evaluate(&p->tl, &(ytl_frame){ f->onset, f->period, f->index }, p->fired, p->fired_cap);
+    if (n < 0) { pl_fail(p, "ytl_evaluate: %s", ytl_strerror(n)); return -1; }
+    v2_tweens_drawn(p, v, f);
+    for (k = 0; k < n; k++) { p->fired[k].flags = (uint16_t)(p->fired[k].flags & ~YTL_EV_LATE); p->fired[k].residual = 0; }
+    if (pl_on_fired(p, f, n) < 0) return -1;
+    pl_v2_values(p, ytl_values(&p->tl));
+    return 0;
+}
+
+/* Whether the frame just evaluated draws a stimulus: a value form of
+ * `visible` is the graph's. */
+static bool v2_visible(const pl_player* p, int stim) {
+    const pl_v2* v = p->tmpl->v2;
+    int ch = p->stims[stim].ch_visible, at = ch >= 0 ? v->binds[ch].channel : -1;
+    return ch >= 0 && (at < p->n_channels ? ytl_values(&p->tl)[ch] : p->v2s->vals[at]) >= 0.5f;
+}
+
+/* An `on` of a stimulus landed (pl_on_fired()). */
+void pl_v2_landed(pl_player* p, const ytl_event* e, int stim) {
+    pl_v2* v = p->tmpl->v2;
+    struct v2_show* s = &v->show[stim];
+    if (s->shown || (s->on_waits && s->on.frame == e->frame)) return;
+    if (!s->on_waits) v->show_list[v->n_show++] = stim;
+    s->on = *e;
+    s->on_waits = true;
+}
+
+/* After frame f's last evaluate: a stimulus's onset is the first frame that
+ * draws it once an `on` of it has landed. One that lost to a later step
+ * gives none until a frame draws the stimulus. */
+static void v2_shown(pl_player* p, pl_v2* v, const yscr_frame* f) {
+    int i, m = 0;
+    for (i = 0; i < v->n_show; i++) {
+        int stim = v->show_list[i];
+        struct v2_show* s = &v->show[stim];
+        if (!v2_visible(p, stim)) { v->show_list[m++] = stim; continue; }
+        if (s->on.frame != f->index) {
+            s->on.frame = f->index;
+            s->on.onset = f->onset;
+            s->on.residual = f->onset - v2_anchor(p) - s->on.time_ns;
+        }
+        s->on_waits = false;
+        s->shown = true;
+        pl_v2_on_onset(p, &s->on, stim);
+        pl_stim_landed(p, &s->on, p->stims[stim].def);
+    }
+    v->n_show = m;
+}
+
+/* The trial's end, or `after`, waits for the response while a step can still
+ * show its `from` (F34, F35). The last such step landed on this frame and
+ * lost: no window opens, and nothing waits. 1 when that was so. */
+static int v2_from_lost(pl_player* p, pl_v2* v) {
+    int64_t t = v->events_end_rel;
+    const ytl_event* e;
+    int i, n = 0;
+    if (p->from_landed || !(v->end_wait || (v->events_done && !v->after_built)) || v->from_ch < 0 || v->from_stim < 0) return 0;
+    if (v->show[v->from_stim].on_waits && v2_visible(p, v->from_stim)) return 0;
+    e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
+    for (i = 0; i < n; i++) {
+        if (e[i].kind != YTL_ONSET || e[i].target != v->from_ch) continue;
+        if (!(e[i].flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) return 0;
+        if (e[i].time_ns > t) t = e[i].time_ns;
+    }
+    v->from_pending = false;
+    if (v->end_wait) {
+        v->end_wait = false;
+        return v2_end_mark(p, v, v->end_wait_t) < 0 ? -1 : 1;
+    }
+    v->events_end_rel = t;
+    return v2_after(p, v) < 0 ? -1 : 1;
+}
+
 /* After ytl_evaluate(): the graph's frame (3.6), the hits it found (rule 5),
  * the frame rows, and the trial's end after its ysig_frame (3.10). */
 int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
@@ -4926,20 +5042,13 @@ int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
             if (v2_hits(p, v, f) < 0) return -1;
             if (v2_timed(p, v, f) < 0) return -1;
             if (v->cur == cur && v->ev0 == ev0 && v->ev1 == ev1 && (v->cur == V2_END) == endp) break;
-            {
-                /* rule 5: a state a frame's hit started lands on this frame:
-                 * the timeline again (an equal onset fires only what was
-                 * added since), its late flags cleared */
-                int n, k;
-                if (pl_v2_tweens_post(p, f) < 0) return -1;
-                n = ytl_evaluate(&p->tl, &(ytl_frame){ f->onset, f->period, f->index }, p->fired, p->fired_cap);
-                if (n < 0) { pl_fail(p, "ytl_evaluate: %s", ytl_strerror(n)); return -1; }
-                v2_tweens_drawn(p, v, f);
-                for (k = 0; k < n; k++) { p->fired[k].flags = (uint16_t)(p->fired[k].flags & ~YTL_EV_LATE); p->fired[k].residual = 0; }
-                if (pl_on_fired(p, f, n) < 0) return -1;
-                pl_v2_values(p, ytl_values(&p->tl));
-            }
+            if (v2_eval_again(p, v, f) < 0) return -1;
         }
+    }
+    {
+        int lost = v2_from_lost(p, v);
+        if (lost < 0 || (lost && v2_eval_again(p, v, f) < 0)) return -1;
+        v2_shown(p, v, f);
     }
     {
         int rc;

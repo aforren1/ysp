@@ -2736,6 +2736,7 @@ def t_v2_step_order(ctx):
             ("gone_stays", 3.2, [more, gone(wait(3.4), off), c()], "visible", "111000000111"),
             ("gone_x", 3.2, [gone(wait(3.4), setx(2)), c(setx(3))], "x", "111233333333"),
             ("gone_stands", 4.1, [a, {"name": "b", "steps": [wait(4.4), off], "exits": far}, c()], "visible", "000001111111"),
+            ("gone_own", 4.1, [a, {"name": "b", "steps": [wait(4.4), off, wait(4), on], "exits": far}, c()], "visible", "000001111111"),
             ("gone_ties", 4.2, [a, {"name": "b", "steps": [wait(4.4), off], "exits": far}, c()], "visible", "000001111111"),
             # the same, a's step in no table when b's exit is found
             ("gone_pruned", (4.1, 4.18, 0.85), [a, b, {"name": "c", "steps": [wait(1.2), off], "exits": vfar}, dict(c(), name="d")], "visible", "000010111111"),
@@ -2759,6 +2760,71 @@ def t_v2_step_order(ctx):
             # each row is a step's: b's `set` of x, and the ones named here
             n = [e["stimulus"] for e in r.events if e["kind"] == "set"]
             check(n == ["t"] * {"gone_x": 3}.get(nm, int(nm in ("gone", "gone_waits", "gone_stays"))), "step order %s: %d set rows" % (nm, len(n)))
+
+
+def t_v2_from_shown(ctx):
+    # a stimulus's onset, and the window of a response from it, are the first
+    # frame that shows it: an `on` that lands and loses to a later step gives
+    # none, and a `from` that no frame shows holds nothing (F34)
+    P = period_ns(ctx)
+    sec = lambda k: round(k * P / 1e9, 9)
+    wait = lambda k: {"wait_s": sec(k)}
+    ctl = {n: {"control": "region", "of": "hand", "radius": rad, "outside": True} for n, rad in (("far", 5), ("vfar", 20))}
+    stim = {n: {"kind": "shape", "w": 10, "h": 10} for n in ("s", "t", "u")}
+    key = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
+    keys = {"role": "r", "choices": ["left", "right"], "from": "t", "duration_s": sec(60), "key_answer": "left"}
+    on, off, far = {"on": "t"}, {"off": "t"}, [{"on": "far", "to": "c"}]
+    stag = lambda k, op, n="u": {op: [n, "t"], "stagger_s": sec(k)}
+    first = lambda *st: {"name": "a", "steps": [{"on": "s"}, {"on": "u"}] + list(st)}
+    b, c = {"name": "b", "exits": far}, lambda *st: {"name": "c", "steps": list(st)}
+    form = {"set": "t", "props": {"visible": {"when": "vfar", "then": 1, "else": 0}}}
+    # the hand is in far at 4.1 and in vfar at 9; the first frame that shows t
+    # (None: none does); the frame that ends the trial with no response
+    for nm, states, frame, end in (
+            ("never", [first(stag(4.2, "off")), b, c(on, wait(6))], None, 10),
+            ("never_end", [first(stag(4.2, "off")), b, c(on)], None, 5),
+            ("same_frame", [first(stag(4.6, "off")), b, c(on, wait(6))], None, 10),
+            ("one_state", [first(wait(4), on, off, wait(6))], None, 10),
+            # the states are at their end, and wait for a `from` that loses
+            ("waits", [first(stag(5.2, "on")), {"name": "b", "steps": [stag(5.4, "off")]}], None, 5),
+            ("waits_shown", [first(stag(5.2, "on")), {"name": "b", "steps": [stag(5.0, "off")]}], 5, None),
+            ("after", {"events": [{"on": "s"}, stag(5.2, "on"), stag(5.4, "off"), {"until": "far"}], "after": [{"mark": "m"}, wait(2)]}, None, 7),
+            ("later", [first(stag(4.2, "off")), b, c(on, wait(4), on, wait(90))], 8, None),
+            # frame 4 shows the later `off`, which the exit then takes
+            ("back", [first(stag(4.2, "on")), {"name": "b", "steps": [wait(4.4), off], "exits": far}, c(wait(90))], 5, None),
+            ("form", [first(), b, c(on, form, wait(90))], 9, None),
+            ("plain", [first(wait(4), on, wait(5), off, wait(90))], 4, None)):
+        smp = os.path.join(ctx.out, "v2_from_shown.csv")
+        with open(smp, "w", newline="\n") as f:
+            f.write("t_s,role,x,y\n0,hand,0,0\n%.9f,hand,9,0\n%.9f,hand,30,0\n" % (sec(4.1), sec(9)))
+        for rsp in ("key", "move"):
+            t = dict({"controls": dict(ctl), "record": ["t"], "columns": {"at_s": {"time": "t", "from": "s"}}}, **(states if isinstance(states, dict) else {"states": states}))
+            if rsp == "key":
+                t["response"] = keys
+                args, more = ["--rt", "%.9f" % sec(4)], key
+            else:
+                # the hand moves 30 px at 9 (into vfar), and 30 more at 12.5
+                with open(smp, "a", newline="\n") as f:
+                    f.write("%.9f,hand,30,0\n" % sec(12.5))
+                t["controls"]["go"] = {"control": "movement", "of": "hand", "onset": 25, "from": "t"}
+                t["response"] = {"choices": [{"signal": "go"}], "from": "t", "duration_s": sec(60), "response_ends_trial": True}
+                args, more = [], None
+            r = Run(ctx, "v2_from_shown_%s_%s" % (nm, rsp), v2base({"t": t}, [{"name": "l", "trial": "t"}], stimuli=stim, roles={"hand": {"type": "position2d_relative", "units": "display_px"}}, extra=more),
+                    args=["--trace-channels", "tr.csv", "--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp] + args)
+            x = r.trials[0] if r.trials else {}
+            if not check(r.rc == 0 and x, "from shown %s, %s: exit %d %s" % (nm, rsp, r.rc, r.err[-300:])):
+                continue
+            t0 = min(float(e["t_s"]) for e in r.events if e["kind"] == "onset")
+            num = lambda k: round(float(x[k]) * 1e9 / P, 2) if x[k] else None
+            shown = round((float(x["t_onset_s"]) - t0) * 1e9 / P, 2) if x["t_onset_s"] else None
+            check((shown, num("at_s")) == (frame, frame), "from shown %s, %s: t's onset is frame %s, its time column %s, want %s" % (nm, rsp, shown, num("at_s"), frame))
+            if frame is None:
+                check((x["response"], x["rt_s"], x["t_frames"]) == ("", "", "") and num("time_elapsed_s") == end, "from shown %s, %s: no window: %r, rt %s, ends at %s, want %s" % (nm, rsp, x["response"], num("rt_s"), num("time_elapsed_s"), end))
+                if nm == "after":
+                    check([int(e["frame"]) for e in r.events if e["kind"] == "mark"] == [5], "from shown after: `after` starts when t has lost: %s" % [(e["kind"], e["frame"]) for e in r.events])
+            else:
+                want = 4 if rsp == "key" else round((9 if frame < 9 else 12.5) - frame, 2)
+                check((x["response"], num("rt_s")) == ({"key": "left", "move": "go"}[rsp], want), "from shown %s, %s: %r, rt %s frames, want %s" % (nm, rsp, x["response"], num("rt_s"), want))
 
 
 def t_v2_after_steps_end(ctx):
@@ -2948,6 +3014,9 @@ def t_v2_state_sounds(ctx):
                                               "response": dict(resp, **{"from": "beep", "duration_s": 0.5})}, args=go + ["--participant", "silent"], roles=hand, extra=key)
         check(rows == [] and [x["outcome"] for x in r.trials] == ["done_b"] and abs(float(r.trials[0]["time_elapsed_s"]) - 1.2) < 0.02,
               "sounds from_never_%s: %s" % (nm, [(x["outcome"], x["time_elapsed_s"]) for x in r.trials]))
+    # nor for one in a step that a backward at_s puts after the steps' end
+    r, rows, _ = one("from_back", {"states": [{"name": "a", "steps": [{"on": "s"}, {"at_s": 0.3}, {"on": "beep"}, {"at_s": 0.1}]}], "response": dict(resp, **{"from": "beep"})}, args=["--participant", "silent"], extra=key)
+    check(rows == [] and r.trials and abs(float(r.trials[0]["time_elapsed_s"]) - 0.1) < 0.02, "sounds from_back: %s %s" % (rows, [x["time_elapsed_s"] for x in r.trials]))
     # due just after a timed exit: not queued at all, so nothing is cut off
     # (at 500 Hz: at 60 Hz a cancel always comes before the sound's time)
     for d_ms in (0, 1, 3, 6, 15):
@@ -4401,7 +4470,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

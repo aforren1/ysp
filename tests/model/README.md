@@ -112,7 +112,8 @@ Options:
 The harness compares, per trial: the state rows of `events.csv` (text,
 frame, `t_s`, `end_s`, code), the landing rows (`onset`, `offset`, `mark`,
 `set`: kind, name, frame), the frames where a stimulus's `visible` or `x`
-changes and the value (`--trace-channels`), and `time_elapsed_s`,
+changes and the value (`--trace-channels`), each stimulus's
+`<name>_onset_s`, and `time_elapsed_s`,
 `outcome`, `response`, `rt_s` and the flags of `trials.csv`.
 
 ## Not covered

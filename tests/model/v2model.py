@@ -498,8 +498,11 @@ class Trial:
         self.visits = {}
         self.done = None          # (time, frame) the states or events ended
         self.end_frame = None
+        self.on = set()           # the stimuli whose `on` has landed
+        self.onsets = {}          # stimulus -> the first frame that shows it
+        self.from_t = None        # the time of `from`'s latest landed `on`
         # response
-        self.L = None             # the `from` landing frame
+        self.L = None             # the frame that first shows `from`
         self.press = None         # (t, name, rt) scheduled
         self.pi = 0               # the next scripted press
         self.n_valid = 0          # responses so far
@@ -765,6 +768,8 @@ class Run:
             self.arm_holds(k)
             self.evaluate(k)
         self.end_check(k)
+        if tr.end_frame is None or tr.end_frame == k:
+            self.shown(k)
 
     def arm_holds(self, k):
         """A hold that an arm of this frame starts (its test true at the
@@ -942,7 +947,7 @@ class Run:
         tr, r = self.tr, self.tpl.response
         if r is None or tr.resp_end is not None:
             return False
-        if tr.L is not None:
+        if tr.L is not None or r.frm in tr.on and self.visible(r.frm):
             return True
         return any(ev.kind == "on" and ev.name == r.frm and not ev.removed and not ev.landed
                    for ev in self.pend)
@@ -977,15 +982,11 @@ class Run:
                     for ch, val in self.drives(ev):
                         tr.steps.setdefault(ch, []).append([(ev.t, 1, 0, ev.seq), val, ev])
                         tr.moved.add(ch)
-            r = self.tpl.response
-            if ev.kind == "on" and r is not None and ev.name == r.frm and tr.L is None:
-                tr.L = k
-                rows = self.script.get(tr.index)
-                if rows:
-                    # player.md: several rows of one trial are several
-                    # presses in time order, each rt from the same onset.
-                    tr.press = [(onset(k) + ns_of(rt_s), name, ns_of(rt_s), ns_of(hold_s))
-                                for (name, rt_s, hold_s) in rows]
+            if ev.kind == "on":
+                tr.on.add(ev.name)
+                r = self.tpl.response
+                if r is not None and ev.name == r.frm:
+                    tr.from_t = ev.t
         self.pend = [e for e in self.pend if not (e.landed or e.removed)]
         for ch in sorted(tr.moved):
             lst = tr.steps[ch]
@@ -1003,6 +1004,29 @@ class Run:
         tr.moved.clear()
 
     # ------------------------------------------------------------ states
+    def visible(self, name):
+        s = self.tr.shows.get((name, "visible"))
+        return bool(s and s[-1][1])
+
+    def shown(self, k):
+        """After the frame's last evaluate: a stimulus's onset is the first
+        frame that shows it once an `on` of it has landed; one that lost to a
+        later step (rule 7) shows nothing, and a response's window opens at
+        its `from`'s onset."""
+        tr, r = self.tr, self.tpl.response
+        for name in tr.on:
+            if name not in tr.onsets and self.visible(name):
+                tr.onsets[name] = k
+        if r is None or tr.L is not None or tr.onsets.get(r.frm) != k:
+            return
+        tr.L = k
+        rows = self.script.get(tr.index)
+        if rows:
+            # player.md: several rows of one trial are several presses in time
+            # order, each rt from the same onset.
+            tr.press = [(onset(k) + ns_of(rt_s), name, ns_of(rt_s), ns_of(hold_s))
+                        for (name, rt_s, hold_s) in rows]
+
     def visit_timed(self, v):
         """The visit's timed candidates: after_s from the entry frame's onset
         (D20 rule 2), an until's timeout from the wait's entry frame, the
@@ -1498,12 +1522,17 @@ class Run:
         # Events template (2.5): `after` starts at max(end, events end): end
         # is the response's end (the base time of the frame that took it,
         # ytl_base_time() at its onset), or 0 with no response.
-        if self.window_open():
+        # `after` is built once, so a `from` that only `after` shows holds nothing.
+        if getattr(tr, "after_built", None) is None and self.window_open():
             return
         if getattr(tr, "after_built", None) is None:
             start = tr.done[0]
             if r is not None and tr.resp_end is not None and tr.resp_seen is not None:
                 start = max(start, onset(tr.resp_seen))
+            elif r is not None and tr.L is None and tr.from_t is not None:
+                # the last `on` of `from` lost: until then a step could still
+                # open the window
+                start = max(start, tr.from_t)
             evs, end = self.build(tr, tpl.after, start, k, -1)
             self.pend.extend(evs)
             tr.after_built = (start, end, k)
@@ -1560,6 +1589,7 @@ def simulate(defn, script=None, samples=None):
             "lands": [{"kind": kd, "name": nm, "frame": f, "t_s": fmt(onset(f))} for (kd, nm, f) in tr.lands],
             "shows": {"%s.%s" % ch: s for ch, s in sorted(tr.shows.items())},
             "outcome": run.outcome_of(tr),
+            "onsets": {n: k for n, k in sorted(tr.onsets.items())},
             "response": tr.resp_valid[0] if tr.resp_valid else "",
             "rt_s": fmt(tr.resp_valid[1]) if tr.resp_valid else "",
             "flags": {f: (1 if run.flag_at(tr, f) else 0) for f in run.tpl.flags},
