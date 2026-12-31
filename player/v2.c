@@ -1672,10 +1672,14 @@ static int64_t v2_horizon_all(const pl_player* p) {
     return g;
 }
 
-/* What a drain hands out: up to G when the template waits; else all
- * (every bound 0: nothing waits) */
+/* What a drain hands out: up to G when the template waits; else up to the
+ * graph's input time. A hit can be later than that: the lead rule takes a
+ * timed exit up to half a frame early, and its disarm makes an arm that
+ * waited for input (an until's, its state's steps ended in that half frame)
+ * on the held value. The next poll's reports can void it, so it stays in
+ * sig.h's queue until they are in. */
 static int64_t v2_drain_to(const pl_player* p, const pl_v2* v) {
-    return v->late ? v2_horizon(p, v) : INT64_MAX;
+    return v->late ? v2_horizon(p, v) : v->g.t_cover;
 }
 
 /* A hit of an arm made before a take, or a derived
@@ -3608,6 +3612,7 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
     int64_t g_to = v2_drain_to(p, v);
     for (;;) {
         int64_t tmax = INT64_MIN;
+        bool armed = false;
         n = ysig_detected_to(&v->g, h, V2_HITQ, g_to);
         v->dr_n++;
         v->dr_g = v2_horizon(p, v);
@@ -3666,6 +3671,25 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
             const v2_exit* best = NULL;
             int64_t bt = INT64_MAX;
             if (v->cur < 0) break;
+            if (armed) {
+                /* rule 4: a change of this batch armed the new part's
+                 * controls at its time, and their hits (one met at its arm,
+                 * or by input that is in) are queued after this batch.
+                 * They compete with its later hits, the timed exits and the
+                 * response (seed 89320 of the model's harness) */
+                int m = 0;
+                armed = false;
+                for (i = 0; i < n; i++)
+                    if (h[i].node >= 0) { h[m] = h[i]; hg[m++] = hg[i]; }
+                n = from = m;
+                m = ysig_detected_to(&v->g, h + n, V2_HITQ - n, g_to);
+                v->dr_n++;
+                v->dr_g = v2_horizon(p, v);
+                if (m > 0) {
+                    n += m;
+                    goto more;
+                }
+            }
             r = &v->rs[v->cur];
             for (k = 0; k < r->n_exits; k++) {
                 const v2_exit* x = &r->exits[k];
@@ -3693,34 +3717,23 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
                 if (rc < 0) return -1;
                 if (rc) {
                     for (i = 0; i < n; i++) if (h[i].t <= v->entry_t) h[i].node = -1;
+                    armed = true;
                     continue;
                 }
             }
             if (v->steps_pending && v->steps_end <= tmax && v->steps_end < bt) {
                 if (v2_steps_end(p, v, f) < 0) return -1;
+                armed = true;
                 continue;
             }
             if (!best) break;
-            if (best->kind == X_RESPONSE && n < V2_HITQ) {
-                /* rule 4 at the response's time: an exit taken in this
-                 * batch armed the new state's controls at its entry, and
-                 * one met at its arm (a region the hand is in) has a hit
-                 * at the entry, queued after this batch. It competes with
-                 * the response: at one time the list order decides
-                 * (format 3.11 rule 4; seed 89320 of the model's harness) */
-                int m = ysig_detected_to(&v->g, h + n, V2_HITQ - n, g_to);
-                if (m > 0) {
-                    from = n;
-                    n += m;
-                    goto more;
-                }
-            }
             if (best->kind == X_RESPONSE) {
                 v->resp_taken = true;
                 if (v2_take_resp(p, v, best, bt, f, v->resp_tie_responded) < 0) return -1;
             } else if (v2_take(p, v, best, bt, f, true) < 0) return -1;
             /* the new state's hits are from its entry on: consumed ones go */
             for (i = 0; i < n; i++) if (h[i].t <= bt) h[i].node = -1;
+            armed = true;
         }
     }
     return 0;

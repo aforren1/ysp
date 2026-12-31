@@ -2601,6 +2601,81 @@ def t_v2_last_change(ctx):
         one("first_" + nm, 0, st, ops, k0=0)
 
 
+def t_v2_exit_order(ctx):
+    # rule 4: the earliest pending time wins. An until arms when the steps
+    # before it end (rule 9), so one met there, or by input that is in,
+    # comes before a later exit of its state. And the lead rule takes a
+    # timed exit up to half a frame before its time: an until that waits
+    # for input up to its arm is no hit yet then, and gives none that the
+    # next poll's reports void (it stopped the session)
+    P = period_ns(ctx)
+    sec = lambda k: round(k * P / 1e9, 9)
+    wait = lambda k: {"wait_s": sec(k)}
+    ctl = {n: {"control": "region", "of": "hand", "radius": rad, "outside": True} for n, rad in (("far", 5), ("vfar", 20))}
+    after = [wait(0), {"set": "s", "props": {"y": 62}}, {"mark": "m"}, {"flag": "f", "value": True}, wait(3)]
+    on, last = [{"on": "s"}], {"name": "w", "exits": [{"after_s": sec(5), "to": "end"}]}
+    n = 0
+
+    def one(states, hand, late=0):
+        nonlocal n
+        n += 1
+        smp = os.path.join(ctx.out, "v2_order.csv")
+        # in counts: a report's place less the one before it
+        with open(smp, "w", newline="\n") as f:
+            f.write("t_s,role,x,y\n")
+            at = 0
+            for t, x in hand:
+                f.write("%.9f,hand,%g,0\n" % (sec(t), x - at))
+                at = x
+        r = Run(ctx, "v2_order_%d" % n, v2base({"t": {"controls": ctl, "flags": ["f"], "states": states + [last]}}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d_relative", "units": "display_px"}}),
+                args=["--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp] + (["--test-sample-late", "hand=%.9f" % sec(late)] if late else []))
+        rows = [(e["text"], round((float(e["end_s"]) - float(r.events[0]["t_s"])) * 1e9 / P, 2), int(e["code"])) for e in r.events if e["kind"] == "state"]
+        return r, rows, [e["text"] for e in r.events if e["kind"] == "mark"], [e for e in r.events if e["kind"] == "set"]
+    # the until is met at its arm (1.7) or by a report in the same poll; the
+    # state's own exit comes at V
+    for arm, V, hand, met in ((1.7, 1.8, [(0, 9), (1.8, 30)], 1), (1.7, 1.75, [(0, 9), (1.75, 30)], 1), (1.7, 1.7, [(0, 9), (1.7, 30)], 0),
+                              (1.7, 1.6, [(0, 9), (1.6, 30)], 0), (1.7, 1.9, [(0, 0), (1.8, 9), (1.9, 30)], 1), (1.7, 1.9, [(0, 0), (1.9, 30)], 0)):
+        for late in (0, 0.7, 3.2):
+            steps = on + [wait(arm), {"until": "far"}] + after
+            r, rows, marks, sets = one([{"name": "a", "steps": steps, "exits": [{"on": "vfar", "to": "w"}]}], hand, late)
+            nm = "exit order, until at %g, exit at %g, %g frames late" % (arm, V, late)
+            check(r.rc == 0 and rows[:1] == [("a", V, 0)], "%s: %s %s" % (nm, r.err[-300:] if r.rc else "", rows))
+            check((marks, len(sets), r.trials[0]["f"] if r.trials else "") == (["m"] * met, met, str(met)), "%s: the steps after it: %s %d" % (nm, marks, len(sets)))
+    # two untils in a row, the second met at the first's time
+    r, rows, marks, _ = one([{"name": "a", "steps": on + [{"until": "far"}, {"mark": "1"}, {"until": "far"}, {"mark": "2"}, wait(9)], "exits": [{"on": "vfar", "to": "w"}]}], [(0, 0), (3.2, 9), (3.4, 30)])
+    check(r.rc == 0 and marks == ["1", "2"] and rows[:1] == [("a", 3.4, 0)], "exit order, two untils: %s %s %s" % (r.err[-300:], marks, rows))
+    # more of them than one drain holds
+    few, ctl = ctl, dict(ctl, **{"r%d" % k: ctl["far"] for k in range(70)})
+    r, rows, marks, _ = one([{"name": "a", "steps": on + [wait(1.7)] + [{"until": "r%d" % k} for k in range(70)] + [{"mark": "m"}, wait(9)], "exits": [{"on": "vfar", "to": "w"}]}], [(0, 9), (1.8, 30)])
+    check(r.rc == 0 and marks == ["m"] and rows[:1] == [("a", 1.8, 0)], "exit order, 70 untils: %s %s %s" % (r.err[-300:] if r.rc else "", marks, rows))
+    ctl = few
+    # a response's end that waited for late input, before a hit: the state it
+    # leads to is left as it starts, so its steps before the hit never land
+    key = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
+    smp = os.path.join(ctx.out, "v2_order_rsp.csv")
+    write_samples(smp, [(0.0, "hand", 9, 0), (round(sec(12.8), 6), "hand", 30, 0)])
+    t = {"controls": ctl, "flags": ["f"],
+         "states": [{"name": "a", "steps": on, "exits": [{"on": "response", "to": "b"}, {"on": "vfar", "to": "w"}]},
+                    {"name": "b", "steps": [wait(0.1), {"flag": "f", "value": True}, wait(0.1), {"until": "vfar"}], "exits": [{"on": "far", "to": "w"}]}, last],
+         "response": {"role": "r", "choices": ["left", "right"], "from": "s", "duration_s": 1, "response_ends_trial": False, "max_responses": 1}}
+    r = Run(ctx, "v2_order_rsp", v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d_relative", "units": "display_px"}}, extra=key),
+            args=["--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp, "--test-sample-late", "hand=%.9f" % sec(1.1), "--rt", "%.9f" % sec(12.3)])
+    got = [(e["text"], int(e["code"])) for e in r.events if e["kind"] == "state"]
+    check(r.rc == 0 and got == [("a", 0), ("b", 0), ("w", 0)] and r.trials[0]["f"] == "0", "exit order, a response, then a state left at once: %s %s %s" % (r.err[-300:] if r.rc else "", got, r.trials[:1] and r.trials[0]["f"]))
+    # the steps end in the half frame before the exit's time, so the lead rule
+    # takes both on one frame, before the poll that tells where the hand was
+    for off in (7.05, 7.2, 7.25, 7.35, 99):
+        for late in (0, 0.3, 3):
+            q = {"name": "q", "steps": on + [wait(4.3), {"until": "vfar"}, {"mark": "m"}], "exits": [{"after_s": sec(4.49), "to": "w"}]}
+            r, rows, marks, _ = one([{"name": "a", "steps": on + [wait(3)]}, q], [(0, 30), (off, 0)], late)
+            # with late input nothing is taken before the input is in, so the
+            # until is a hit when the hand was still there
+            met = 1 if late and off > 7.3 else 0
+            # after_s counts from the entry frame, which is later then
+            check(r.rc == 0 and rows[:2] == [("a", 3, -1), ("q", 7.49 + math.ceil(late), 0)] and marks == ["m"] * met,
+                  "exit order, the hand leaves at %g, %g frames late: exit %d %s %s %s" % (off, late, r.rc, r.err[-300:] if r.rc else "", rows, marks))
+
+
 def t_v2_then_form(ctx):
     # 3.10: a constant step on a property that a form drives clears the form
     # at the step's time, a `then` as a `to`
@@ -4164,7 +4239,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_then_form, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
