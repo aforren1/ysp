@@ -672,7 +672,7 @@ differ:
 
 | Item | Real run | `--sim` |
 |---|---|---|
-| `events.csv` `onset`, `offset` and `set` rows | The timeline's landing: `t_s` the planned onset of the landing frame, `residual_s` the landing's residual. Not the flip record: the measured onset of a stimulus is its `<name>_onset_s` in `trials.csv`, and `rt_s` counts from that (`onset_src` 1). Under GLX_OML the flip record's onset is a whole microsecond and the landing is the vsync model's, so the two differ by about 1 us on the Linux desktop (`real_test.py devices_resp`: -0.84 to +1.16 us) | The same rows |
+| `events.csv` `onset`, `offset` and `set` rows | One for each step that lands, also for one that lost to a later step and changed nothing on the screen: what a stimulus showed is in its onset and frame-count columns of `trials.csv`. The timeline's landing: `t_s` the planned onset of the landing frame, `residual_s` the landing's residual. Not the flip record: the measured onset of a stimulus is its `<name>_onset_s` in `trials.csv`, and `rt_s` counts from that (`onset_src` 1). Under GLX_OML the flip record's onset is a whole microsecond and the landing is the vsync model's, so the two differ by about 1 us on the Linux desktop (`real_test.py devices_resp`: -0.84 to +1.16 us) | The same rows |
 | `events.csv` `sound` rows | One row for each sound that played, from the device's record (ysp/audio.h's `yau_onset`): `t_s` its onset, `planned_s` the time its step was due, `residual_s` `t_s` minus `planned_s`, `tier`, and `flags` the `YAU_ONSET_*` bits known at the onset (2: late), so an underrun or a clip later in the sound is not in them. Two onsets of one sound at one time are one play, unless the second comes after the first's row is written (a state that a hold or late input starts in the past): it then plays again, late. An empty `t_s`: the session ended before the record came. `flags` 8 with no `onset` row: the sound had started when its step was taken away, and was cut off. The step's landing is the `onset` row. A sound at the start of a state cannot be queued ahead of its time, so on a real device it is late by the device's queue | The null device on the virtual clock |
 | `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's onset (a code at a flip: its vblank plus the display's onset offset), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row: `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip, so `t_s` minus `deadline_s` is about minus the display's onset offset), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row: from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
 | `events.csv` rows with `kind` `eye_state`, `eye_gap`, `eye_ident`, `eye_record`, `eye_command`, `eye_file`, `eye_data_gap`, `eye_drop`, `eye_text` | An eye tracker's log ([The tracker's log](#the-trackers-log)) | None |
@@ -1405,9 +1405,21 @@ same pass, so a chain of states runs at one frame.
   `events.csv`; `ytl_remove()` takes the ones that have not fired. The
   landed ones win over no step at the exit's time or later, of the next
   state or of an earlier state's stagger; what they show stays until such
-  a step (`v2_steps_undo()`). The lead rule makes the same case with
+  a step (`v2_prune_exit()`, `v2_gone_back()`). The lead rule makes the same case with
   input on time: a step lands up to half a frame before its time, and the
   next frame finds a hit between the two.
+- **A stimulus's onset**: the first frame that draws it once an `on` of it
+  has landed. An `on` can land and lose to a later step (3.11 rule 7), and
+  a value form of `visible` can hide the stimulus, so `v2_shown()` looks
+  after the frame's last evaluate and its `ysig_frame()`, before the
+  frame's trace rows and the trial's end. The onset is that frame's.
+  `<stimulus>_onset_s`, a `time` column, the window of a response from the
+  stimulus and a movement's arm at it all start there. A stimulus that no
+  frame draws has no onset, and as a response's `from` it opens no window:
+  a trial's end or an `after` that waited for it goes on, on the frame
+  where its last `on` loses (`v2_from_lost()`). `<stimulus>_offset_s` is
+  from the last `off` that landed, and `<stimulus>_frames` does not see a
+  value form. A sound's onset is each landing's.
 - **The trial's end**: the exit to `end` is taken when `G` reaches its
   time. The flush and the next trial's reset are barriers: sig.h drops a
   report stamped before a barrier that arrives after it (`late_barrier`;
@@ -1805,8 +1817,9 @@ open.
 | A state's tweens in the timeline: posted with the state's table; the same, and a tween that no frame has reached posted again at the state's end after a jump that is due; or kept in a list per channel and each posted for the frame that starts it | The Linux desktop, `--sim`, 2026-12-31: 32,000 generated trials (8,000 at each of 60 and 500 Hz, and 8,000 more at each with input 20 ms and 5 ms late), one property, each frame's value compared with one computed from the format's rules. The trials have two to six states with jumps, tweens, `delay_s`, `wait_s`, a backward `at_s`, three eases and an `until` met as it arms (input on time only), left at a steps' end, at once, by a timer or by a hit. With the table: 5,154 trials differ. Posted again: 1,553. A list: 1, which is the limit with late input above. Not generated: an `until` that a later hit ends, an `until` with late input, a response's exit, `max_visits`, a cycle, a value form, two controls in one state and an events template (`t_v2_last_change` has the events template and a `max_visits` cycle) | A list. The timeline replaces a waiting tween that no onset has reached, so with the table the next state's table removes a change that no frame has drawn. Posted again, a tween that waits for its `delay_s` still goes, and a step that never starts still stops the property. ysp/timeline.h does not change: that a second tween replaces one not started is its rule, and it cannot know that a frame is about to come |
 
 | Which hits a template with no late role takes: every one that sig.h has queued, or those up to the graph's input time | The Linux desktop, `--sim` at 60 and 500 Hz, input on time, 2026-12-31: generated sessions with parts and exits a fraction of a frame apart. Every one: the guard (`late_hits_voided`) stopped 11 of 5,000 at 60 Hz and 12 of 4,998 at 500 Hz. Up to the input time: 0 of 6,000 and 0 of 5,998, the same sessions among them | Up to the input time |
-| The timeline calls for a frame's tweens: one `ytl_run()` for each block of a property's tweens, or one for each pass over the channels | [Frame work of the version 2 examples](#frame-work-of-the-version-2-examples): 80 tweens a visit, 310 against 36 us (p50); 200, 1,680 against 125 us | One a pass. Each call reads the whole key arena, and the check that one failed op posts nothing covers the whole pass |
-| The order of steps on a channel past a prune: an event on each channel that never lands, so the timeline keeps the time of the last; or the last one noted at the prune and put back before an older step | The Linux desktop, `--sim` at 60 Hz, 2026-12-31, 1,200 visits a trial with 200 `on`, `off` and `set` events each, p50: 73 us and 61 us; with neither (and the wrong order), 59 us | Noted and put back. Every event is inserted before the ones that never land, which moves them |
+| The timeline calls for a frame's tweens: one `ytl_run()` for each block of a property's tweens, or one for each pass over the channels | [Frame work of the version 2 examples](#frame-work-of-the-version-2-examples): 80 tweens a visit, 310 against 37 us (p50); 200, 1,680 against 126 us | One a pass. Each call reads the whole key arena, and the check that one failed op posts nothing covers the whole pass |
+| The order of steps on a channel past a prune: an event on each channel that never lands, so the timeline keeps the time of the last; or the last one noted at the prune and put back before an older step | The Linux desktop, `--sim` at 60 Hz, 2026-12-31, 1,200 visits a trial with 200 `on`, `off` and `set` events each, p50: 73 us and 53 us | Noted and put back. Every event is inserted before the ones that never land, which moves them |
+| The steps that a visit's exit, found later, took: out of the timeline one at a time, or in the pass that prunes at the exit | The Linux desktop, `--sim` at 500 Hz, 2026-12-31, p99 of the frame work, which is the exit's frame. 240 landed steps: 1.33 ms and 0.06 ms. A state of 20 `until` parts with 200 steps each: 2.14 ms and 0.06 ms | In the pass. Only a channel where another event waits takes them one at a time: it keeps the time of its last event past a prune |
 
 ### Decisions: which device a role used
 
@@ -2111,9 +2124,9 @@ each (`--measure`), in us:
 
 | Tweens that start in a visit | 0.1 s each, stopped by the visit's exit: p50 | p99 | 10 ms each: p50 | p99 |
 |---|---|---|---|---|
-| 10 | 4.3 | 6.6 | 4.9 | 8.4 to 8.5 |
-| 80 | 36.3 to 36.4 | 51.2 | 41.8 to 42.0 | 67.0 to 67.3 |
-| 200 | 125 to 126 | 160 to 161 | 140 to 141 | 215 to 217 |
+| 10 | 4.4 | 6.7 | 5.0 | 8.6 |
+| 80 | 37.4 to 37.6 | 52.3 to 52.5 | 42.6 to 43.0 | 67.9 to 68.2 |
+| 200 | 126 to 127 | 162 | 140 to 142 | 217 |
 
 Each frame's post reads the timeline's whole key arena once, and its
 checks compare each tween with the ones before it, so the time grows

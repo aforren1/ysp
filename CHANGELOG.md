@@ -8,10 +8,10 @@ version, and what changed for a caller. Newest first. Entries before
 ## 2026-12-31: player 0.27.0
 
 - Breaking: a staggered `on` or `off` past its state's steps lands; only an exit
-  of its state cancels it. On a property the step with the latest time wins. An
-  `until` met at its arm goes before a later exit and stops no session; met as
-  a timed exit ends the trial, it can have no `time` value. A `then` clears a
-  value form as it starts. A step that a backward `at_s` puts late is dropped.
+  of its state cancels it. On a property the step with the latest time wins; an
+  onset, and a response's window, is the first frame that shows the stimulus. An
+  `until` met at its arm goes before a later exit; met at the instant that its
+  state is left, it can have no `time`. A `then` clears a value form as it starts.
 
 ## 2026-12-31: player 0.26.2
 
