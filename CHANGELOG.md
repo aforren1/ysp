@@ -7,10 +7,11 @@ version, and what changed for a caller. Newest first. Entries before
 
 ## 2026-12-31: player 0.26.2
 
-- Format version 2: a jump or tween at a state's end, or just before an
-  exit, is no longer lost when a later state tweens the property.
-- Format version 2: a `to` or `then` that has not started by its state's
-  exit, or that a backward `at_s` puts after the steps' end, has no effect.
+- Format version 2, tweens: a change at a state's end or just before an exit
+  is no longer lost. One that has not started by its state's exit has no
+  effect. An exit stops only the tweens of the state that it leaves, so an
+  earlier state's tween runs on. A `to` whose `delay_s` ends after its
+  state's steps still runs.
 
 ## 2026-12-29: player 0.26.1
 
