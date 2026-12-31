@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.26.1"
+#define PL_VERSION_STRING "0.26.2"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -1038,6 +1038,8 @@ int  pl_v2_events_response(pl_player* p, int64_t bt);
 void pl_v2_record_times(pl_player* p, pl_row* r, const yscr_record* rec);
 int  pl_v2_finish(pl_player* p);
 int  pl_v2_frame_timed(pl_player* p, const yscr_frame* f);
+int  pl_v2_tweens_take(pl_player* p, ytl_op* ops, int n);
+int  pl_v2_tweens_post(pl_player* p, const yscr_frame* f);
 int64_t pl_v2_steps_limit(pl_player* p);
 void pl_sounds_end(pl_player* p);
 int  pl_window_check(pl_player* p, const yexp_template* d, int64_t dur, int64_t minrt);

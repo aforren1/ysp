@@ -925,6 +925,8 @@ static int pl_build_after(pl_player* p, int64_t start) {
     ops[n].op = YTL_OP_MARK;
     ops[n].code = PL_MARK_END;
     n++;
+    n = pl_v2_tweens_take(p, ops, n);
+    if (n < 0) return -1;
     p->q = ytl_seq_on(&p->tl, PL_BASE_TRIAL);
     r = ytl_run(&p->q, ops, n);
     if (r != 0 || p->q.err) { pl_fail(p, "template '%s': the 'after' table: %s (op %d)", d->name, ytl_strerror(r ? r : p->q.err), p->q.err_call); return -1; }
@@ -2772,6 +2774,7 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     if (p->in_trial && p->audio_open && (pl_sounds(p, f) < 0 || pl_from_sound(p) < 0)) return -1;
     n = 0;
     if (p->in_trial) {   /* false only on a frame where the walk yielded */
+        if (p->tmpl->v2 && pl_v2_tweens_post(p, f) < 0) return -1;
         {
             YRT_ZONE(ze, "pl.evaluate");
             n = ytl_evaluate(&p->tl, &(ytl_frame){ f->onset, f->period, f->index }, p->fired, p->fired_cap);

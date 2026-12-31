@@ -5,6 +5,14 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-31: player 0.26.2
+
+- Format version 2, tweens: a change at a state's end or just before an exit
+  is no longer lost. One that has not started by its state's exit has no
+  effect. An exit stops only the tweens of the state that it leaves, so an
+  earlier state's tween runs on. A `to` whose `delay_s` ends after its
+  state's steps still runs.
+
 ## 2026-12-29: player 0.26.1
 
 - An exit stops a state's tween until a later state's tween of that
