@@ -5,6 +5,19 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-31: player 0.27.0
+
+- Breaking for a definition with such a step: an `on` or `off` that a
+  `stagger_s` puts after its state's steps have ended lands, as a tween
+  with a `delay_s` does. Only an exit of its state cancels it.
+- An `until` met when the steps before it end is taken before a later exit
+  of its state: its steps were lost. One whose arm the lead rule put ahead
+  of the input no longer stops the session ("hits voided").
+- A `then` clears a value form of its property at its own time, not at its
+  end. With late input, a step that a backward `at_s` puts after the steps'
+  end no longer lands.
+- Many tweens in a frame cost less: 80 a frame, 37 us, from 310 us.
+
 ## 2026-12-31: player 0.26.2
 
 - Format version 2, tweens: a change at a state's end or just before an exit
