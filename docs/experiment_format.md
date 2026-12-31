@@ -2171,6 +2171,22 @@ D20's rules 1 to 12 hold as written, with the user's amendment of rule 5
    after the end, which only a backward `at_s` makes, never lands. A
    state with exits has no steps' end after its last `until` (rule 10),
    so there such a step lands.
+
+   Readings of the player, which the user has not decided, on two states'
+   steps on one property:
+   - `on`, `off`, `set` and the value forms: the change with the latest
+     time wins, at one time the later state's, whichever lands first. For
+     example, a stagger shows t at 0.070 s, and a hit at 0.068 s that the
+     next frame finds starts a state with `{"off": "t"}`: t stays on. A
+     step that landed before an earlier exit of its state was found (rule
+     8) wins over no step at the exit's time or later.
+   - `to` and `then`: the tween that has started and whose state came
+     last drives the property. So a tween that waits for its `delay_s` is
+     lost when a later state's tween of that property starts before it,
+     though no exit cancels it. For example, `{"to": "s", "props": {"x":
+     50}, "delay_s": 0.13}`, then in the next state a jump of x to 20 at
+     0.03 s: x stays at 20. A `stagger_s` differs: an onset at 0.13 s
+     lands after the next state's `off` at 0.03 s.
 8. **Leaving a state while its steps run.** Taking an exit removes the
    state's events that have not fired: the player keeps their ids and
    calls `ytl_remove()` on each. It does not call `ytl_seq_cancel()`,

@@ -7,16 +7,11 @@ version, and what changed for a caller. Newest first. Entries before
 
 ## 2026-12-31: player 0.27.0
 
-- Breaking for a definition with such a step: an `on` or `off` that a
-  `stagger_s` puts after its state's steps have ended lands, as a tween
-  with a `delay_s` does. Only an exit of its state cancels it.
-- An `until` met when the steps before it end is taken before a later exit
-  of its state: its steps were lost. One whose arm the lead rule put ahead
-  of the input no longer stops the session ("hits voided").
-- A `then` clears a value form of its property at its own time, not at its
-  end. With late input, a step that a backward `at_s` puts after the steps'
-  end no longer lands.
-- Many tweens in a frame cost less: 80 a frame, 37 us, from 310 us.
+- Breaking: a staggered `on` or `off` past its state's steps lands; only an exit
+  of its state cancels it. On a property the step with the latest time wins. An
+  `until` met at its arm goes before a later exit and stops no session; met as
+  a timed exit ends the trial, it can have no `time` value. A `then` clears a
+  value form as it starts. A step that a backward `at_s` puts late is dropped.
 
 ## 2026-12-31: player 0.26.2
 
