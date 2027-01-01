@@ -4350,6 +4350,132 @@ def t_v2_move_state_end_late(ctx):
                           "move state end %s, %g s, %g s before it, %d ms late: exit %d %s %s" % (nm, end, before, late, r.rc, (x.get("response"), x.get("rt_s")), st))
 
 
+def v2_move_run(ctx, name, controls, states, resp, rows, late, want, roles=("hand",), args=(), cols=None, reps=1):
+    """A trial with a movement, its samples (t, role, x). want: the states' names and the times they end (None: any), the
+    response's time from the trial's start (None: none), and the outcome (None: any)."""
+    smp = os.path.join(ctx.out, name + ".csv")
+    write_samples(smp, [(t, r, x, 0) for t, r, x in rows])
+    t = {"controls": controls, "states": states, "response": resp, "record": ["t"]}
+    if cols:
+        t["columns"] = cols
+    r = Run(ctx, name, v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps %d" % reps]}], roles={k: {"type": "position2d", "units": "display_px"} for k in roles}),
+            args=["--samples", smp, "--max-seconds", "10"] + sum((["--test-sample-late", "%s=%.9f" % (k, late / 1000)] for k in roles if late), []) + list(args))
+    x = r.trials[0] if r.rc == 0 and r.trials else {}
+    st = [e for e in r.events if e["kind"] == "state" and e["trial_index"] == "0"] if x else []
+    t0 = float(st[0]["t_s"]) if st else 0.0
+    got = ([(e["text"], float(e["end_s"]) - t0) for e in st], float(x["t_onset_s"]) + float(x["rt_s"]) - t0 if x.get("rt_s") else None, x.get("outcome"))
+    ok = bool(st) and [n for n, _ in got[0]] == [n for n, _ in want[0]] and all(w is None or abs(g - w) < 3e-6 for (_, g), (_, w) in zip(got[0], want[0])) and \
+        (got[1] is None) == (want[1] is None) and (want[1] is None or abs(got[1] - want[1]) < 3e-6) and (want[2] is None or got[2] == want[2])
+    check(ok, "%s, %d ms late: exit %d %s, want %s %s" % (name, late, r.rc, got, want, r.err[-200:] if r.rc else ""))
+    return r
+
+
+def t_v2_move_order(ctx):
+    # rule 4 for a movement: of its exit, a region's and an after_s, the one
+    # with the earliest time is taken, whatever step finds it; at one time
+    # the list order
+    go, reg = {"control": "movement", "of": "hand", "onset": 25, "from": "t"}, {"control": "region", "of": "hand", "radius": 50, "outside": True}
+    tail = [{"name": n, "steps": [{"wait_s": 0.05}], "exits": [{"after_s": 0.05, "to": "end"}]} for n in "rgn"]
+    resp = {"choices": [{"signal": "go"}], "from": "t", "max_responses": 1, "duration_s": 0.5}
+    X, G = {"on": "response", "to": "r"}, {"on": "reg", "to": "g"}
+    for late in (0, 4, 20):
+        for move in (0.1003, 0.1083, 0.1117):
+            for gap in (0.001, 0.012):
+                for ex in ([X, G], [G, X]):
+                    hit = round(move + gap, 6)
+                    v2_move_run(ctx, "move order region", {"go": go, "reg": reg}, [{"name": "b", "steps": [{"on": "t"}], "exits": ex}] + tail, resp,
+                                [(0, "hand", 0), (move, "hand", 30), (hit, "hand", 60)], late, ([("b", move), ("r", None)], move, "responded"))
+                    # the region first: its exit, and the movement is still the response
+                    v2_move_run(ctx, "move order region first", {"go": dict(go, onset=70), "reg": reg}, [{"name": "b", "steps": [{"on": "t"}], "exits": ex}] + tail, resp,
+                                [(0, "hand", 0), (move, "hand", 60), (hit, "hand", 90)], late, ([("b", move), ("g", None)], hit, "responded"))
+            # one report makes both
+            for ex, to in (([X, G], "r"), ([G, X], "g")):
+                v2_move_run(ctx, "move order tie", {"go": go, "reg": reg}, [{"name": "b", "steps": [{"on": "t"}], "exits": ex}] + tail, resp,
+                            [(0, "hand", 0), (move, "hand", 60)], late, ([("b", move), (to, None)], move, "responded"))
+            # an after_s between the movement and the region's hit, in one
+            # step. On time the lead rule can take it before the movement's
+            # report comes, and that stands (3.11 rule 4)
+            if late or move == 0.1117:
+                v2_move_run(ctx, "move order after", {"go": go, "reg": reg}, [{"name": "b", "steps": [{"on": "t"}], "exits": [G, {"after_s": round(move + 0.0006, 6), "to": "n"}, X]}] + tail, resp,
+                            [(0, "hand", 0), (move, "hand", 30), (round(move + 0.0012, 6), "hand", 60)], late, ([("b", move), ("r", None)], move, "responded"))
+        # a movement just after the onset, whose flip record is not in yet: a
+        # later hit waits for it
+        for gap in (0.001, 0.02):
+            r = v2_move_run(ctx, "move order record", {"go": go, "reg": reg}, [{"name": "b", "steps": [{"on": "t"}], "exits": [G, X]}] + tail, resp,
+                            [(0, "hand", 0), (0.0031, "hand", 30), (round(0.0031 + gap, 6), "hand", 60)], late, ([("b", 0.0031), ("r", None)], 0.0031, "responded"),
+                            args=["--test-onset-delay", "3"], cols={"reg_s": {"time": "reg", "from": "t"}})
+            check(r.rc == 0 and r.trials[0]["reg_s"] == "", "move order record, %d ms late: the region's hit after its state ended is in the row: %s" % (late, r.trials[:1]))
+
+
+def t_v2_move_origin_timed(ctx):
+    # a movement from a state that a timed exit or a steps' end starts, or
+    # from a hold's end, is measured from the place at that time: here 12 px
+    # of the 30 px come before it, so only the later report crosses. Nothing
+    # before that time counts
+    go = {"control": "movement", "of": "hand", "onset": 25}
+    tail = [{"name": "r", "steps": [{"wait_s": 0.05}]}]
+    resp = {"choices": [{"signal": "go"}], "from": "t", "max_responses": 1, "duration_s": 0.5}
+    a = {"name": "a", "steps": [], "exits": [{"on": "response", "to": "r"}]}
+    for late in (0, 4, 20):
+        for end in (0.1013, 0.1121, 0.1161):
+            rows = [(0, "hand", 0), (round(end - 0.0003, 6), "hand", 12), (round(end + 0.0004, 6), "hand", 30), (round(end + 0.0009, 6), "hand", 40), (round(end + 0.005, 6), "hand", 41)]
+            want = ([("p", end), ("a", end + 0.0009), ("r", None)], end + 0.0009, "responded")
+            for p in ({"steps": [{"on": "t"}], "exits": [{"after_s": end, "to": "a"}]}, {"steps": [{"on": "t"}, {"wait_s": end}]}):
+                v2_move_run(ctx, "move origin timed", {"go": dict(go, **{"from": "a"})}, [dict(p, name="p"), a] + tail, resp, rows, late, want)
+            # the other hand's hold, at rest as it ends
+            v2_move_run(ctx, "move origin hold", {"go": dict(go, **{"from": "home"}), "home": {"control": "region", "of": "other", "radius": 20, "stay_s": end}},
+                        [{"name": "p", "steps": [{"on": "t"}], "exits": [{"on": "home", "to": "a"}]}, a] + tail, resp, [(0, "other", 0)] + rows, late, want, roles=("hand", "other"))
+            # the same hold once the states are over and the response is waited for
+            v2_move_run(ctx, "move origin end", {"go": dict(go, **{"from": "home"}), "home": {"control": "region", "of": "other", "radius": 20, "stay_s": end}},
+                        [{"name": "p", "steps": [{"on": "t"}, {"wait_s": 0.02}]}], resp, [(0, "other", 0)] + rows, late, ([("p", 0.02)], end + 0.0009, "responded"), roles=("hand", "other"))
+
+
+def t_v2_move_before_from(ctx):
+    # the window opens at the movement's `from` (3.7): a movement before it is
+    # no response, also when `from` never comes
+    go = {"control": "movement", "of": "hand", "onset": 25, "from": "home"}
+    rows = [(0, "hand", 0), (0.0503, "hand", 30), (0.1203, "hand", 62), (0.1403, "hand", 90)]
+    near, far = {"control": "region", "of": "hand", "radius": 50, "outside": True}, {"control": "region", "of": "hand", "radius": 500, "outside": True}
+    b = [{"name": "b", "steps": [{"on": "t"}, {"wait_s": 0.2}]}]
+    for late in (0, 4, 20):
+        for dur in (None, 0.3):
+            resp = {"choices": [{"signal": "go"}], "from": "t"}
+            if dur:
+                resp["duration_s"] = dur
+            v2_move_run(ctx, "move before from, met", {"go": go, "home": near}, b, resp, rows, late, ([("b", 0.2)], 0.1203, "responded"))
+            v2_move_run(ctx, "move before from, never", {"go": go, "home": far}, b, resp, rows, late, ([("b", 0.2)], None, "timeout"))
+        for name, ctl, exits in (("control", {"go": go, "home": far}, [{"on": "home", "to": "end"}]), ("state", {"go": dict(go, **{"from": "z"}), "home": far}, [{"on": "home", "to": "z"}]),
+                                 ("stimulus", {"go": dict(go, **{"from": "s"}), "home": far}, [{"on": "home", "to": "z"}])):
+            # nothing can open the window once the states are over: no wait
+            v2_move_run(ctx, "move before from, no %s" % name, ctl, [{"name": "b", "steps": [{"on": "t"}], "exits": exits + [{"after_s": 0.2, "to": "end"}]},
+                                                                      {"name": "z", "steps": [{"on": "s"}, {"wait_s": 0.1}]}],
+                        {"choices": [{"signal": "go"}], "from": "t", "response_ends_trial": True}, rows, late, ([("b", 0.2)], None, "timeout"))
+
+
+def t_v2_move_trial_end(ctx):
+    # with no deadline the trial's last state ends the window at its exact
+    # end, also when the lead rule ends the trial on a frame before it, or a
+    # later frame shows it. The end frame's columns do not wait
+    go = {"control": "movement", "of": "hand", "onset": 25, "from": "t"}
+    resp = {"choices": [{"signal": "go"}], "from": "t"}
+    cols = {"x": {"signal": "hand.x"}}
+    far = {"control": "region", "of": "hand", "radius": 28, "outside": True, "stay_s": 0.0007}
+    for late in (0, 4, 20):
+        for end in (0.1003, 0.1078, 0.1149):
+            for before in (0.0021, 0.0002, -0.0002, -0.0016):
+                move = round(end - before, 6)
+                want = move if before > 0 else None
+                for st in ({"steps": [{"on": "t"}, {"wait_s": end}]}, {"steps": [{"on": "t"}], "exits": [{"after_s": end, "to": "end"}]}):
+                    r = v2_move_run(ctx, "move trial end", {"go": go, "far": far, "cur": {"control": "cursor", "role": "hand"}}, [dict(st, name="b")], resp, [(0, "hand", 1), (move, "hand", 30), (round(end + 0.3, 6), "hand", 31)], late,
+                                    ([("b", end)], want, "responded" if want else "timeout"), cols=cols, reps=2)
+                    if r.rc == 0 and not late:
+                        e = float(r.trials[0]["time_elapsed_s"])
+                        check(float(r.trials[0]["x"]) == (30 if move <= e + 1e-9 else 1), "move trial end: x %s on the end frame at %g s, the movement at %g" % (r.trials[0]["x"], e, move))
+            # a hit's exit ends it too
+            v2_move_run(ctx, "move trial end, hit", {"go": go, "far": {"control": "region", "of": "hand", "radius": 20, "outside": True}},
+                        [{"name": "b", "steps": [{"on": "t"}], "exits": [{"on": "far", "to": "end"}]}], resp, [(0, "hand", 0), (end, "hand", 22), (round(end + 0.0005, 6), "hand", 30)], late, ([("b", end)], None, "timeout"))
+
+
 def t_v2_move_hold_late(ctx):
     # a hold that no exit names ends soon after the movement that ended the
     # trial, the hand at rest: with late input no claim on input that the
@@ -4903,7 +5029,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

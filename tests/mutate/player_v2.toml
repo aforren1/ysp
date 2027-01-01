@@ -359,8 +359,8 @@ id = "v2-40"
 name = "a persisting window with no deadline holds the end"
 test = "player"
 why = "F34 (3), the player's reading: nothing would end it (t_v2_hand's movement)."
-find = '''                (v->def->response->ends_trial || v->resp_dur > 0 || v->def->response->max_responses > 0)) {'''
-replace = '''                1) {'''
+find = '''(p->from_landed || v->from_pending) && v2_window_ends(v) && v2_move_due(p, v)) {'''
+replace = '''(p->from_landed || v->from_pending) && v2_move_due(p, v)) {'''
 
 [[mutant]]
 id = "v2-41"
@@ -388,8 +388,8 @@ id = "v2-43"
 name = "a count does not hold the end"
 test = "player"
 why = "A count holds the end (rv4_2_maxr_v2)."
-find = '''                (v->def->response->ends_trial || v->resp_dur > 0 || v->def->response->max_responses > 0)) {'''
-replace = '''                (v->def->response->ends_trial || v->resp_dur > 0)) {'''
+find = '''    return v->def->response->ends_trial || v->resp_dur > 0 || v->def->response->max_responses > 0;'''
+replace = '''    return v->def->response->ends_trial || v->resp_dur > 0;'''
 
 [[mutant]]
 id = "v2-44"
@@ -486,8 +486,8 @@ id = "v2-55"
 name = "the samples after the response's end fed first"
 test = "player"
 why = "The hits after the end wait (rv5_n10_*)."
-find = '''        int rc = v2_feed(p, f, t);'''
-replace = '''        int rc = v2_feed(p, f, INT64_MAX);'''
+find = '''        int rc = v2_moves(p, v) ? 0 : v2_feed(p, f, t);'''
+replace = '''        int rc = v2_moves(p, v) ? 0 : v2_feed(p, f, INT64_MAX);'''
 
 [[mutant]]
 id = "v2-56"
@@ -634,7 +634,7 @@ id = "v2-75"
 name = "no settle at the frame's onset before its timed changes"
 test = "player"
 why = "Rule 4 (vm_settle_timed): a hold met before a timed exit, a steps' end or a step."
-find = '''                if (v2_settle(v, fed) < 0 || v2_hits(p, v, f) < 0) return -1;'''
+find = '''                if ((!(v->late && p->v2s->feeding && fed <= v->set_t) && v2_settle(v, fed) < 0) || v2_hits(p, v, f) < 0) return -1;'''
 replace = ''''''
 
 [[mutant]]
@@ -768,9 +768,11 @@ test = "player"
 why = "D20 rule 4 at the response's time: the next visit's arm met by a sample at that time has a hit after the batch; it competes with the response (t_v2_ties, reentry; the model's seed 89320)."
 find = '''            armed = true;
         }
-    }'''
+    }
+'''
 replace = '''        }
-    }'''
+    }
+'''
 
 [[mutant]]
 id = "v2-94"
@@ -880,8 +882,8 @@ name = "derived events drained past the horizon"
 test = "player"
 env = { YPL_HZ = "500" }
 why = "H1: ysig_derived_to(..., G); an event handed out that a run again changes counts arm_derived_stale."
-find = '''v->n_der = ysig_derived_to(&v->g, v->der, v->der_cap, dt);'''
-replace = '''v->n_der = ysig_derived_to(&v->g, v->der, v->der_cap, INT64_MAX);'''
+find = '''    n = ysig_derived_to(&v->g, v->der + v->n_der, v->der_cap - v->n_der, v->late ? to : v->g.t_cover);'''
+replace = '''    n = ysig_derived_to(&v->g, v->der + v->n_der, v->der_cap - v->n_der, INT64_MAX);'''
 
 [[mutant]]
 id = "v2-105"
@@ -1100,16 +1102,18 @@ id = "v2-126"
 name = "a pending response's end not taken before a hit's exit"
 test = "player"
 why = "D20 rule 4: a key response's end that waited for G competes with a later hit (v2_resp_pend_first; t_v2_resp_pend_first)."
-find = '''                int rc = tn == INT64_MAX ? 0 : v2_resp_pend_first(p, v, f, tn, false);'''
-replace = '''                int rc = 0;'''
+find = '''                if (rc == 0 && tn != INT64_MAX) rc = v2_resp_pend_first(p, v, f, tn, false);
+'''
+replace = ''''''
 
 [[mutant]]
 id = "v2-127"
 name = "a pending response's end not taken before a timed exit"
 test = "player"
 why = "D20 rule 4: a key response's end that waited for G wins against a later timed exit (the harness, 500 Hz, 10 ms late, seed 100640)."
-find = '''            int rc = tn == INT64_MAX ? 0 : v2_resp_pend_first(p, v, f, tn, true);'''
-replace = '''            int rc = 0;'''
+find = '''            if (rc == 0 && tn != INT64_MAX) rc = v2_resp_pend_first(p, v, f, tn, true);
+'''
+replace = ''''''
 
 [[mutant]]
 id = "v2-128"
@@ -1771,8 +1775,8 @@ id = "ord-04"
 name = "the hits taken stay in the batch, so 64 fill it"
 test = "player"
 why = "t_v2_exit_order, 70 untils."
-find = '''                    if (h[i].node >= 0) { h[m] = h[i]; hg[m++] = hg[i]; }'''
-replace = '''                    { h[m] = h[i]; hg[m++] = hg[i]; }'''
+find = '''                    if (h[i].node >= 0) { was[m] = was[i]; h[m] = h[i]; hg[m++] = hg[i]; }'''
+replace = '''                    { was[m] = was[i]; h[m] = h[i]; hg[m++] = hg[i]; }'''
 
 [[mutant]]
 id = "stg-01"
@@ -2127,7 +2131,7 @@ id = "org-02"
 name = "an arm at an onset does not wait for the input up to it"
 test = "player"
 why = "A movement's origin is its place at the arm, late input too (t_v2_move_arm_late, first and later)."
-find = '''    if (v->late && t > v2_horizon(p, v)) {
+find = '''    if (t > v2_known(p, v)) {
         if (v->n_arm_at'''
 replace = '''    if (0) {
         if (v->n_arm_at'''
@@ -2173,17 +2177,18 @@ id = "org-07"
 name = "the deadline is judged before the last movements are in"
 test = "player"
 why = "docs/player.md, The response window (t_v2_move_deadline_late)."
-find = '''    if (v->resp_dur > 0 && c->onset.t_ns + v->resp_dur < end) end = c->onset.t_ns + v->resp_dur;
+find = '''    if (g >= end && end - 1 > v->g_der && v2_timed_to(p, v, f, end) == 0 && p->responding && !v->resp_ended) v2_der_upto(p, v, end);
 '''
-replace = ''''''
+replace = '''    (void)end;
+'''
 
 [[mutant]]
 id = "org-09"
 name = "a state's own end goes before the last movements are in"
 test = "player"
 why = "docs/player.md, The response window (t_v2_move_state_end_late)."
-find = '''    end = v2_state_end(p, v);'''
-replace = '''    end = INT64_MAX;'''
+find = '''            int rc = tn == INT64_MAX ? 0 : v2_resp_first(p, v, f, tn, v->steps_pending && v->steps_end == tn ? -1 : (int)(best - r->exits), false);'''
+replace = '''            int rc = 0;'''
 
 [[mutant]]
 id = "org-08"
@@ -2191,5 +2196,111 @@ name = "a take claims input that the graph has not reached"
 test = "player"
 why = "A still hand's hold that ends after the take is no late report (t_v2_move_hold_late)."
 find = '''        if (used < g) g = used;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mov-01"
+name = "a hit's exit goes before an earlier movement"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_move_order)."
+find = '''    if (hit && heard < 0) return 0;'''
+replace = '''    if (hit) return 0;'''
+
+[[mutant]]
+id = "mov-02"
+name = "at one time a hit goes before a movement that the list has first"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_move_order)."
+find = '''    if (heard >= 0 && k > heard) v2_der_tie(p, v, tn);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mov-03"
+name = "a hit does not wait for an earlier movement's onset record"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_move_order)."
+find = '''    return heard >= 0 && v2_resp_unsettled(p->tmpl->collector) ? 2 : 0;'''
+replace = '''    return 0;'''
+
+[[mutant]]
+id = "mov-04"
+name = "a hit after its state was left stays in the row"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_move_order)."
+find = '''        v->ctl[ci].has_hit = was[i].has;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mov-05"
+name = "an arm at a state's entry does not wait for the input up to it"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_origin_timed)."
+find = '''    if (t > v2_known(p, v) && v->n_arm_at < 2) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "mov-06"
+name = "a movement before its from counts"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_before_from)."
+find = '''        for (i = 0; counts && i < c->d.n_choices; i++) c->chan[i].has_ref = 0;
+'''
+replace = '''        (void)i; (void)counts;
+'''
+
+[[mutant]]
+id = "mov-07"
+name = "the trial waits for a window that cannot open"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_before_from)."
+find = '''    int i, n = 0;
+    if (!v2_moves(p, v) || v->move_open'''
+replace = '''    int i, n = 0;
+    if (1 || v->move_open'''
+
+[[mutant]]
+id = "mov-08"
+name = "a movement after the trial's exact end counts"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_trial_end)."
+find = '''    if (e->t > v->resp_stop && p->responding && !v->resp_ended) return;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mov-09"
+name = "a trial that the lead rule ends early does not wait for its last movements"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_trial_end)."
+find = '''        if (v2_hold(p, v)) return v2_hold_start(p, v, f);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mov-10"
+name = "the columns of such a trial read the next poll's place"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_trial_end)."
+find = '''    if (p->v2s->held == v && v2_col_graph(v, f)) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "mov-11"
+name = "no settle once the states are over"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_origin_timed)."
+find = '''        if ((!(v->late && to <= v->set_t) && v2_settle(v, to) < 0) || v2_hits(p, v, f) < 0) return -1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mov-12"
+name = "with late input the trial's last movements are not taken"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_trial_end)."
+find = '''        if (v->late && v2_moves(p, v) && v->resp_stop != INT64_MAX && p->responding && !v->resp_ended) v2_der_upto(p, v, v->resp_stop + 1);
 '''
 replace = ''''''

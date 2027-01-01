@@ -543,11 +543,13 @@ the same samples:
 `tests/player/compare.py` does these steps for `visuomotor` and
 `bimanual`. The options are for tests only.
 
-Two test options, `--sim` only, make the simulated display's flip
+These test options, `--sim` only, make the simulated display's flip
 records late: `--test-record-late S` adds S seconds to every record's
 onset, and `--test-record-delay N` (0 to 8) hands each record to the player
 N frames later. `player_test.py` uses them to check the time columns and
-the frame traces against records that are not the plan.
+the frame traces against records that are not the plan. A third,
+`--test-onset-delay N` (0 to 8), gives the response's collector its onset's
+record N frames later, as a real display does.
 
 More test options. The first two are for `--sim` only; the others are
 for a real run:
@@ -1392,6 +1394,24 @@ can lose to it. After a take at t, the next state arms at t (a past arm;
 sig.h runs the window again), and its hits up to `G` are drained in the
 same pass, so a chain of states runs at one frame.
 
+A movement's response is a candidate by the same rule. Before the player
+takes a candidate at t, it gives the collector the movements' events before
+t and the time t (`v2_resp_first()`). A response or a deadline that ends
+before t goes first. Three cases need more:
+
+- **One time.** When one report makes a movement and a hit, the list order
+  decides, so the player looks at the event at t only if the exit on the
+  response comes first in the list (`v2_der_tie()`).
+- **An onset that is not final** (3.11 rule 11). A movement before t that
+  waits for its onset's flip record makes the candidate at t wait too. The
+  hits that the player has drained wait with it.
+- **A state with no exit on the response.** In `v2_hits()` its hit goes
+  first: no state is left to hear a response that ended before, and the next
+  state can hear it.
+
+A control that the state's exits armed has no hit after the time that the
+state was left: its `time` and `hit` columns stay as they were.
+
 ### Frames, times and steps
 
 - **Entry time**: the exit's time, exact, as 3.11 rule 1. The next
@@ -1459,23 +1479,43 @@ same pass, so a chain of states runs at one frame.
   so the later ones stay in sig.h's queue. It arms the collector
   (a `from` hit, a state's entry) when it takes that event, at its time
   t: the events before t go in before the arm, the rest after it,
-  as 3.11 rule 4's order per event. The collector's clock (`duration_s`,
+  as 3.11 rule 4's order per event. For that, each part of a poll runs in
+  time order (`v2_take_derived()`): the graph runs to the end of the part,
+  so that a hold that a hand at rest ends is a hit at its time; the hits
+  and the timed changes up to there are taken; then the events that are left
+  go in. The collector's clock (`duration_s`,
   the deadline) is `G`, not the frame's onset, so a deadline is not
   judged on input that is not in. Its end lags as an exit does.
   The player takes the events once a frame, also when no report came
   (`v2_take_derived()`). A hand at rest sends none, and its last movement
   is final when `G` passes it, not at its next report. In the frame where
-  `G` reaches the deadline, or the end of the state (its steps' end or an
-  `after_s` exit), the player first takes the events before that time
-  (`pl_v2_collector_now()`). A movement among them is the response.
+  `G` reaches the deadline, the player first takes what is due before it
+  (`pl_v2_collector_now()`), and a movement among that is the response.
+- **Before the movements' `from`** the window is not open (3.7): a movement
+  there is no response, also when `from` never comes (`v2_move_feed()`). The
+  events still move the place that the arm takes as its origin. The deadline
+  counts from the response's own `from` all the same. When the states are
+  over, a window that has no deadline and that can no longer open
+  (`v2_move_due()`: its `from` is a state, a stimulus that is not due, or a
+  control that only exits arm) does not hold the trial's end.
+- **The trial's exact end** closes a window that nothing else ends (no
+  `duration_s`, and a movement does not end it): a movement up to that time
+  is the response, a later one is not. Two frames differ from that time:
+  - The end shows on a later frame: the events after it go nowhere
+    (`v2_move_feed()`).
+  - The lead rule ends the trial up to half a frame before it. The trial
+    ends on that frame, and the player reads there what the graph gives (the
+    columns, the traces). The row, the outcome and the tally wait for the
+    next poll, which comes before the next trial starts (`v2_hold()`).
 - **The origin** of a movement with no `origin` is the place of its `of`
   at the arm. An arm at a hit or a state's entry first takes the events
   before it out of sig.h (`v2_der_upto()`): its time is at or before `G`,
-  so they are final. An arm at an onset (the movement's `from` is a
-  stimulus, or the trial's first frame) is later than `G`. It waits until
-  the events up to the onset are in (`v2_onset_arm()`,
-  `v2_onset_arms()`). No later event comes before it, so the response's
-  time, the exit's frame and the deadline do not change.
+  so they are final. An arm later than the input waits until the events up
+  to it are in (`v2_onset_arms()`): with a late role one at an onset (the
+  movement's `from` is a stimulus, or the trial's first frame), and with
+  every bound 0 one at the entry of a state that the lead rule starts up to
+  half a frame early (`v2_state_arm()`). No later event comes before it, so
+  the response's time, the exit's frame and the deadline do not change.
 - The arm (`yrsp_arm()`) clears the collector's onset, but `$rt_s` and
   the deadline count from the `from` stimulus's onset (3.13). When that
   stimulus lands before the movements' `from` (for example at the
@@ -1666,41 +1706,16 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
 
 ### Late input: open
 
-- A movement whose `from` is a state that a timed exit (`after_s`) or a
-  steps' end starts between two frames, with input on time too. The
-  reports between that time and the poll reach the collector before the
-  arm, so the origin is up to a frame late. Against a calculation from the
-  samples ([Late movement times](#late-movement-times)): 38 of 150 trials
-  on time at 60 Hz, 13 at 500 Hz.
-- On time with two hands, a movement that starts at the end of the other
-  hand's hold can take reports from after that end into its origin.
-- A movement after the exact end of the trial's last state can count as
-  the response, if it comes before the frame that shows that end. `--sim`,
-  the Linux desktop, 2027-01-01, movements up to 1.5 frames after the end:
-  at 60 Hz 3 of 87 on time, and 0, 2 and 15 of 87 at 4, 10 and 20 ms late;
-  at 500 Hz 12 of 113 on time and 11 of 113 late.
-- A movement and then a hit of another control: the hit's exit can win,
-  with input on time too. The recorded `rt_s` is right, but the trial
-  takes the wrong exit. At 60 Hz the movement can be about one frame
-  earlier on time, and two frames earlier with late input. Trials that a
-  region's exit won, `--sim`, 60 Hz, the Linux desktop, 2027-01-01:
-
-  | Movement before the region's hit | On time | 4 ms late |
-  |---|---|---|
-  | 0 to 8 ms | 31 of 42 | 42 of 42 |
-  | 8 to 16 ms | 14 of 56 | 56 of 56 |
-  | 16 to 24 ms | 0 of 48 | 40 of 48 |
-  | 24 to 32 ms | 0 of 38 | 19 of 38 |
-  | 32 to 40 ms | 0 of 46 | 0 of 46 |
-
-  At 500 Hz, 1 to 12 ms apart: 6 of 150 on time, 24 of 150 late.
-- An `after_s` exit can win over the exit on an earlier movement. On time,
-  the movement is up to half a frame earlier: 12 of 110 trials at 60 Hz,
-  6 of 110 at 500 Hz. With late input, this occurs only when a hit of
-  another control comes in the same step.
-- On time with no `duration_s`, the trial can end up to half a frame
-  before its last state does, and lose a movement in that time: 6 of 74
-  trials at 60 Hz.
+- On time, an `after_s` exit can win over the exit on a movement that is up
+  to half a frame earlier. The lead rule takes the timed exit on the frame
+  before the movement's report comes, and a later report does not undo it
+  (3.11 rules 2 and 4). `--sim`, the Linux desktop, 2027-01-01, movements 0
+  to 12 ms before the exit: 28 of 150 trials at 60 Hz, 2 of 150 at 500 Hz.
+  With late input the exit waits, and the movement wins. A region's hit
+  loses to an `after_s` exit in the same way.
+- In a session with a late role, a template whose own roles are on time does
+  not wait for a movement between the trial's last frame and its exact end
+  ([The response window](#the-response-window)): the movement is lost.
 - A state with many exits on controls drops frames when it starts at a
   hit, with input on time too: each of its arms is in the past and runs the
   window again. The worst frame of a state change, two hands at 1 kHz, the
@@ -1944,8 +1959,11 @@ open.
 | Option | Measured | Decision |
 |---|---|---|
 | A movement's events with a late role: when a report comes; once a frame, to the horizon of a frame with reports; or once a frame, to the newest horizon | The visuomotor example with the C program's hand, `--sim`, 60 and 500 Hz, the Linux desktop, 2026-12-31. 160 trials, 159 movement responses on time. When a report comes: 3 at 4, 10 and 50 ms late. Once a frame: 159, each at its time on time. To the newest horizon: not measured, each exit one frame sooner | Once a frame, to the horizon of a frame with reports: a session with a report in every frame is unchanged |
-| A movement's arm with a late role: at once, from the last event that is in; or from the place at the arm's time | The same hand as in [Late movement times](#late-movement-times), 60 Hz, 4 ms late, a report each ms. At once: 67 of 150 trials wrong at the trial's first stimulus, 43 at a later one, 52 as the hand leaves a region, 11 of 91 at a hold's end. From the place at the arm's time: 0 | From the place at the arm's time |
+| A movement's arm with a late role: at once, from the last event that is in; or from the place at the arm's time | Generated sessions with a hand that rests and moves, 60 Hz, 4 ms late, a report each ms. At once: 67 of 150 trials wrong at the trial's first stimulus, 43 at a later one, 52 as the hand leaves a region, 11 of 91 at a hold's end. From the place at the arm's time: 0 | From the place at the arm's time |
 | The movements just before a deadline or a state's own end, with a late role: taken in the next frame; taken first, in the same frame; or the collector's clock kept at the last events' horizon | The Linux desktop, `--sim`, 60 Hz, 2026-12-31, 120 sessions each, the movement near the deadline. In the next frame: 14 lost or with a wrong outcome at 4 ms late, 4 at 10 ms, 0 at 20 ms. First: 0 at each, and every other session unchanged. The clock kept back: not measured; the deadline can end a frame later | Taken first |
+| A movement and a later hit or timed exit: the hits of a poll first, then the movements; or by time, each movement before the candidate after it | The generator of [Late movement times](#late-movement-times), the Linux desktop, `--sim`, 2027-01-01, 300 trials a cell with the movement's `from` at the trial's start, on time and 4, 10 and 20 ms late. Hits first: 38, 79, 62 and 40 wrong exits at 60 Hz, 4, 7, 7 and 7 at 500 Hz. By time: 1 and then 0, and 0 | By time |
+| A movement's arm at the entry of a state that a timed exit starts: at once; or with the place at the entry's time | The same, 300 trials a cell with that `from`. At once: 115, 72, 89 and 98 wrong at 60 Hz, 32, 18, 17 and 15 at 500 Hz. With the place at the time: 2 and then 0, and 0 | The place at the entry's time |
+| A trial that the lead rule ends before its exact end, with a window open: end it a frame later; or read the frame's data on its frame and the response after the next poll | End it later: not measured, each such trial one frame longer, with no movement too. After the next poll: `frames.csv` is equal to that of a build that ends the trial at once in 1,600 of 1,600 generated trials of that kind, 60 and 500 Hz, on time and 4, 10 and 20 ms late | After the next poll |
 | Take hits at once, with late reports placed at their time | The model's harness, the Linux desktop, 1,000 cases a run, 2026-11-15. Guard stops per 1,000 sessions at 0, 5, 10, 20, 40 and 60 ms late: at 60 Hz 23, 30, 31, 68, 92 and 337; at 500 Hz 6, 72, 96, 124, 105 and 204. The bimanual example stopped at 10 ms late | Not used: a late report moves or removes a hit already taken |
 | Take hits at once, with no late placement | The same harness and machine: at 60 Hz 1, 5, 9, 43, 69 and 76; at 500 Hz 0, 24, 41, 58, 58 and 57 | Not used |
 | Wait for complete input: take a hit only when the input is complete to its time | The same harness and machine, 0 to 60 ms late, 60 and 500 Hz: no guard stop; the exit lag stays under the lateness plus a frame ([Late input: exit lag and agreement](#late-input-exit-lag-and-agreement)). Frame work at 60 Hz with no lateness: p99 within 3 us of a build without the wait ([Frame work of the version 2 examples](#frame-work-of-the-version-2-examples)) | Used. Exits and state changes lag by the lateness; every recorded time stays exact |
@@ -2202,25 +2220,32 @@ stop in any run.
 
 ### Late movement times
 
-The Linux desktop, `--sim`, 2026-12-31. 75 generated sessions of two
-trials a cell: a hand that rests and moves (300 to 3,000 px/s, 1 kHz
-reports), a movement of 25 px. Each response's time is compared with a
-calculation from the samples alone, where the origin is the place at the
-arm. The table has the trials whose response differs, of 150 (of about 90
-for the hold), on time and 4, 10 and 20 ms late:
+The Linux desktop, `--sim`, 2027-01-01. 300 generated trials a cell: a hand
+that rests and moves (700 to 3,000 px/s, 1 kHz reports, 4 of 10 hands
+silent at rest), a movement of 10 to 25 px, and exits in any list order on
+the movement, a region (two of three) and an `after_s`. The states' exits
+and times, the response's time and the outcome are compared with a
+calculation from the samples alone. The table has the trials that differ,
+on time and 4, 10 and 20 ms late:
 
-| The movement arms at | 60 Hz, on time | 60 Hz, late | 500 Hz, on time | 500 Hz, late |
+| The movement's `from` | 60 Hz, on time | 60 Hz, late | 500 Hz, on time | 500 Hz, late |
 |---|---|---|---|---|
-| The trial's first frame, or its first stimulus | 0 | 0, 0, 0 | 0 | 0, 0, 0 |
-| The end of a hold (0.06 s) in a region | 0 | 0, 0, 0 | 0 | 0, 0, 0 |
-| A stimulus shown later | 0 | 0, 0, 0 | 0 | 1, 0, 0 |
-| The time the hand leaves a region | 0 | 0, 0, 0 | 0 | 0, 0, 0 |
-| A state that a timed exit starts | 38 | 8, 22, 39 | 13 | 13, 12, 10 |
+| The trial's first frame, or its first stimulus | 1 | 0, 0, 0 | 0 | 0, 0, 0 |
+| A state that an `after_s` or a steps' end starts | 2 | 0, 0, 0 | 0 | 0, 0, 0 |
+| The end of a hold, or the state that it starts | 1 | 0, 0, 0 | 0 | 0, 0, 0 |
+| The end of the other hand's hold, or that state | 1 | 0, 0, 0 | 0 | 0, 0, 0 |
+| A region that no exit names, with movements before it | 0 | 0, 0, 0 | 0 | 0, 0, 0 |
+| Any; no `duration_s`, and the last state ends the window | 2 | 0, 0, 0 | 0 | 0, 0, 0 |
 
-The one trial is a tie: a report 25.0 px from the origin, which single
-precision puts below 25. Reports at 125 Hz and 8 kHz, and a mouse that
-sends no report at rest, give the same zeros but for such ties. The last
-row is a limit of the player ([Late input: open](#late-input-open)).
+The seven trials are the lead rule's timed exits
+([Late input: open](#late-input-open)). Reports at 8 kHz and an onset whose
+flip record comes three frames late (`--test-onset-delay 3`) give the same.
+Taking them by time costs little: with two hands, six regions and two
+movements at 500 Hz (`--sim --measure`, CPU 2, load 1, three runs), the
+frame work's median rises from 2.2 to 2.4 us at 1 kHz and from 8.9 to
+9.1 us at 8 kHz on time, its p99 by 0.6 to 0.8 us, and neither 4 ms late.
+Of the 14,400 sessions, 57 ran into the session's budget: a movement before
+the stimulus's onset, no later one, and a definition with no deadline.
 
 ### Frame work of the version 2 examples
 

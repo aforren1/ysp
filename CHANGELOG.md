@@ -5,6 +5,14 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-01: player 0.29.0
+
+- Results change for trials scored by a movement (a `signal` choice), on time too: an
+  earlier movement's exit wins over a later hit's; at one time the list order decides.
+  A movement is measured from the place at its `from`, and one before `from` is no
+  response. With no `duration_s`, one up to the trial's exact end counts, none after it.
+- An `after_s` exit that the lead rule takes early still wins (docs/player.md).
+
 ## 2026-12-31: player 0.28.0
 
 - On a rig, a raw mouse is 4 ms late by default. A trial scored by a movement (a
