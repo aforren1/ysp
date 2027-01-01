@@ -1098,9 +1098,10 @@ id = "v2-126"
 name = "a pending response's end not taken before a hit's exit"
 test = "player"
 why = "D20 rule 4: a key response's end that waited for G competes with a later hit (v2_resp_pend_first; t_v2_resp_pend_first)."
-find = '''                if (rc == 0 && tn != INT64_MAX) rc = v2_resp_pend_first(p, v, f, tn, false);
+find = '''                    if ((rc = entry ? 0 : v2_resp_first(p, v, f, tn, -1, true)) == 0) rc = v2_resp_pend_first(p, v, f, tn, false);
 '''
-replace = ''''''
+replace = '''                    rc = entry ? 0 : v2_resp_first(p, v, f, tn, -1, true);
+'''
 
 [[mutant]]
 id = "v2-127"
@@ -2295,17 +2296,6 @@ find = '''        if (v->late && v2_moves(p, v) && v->resp_stop != INT64_MAX && 
 replace = ''''''
 
 [[mutant]]
-id = "mov-13"
-name = "a hit at the time of an early disarm counts"
-test = "player"
-why = "docs/player.md, The order of exits (t_v2_move_from_left)."
-find = '''        v2_hits_drop(v, h, hg, done, n);
-        for (;;) {
-            const v2_rs* r;'''
-replace = '''        for (;;) {
-            const v2_rs* r;'''
-
-[[mutant]]
 id = "mov-14"
 name = "a hit waits for a record that never comes"
 test = "player"
@@ -2394,9 +2384,50 @@ replace = '''    (void)on;
     return q->t;'''
 
 [[mutant]]
-id = "mov-23"
+id = "mov-13"
 name = "a response at the entry time is from before it"
 test = "player"
 why = "docs/player.md, The order of exits (t_v2_move_before_state)."
 find = '''v2_visit_start(p, &v->vis[i % V2_VISITS]) > t; i--) { }'''
 replace = '''v2_visit_start(p, &v->vis[i % V2_VISITS]) >= t; i--) { }'''
+
+[[mutant]]
+id = "mov-23"
+name = "a response that no state took clears the hits at the state's entry"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_hits_one_report)."
+find = '''                    if (v->cur != cur || v->entry_t != ent || v->n_vis != nv) {'''
+replace = '''                    if (1) {'''
+
+[[mutant]]
+id = "mov-24"
+name = "a hit at the time its state was left is none"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_hits_one_report)."
+find = '''h[i].t <= v->dis_t[h[i].node]) continue;'''
+replace = '''h[i].t < v->dis_t[h[i].node]) continue;'''
+
+[[mutant]]
+id = "mov-25"
+name = "a second hit at one time opens the window again"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_hits_one_report)."
+find = ''' || (v->ctl[ci].has_hit && v->ctl[ci].hit_t == h->t)) return;'''
+replace = ''') return;'''
+
+[[mutant]]
+id = "mov-26"
+name = "the hits at a change's time count after it"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_hits_one_report)."
+find = '''                        v2_hits_count(p, v, h, done, n, tn + 1);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mov-27"
+name = "a response before the entry time goes before a hit at it, whatever the list"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_hits_one_report)."
+find = '''                bool entry = tn == v->entry_t && k_at >= 0 && k_at < v2_resp_exit(v);'''
+replace = '''                bool entry = false;'''

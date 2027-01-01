@@ -4463,10 +4463,64 @@ def t_v2_move_before_from(ctx):
                         {"choices": [{"signal": "go"}], "from": "t", "response_ends_trial": True}, rows, late, ([("b", 0.2)], None, "timeout"))
 
 
+def t_v2_hits_one_report(ctx):
+    # one report takes a hand into several regions: each one is a hit, and a
+    # state that the first exit starts has the others at its entry. A response
+    # or a deadline that ended just before them, and that the state does not
+    # take, leaves them
+    reg = lambda r: {"control": "region", "of": "other", "radius": r, "outside": True}
+    go = {"control": "movement", "of": "hand", "onset": 25, "from": "t"}
+    on = [{"on": "t"}]
+    tail = [{"name": n, "steps": [], "exits": [{"after_s": 0.02, "to": "end"}]} for n in "zyx"]
+    resp = {"choices": [{"signal": "go"}], "from": "t", "max_responses": 1}
+    cols = {"near_s": {"time": "near", "from": "t"}, "far_s": {"time": "far", "from": "t"}}
+    roles = ("hand", "other")
+
+    def columns(r, hit, what):
+        x = r.trials[0] if r.rc == 0 else {}
+        check(all(x.get(c) and abs(float(x[c]) - hit) < 3e-6 for c in cols), "%s: the hits at %g s, the columns %s" % (what, hit, {c: x.get(c) for c in cols}))
+
+    for late in (0, 4, 20):
+        for hit in (0.1031, 0.1083, 0.1121):
+            for before in (0.0003, 0.0023, 0.0094):
+                m = round(hit - before, 6)
+                rows = sorted([(0, "hand", 0), (0, "other", 0), (m, "hand", 40), (hit, "other", 60)])
+                for c, second in ((("far", "near"), "far"), (("near", "far"), "near")):
+                    # the regions nest; or the same one is in both states
+                    a = {"name": "a", "steps": on, "exits": [{"on": "near", "to": "c"}]}
+                    st = [a, {"name": "c", "steps": [], "exits": [{"on": second, "to": "z"}, {"on": "response", "to": "y"}, {"after_s": 0.1, "to": "x"}]}] + tail
+                    r = v2_move_run(ctx, "one report", {"near": reg(30), "far": reg(45), "go": go}, st, resp, rows, late, ([("a", hit), ("c", hit), ("z", None)], m, "responded"), roles=roles, cols=cols if second == "far" else None)
+                    if second == "far":
+                        columns(r, hit, "one report, %d ms late" % late)
+                    v2_move_run(ctx, "one report, deadline", {"near": reg(30), "far": reg(45), "go": go}, st, dict(resp, duration_s=m), [x for x in rows if x[1] == "other" or x[0] == 0], late,
+                                ([("a", hit), ("c", hit), ("z", None)], None, "timeout"), roles=roles)
+            # both in one state: the list decides the exit, and both are hits.
+            # The movement's window opens at the second
+            rows = sorted([(0, "hand", 0), (0, "other", 0), (hit, "other", 60), (round(hit + 0.03, 6), "hand", 40)])
+            for first, to in (("near", "z"), ("far", "y")):
+                ex = [{"on": "near", "to": "z"}, {"on": "far", "to": "y"}]
+                r = v2_move_run(ctx, "one report, two regions", {"near": reg(30), "far": reg(45), "go": dict(go, **{"from": "far" if first == "near" else "near"})}, [{"name": "a", "steps": on, "exits": ex if first == "near" else ex[::-1]}] + tail,
+                                resp, rows, late, ([("a", hit), (to, None)], round(hit + 0.03, 6), "responded"), roles=roles, cols=cols)
+                columns(r, hit, "one report, two regions, %d ms late" % late)
+            # the report that opens the window is the movement, and the next
+            # state names the region too: its hit at the entry opens no second
+            # window, which would take the response out of the row
+            v2_move_run(ctx, "one report, one window", {"near": dict(reg(30), of="hand"), "go": dict(go, **{"from": "near"})}, [{"name": "a", "steps": on, "exits": [{"on": "response", "to": "c"}, {"on": "near", "to": "y"}]},
+                        {"name": "c", "steps": [], "exits": [{"on": "near", "to": "z"}, {"after_s": 0.1, "to": "x"}]}] + tail, resp, [(0, "hand", 0), (hit, "hand", 60)], late, ([("a", hit), ("c", hit), ("z", None)], hit, "responded"))
+    # the lead rule shows c before its entry time, and a movement comes
+    # between the two: the response and the hit of a region that the hand is
+    # in are both at the entry time, and the list decides
+    entry, m = (0.1031, 0.1018) if ctx.hz is None else (0.1128, 0.1123)
+    for ex, to in (([{"on": "near", "to": "z"}, {"on": "response", "to": "y"}], "z"), ([{"on": "response", "to": "y"}, {"on": "near", "to": "z"}], "y")):
+        v2_move_run(ctx, "one report, an early entry", {"near": reg(30), "go": go}, [{"name": "a", "steps": on, "exits": [{"after_s": entry, "to": "c"}]}, {"name": "c", "steps": [], "exits": ex}] + tail, resp,
+                    [(0, "hand", 0), (0, "other", 0), (0.05, "other", 60), (m, "hand", 40)], 0, ([("a", entry), ("c", entry), (to, None)], m, "responded"), roles=roles)
+
+
 def t_v2_move_from_left(ctx):
     # a control that a state's exits name is armed until the state is left: a
-    # hit at that time or later is none, for its column and for the movement
-    # whose `from` it is, also when one step finds the exit and the hit
+    # hit after that time is none, for its column and for the movement whose
+    # `from` it is, also when one step finds the exit and the hit. One at that
+    # time is a hit
     go = {"control": "movement", "of": "hand", "onset": 25, "from": "h"}
     h = {"control": "region", "of": "other", "radius": 30, "outside": True}
     resp, cols = {"choices": [{"signal": "go"}], "from": "t"}, {"h_s": {"time": "h", "from": "t"}}
@@ -4480,14 +4534,14 @@ def t_v2_move_from_left(ctx):
                 a = {"name": "a", "steps": [{"on": "t"}], "exits": [after or {"on": "near", "to": "b"}, {"on": "h", "to": "b"}]}
                 ctl = {"go": go, "h": h} if after else {"go": go, "h": h, "near": near}
                 rr = rows if after else sorted(rows + [(0.1121, "hand", 6)])
-                r = v2_move_run(ctx, "move from left", ctl, [a, {"name": "b", "steps": [{"wait_s": 0.3}]}], resp, rr, late, ([("a", min(met, 0.1121)), ("b", None)], 0.25 if d < 0 else None, None), roles=("hand", "other"), cols=cols)
+                r = v2_move_run(ctx, "move from left", ctl, [a, {"name": "b", "steps": [{"wait_s": 0.3}]}], resp, rr, late, ([("a", min(met, 0.1121)), ("b", None)], 0.25 if d <= 0 else None, None), roles=("hand", "other"), cols=cols)
                 got = r.trials[0]["h_s"] if r.rc == 0 else None
-                check(got is not None and (abs(float(got) - met) < 3e-6 if d < 0 else got == ""), "move from left, %d ms late: h at %g s, its column %r" % (late, met, got))
+                check(got is not None and (got != "" and abs(float(got) - met) < 3e-6 if d <= 0 else got == ""), "move from left, %d ms late: h at %g s, its column %r" % (late, met, got))
             if d == 0:
                 # the lead rule takes this after_s before the hit is in
                 r = v2_move_run(ctx, "move from left early", {"go": go, "h": h}, [{"name": "a", "steps": [{"on": "t"}], "exits": [{"after_s": 0.105, "to": "b"}, {"on": "h", "to": "b"}]}, {"name": "b", "steps": [{"wait_s": 0.3}]}],
-                                resp, [(0, "hand", 0), (0, "other", 0), (0.105, "other", 60), (0.25, "hand", 40)], late, ([("a", 0.105), ("b", None)], None, "timeout"), roles=("hand", "other"), cols=cols)
-                check(r.rc == 0 and r.trials[0]["h_s"] == "", "move from left early, %d ms late: its column" % late)
+                                resp, [(0, "hand", 0), (0, "other", 0), (0.105, "other", 60), (0.25, "hand", 40)], late, ([("a", 0.105), ("b", None)], 0.25, "responded"), roles=("hand", "other"), cols=cols)
+                check(r.rc == 0 and r.trials[0]["h_s"] == "0.105000000", "move from left early, %d ms late: its column" % late)
             # a control that the next state names too is armed there; one that
             # no exit names is armed for the trial
             for ctl, b in (({"go": go, "h": h}, {"name": "b", "steps": [], "exits": [{"on": "h", "to": "d"}, {"after_s": 0.3, "to": "d"}]}), ({"go": go, "h": h}, {"name": "b", "steps": [{"wait_s": 0.3}]})):
@@ -5222,7 +5276,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

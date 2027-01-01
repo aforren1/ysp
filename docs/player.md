@@ -1431,12 +1431,22 @@ before t goes first. Four cases need more:
     timed exit too.
 
 A control that a state's exits name is armed until the state is left. A
-drained hit of it at that time or later is none (`v2_hits_drop()`): its
-`time` and `hit` columns stay as they were, and it opens no movement's
-window. The hit whose exit is taken counts, and so do a hit of the next
-state's own arm and a hit of a control that no exit names. So the hits of a
+drained hit of it after that time is none (`v2_hits_drop()`): its `time` and
+`hit` columns stay as they were, and it opens no movement's window. A hit at
+that time counts: one report can take a hand into two regions that a state's
+exits name, and the list decides only which exit is taken. So do a hit of the
+next state's own arm and a hit of a control that no exit names. The hits of a
 batch count in time order, each after the changes before it
-(`v2_hits_count()`).
+(`v2_hits_count()`). A control that both states name can have two hits at the
+time of the change, one of each arm; they are one hit, and it opens the
+window once.
+
+At one time the order is: a response from before it, then the hits, then a
+response at it. A response's end that the current state does not take
+([above](#the-order-of-exits-d20-rule-4)) changes no state, and the hits at
+the state's entry time are still candidates. A response that came on the
+frames before the entry time of a state shown early is at the entry time, as
+those hits are, and the list decides.
 
 A hit past the last frame's time can be taken before the frame's settle. So
 with late input the graph first runs to `G` (`v2_hits()`): a hold that a hand
@@ -1748,9 +1758,16 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   loses to an `after_s` exit in the same way.
 - In a real run, a role with a bound of 0 can stop the session on the guard:
   the graph runs to the frame's onset, and a report from between the poll and
-  the onset then takes a hit back. `--sim --test-poll-lead 0.0015`: 1 of 800
-  generated sessions with a key response. A raw mouse has 4 ms by default,
-  and waits.
+  the onset then takes a hit back, or comes after a later hit's exit.
+  `--sim`, generated sessions with a key response, 60 Hz and the poll 12 ms
+  early (`--test-poll-lead 0.012`): 12 of 400 stop, and 17 take another
+  exit. 60 and 500 Hz and 1.5 ms: 3 and 4 of 800. A raw mouse has 4 ms by
+  default, and waits.
+- On time with two hands and a key response, a hand at rest in a region as a
+  state starts gives its hit at the entry time after the other hand's next
+  report is taken, so a later hit of that hand can win. `--sim`, generated
+  sessions: 12 of 1,830. A template with a movement response and a late role
+  do not have this.
 - A `from` region in a state that the trial enters twice opens a new window
   at each of its hits, and a response given after the first is lost. The arm
   empties the collector's log.

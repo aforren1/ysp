@@ -11,7 +11,7 @@ version, and what changed for a caller. Newest first. Entries before
   earliest exit wins, and a movement counts from its `from` (and the place there) to the
   trial's exact end. A window that has not opened holds no trial.
 - A state takes no response, a movement or a key, from before it started.
-- `time` and `hit` columns take no hit from after the state that armed the control.
+- A control that a state's exits name has no hit after the time the state is left.
 
 ## 2026-12-31: player 0.28.0
 
