@@ -4303,8 +4303,9 @@ static void test_arm_spec2(void) {
     CHECK(g.wt->n == 1);
     e = PEN_E(61 * MS, 1, 0, 0, YIN_TIER_2); ysig_feed(&g, &e);
     CHECK(g.wt->n == 0);
-    /* a waiting list full (32): an arm made at once meets the old hold
-     * only on the input known (here 1 ms), not on unfed time */
+    /* a waiting list full (the graph's 34 detects): an arm made at once
+     * meets the old hold only on the input known (here 1 ms), not on unfed
+     * time */
     n[0] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 1, 2);
     for (k = 1; k < 35; k++) {
         n[k] = ysig_node_of(YSIG_OP_DETECT, 0, -1);
@@ -4315,7 +4316,8 @@ static void test_arm_spec2(void) {
     e = PEN_E(1 * MS, 1, 9, 0, YIN_TIER_2); ysig_feed(&g, &e);
     while (ysig_detected(&g, h, 256) > 0) { }   /* the others' hits at 1 ms */
     for (k = 2; k <= 33; k++) CHECK(ysig_arm(&g, k, 100 * MS));
-    CHECK(g.wt->n == 32 && ysig_arm(&g, 1, 60 * MS) && g.wt->n == 32);
+    for (k = 2; k <= 3; k++) CHECK(ysig_arm(&g, k, 101 * MS));
+    CHECK(g.wt->n == 34 && ysig_arm(&g, 1, 60 * MS) && g.wt->n == 34);
     ysig_get_stats(&g, &st);
     CHECK(st.arm_past_full == 1 && ysig_detected(&g, h, 256) == 0);
     /* and the same when a run again makes it again */
@@ -9371,8 +9373,66 @@ static void test_v2_recenter_key(void) {
     }
 }
 
+/* Every detect of a graph armed at one time ahead of the input (the player's
+ * controls at a trial's onset with a late role): none falls back, and the
+ * hits are those of a graph that gets its calls in the order of time. With
+ * a window a report comes late; some arms are ended while they wait. */
+static void test_wait_many(void) {
+    static uint64_t ar[2][(16u << 20) / 8];
+    static ysig_node n[512];
+    static ysig_hit h[2][512];
+    static const int ns[] = { 33, 40, 65, 90, 400 };
+    int i, j, k, win, m[2];
+    g_where = "many arms wait";
+    for (i = 0; i < 5; i++)
+        for (win = ns[i] > 90; win < 2; win++) {   /* no window: 64 hits a feed */
+            ysig_graph g[2];
+            ysig_desc d;
+            ysig_stats st;
+            n[0] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 1, 2); n[0].history = 64;
+            for (k = 1; k <= ns[i]; k++) {
+                n[k] = ysig_node_of(YSIG_OP_DETECT, 0, -1);
+                n[k].p[YSIG_DETECT_LEVEL] = k * 0.1;
+                n[k].p[YSIG_DETECT_START] = 1;
+                if (k % 3 == 0) n[k].p[YSIG_DETECT_HOLD] = 0.004;
+            }
+            for (j = 0; j < 2; j++) {
+                static const int order[2][6] = { { 10, 30, 34, 32, 50, 90 }, { 10, 30, 32, 34, 50, 90 } };
+                d = desc_of(n, ns[i] + 1);
+                if (win) sig_window(&d, 4, 2048);
+                d.arena = ar[j];
+                d.arena_size = sizeof ar[j];
+                if (!ysig_open(&g[j], &d)) { printf("open: %s\n", ysig_error(&g[j])); g_failures++; return; }
+                ysig_reset(&g[j], 0);
+                m[j] = 0;
+                for (k = 0; k < 6; k++) {
+                    int t = order[win && !j][k], c;
+                    yin_event e = PEN_E(t * MS, 1, t == 32 ? ns[i] * 0.05 : t * 0.5, 0, YIN_TIER_2);
+                    /* the report at 32 breaks the holds that the settle at
+                     * 34 ends, also when it comes after it */
+                    if (t == 34) ysig_settle(&g[j], t * MS);
+                    else ysig_feed(&g[j], &e);
+                    while ((c = ysig_detected_to(&g[j], h[j] + m[j], 512 - m[j], win ? t * MS - 5 * MS : INT64_MAX)) > 0) m[j] += c;
+                    if (k) continue;
+                    for (c = 1; c <= ns[i]; c++) CHECK(ysig_arm(&g[j], c, 20 * MS));
+                    CHECK(g[j].wt->n == ns[i]);
+                    for (c = 5; c <= ns[i]; c += 7) CHECK(ysig_disarm_at(&g[j], c, 15 * MS));
+                }
+                m[j] += ysig_detected(&g[j], h[j] + m[j], 512 - m[j]);
+                ysig_get_stats(&g[j], &st);
+                CHECK(st.arm_past_full == 0 && st.arm_unverified == 0 && st.late_full == 0 && st.late_unverified == 0 && st.hits_lost == 0);
+            }
+            CHECK(m[0] == m[1] && m[0] > 10);
+            for (k = 0; k < m[0]; k++) {
+                for (j = 0; j < m[1] && h[1][j].node != h[0][k].node; j++) { }
+                CHECK(j < m[1] && h[1][j].t == h[0][k].t && h[0][k].node % 7 != 5);
+            }
+        }
+}
+
 int main(void) {
     test_conventions();
+    test_wait_many();
     test_param_names();
     test_integrate();
     test_maps();

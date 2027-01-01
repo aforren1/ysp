@@ -2,7 +2,7 @@
 
 Status: draft for review, 2026-11-06. State on 2026-12-16: steps 2 to 5
 of section 13 are built. Steps 2 to 4 are `ysp/sig.h` (prefix `ysig_`;
-v0.1.0 on 2026-11-07, v0.8.1 now; [sig.md](sig.md) is its manual). Step
+v0.1.0 on 2026-11-07, v0.8.2 now; [sig.md](sig.md) is its manual). Step
 4's adapter block is the rig profile's `signals` (ysp/rigfile.h 0.6.0,
 2026-11-16), for raw mice only; the tablet adapter is in C only
 (`examples/response/trial_visuomotor.c`, `--pen`). Step 5 is

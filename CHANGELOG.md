@@ -11,6 +11,12 @@ version, and what changed for a caller. Newest first. Entries before
   `signal` choice) could then lose the response, give a wrong `rt_s`, end late, never
   end or stop, if the hand rested for a frame or more before the movement armed or
   after it moved. Such trials now give the results of input on time.
+- More than 32 controls armed at one time no longer stop a session with a late role.
+
+## 2026-12-31: ysp/sig.h 0.8.2
+
+- As many arms can wait for their input as the graph has detects, 32 or more (they
+  were 32). The arena grows by 64 bytes, and by about 0.6 KB a detect above 32.
 
 ## 2026-12-31: player 0.27.0
 

@@ -3471,3 +3471,27 @@ why = "A state call lets waiting groups in before it takes its own number, so a 
 note = "The oracle with SIG_ORACLE_PAST_GROUPS=1 at seed 20261115 meets one such pair, case 331, where the arm's number is a feed's that the placement moved into the gap's range, and no place changes; it survives there. Killed by test_v2_gap_wp."
 find = "        for (s = cu->c_tail; s < cu->c_head && (cu->calls[s % (uint64_t)cu->C].cseq != seqs[i] || cu->calls[s % (uint64_t)cu->C].wp); s++) { }"
 replace = "        for (s = cu->c_tail; s < cu->c_head && cu->calls[s % (uint64_t)cu->C].cseq != seqs[i]; s++) { }"
+
+[[mutant]]
+id = "417"
+name = "32 arms wait, whatever the graph"
+test = "sig"
+why = "Every detect of a graph can wait at one time (test_wait_many)."
+find = '''    return n > YSIG__WAIT_MIN ? n : YSIG__WAIT_MIN;'''
+replace = '''    return YSIG__WAIT_MIN;'''
+
+[[mutant]]
+id = "418"
+name = "the cascade holds 33 groups"
+test = "sig"
+why = "Every detect of a graph can wait at one time (test_wait_many)."
+find = '''    if (w->n_cg == YSIG__UCG(w->cap)) {'''
+replace = '''    if (w->n_cg == YSIG__UCG(YSIG__WAIT_MIN)) {'''
+
+[[mutant]]
+id = "419"
+name = "the cascade holds 96 calls"
+test = "sig"
+why = "Every detect of a graph can wait at one time (test_wait_many)."
+find = '''    if (w->n_cc == YSIG__UCC(w->cap)) {'''
+replace = '''    if (w->n_cc == YSIG__UCC(YSIG__WAIT_MIN)) {'''

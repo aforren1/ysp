@@ -4226,6 +4226,36 @@ def t_v2_move_still(ctx):
         check(got[:2] == ("go", 0.263), "move still home, %d ms late: %s, want the response 13 reports of 2 px after 0.25 s" % (late, got))
 
 
+def t_v2_many_controls(ctx):
+    # more controls than 32 arm at one time, with late input ahead of it: at
+    # the trial's onset (recorded ones and the first state's exits) and at a
+    # later state's start. Each hit and each exit at its time on time
+    hands = {n: {"type": "position2d", "units": "display_px"} for n in ("left", "right")}
+    smp = os.path.join(ctx.out, "v2_many.csv")
+    # each hand goes along its row of regions, 50 px apart, at 1 px/ms, and back
+    x = lambda k: k if k < 1000 else 2000 - k
+    write_samples(smp, [(round(0.001 * k + 0.0003 * i, 6), h, x(k), 100 * i) for k in range(2000) for i, h in enumerate(("left", "right"))])
+    for n in (33, 40, 100):
+        ctl = {"c%d" % i: dict({"control": "region", "of": ("left", "right")[i % 2], "radius": 9, "center": [50 * (i // 2) % 1000 + 30, 100 * (i % 2)]}, **({"stay_s": 0.004} if i % 3 == 0 else {})) for i in range(n)}
+        cols = {"h%d_s" % i: {"time": "c%d" % i, "from": "s"} for i in range(0, n, 3)}
+        late_exits = [{"on": "c%d" % i, "to": "c"} for i in range(n) if 50 * (i // 2) % 1000 >= 100]
+        for nm, states in (("free", [{"name": "a", "steps": [{"on": "s"}, {"wait_s": 1.5}]}]),
+                           ("exits", [{"name": "a", "steps": [{"on": "s"}], "exits": [{"on": "c%d" % (n - 1 - i), "to": "b"} for i in range(n)]},
+                                      {"name": "b", "exits": late_exits}, {"name": "c", "steps": [{"wait_s": 0.1}]}])):
+            want = None
+            for late in (0, 4, 10):
+                t = {"controls": ctl, "states": states}
+                if nm == "free":
+                    t["columns"] = cols
+                r = Run(ctx, "v2_many_%s_%d_%d" % (nm, n, late), v2base({"t": t}, [{"name": "l", "trial": "t"}], roles=hands),
+                        args=["--samples", smp, "--max-seconds", "10"] + ([x for h in hands for x in ("--test-sample-late", "%s=%.9f" % (h, late / 1000))] if late else []))
+                if not check(r.rc == 0 and len(r.trials) == 1, "many controls %s %d, %d ms late: exit %d %s" % (nm, n, late, r.rc, r.err[-300:])):
+                    continue
+                got = [r.trials[0][c] for c in cols] if nm == "free" else [(e["text"], e["end_s"], e["code"]) for e in r.events if e["kind"] == "state"][:2]
+                want = want or got
+                check(got == want and (nm == "exits" or sum(g != "" for g in got) > 9), "many controls %s %d, %d ms late: %s, on time %s" % (nm, n, late, got, want))
+
+
 def t_v2_signal_from_first(ctx):
     # a signal choice's `from` stimulus that lands before the movements'
     # from (shown at the trial's first frame; the hand reaches home at
@@ -4686,7 +4716,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

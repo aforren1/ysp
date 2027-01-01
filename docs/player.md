@@ -1667,11 +1667,13 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   and restart times.
 - A `when` column's test (and a signal inside a `when`) reads the value
   at the end frame with the input complete only to `G`.
-- More than 32 controls that arm at the trial's onset, in a template with
-  a late role (a real run's raw mice are late by default), stop the
-  session on the guard (`logs full`): the controls that no exit names,
-  and those that the first state's exits name. The arms are ahead of the
-  input, and sig.h holds 32 such arms.
+- A state with many exits on controls drops frames when it starts at a
+  hit, with input on time too: each of its arms is in the past and runs the
+  window again. The worst frame of a state change, two hands at 1 kHz, the
+  Linux desktop, `--sim`, 2026-12-31: 16 exits 1.3 ms, 32 exits 9 ms, 40
+  exits 15 ms, 100 exits 143 ms. At 8 kHz: 7, 39, 55 and 402 ms. Controls
+  that no exit names arm at the trial's start only, and cost less than
+  2.3 ms for 250 at 1 kHz.
 - More than 32 `until` steps in a row on one control that are met at one
   time stop the session on the guard (`unverified`): sig.h orders 32
   groups of calls at one time.
