@@ -2781,10 +2781,11 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
         yscr_frame fc = *f;
         {
             YRT_ZONE(zu, "pl.update_frame");
-            if (p->tmpl->v2) fc.onset = pl_v2_collector_now(p, f->onset);
+            if (p->tmpl->v2) fc.onset = pl_v2_collector_now(p, f);
             st = yrsp_update_frame(p->tmpl->collector, &fc);
             YRT_ZONE_END(zu);
         }
+        if (p->failed) return -1;
         if (p->responding && pl_v2_lost_press(p, &fc) < 0) return -1;
         /* the window's own response waits for an earlier press's turn */
         if (p->responding && !pl_v2_lost_waits(p) && (st == YRSP_ENDED || pl_v2_lost_due(p, &fc)) && pl_response_end(p, f) < 0) return -1;

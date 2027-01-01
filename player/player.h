@@ -1002,7 +1002,7 @@ int  pl_v2_session_end(pl_player* p, yjs_arena* a);
 int  pl_v2_arm_counts(pl_player* p, int64_t c[PL_ARM_COUNTS]);
 int  pl_v2_late_frames(pl_player* p, int64_t* n);
 int  pl_v2_exit_lag_max(pl_player* p, int64_t* ns);
-int64_t pl_v2_collector_now(pl_player* p, int64_t onset);
+int64_t pl_v2_collector_now(pl_player* p, const yscr_frame* f);
 bool pl_v2_any_graph(pl_player* p);
 int  pl_v2_streams(pl_player* p);
 /* The running template's version 2 runtime, or none (a version 1 template). */

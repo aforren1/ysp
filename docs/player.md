@@ -1464,7 +1464,10 @@ same pass, so a chain of states runs at one frame.
   judged on input that is not in. Its end lags as an exit does.
   The player takes the events once a frame, also when no report came
   (`v2_take_derived()`). A hand at rest sends none, and its last movement
-  is final when `G` passes it, not at its next report.
+  is final when `G` passes it, not at its next report. In the frame where
+  `G` reaches the deadline, or the end of the state (its steps' end or an
+  `after_s` exit), the player first takes the events before that time
+  (`pl_v2_collector_now()`). A movement among them is the response.
 - **The origin** of a movement with no `origin` is the place of its `of`
   at the arm. An arm at a hit or a state's entry first takes the events
   before it out of sig.h (`v2_der_upto()`): its time is at or before `G`,
@@ -1635,7 +1638,10 @@ same pass, so a chain of states runs at one frame.
   template that waits (a role that feeds it has a bound above 0). With
   every bound 0 such a hit is an arm ahead of the input, and it loses by
   rule 4 (the model's harness, 500 Hz, no lateness, seed 100619;
-  `t_v2_beyond_bound0`).
+  `t_v2_beyond_bound0`). The time that a taken exit used is not later
+  than the time to which the graph ran (`v2_took()`): when a hand at rest
+  ends a hold between that time and the horizon, the hit is not out yet,
+  and it is not late.
 - The arm counts: `hits_retracted`, `rows_stale`,
   `derived_stale`, and the fallbacks `past_pinned`, `past_far`,
   `past_full`, `past_off`, and `unverified`.
@@ -1666,6 +1672,16 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   arm, so the origin is up to a frame late. Against a calculation from the
   samples ([Late movement times](#late-movement-times)): 38 of 150 trials
   on time at 60 Hz, 13 at 500 Hz.
+- On time with two hands, a movement that starts at the end of the other
+  hand's hold can take reports from after that end into its origin.
+- On time, a movement after the exact end of the trial's last state, but
+  before the frame that shows that end, counts as the response; with late
+  input it does not.
+- A movement and a hit of another control in one frame, the movement
+  first: the hit's exit wins, with input on time too. A movement's exit
+  and a region's exit 1 to 12 ms apart, `--sim`: the region's won in 59 of
+  100 trials on time at 60 Hz and 3 of 100 at 500 Hz; 4, 10 and 20 ms late
+  in 100, 92 and 60 at 60 Hz, and in 12 at 500 Hz.
 - A state with many exits on controls drops frames when it starts at a
   hit, with input on time too: each of its arms is in the past and runs the
   window again. The worst frame of a state change, two hands at 1 kHz, the
@@ -1673,6 +1689,19 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   exits 15 ms, 100 exits 143 ms. At 8 kHz: 7, 39, 55 and 402 ms. Controls
   that no exit names arm at the trial's start only, and cost less than
   2.3 ms for 250 at 1 kHz.
+- Late input makes each armed control cost more in every frame, also one
+  that no exit names. At 500 Hz, two hands at 8 kHz, 30 such controls 4 ms
+  late are over the 2 ms frame in almost every frame. Median (p99) of the
+  frame work, `--sim --measure`, CPU 2, the Linux desktop, load 0.5 to 1,
+  2027-01-01, three runs each, within 1% of each other in the median at
+  4 ms late:
+
+  | Controls | 8 kHz, on time, us | 8 kHz, 4 ms late, us | 1 kHz, on time, us | 1 kHz, 4 ms late, us |
+  |---|---|---|---|---|
+  | 30 | 25 (32) | 2,239 (2,345) | 5 (7) | 73 (80) |
+  | 40 | 34 (42) | 2,960 (3,100) | 6 (9) | 96 (104) |
+  | 100 | 109 (124) | 7,317 (9,419) | 17 (24) | 237 (300) |
+  | 250 | 336 (371) | 18,346 (20,000) | 49 (71) | 617 (1,100) |
 - More than 32 `until` steps in a row on one control that are met at one
   time stop the session on the guard (`unverified`): sig.h orders 32
   groups of calls at one time.
@@ -1897,6 +1926,7 @@ open.
 |---|---|---|
 | A movement's events with a late role: when a report comes; once a frame, to the horizon of a frame with reports; or once a frame, to the newest horizon | The visuomotor example with the C program's hand, `--sim`, 60 and 500 Hz, the Linux desktop, 2026-12-31. 160 trials, 159 movement responses on time. When a report comes: 3 at 4, 10 and 50 ms late. Once a frame: 159, each at its time on time. To the newest horizon: not measured, each exit one frame sooner | Once a frame, to the horizon of a frame with reports: a session with a report in every frame is unchanged |
 | A movement's arm with a late role: at once, from the last event that is in; or from the place at the arm's time | The same hand as in [Late movement times](#late-movement-times), 60 Hz, 4 ms late, a report each ms. At once: 67 of 150 trials wrong at the trial's first stimulus, 43 at a later one, 52 as the hand leaves a region, 11 of 91 at a hold's end. From the place at the arm's time: 0 | From the place at the arm's time |
+| The movements just before a deadline or a state's own end, with a late role: taken in the next frame; taken first, in the same frame; or the collector's clock kept at the last events' horizon | The Linux desktop, `--sim`, 60 Hz, 2026-12-31, 120 sessions each, the movement near the deadline. In the next frame: 14 lost or with a wrong outcome at 4 ms late, 4 at 10 ms, 0 at 20 ms. First: 0 at each, and every other session unchanged. The clock kept back: not measured; the deadline can end a frame later | Taken first |
 | Take hits at once, with late reports placed at their time | The model's harness, the Linux desktop, 1,000 cases a run, 2026-11-15. Guard stops per 1,000 sessions at 0, 5, 10, 20, 40 and 60 ms late: at 60 Hz 23, 30, 31, 68, 92 and 337; at 500 Hz 6, 72, 96, 124, 105 and 204. The bimanual example stopped at 10 ms late | Not used: a late report moves or removes a hit already taken |
 | Take hits at once, with no late placement | The same harness and machine: at 60 Hz 1, 5, 9, 43, 69 and 76; at 500 Hz 0, 24, 41, 58, 58 and 57 | Not used |
 | Wait for complete input: take a hit only when the input is complete to its time | The same harness and machine, 0 to 60 ms late, 60 and 500 Hz: no guard stop; the exit lag stays under the lateness plus a frame ([Late input: exit lag and agreement](#late-input-exit-lag-and-agreement)). Frame work at 60 Hz with no lateness: p99 within 3 us of a build without the wait ([Frame work of the version 2 examples](#frame-work-of-the-version-2-examples)) | Used. Exits and state changes lag by the lateness; every recorded time stays exact |

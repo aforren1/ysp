@@ -8,9 +8,9 @@ version, and what changed for a caller. Newest first. Entries before
 ## 2026-12-31: player 0.28.0
 
 - On a rig, a raw mouse is 4 ms late by default. A trial scored by a movement (a
-  `signal` choice) could then lose the response, give a wrong `rt_s`, end late, never
-  end or stop: if the hand rested for a frame, or moved while the movement armed.
-  Such trials now give the results of input on time.
+  `signal` choice) could then lose it, give a wrong `rt_s`, end late, never end or stop:
+  with a hand at rest, or a movement as it armed or just before a deadline or state end.
+  Such trials now give the on-time results, but for docs/player.md, "Late input: open".
 - More than 32 controls armed at one time no longer stop a session with a late role.
 
 ## 2026-12-31: ysp/sig.h 0.8.2
