@@ -602,12 +602,8 @@ that structure; it does not invent a new one.
   `from` that loses to a later step (3.11 rule 7) before a frame draws it
   gives no reaction time. The response times out at its normal deadline.
 
-  NOT DECIDED by the user, the player's readings of the rest:
-  - The deadline of such a response counts from the onset of the frame
-    where that `on` landed. A second lost `on` does not start it again.
-  - If a step shows `from` before the response has ended, that frame is
-    the onset, and the window and its deadline count from it. A later
-    one opens no window.
+  DECIDED (2027-01-01, the user), on such a response with no
+  `duration_s`: it stays open.
   - With no `duration_s`, a lost `on` ends nothing, and a later step that
     shows `from` opens the window. A press or a movement before that is no
     response to `from`: it gives no onset and no RT. If it would end a
@@ -626,6 +622,13 @@ that structure; it does not invent a new one.
     if an `on` of `from` still waits then, when the last one loses. So the
     trial's end and `after` do not wait for it. A state whose only exit is
     on the response waits for a press, as it does with no lost `on`.
+
+  NOT DECIDED by the user, the player's readings of the rest:
+  - The deadline of such a response counts from the onset of the frame
+    where that `on` landed. A second lost `on` does not start it again.
+  - If a step shows `from` before the response has ended, that frame is
+    the onset, and the window and its deadline count from it. A later
+    one opens no window.
   - Only steps count. A value form of `visible` that hides `from` does
     not change its onset or the window.
 
