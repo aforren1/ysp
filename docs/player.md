@@ -1445,7 +1445,8 @@ At one time the order is: a response from before it, then the hits, then a
 response at it. A response's end that the current state does not take changes
 no state, and the hits at the state's entry time are still candidates. A
 response that came on the frames before the entry time of a state shown early
-is at the entry time, as those hits are, and the list decides.
+is at the entry time, as those hits are, and the list decides. This is for
+movements. A key response there goes first, whatever the list order.
 
 A hit past the last frame's time can be taken before the frame's settle. So
 with late input the graph first runs to `G` (`v2_hits()`): a hold that a hand
