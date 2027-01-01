@@ -513,6 +513,7 @@ typedef struct pl_args {
     int64_t record_late_ns;    /* tests (--sim): every flip record's onset this much late */
     int record_delay;          /* tests (--sim): records handed on this many frames late */
     int onset_delay;           /* tests (--sim): and to the response's collector */
+    int64_t poll_lead_ns;      /* tests (--sim): a frame's input poll comes this long before its onset */
     int live_cap;              /* tests (a real run): raw mouse samples one poll holds; 0 the default */
     int eye_mouse_hz;          /* tests (a real run): the mouse emulation's
                                 * rate, 1 to 2000; 0 its default (1000)    */

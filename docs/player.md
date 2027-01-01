@@ -550,6 +550,8 @@ N frames later. `player_test.py` uses them to check the time columns and
 the frame traces against records that are not the plan. A third,
 `--test-onset-delay N` (0 to 8), gives the response's collector its onset's
 record N frames later, as a real display does; -1 gives it none.
+`--test-poll-lead S` puts the poll of a frame's input S seconds (0 to 0.1)
+before its onset, as in a real run.
 
 More test options. The first two are for `--sim` only; the others are
 for a real run:
@@ -1397,7 +1399,7 @@ same pass, so a chain of states runs at one frame.
 A movement's response is a candidate by the same rule. Before the player
 takes a candidate at t, it gives the collector the movements' events before
 t and the time t (`v2_resp_first()`). A response or a deadline that ends
-before t goes first. Three cases need more:
+before t goes first. Four cases need more:
 
 - **One time.** When one report makes a movement and a hit, the list order
   decides, so the player looks at the event at t only if the exit on the
@@ -1408,10 +1410,25 @@ before t goes first. Three cases need more:
   candidate goes while its arm at t can still be placed, that is, while t is
   in sig.h's window on the next frame (7/8 of `catchup_ns`; at 60 Hz and
   every bound 0, 50 ms after t). So a record that the display loses stops
-  nothing. The response then has its time in the row, and not its exit.
-- **A state with no exit on the response.** In `v2_hits()` its hit goes
-  first: no state is left to hear a response that ended before, and the next
-  state can hear it.
+  nothing. The response is then known after its state was left
+  (below).
+- **A response from before the state started** (the decision beside F34,
+  experiment_format.md), a key's too. A state's exit on the response takes no
+  press, no movement and no end of a window from before the state started
+  (`v2_resp_mine()`), whatever ended the state before it. Started is the
+  earlier of the entry time and the entry frame's onset (`v2_visit_start()`):
+  the onset that the response is judged against where its `from` shows on
+  that frame (the flip record once it is in), else the planned one. A
+  response at that time counts, as a region's hit (no `stay_s`) at the entry
+  does. The parts of an `until` are one state. The row keeps the response
+  and its RT.
+  - If the state of that time has an exit on the response, it was left before
+    the response was known, and the current state takes the response. In a
+    real run the poll comes up to a frame before the onset, so this covers a
+    press between the two.
+  - If it has none, no state takes the response. A later state whose only
+    exit is on the response then waits without end: give such a state a
+    timed exit too.
 
 A control that a state's exits name is armed until the state is left. A
 drained hit of it at that time or later is none (`v2_hits_drop()`): its
@@ -1695,10 +1712,9 @@ at rest ends before that hit is then out, and in its place.
   template that waits (a role that feeds it has a bound above 0). With
   every bound 0 such a hit is an arm ahead of the input, and it loses by
   rule 4 (the model's harness, 500 Hz, no lateness, seed 100619;
-  `t_v2_beyond_bound0`). The time that a taken exit used is not later
-  than the time to which the graph ran (`v2_took()`): when a hand at rest
-  ends a hold between that time and the horizon, the hit is not out yet,
-  and it is not late.
+  `t_v2_beyond_bound0`).
+  The claim is good for a hand at rest too: before the player takes hits, the
+  graph runs to the horizon (`v2_hits()`), so a hold that ends by then is out.
 - The arm counts: `hits_retracted`, `rows_stale`,
   `derived_stale`, and the fallbacks `past_pinned`, `past_far`,
   `past_full`, `past_off`, and `unverified`.
@@ -1730,6 +1746,11 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   to 12 ms before the exit: 28 of 150 trials at 60 Hz, 2 of 150 at 500 Hz.
   With late input the exit waits, and the movement wins. A region's hit
   loses to an `after_s` exit in the same way.
+- In a real run, a role with a bound of 0 can stop the session on the guard:
+  the graph runs to the frame's onset, and a report from between the poll and
+  the onset then takes a hit back. `--sim --test-poll-lead 0.0015`: 1 of 800
+  generated sessions with a key response. A raw mouse has 4 ms by default,
+  and waits.
 - A `from` region in a state that the trial enters twice opens a new window
   at each of its hits, and a response given after the first is lost. The arm
   empties the collector's log.
@@ -2276,7 +2297,7 @@ load 0.8 to 1, three runs each, p50 (p99) of the frame work in us:
 
 | Definition | Reports | On time, hits first | On time, by time | 4 ms late, hits first | 4 ms late, by time |
 |---|---|---|---|---|---|
-| Short trials, an exit on the response | 1 kHz | 2.1 (27) | 2.3 (30) | 16 (56) | 16 (66) |
+| Short trials, an exit on the response | 1 kHz | 2.1 (28) | 2.3 (29 to 36) | 16 (56) | 16 (66) |
 | The same | 8 kHz | 8.5 (204) | 8.6 (173) | 380 (664) | 379 (737) |
 | A state change each 20 ms, no exit on the response | 1 kHz | 2.7 (46) | 3.0 (54) | 12 (65) | 12 (66) |
 | The same | 8 kHz | 9.7 (239) | 10.0 (246) | 118 (452) | 119 (451) |

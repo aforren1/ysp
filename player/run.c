@@ -2749,7 +2749,7 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     /* every press due by this onset, each after the release before it, so
      * two presses in one frame's interval both reach this frame's poll in
      * time order (one a frame put the second a frame late) */
-    while (p->in_trial && p->press_pending && p->tmpl->collector && p->press_at <= f->onset) {
+    while (p->in_trial && p->press_pending && p->tmpl->collector && p->press_at <= f->onset - p->args.poll_lead_ns) {
         yrsp_input ev;
         pl_tmpl* t = p->tmpl;
         /* the last press's release first, if it is still due: a key's
@@ -2791,7 +2791,7 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     }
     /* a key held past its trial's end: its collector still hears the release,
      * whatever trial (and template) runs now */
-    if (p->release_due && p->release_ev.t <= f->onset) {
+    if (p->release_due && p->release_ev.t <= f->onset - p->args.poll_lead_ns) {
         yrsp_feed(p->release_to, &p->release_ev);
         p->release_due = false;
     }

@@ -478,7 +478,7 @@ id = "v2-54"
 name = "the response's end not in the hits' order"
 test = "player"
 why = "At one time the list order (rv5_n10_tie_rsp_first)."
-find = '''                } else if (x->kind == X_RESPONSE && v->resp_tie_t != INT64_MIN && !v->resp_taken && v->resp_tie_t <= tmax) {'''
+find = '''                } else if (x->kind == X_RESPONSE && v->resp_tie_t != INT64_MIN && !v->resp_taken && v->resp_tie_t <= tmax && v2_resp_mine(p, v, v->resp_tie_t)) {'''
 replace = '''                } else if (0) {'''
 
 [[mutant]]
@@ -1282,7 +1282,7 @@ test = "real"
 expect = "survived"
 note = "No output shows it: sig.h's late_poll count is not in session.json, and the time-alone nodes' views up to min(onset, poll) changed no column of the signals cases. Kept because sig.h's contract says so (ysig_frame_in.poll_ns: the poll's time)."
 why = "sig.h: input is known up to the poll's time, before the onset; known to the onset, each report between the two is late input run again."
-find = '''        fi.poll_ns = p->v2s->real && p->v2s->live_poll < f->onset ? p->v2s->live_poll : f->onset;'''
+find = '''        fi.poll_ns = p->v2s->real && p->v2s->live_poll < f->onset ? p->v2s->live_poll : f->onset - p->args.poll_lead_ns;'''
 replace = '''        fi.poll_ns = f->onset;'''
 
 [[mutant]]
@@ -2189,15 +2189,6 @@ find = '''            int rc = tn == INT64_MAX ? 0 : v2_resp_first(p, v, f, tn, 
 replace = '''            int rc = 0;'''
 
 [[mutant]]
-id = "org-08"
-name = "a take claims input that the graph has not reached"
-test = "player"
-why = "A still hand's hold that ends after the take is no late report (t_v2_move_hold_late)."
-find = '''        if (used < g) g = used;
-'''
-replace = ''''''
-
-[[mutant]]
 id = "mov-01"
 name = "a hit's exit goes before an earlier movement"
 test = "player"
@@ -2219,7 +2210,7 @@ id = "mov-03"
 name = "a hit does not wait for an earlier movement's onset record"
 test = "player"
 why = "docs/player.md, The order of exits (t_v2_move_order)."
-find = '''    return heard >= 0 && v2_resp_unsettled(p->tmpl->collector) ? 2 : 0;'''
+find = '''    return heard >= 0 && v2_resp_unsettled(p, v) ? 2 : 0;'''
 replace = '''    return 0;'''
 
 [[mutant]]
@@ -2375,3 +2366,37 @@ replace = '''        (void)e;
 }
 
 /* Enter'''
+
+[[mutant]]
+id = "mov-20"
+name = "a state takes a response from before it started"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_move_before_state)."
+find = '''    return i == v->n_vis - 1 || i < 0 || v->vis[i % V2_VISITS].heard;'''
+replace = '''    (void)i;
+    return true;'''
+
+[[mutant]]
+id = "mov-21"
+name = "a response that the left state had an exit for is lost"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_response_state)."
+find = '''    return i == v->n_vis - 1 || i < 0 || v->vis[i % V2_VISITS].heard;'''
+replace = '''    return i == v->n_vis - 1 || i < 0;'''
+
+[[mutant]]
+id = "mov-22"
+name = "a state that the lead rule shows early starts at its time"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_response_state)."
+find = '''    return on < q->t ? on : q->t;'''
+replace = '''    (void)on;
+    return q->t;'''
+
+[[mutant]]
+id = "mov-23"
+name = "a response at the entry time is from before it"
+test = "player"
+why = "docs/player.md, The order of exits (t_v2_move_before_state)."
+find = '''v2_visit_start(p, &v->vis[i % V2_VISITS]) > t; i--) { }'''
+replace = '''v2_visit_start(p, &v->vis[i % V2_VISITS]) >= t; i--) { }'''
