@@ -1674,14 +1674,33 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   on time at 60 Hz, 13 at 500 Hz.
 - On time with two hands, a movement that starts at the end of the other
   hand's hold can take reports from after that end into its origin.
-- On time, a movement after the exact end of the trial's last state, but
-  before the frame that shows that end, counts as the response; with late
-  input it does not.
-- A movement and a hit of another control in one frame, the movement
-  first: the hit's exit wins, with input on time too. A movement's exit
-  and a region's exit 1 to 12 ms apart, `--sim`: the region's won in 59 of
-  100 trials on time at 60 Hz and 3 of 100 at 500 Hz; 4, 10 and 20 ms late
-  in 100, 92 and 60 at 60 Hz, and in 12 at 500 Hz.
+- A movement after the exact end of the trial's last state can count as
+  the response, if it comes before the frame that shows that end. `--sim`,
+  the Linux desktop, 2027-01-01, movements up to 1.5 frames after the end:
+  at 60 Hz 3 of 87 on time, and 0, 2 and 15 of 87 at 4, 10 and 20 ms late;
+  at 500 Hz 12 of 113 on time and 11 of 113 late.
+- A movement and then a hit of another control: the hit's exit can win,
+  with input on time too. The recorded `rt_s` is right, but the trial
+  takes the wrong exit. At 60 Hz the movement can be about one frame
+  earlier on time, and two frames earlier with late input. Trials that a
+  region's exit won, `--sim`, 60 Hz, the Linux desktop, 2027-01-01:
+
+  | Movement before the region's hit | On time | 4 ms late |
+  |---|---|---|
+  | 0 to 8 ms | 31 of 42 | 42 of 42 |
+  | 8 to 16 ms | 14 of 56 | 56 of 56 |
+  | 16 to 24 ms | 0 of 48 | 40 of 48 |
+  | 24 to 32 ms | 0 of 38 | 19 of 38 |
+  | 32 to 40 ms | 0 of 46 | 0 of 46 |
+
+  At 500 Hz, 1 to 12 ms apart: 6 of 150 on time, 24 of 150 late.
+- An `after_s` exit can win over the exit on an earlier movement. On time,
+  the movement is up to half a frame earlier: 12 of 110 trials at 60 Hz,
+  6 of 110 at 500 Hz. With late input, this occurs only when a hit of
+  another control comes in the same step.
+- On time with no `duration_s`, the trial can end up to half a frame
+  before its last state does, and lose a movement in that time: 6 of 74
+  trials at 60 Hz.
 - A state with many exits on controls drops frames when it starts at a
   hit, with input on time too: each of its arms is in the past and runs the
   window again. The worst frame of a state change, two hands at 1 kHz, the
