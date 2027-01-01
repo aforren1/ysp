@@ -2442,7 +2442,7 @@ int pl_response_due(pl_player* p, const yscr_frame* f, int64_t now) {
         /* tests: a real display's record comes frames after its flip, and a
          * movement meanwhile is a response once it is in */
         int i;
-        int64_t k = f->index - 1 - p->args.onset_delay;
+        int64_t k = p->args.onset_delay < 0 ? -1 : f->index - 1 - p->args.onset_delay;
         for (i = 0; i < f->n_done; i++) p->od_q[f->done[i].index % (PL_ONSET_DELAY_MAX + 1)] = f->done[i];
         fc.done = &p->od_q[k >= 0 ? k % (PL_ONSET_DELAY_MAX + 1) : 0];
         fc.n_done = k >= 0 && fc.done->index == k;

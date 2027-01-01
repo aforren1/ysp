@@ -254,8 +254,8 @@ static int run_main(pl_args* ap, int argc, char** argv) {
         fprintf(stderr, "ysp_player: --test-eye-split is for a real run, more than 0 to 1 s\n");
         return 2;
     }
-    if (a.onset_delay < 0 || a.onset_delay > PL_ONSET_DELAY_MAX || (a.onset_delay && !a.sim)) {
-        fprintf(stderr, "ysp_player: --test-onset-delay is for --sim, 0 to %d frames\n", PL_ONSET_DELAY_MAX);
+    if (a.onset_delay < -1 || a.onset_delay > PL_ONSET_DELAY_MAX || (a.onset_delay && !a.sim)) {
+        fprintf(stderr, "ysp_player: --test-onset-delay is for --sim, 0 to %d frames, or -1: no record\n", PL_ONSET_DELAY_MAX);
         return 2;
     }
     if (a.record_delay < 0 || a.record_delay > 8 || a.record_late_ns < 0) {
