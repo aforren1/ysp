@@ -3835,7 +3835,7 @@ static void v2_lost_unopen(yrsp_collector* c) {
     c->closing = c->ended_by = 0;
     c->end_entry = -1;
     for (i = 0; i < c->n_log; i++) {
-        c->log[i].flags &= (uint16_t)~(YRSP_E_ENDED | YRSP_E_AFTER_END);
+        c->log[i].flags = (uint16_t)(c->log[i].flags & ~(YRSP_E_ENDED | YRSP_E_AFTER_END));
         c->log[i].arrival_class = YRSP_E_EARLY;
     }
 }
