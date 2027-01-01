@@ -2156,6 +2156,8 @@ replace = '''    return 0 && v && v->lost &&'''
 id = "org-05"
 name = "an arm found while the response's end is taken empties the log"
 test = "player"
+expect = "survived"
+note = "A hit after the response's end is of a control that the exit disarms, so it does not count (v2_hits_drop()), and one at that time counts before the end is taken. A control that no exit names hits once, before its window can have a response. So no arm comes here: 2,440 generated late sessions are equal without the line. Kept as a guard against a change to the order in v2_hits()."
 why = "The row keeps the response that the exit took (t_v2_move_row_late)."
 find = '''    if (v->resp_taking) { v->arm_next = t; return; }
 '''
