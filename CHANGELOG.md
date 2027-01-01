@@ -8,10 +8,10 @@ version, and what changed for a caller. Newest first. Entries before
 ## 2026-12-31: player 0.27.0
 
 - Breaking: a staggered `on` or `off` past its state's steps lands; only its state's
-  exit cancels it. A property's latest step wins. An `on` that loses gives no onset;
-  a response from it ends at its deadline. An `until` met at its arm goes before a
-  later exit; met at the instant that its state is left, it can have no `time`.
-  A `then` clears a value form as it starts.
+  exit cancels it. A property's latest step wins. An `on` that loses gives no onset or
+  RT; a response from it times out at its deadline, or with none waits for a press or
+  the trial's end. An `until` met at its arm goes before a later exit; met as its state
+  is left, it can have no `time`. A `then` clears a value form as it starts.
 
 ## 2026-12-31: player 0.26.2
 

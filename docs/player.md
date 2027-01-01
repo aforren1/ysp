@@ -651,6 +651,10 @@ A real run refuses `--participant` and `--rt` (exit code 2).
 | `p=0.8` | Presses `key_answer` with that probability, else the next choice (drawn from a stream of the session seed) |
 | `script:FILE` | A CSV of `trial_index,response,rt_s,hold_s` (a response name or an empty field). A trial with no row is silent; a file with only the header makes every trial silent. Several presses a trial (to test `max_responses` above 1): consecutive rows with one trial index, in time order, each `rt_s` from the same `from` onset and at least the row before's `rt_s` + `hold_s`, compared in ns after rounding each value (a key's press follows its release); the player refuses an overlap by name. An empty `response` is a silent trial and that trial's only row |
 
+When the `from` of a response with no `duration_s` loses to a later step,
+the presses count from the frame where its `on` landed. If a later step
+shows it, they start again from that onset.
+
 ## Reference: data
 
 The data set is format 2.10. Columns not fixed by the format:
@@ -1469,17 +1473,24 @@ same pass, so a chain of states runs at one frame.
   do not land) opens no window: a state whose only exit is on the response
   then waits until the session's budget. That is the definition's, not
   the wait's.
-- **A `from` whose `on` landed and lost** (a reading beside F34, not
-  decided): the frame has no onset, so the window cannot open, but the
-  response ends, and with it what waits for it: an exit on the response,
-  the trial's end (F34), `after` (F35) and a movement response. The
-  deadline counts from the flip record of the frame where the first such
-  `on` landed (`pl_v2_lost_due()`), so these go on when they do with no
-  press. With no `duration_s` the response ends on the frame where the
-  last `on` that waits loses (`v2_from_lost()`); the frame settles again,
-  so a state that starts there lands on it. A step that shows `from` first
-  opens the window as usual. The row is a `timeout`, which `requeue` sees
-  as no response.
+- **A `from` whose `on` landed and lost** (experiment_format.md, beside
+  F34): the frame has no onset, so the window cannot open there. A step
+  that shows `from` while the response has not ended opens the window as
+  usual.
+  - With a `duration_s`, the deadline counts from the flip record of the
+    frame where the first such `on` landed (`pl_v2_lost_due()`). So an exit
+    on the response, the trial's end (F34), `after` (F35) and a movement
+    response go on when they do with no press.
+  - With none, nothing ends on that frame. The collector has no onset, so
+    `v2_lost_next()` finds each press, release or movement that would end
+    a window from the lost frame, and `pl_v2_lost_press()` offers it to
+    the state of its time as a response's end: an exit on the response
+    takes it, and the response is over. When the states reach `end` or
+    the events are done, `v2_lost_over()` ends the response, unless an
+    `on` of `from` still waits in the timeline. A press that does nothing
+    stays in the collector's log, so the player arms the collector again
+    when half the log is full: the window's presses must have room.
+  - The row is a `timeout`, which `requeue` sees as no response.
 - A derived event that a run again changes after the player took it
   (at or before `G`) counts `arm_derived_stale`, and the guard stops: a
   report came later than its bound.
