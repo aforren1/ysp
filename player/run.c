@@ -1693,13 +1693,14 @@ static int pl_on_record(pl_player* p, const yscr_record* rec) {
 /* One flip record, and the scripted press planned from its onset. */
 static int pl_record_in(pl_player* p, const yscr_record* rec) {
     if (pl_on_record(p, rec) < 0) return -1;
-    if (p->from_landed && !p->press_planned && rec->index == p->from_frame && p->tmpl && p->tmpl->collector && !p->silent)
+    if (((p->from_landed && rec->index == p->from_frame) || rec->index == pl_v2_lost_frame(p)) && !p->press_planned && p->tmpl && p->tmpl->collector && !p->silent)
         pl_participant_arm(p, rec->onset ? rec->onset : rec->planned);
     return 0;
 }
 
 static const yrsp_result* pl_finish(pl_player* p, yrsp_result* r) {
     yrsp_finish(p->tmpl->collector, r);
+    r->n_early += pl_v2_lost_early(p);
     return r;
 }
 
@@ -2308,9 +2309,9 @@ static int pl_play_cancel(pl_player* p, bool all) {
 
 static int pl_sounds(pl_player* p, const yscr_frame* f) {
     int64_t limit;
-    int i;
+    int i, first = 0;
     if (pl_play_cancel(p, false) < 0) return -1;
-    limit = pl_v2_steps_limit(p);
+    limit = pl_v2_steps_limit(p, &first);
     for (i = 0; i < p->n_stims; i++) {
         pl_stim* s = &p->stims[i];
         int k, n;
@@ -2321,7 +2322,7 @@ static int pl_sounds(pl_player* p, const yscr_frame* f) {
         for (k = 0; k < n && k < p->fired_cap; k++) {
             /* every onset once: a sound can play more than once in a trial */
             if (p->peek[k].kind != YTL_ONSET || p->peek[k].target != s->ch_visible) continue;
-            if (p->peek[k].onset >= limit) continue;   /* a timed exit will take it: not queued, then cut */
+            if (p->peek[k].onset >= limit && p->peek[k].id >= first) continue;   /* a timed exit will take it: not queued, then cut */
             if (!pl_play_same(p, s, p->peek[k].onset) && pl_play_start(p, s, p->peek[k].id, p->peek[k].onset) < 0) return -1;
         }
     }
@@ -2376,6 +2377,62 @@ static int pl_from_sound(pl_player* p) {
     return 0;
 }
 
+/* A stimulus's onset or offset: its record, and the window of a response
+ * from it. */
+void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s) {
+    int k;
+    for (k = 0; k < p->tmpl->n_record; k++)
+        if (p->tmpl->record_stims[k] >= 0 && p->stims[p->tmpl->record_stims[k]].def == s) {
+            pl_stim_stats* st = &p->stats_now[k];
+            if (e->kind == YTL_ONSET && st->onset_frame < 0) st->onset_frame = e->frame;
+            if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;
+        }
+    /* one that shows after the response has ended opens no window */
+    if (e->kind == YTL_ONSET && !p->from_landed && p->tmpl->collector && (p->responding || !p->tmpl->v2) &&
+        s->kind != YEXP_SOUND && strcmp(p->tmpl->def->response->from, s->name) == 0) {
+        yrsp_onset o = yrsp_onset_landing(e);
+        /* tests: a plan earlier than the flip record will say, as
+         * a landing frame shown late gives (player_test.py) */
+        o.t_ns -= p->args.plan_early_ns;
+        yrsp_set_onset(p->tmpl->collector, &o);
+        if (!p->tmpl->def->response->signal_choices && pl_v2_lost_frame(p) >= 0) {
+            /* the scripted participant answers what is now on the screen */
+            p->press_planned = p->press_pending = false;
+            if (p->script_k >= 0) pl_participant_plan(p, p->script[p->script_k].trial);
+        }
+        p->from_landed = true;
+        p->from_frame = e->frame;
+    }
+}
+
+/* The response is over: its result, for the row and for what follows. */
+int pl_response_over(pl_player* p, yrsp_result* r) {
+    pl_finish(p, r);
+    p->live_res = *r;   /* what `after` shows; the row keeps it (pl_end_trial()) */
+    p->have_live = true;
+    pl_env_response(p, r);
+    return pl_response_trigger(p, r);
+}
+
+/* The response has ended, on frame f: what follows it. */
+int pl_response_end(pl_player* p, const yscr_frame* f) {
+    yrsp_result live;
+    int64_t bt = 0;
+    if (pl_response_over(p, &live) < 0) return -1;
+    if (p->tmpl->v2) {
+        /* version 2: an exit on the response (3.11 rule 11); an
+         * events template's `after` once its events are done too */
+        if (pl_v2_response(p, &live, f) < 0) return -1;
+        ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
+        if (pl_v2_events_response(p, bt) < 0) return -1;
+    } else {
+        ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
+        if (pl_build_after(p, bt > p->events_end ? bt : p->events_end) < 0) return -1;
+    }
+    p->responding = false;
+    return 0;
+}
+
 int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
     int i;
     for (i = 0; i < n; i++) {
@@ -2385,31 +2442,19 @@ int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
             const pl_chan* c = &p->channels[e->target];
             yds_event ev;
             if (c->prop && c->prop[0] == '\x01') break;   /* version 2's selector or value channel: no landing row */
+            if (e->user == PL_EV_OWN) break;
             yds_event_from_timeline(&ev, e, c->stim->name, p->global_trial - 1);
             if (pl_event_queue(p, &ev) < 0) return -1;
-            /* version 2 only: the stimulus's index is its place in the
-             * definition (p->stims follows it), no search on version 1's path */
-            if (p->v2s && e->kind == YTL_ONSET && !c->prop) pl_v2_on_onset(p, e, (int)(c->stim - p->def->stimuli));
-            if (e->kind == YTL_ONSET && !c->prop && c->stim->kind == YEXP_SOUND && pl_sound_fired(p, &p->stims[c->stim - p->def->stimuli], e) < 0) return -1;
-            if (e->kind != YTL_SET && !c->prop) {
-                int k;
-                for (k = 0; k < p->tmpl->n_record; k++)
-                    if (p->tmpl->record_stims[k] >= 0 && p->stims[p->tmpl->record_stims[k]].def == c->stim) {
-                        pl_stim_stats* st = &p->stats_now[k];
-                        if (e->kind == YTL_ONSET && st->onset_frame < 0) st->onset_frame = e->frame;
-                        if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;
-                    }
-                if (e->kind == YTL_ONSET && !p->from_landed && p->tmpl->collector &&
-                    c->stim->kind != YEXP_SOUND && strcmp(p->tmpl->def->response->from, c->stim->name) == 0) {
-                    yrsp_onset o = yrsp_onset_landing(e);
-                    /* tests: a plan earlier than the flip record will say, as
-                     * a landing frame shown late gives (player_test.py) */
-                    o.t_ns -= p->args.plan_early_ns;
-                    yrsp_set_onset(p->tmpl->collector, &o);
-                    p->from_landed = true;
-                    p->from_frame = e->frame;
-                }
+            if (c->prop || e->kind == YTL_SET) break;
+            /* version 2: a later step can win over an `on`, so whether the
+             * frame shows it is known after its last evaluate (v2_shown()).
+             * A sound plays for each landing */
+            if (p->tmpl->v2 && e->kind == YTL_ONSET && c->stim->kind != YEXP_SOUND) { pl_v2_landed(p, e, (int)(c->stim - p->def->stimuli)); break; }
+            if (e->kind == YTL_ONSET && c->stim->kind == YEXP_SOUND) {
+                if (p->tmpl->v2) pl_v2_on_onset(p, e, (int)(c->stim - p->def->stimuli));
+                if (pl_sound_fired(p, &p->stims[c->stim - p->def->stimuli], e) < 0) return -1;
             }
+            pl_stim_landed(p, e, c->stim);
             break;
         }
         case YTL_TRIGGER: {
@@ -2731,35 +2776,18 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     }
     if (p->in_trial && p->tmpl->collector) {
         int st;
+        /* a signal choice's clock is the horizon when its template
+         * waits for late input (docs/player.md, "The response window") */
+        yscr_frame fc = *f;
         {
             YRT_ZONE(zu, "pl.update_frame");
-            /* a signal choice's clock is the horizon when its template
-             * waits for late input (docs/player.md, "The response window") */
-            yscr_frame fc = *f;
             if (p->tmpl->v2) fc.onset = pl_v2_collector_now(p, f->onset);
             st = yrsp_update_frame(p->tmpl->collector, &fc);
             YRT_ZONE_END(zu);
         }
-        if (p->responding && st == YRSP_ENDED) {
-            yrsp_result live;
-            int64_t bt = 0;
-            yrsp_finish(p->tmpl->collector, &live);
-            p->live_res = live;   /* what `after` shows; the row keeps it (pl_end_trial()) */
-            p->have_live = true;
-            pl_env_response(p, &live);
-            if (pl_response_trigger(p, &live) < 0) return -1;
-            if (p->tmpl->v2) {
-                /* version 2: an exit on the response (3.11 rule 11); an
-                 * events template's `after` once its events are done too */
-                if (pl_v2_response(p, &live, f) < 0) return -1;
-                ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
-                if (pl_v2_events_response(p, bt) < 0) return -1;
-            } else {
-                ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
-                if (pl_build_after(p, bt > p->events_end ? bt : p->events_end) < 0) return -1;
-            }
-            p->responding = false;
-        }
+        if (p->responding && pl_v2_lost_press(p, &fc) < 0) return -1;
+        /* the window's own response waits for an earlier press's turn */
+        if (p->responding && !pl_v2_lost_waits(p) && (st == YRSP_ENDED || pl_v2_lost_due(p, &fc)) && pl_response_end(p, f) < 0) return -1;
     }
     /* version 2: the timed exits after the response's collector, so a
      * response's end and an after_s exit at one time go by list order */

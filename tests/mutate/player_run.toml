@@ -170,8 +170,8 @@ id = "r-17"
 name = "offset is the first offset"
 test = "player"
 why = "Item 7: _offset_s is the last offset."
-find = '''                        if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;'''
-replace = '''                        if (e->kind == YTL_OFFSET && st->offset_frame < 0) st->offset_frame = e->frame;'''
+find = '''            if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;'''
+replace = '''            if (e->kind == YTL_OFFSET && st->offset_frame < 0) st->offset_frame = e->frame;'''
 
 [[mutant]]
 id = "r-18"
@@ -657,7 +657,7 @@ id = "r-v2-03"
 name = "an events template's response does not build after"
 test = "player"
 why = "An events template's response builds its after (rv3)."
-find = '''                if (pl_v2_events_response(p, bt) < 0) return -1;'''
+find = '''        if (pl_v2_events_response(p, bt) < 0) return -1;'''
 replace = ''''''
 
 [[mutant]]
@@ -1008,7 +1008,7 @@ id = "snd-10"
 name = "a sound due after a timed exit is queued, then cut"
 test = "player"
 why = "t_v2_state_sounds, just_after."
-find = '''            if (p->peek[k].onset >= limit) continue;'''
+find = '''            if (p->peek[k].onset >= limit && p->peek[k].id >= first) continue;'''
 replace = '''            if (false) continue;'''
 
 [[mutant]]
@@ -1047,6 +1047,14 @@ replace = '''            (void)plan;
 '''
 
 [[mutant]]
+id = "snd-15"
+name = "a sound of an earlier state's stagger is not queued past the current state's exit"
+test = "player"
+why = "3.11 rule 7 (t_v2_state_sounds, stagger_exit)."
+find = ''' && p->peek[k].id >= first) continue;'''
+replace = ''') continue;'''
+
+[[mutant]]
 id = "tw-16"
 name = "a version 2 events template's `after` replaces a change that no frame has reached"
 test = "player"
@@ -1054,3 +1062,37 @@ why = "t_v2_last_change, events_after."
 find = '''    n = pl_v2_tweens_take(p, ops, n);
 '''
 replace = ''''''
+
+[[mutant]]
+id = "ev-09"
+name = "the player's own events get landing rows"
+test = "player"
+why = "t_v2_step_order: a row is a step's."
+find = '''            if (e->user == PL_EV_OWN) break;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "lst-10"
+name = "a `from` shown after the response has ended opens a window"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, later_past)."
+find = ''' && (p->responding || !p->tmpl->v2) &&'''
+replace = ''' &&'''
+
+[[mutant]]
+id = "fre-11"
+name = "the scripted participant does not answer the window after a lost `from`"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, later_state)."
+find = '''            p->press_planned = p->press_pending = false;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-17"
+name = "the window's response does not wait for an earlier press"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, early)."
+find = '''        if (p->responding && !pl_v2_lost_waits(p) && (st'''
+replace = '''        if (p->responding && (st'''

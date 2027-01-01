@@ -3,15 +3,19 @@
 
 For each seed: gen.py writes a case, `ypak build` packs it, `ysp_player
 --sim` runs it, and the trials' state rows, landing rows (onset, offset,
-mark, set), end times, outcomes, responses, RTs and flags are compared with
-v2model's, exactly at the CSV's 9 decimals. A loader refusal is compared
-with v2model.predict_refusal(). A failing case is shrunk (states, exits,
+mark, set), the frames where a stimulus's `visible` or `x` changes, end
+times, outcomes, responses, RTs and flags are compared with v2model's,
+exactly at the CSV's 9 decimals. A loader refusal is compared with
+v2model.predict_refusal(). A session that runs out of time on both sides is
+a failure too, unless the definition gives that trial no way to end
+(v2model.Run.stuck()); the trials before it are compared. A failing case is shrunk (states, exits,
 steps dropped while it still fails) and printed with its seed.
 
   uv run --no-project python tests/model/diff.py --bin BUILD --seeds 0:2000 \\
       --work SCRATCH [--jobs 8]
 
-Programs run in folders made under --work (mkdtemp); nothing is deleted.
+Programs run in folders made under --work (mkdtemp); nothing is deleted but
+the channel trace of a session that the player stopped.
 """
 import argparse
 import ast
@@ -98,7 +102,8 @@ def run_player(bin_dir, d, defn, script, samples):
     while os.path.exists(out):
         n += 1
         out = os.path.join(d, "out%d" % n)
-    cmd = [PLAYER or os.path.join(bin_dir, "player", "ysp_player"), pk, "--out", out, "--sim", "--seed", "1",
+    trace = os.path.join(d, "shows.csv")
+    cmd = [PLAYER or os.path.join(bin_dir, "player", "ysp_player"), pk, "--out", out, "--trace-channels", trace, "--sim", "--seed", "1",
            "--field", "participant=1", "--max-seconds", "120",
            # A script with no rows makes the player use `correct`
            # (player.md: a trial with no row is silent), so give `silent`.
@@ -111,8 +116,12 @@ def run_player(bin_dir, d, defn, script, samples):
         cmd += ["--sim-hz", str(HZ)]
     cmd += EXTRA
     p = subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=300)
+    refused = None
     if p.returncode != 0:
-        return {"refused": ["player exit %d: %s" % (p.returncode, (p.stdout + p.stderr).strip()[-300:])]}
+        refused = ["player exit %d: %s" % (p.returncode, (p.stdout + p.stderr).strip()[-300:])]
+        if "budget" not in refused[0] or not os.path.exists(os.path.join(out, "events.csv")):
+            return {"refused": refused}
+    # a session that ran out of time has the rows of the trials before
     trials = {}
     with open(os.path.join(out, "trials.csv"), newline="") as f:
         for row in csv.DictReader(f):
@@ -120,7 +129,8 @@ def run_player(bin_dir, d, defn, script, samples):
                 "time_elapsed_s": row["time_elapsed_s"], "outcome": row.get("outcome", ""),
                 "response": row.get("response", ""), "rt_s": row.get("rt_s", ""),
                 "flags": {k: int(row[k]) for k in gen.FLAGS if k in row and row[k] != ""},
-                "states": [], "lands": []}
+                "onsets": {s: row[s + "_onset_s"] for s in gen.STIMS if row.get(s + "_onset_s")},
+                "states": [], "lands": [], "shows": {}}
     with open(os.path.join(out, "events.csv"), newline="") as f:
         for row in csv.DictReader(f):
             ti = int(row["trial_index"])
@@ -134,6 +144,20 @@ def run_player(bin_dir, d, defn, script, samples):
                 trials[ti]["lands"].append({"kind": row["kind"],
                                             "name": row["text"] if row["kind"] == "mark" else row["stimulus"],
                                             "frame": int(row["frame"]), "t_s": row["t_s"]})
+    # what each frame shows: the changes of `visible` and `x`. Split by
+    # hand: a row a channel a frame, too many for a DictReader
+    now = {}
+    with open(trace, newline="") as f:
+        next(f)
+        for line in f:
+            frame, trial, stim, prop, value = line.rstrip().split(",")
+            if prop not in ("visible", "x") or now.get((trial, stim, prop)) == value:
+                continue
+            now[trial, stim, prop] = value
+            if int(trial) in trials:
+                trials[int(trial)]["shows"].setdefault("%s.%s" % (stim, prop), []).append([int(frame), float(value)])
+    if refused:
+        os.remove(trace)   # up to 25 MB
     arms = lag = None
     try:
         with open(os.path.join(out, "session.json")) as f:
@@ -141,7 +165,7 @@ def run_player(bin_dir, d, defn, script, samples):
             arms, lag = js.get("sig_arms"), js.get("exit_lag")
     except (OSError, ValueError):
         pass
-    return {"refused": None, "trials": [trials[i] for i in sorted(trials)], "out": out, "sig_arms": arms, "exit_lag": lag}
+    return {"refused": refused, "trials": [trials[i] for i in sorted(trials)], "out": out, "sig_arms": arms, "exit_lag": lag}
 
 
 def invariant(trials):
@@ -176,7 +200,7 @@ def trial_gaps(exp, diff):
     before it agree, so an earlier GAP did not change rows)."""
     if not diff or exp.get("refused") is not None or not diff.startswith("trial "):
         return exp.get("gaps", []) if diff and not diff.startswith("trial ") else []
-    i = int(diff.split()[1])
+    i = int(diff.split()[1].rstrip(":"))
     tr = exp["trials"]
     return tr[i]["gaps"] if i < len(tr) else []
 
@@ -193,13 +217,19 @@ def compare(exp, got):
     budget = got["refused"] is not None and "budget" in " ".join(got["refused"])
     if hang or budget:
         if hang and budget:
-            return None
+            why = exp["trials"][-1]["stuck"]
+            if why:
+                return "stuck: %s" % why
+            return compare_trials(exp["trials"][:-1], got.get("trials", []))
         return "hang: model %s, player %r" % (bool(hang), got["refused"])
     if (exp["refused"] is None) != (got["refused"] is None):
         return "refusal: model %r, player %r" % (exp["refused"], got["refused"])
     if exp["refused"] is not None:
         return None
-    et, gt = exp["trials"], got["trials"]
+    return compare_trials(exp["trials"], got["trials"])
+
+
+def compare_trials(et, gt):
     for i in range(max(len(et), len(gt))):
         if i >= len(et) or i >= len(gt):
             return "trial %d: model has %d trials, player %d" % (i, len(et), len(gt))
@@ -215,6 +245,16 @@ def compare(exp, got):
             only_e = sorted((el - gl).elements())
             only_g = sorted((gl - el).elements())
             return "trial %d landings: model only %s, player only %s" % (i, only_e[:4], only_g[:4])
+        for ch in sorted(set(e["shows"]) | set(g["shows"])):
+            es, gs = e["shows"].get(ch), g["shows"].get(ch)
+            # a channel that no step of the trial drives stays as it starts
+            if es != gs and (es is None or gs is None) and len(es or gs) == 1 and (es or gs)[0][1] == 0:
+                continue
+            if es != gs:
+                return "trial %d shows %s: model %s, player %s" % (i, ch, es, gs)
+        es = {s: M.fmt(M.onset(k)) for s, k in e["onsets"].items()}
+        if es != g["onsets"]:
+            return "trial %d onsets: model %s, player %s" % (i, es, g["onsets"])
         for k in ("time_elapsed_s", "outcome", "response", "rt_s", "flags"):
             if e[k] != g[k]:
                 return "trial %d %s: model %r, player %r" % (i, k, e[k], g[k])
@@ -520,7 +560,7 @@ def main(argv):
                                                   r.get("min_diff", r["diff"])))
                 print("  case %s" % r.get("min_dir", r["dir"]))
                 sys.stdout.flush()
-    print("cases %d, refused by the model %d (agreed %d), hangs both agree on %d (rows not compared), "
+    print("cases %d, refused by the model %d (agreed %d), hangs both agree on %d (rows before that trial compared), "
           "mismatches %d (%d at a GAP); invariant failures: model %d, player %d" %
           (n, refused, agreed_ref, hangs, bad, gap_bad, inv_m, inv_p))
     print("guard stops %d (cases with a count above 0: %s); sessions with sig_arms %d, summed: %s" %

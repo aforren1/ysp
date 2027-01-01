@@ -598,6 +598,40 @@ that structure; it does not invent a new one.
      no deadline cannot end on its own; the trial's end closes it, as
      before (the player's reading, as the decision does not say).
 
+  DECIDED (2026-12-31, the user), beside F34: an `on` of the response's
+  `from` that loses to a later step (3.11 rule 7) before a frame draws it
+  gives no reaction time. The response times out at its normal deadline.
+
+  DECIDED (2027-01-01, the user), on such a response with no
+  `duration_s`: it stays open.
+  - With no `duration_s`, a lost `on` ends nothing, and a later step that
+    shows `from` opens the window. A press or a movement before that is no
+    response to `from`: it gives no onset and no RT. If it would end a
+    window that opened at the lost `on` (`minimum_valid_rt_s`,
+    `max_responses`, `wait_for_key_release`), it takes the current state's
+    exit on the response (own, shared, or the one that
+    `response_ends_trial` adds), and the response has ended with outcome
+    `"timeout"`. In a state with no such exit it does nothing. So one press
+    before `from` shows is not enough for a trial that shows it later: the
+    window waits for a new press. The times decide, also when late input
+    lets the player find that exit only after `from` has shown and a press
+    has answered it: the earlier press ends the response, with no onset
+    and no RT.
+  - With no `duration_s`, the response also ends, with outcome
+    `"timeout"`, when the states reach `end` or the events are done, or,
+    if an `on` of `from` still waits then, when the last one loses. So the
+    trial's end and `after` do not wait for it. A state whose only exit is
+    on the response waits for a press, as it does with no lost `on`.
+
+  NOT DECIDED by the user, the player's readings of the rest:
+  - The deadline of such a response counts from the onset of the frame
+    where that `on` landed. A second lost `on` does not start it again.
+  - If a step shows `from` before the response has ended, that frame is
+    the onset, and the window and its deadline count from it. A later
+    one opens no window.
+  - Only steps count. A value form of `visible` that hides `from` does
+    not change its onset or the window.
+
   DECIDED (2026-11-13, the user; format finding F41 of experiment.md),
   "clamp to entry", qualifying rule 2 and the F40 note above: a timed
   exit's time is the later of its entry frame's onset plus its duration
@@ -2157,7 +2191,40 @@ D20's rules 1 to 12 hold as written, with the user's amendment of rule 5
    trial time, as in version 1; the loader refuses an `at_s` after an
    `until`, whose split time it cannot know.
 7. **When steps end.** At the end of the state's op table's cursor:
-   `wait_s`, `then` and `at_s` move it; `to` does not.
+   `wait_s`, `then` and `at_s` move it; `to` does not, and neither does a
+   `stagger_s`.
+
+   DECIDED (2026-12-31, the user), on what starts after the end: a step
+   whose own time (the cursor at the step) is at or before the end still
+   runs when its `delay_s` or its `stagger_s` makes a tween, an onset or
+   an offset start after the end, also while later states run. The steps'
+   end is no exit: only an exit of the step's own state (rule 8) cancels
+   it, and the trial's end ends it. For example,
+   `{"on": ["s", "t"], "stagger_s": 0.05}` in a state whose steps end at
+   0.02 s shows t at 0.05 s, in the next state. A step whose own time is
+   after the end, which only a backward `at_s` makes, never lands. A
+   state with exits has no steps' end after its last `until` (rule 10),
+   so there such a step lands.
+
+   DECIDED (2026-12-31, the user), on two states' steps on one property:
+   - A step that a frame has drawn when an earlier exit of its state is
+     found (late input, or a hit between two frames): what it shows stays
+     until the next state changes that property, and the next state's step
+     wins.
+   - A tween that waits for its `delay_s` is dropped when a later state's
+     tween of the same property starts before it. For example, `{"to":
+     "s", "props": {"x": 50}, "delay_s": 0.13}`, then in the next state a
+     jump of x to 20 at 0.03 s: x stays at 20. A `stagger_s` differs: an
+     onset at 0.13 s lands after the next state's `off` at 0.03 s.
+
+   Readings of the player, which the user has not decided, on the other
+   cases:
+   - `on`, `off`, `set` and the value forms: the change with the latest
+     time wins, at one time the later state's, whichever lands first. For
+     example, a stagger shows t at 0.070 s, and a hit at 0.068 s that the
+     next frame finds starts a state with `{"off": "t"}`: t stays on.
+   - `to` and `then`: the tween that has started and whose state came
+     last drives the property.
 8. **Leaving a state while its steps run.** Taking an exit removes the
    state's events that have not fired: the player keeps their ids and
    calls `ytl_remove()` on each. It does not call `ytl_seq_cancel()`,

@@ -651,6 +651,10 @@ A real run refuses `--participant` and `--rt` (exit code 2).
 | `p=0.8` | Presses `key_answer` with that probability, else the next choice (drawn from a stream of the session seed) |
 | `script:FILE` | A CSV of `trial_index,response,rt_s,hold_s` (a response name or an empty field). A trial with no row is silent; a file with only the header makes every trial silent. Several presses a trial (to test `max_responses` above 1): consecutive rows with one trial index, in time order, each `rt_s` from the same `from` onset and at least the row before's `rt_s` + `hold_s`, compared in ns after rounding each value (a key's press follows its release); the player refuses an overlap by name. An empty `response` is a silent trial and that trial's only row |
 
+When the `from` of a response with no `duration_s` loses to a later step,
+the presses count from the frame where its `on` landed. If a later step
+shows it, they start again from that onset.
+
 ## Reference: data
 
 The data set is format 2.10. Columns not fixed by the format:
@@ -672,7 +676,7 @@ differ:
 
 | Item | Real run | `--sim` |
 |---|---|---|
-| `events.csv` `onset`, `offset` and `set` rows | The timeline's landing: `t_s` the planned onset of the landing frame, `residual_s` the landing's residual. Not the flip record: the measured onset of a stimulus is its `<name>_onset_s` in `trials.csv`, and `rt_s` counts from that (`onset_src` 1). Under GLX_OML the flip record's onset is a whole microsecond and the landing is the vsync model's, so the two differ by about 1 us on the Linux desktop (`real_test.py devices_resp`: -0.84 to +1.16 us) | The same rows |
+| `events.csv` `onset`, `offset` and `set` rows | One for each step that lands, also for one that lost to a later step and changed nothing on the screen: what a stimulus showed is in its onset and frame-count columns of `trials.csv`. The timeline's landing: `t_s` the planned onset of the landing frame, `residual_s` the landing's residual. Not the flip record: the measured onset of a stimulus is its `<name>_onset_s` in `trials.csv`, and `rt_s` counts from that (`onset_src` 1). Under GLX_OML the flip record's onset is a whole microsecond and the landing is the vsync model's, so the two differ by about 1 us on the Linux desktop (`real_test.py devices_resp`: -0.84 to +1.16 us) | The same rows |
 | `events.csv` `sound` rows | One row for each sound that played, from the device's record (ysp/audio.h's `yau_onset`): `t_s` its onset, `planned_s` the time its step was due, `residual_s` `t_s` minus `planned_s`, `tier`, and `flags` the `YAU_ONSET_*` bits known at the onset (2: late), so an underrun or a clip later in the sound is not in them. Two onsets of one sound at one time are one play, unless the second comes after the first's row is written (a state that a hold or late input starts in the past): it then plays again, late. An empty `t_s`: the session ended before the record came. `flags` 8 with no `onset` row: the sound had started when its step was taken away, and was cut off. The step's landing is the `onset` row. A sound at the start of a state cannot be queued ahead of its time, so on a real device it is late by the device's queue | The null device on the virtual clock |
 | `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's onset (a code at a flip: its vblank plus the display's onset offset), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row: `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip, so `t_s` minus `deadline_s` is about minus the display's onset offset), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row: from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
 | `events.csv` rows with `kind` `eye_state`, `eye_gap`, `eye_ident`, `eye_record`, `eye_command`, `eye_file`, `eye_data_gap`, `eye_drop`, `eye_text` | An eye tracker's log ([The tracker's log](#the-trackers-log)) | None |
@@ -1065,12 +1069,12 @@ A version 2 template lowers to these parts (`player/v2.c`):
 | Signal roles (3.4) | One ysp/sig.h graph a template. Every sample goes to every graph, so an adapter's state (an integrated mouse) stays continuous across templates. `--sim` adapters: a relative role is a raw mouse's counts through an integrate node at `--sim-gain`; an absolute role is a pen's positions through a scale node (F32) |
 | Controls (3.7): `cursor`, `region`, `distance`, `movement`, `peak`, `moving_target`, `trace`, `signal_lost` | Nodes of the graph (`v2_ctl_build()`). A region with no `stay_s` arms with entry `now` (ysp/sig.h, G16); a held one waits. `freeze_at` latches the cursor at the hit. A cursor's `transform` is an affine node whose angle and matrix `ysig_set()` changes per trial (G17) |
 | Stimulus keys that take a signal (`{"signal": ...}`, `when`, `test`, `hit`) | A selector channel per key: the graph's value goes to a bind slot after the timeline's values, and the stimulus's bind reads that slot (`v2_forms_graph()`) |
-| `states`, `exits`, `until` (3.11, D20, D35) | Runtime states with exits of four kinds: a hit, the response, `after_s`, and an instant `if`. A state's steps split at each `until` into one runtime state a part (F3); its `after_s` exits count from the visit's entry frame in every part, an `until`'s timeout from the wait's start. Either is taken no earlier than its state's entry, the wait's for a timeout (F41, "clamp to entry"): a between-frames entry can sit on a frame whose onset is before it. Each part's steps are one timeline op table from its entry time (`v2_enter()`); an `at_s` there counts from that entry (3.11 rule 6; after an `until`, from the until's hit, since rule 9 makes the steps after it the next state), an events template's from the trial's start. The steps end at the cursor (rule 7): a step that a backward `at_s` put after it never lands. A state left by an instant exit lands the steps at its entry time, on the entry frame (rule 5, F21; `v2_entry_steps()`). A jump (a `to` of no time) there shows on that frame too, also when the frame's onset is before the entry time (the lead rule). If a later state jumps the same property at the same time, the later value wins, and the first jump shows on no frame. A property's tweens (`to`, `then`) follow one rule: at each time, the tween that drives the property is the one that has started by then and whose table came last. So a jump that ends a state's steps shows until a later state's tween of the property starts, and that tween starts from the jump's value; a tween that starts as the steps end runs until then; and a step that never starts has no effect. A `to` does not move the steps' cursor (rule 7), so a running `to` outlives its state's steps, and so does one that waits for its `delay_s`: the format does not name the second case, and this is the player's reading. An exit of its own state ends it (rule 8). A timeline channel holds one waiting tween, so the player keeps the tweens of all tables in a list per channel and posts each for the frame that starts it (`v2_tweens_post()`). A jump that an entry's or a steps' end time puts after its frame's onset shows on the next frame: a tween of no time is read at the onset, unless its ease is `step`. Limit, with late input: a tween that starts in the past, before the start of the tween that the last frame drew, starts from the value which that tween took over, not from the older tween's value at its own start (2 of 75,520 generated trials with delays). Exits are taken in rule 4's order (`v2_hits()`, `v2_timed()`). A timed exit (`after_s`, an until's `timeout_s`) is never taken on its state's entry frame, the wait's own for a timeout (F40): it keeps its time and lands on the later of its lead-rule frame and the next frame. A hit that an arm makes at once is taken before the frame's evaluate, whatever started the state (a timed exit, a steps' end, the response's end, a hit), so at the hit's time the exit wins (F38). A state's exits count hits from the visit's entry, in every part; an arm drops the hits of the node's earlier arm that a drain still holds. An `until` on a control that the state's exits also name arms a detect of its own, so the exits' hold is not restarted (F3). An until's timeout has the code after the state's own, shared and added exits (F28). The response (F34, "wait like version 1"): the exit that `response_ends_trial` adds does not keep a state with no written exits from going on at its steps' end; a press or the deadline takes the `on: "response"` exits (own, shared, the added one), the deadline with outcome `timeout` unless the exit gives one; states that reach `end` while the window is open (its `from` shown in this trial, or still due by any visit's step, and the response not ended) wait for the response's end, then the trial ends. A `from` never shown opens no window. The response's end is the entry that ended the window (the press with `response_ends_trial`, the `max_responses`-th press or crossing; its release with `wait_for_key_release`), else the window's end, and the exit is taken at that time (`v2_resp_end_time()`). That end goes to whichever state is current at its time: a key response's collector runs before the frame's samples, and `pl_v2_response()` feeds the samples up to the end itself and claims input complete only to before the earliest stamp still queued (`v2_fed_to()`), so the response waits for the whole feed and its hits, step ends, timed exits and chains through empty or instant states at or before that time go first, in time order, and at one time in rule 4's list order (`v2_hits()`, `v2_feed()`). One state takes the end, once; a pressed response is never scored `timeout`. A response whose `minimum_valid_rt_s` is at or past its `duration_s` leaves no time (ysp/response.h refuses the window): refused at load for literals and one variable's known levels, and before the trial for two variables or a session field, both versions (a reading of 2.6). A key response that nothing ends (no deadline, no count, a press does not end it) is refused at load (F37); a variable `duration_s` that can be 0 is refused at load, and a session field's 0 at the trial's start, before the trial runs, by name, in both versions (`pl_window_check()`). F37 applies to key responses only: a signal-choice response's window with no deadline closes when the trial ends, since the trial's own steps end it. A signal choice's window takes the trial's `duration_s` and `minimum_valid_rt_s` at every arm. A response's end and an `after_s` exit at one time go by the list order of rule 4: the timed exits run after the response's collector in the frame. A cycle with no SURE wait (every wait a region with `stay_s` rounding to 0 ns, a `stay_s` not known above 0 at load such as a session field, or a `signal_lost`) is refused at load (F26). The player checks nothing at the trial's start for F26; its stop on state changes at one time is an internal guard sized from the template (runtime states, `over` rows and 8), which no loaded file reaches, so a chain of 70 states at one time runs. A `stay_s` from a variable chooses the detect's entry at each trial's start: 0 is `now`, as 3.7 says. Rule 8 (reading F38): an exit at time t removes the events of every part of the visit that have not fired and are due at or after t; the ones due before t land in the frame's evaluate, and a flag among them holds for the next state at once. The visit's tweens that have not started by t go, one due exactly at t too, and one that has started stops at the value last drawn. The exception is a hit that the frame's own evaluate finds, such as of a region around a moving target: the steps at that time have landed. The property stays there until a later state's tween of it starts, which starts from that value. If no frame has drawn the end of a tween that ended before the stopped one started, the property keeps that end's value instead (`v2_tweens_stop()`). An earlier state's tween that still drives the property runs on. The waiting rows of frame traces are sized at load (64 a frame trace), and so are a visit's tweens and the state lists (no limit on states); more stream names (traces and rdk stimuli) than the data set's 16 are refused at load by name: a legal definition does not stop mid-session on these bounds |
+| `states`, `exits`, `until` (3.11, D20, D35) | Runtime states with exits of four kinds: a hit, the response, `after_s`, and an instant `if`. A state's steps split at each `until` into one runtime state a part (F3); its `after_s` exits count from the visit's entry frame in every part, an `until`'s timeout from the wait's start. Either is taken no earlier than its state's entry, the wait's for a timeout (F41, "clamp to entry"): a between-frames entry can sit on a frame whose onset is before it. Each part's steps are one timeline op table from its entry time (`v2_enter()`); an `at_s` there counts from that entry (3.11 rule 6; after an `until`, from the until's hit, since rule 9 makes the steps after it the next state), an events template's from the trial's start. The steps end at the cursor (rule 7). A step that a backward `at_s` put after it never lands: the player leaves it out of the table (`v2_table_take()`). What a `delay_s` or a `stagger_s` puts after the end still runs, in later states too, until an exit of its own state (rule 7, the decision of 2026-12-31). The timeline has room for the staggers of at least 64 visits of each state that wait at once, and for more in a template with more steps (87 to 294 in six templates tried); past that the session stops by name. Of two steps that are events (`on`, `off`, `set`, a value form's selectors) on one property, the one with the latest time wins, at one time the later state's, whichever lands first. ysp/timeline.h keeps that order among the events that it has. Each visit's start prunes the landed ones, so the player notes the last on each channel (`v2_prune()`) and puts it back before an older step (`v2_step_back()`). A state left by an instant exit lands the steps at its entry time, on the entry frame (rule 5, F21; `v2_entry_steps()`). A jump (a `to` of no time) there shows on that frame too, also when the frame's onset is before the entry time (the lead rule). If a later state jumps the same property at the same time, the later value wins, and the first jump shows on no frame. A property's tweens (`to`, `then`) follow one rule: at each time, the tween that drives the property is the one that has started by then and whose table came last. So a jump that ends a state's steps shows until a later state's tween of the property starts, and that tween starts from the jump's value; a tween that starts as the steps end runs until then; and a step that never starts has no effect. A `to` does not move the steps' cursor (rule 7), so a running `to` outlives its state's steps, and so does one that waits for its `delay_s` (rule 7). An exit of its own state ends it (rule 8). A timeline channel holds one waiting tween, so the player keeps the tweens of all tables in a list per channel and posts each for the frame that starts it (`pl_v2_tweens_post()`): the frame's tweens go to the timeline as one table, or as one more for each further table of tweens that starts on a property in that frame. A jump that an entry's or a steps' end time puts after its frame's onset shows on the next frame: a tween of no time is read at the onset, unless its ease is `step`. Limit, with late input: a tween that starts in the past, before the start of the tween that the last frame drew, starts from the value which that tween took over, not from the older tween's value at its own start (2 of 75,520 generated trials with delays). Exits are taken in rule 4's order (`v2_hits()`, `v2_timed()`). A timed exit (`after_s`, an until's `timeout_s`) is never taken on its state's entry frame, the wait's own for a timeout (F40): it keeps its time and lands on the later of its lead-rule frame and the next frame. A hit that an arm makes at once is taken before the frame's evaluate, whatever started the state (a timed exit, a steps' end, the response's end, a hit), so at the hit's time the exit wins (F38). A state's exits count hits from the visit's entry, in every part; an arm drops the hits of the node's earlier arm that a drain still holds. An `until` on a control that the state's exits also name arms a detect of its own, so the exits' hold is not restarted (F3). An until's timeout has the code after the state's own, shared and added exits (F28). The response (F34, "wait like version 1"): the exit that `response_ends_trial` adds does not keep a state with no written exits from going on at its steps' end; a press or the deadline takes the `on: "response"` exits (own, shared, the added one), the deadline with outcome `timeout` unless the exit gives one; states that reach `end` while the window is open (its `from` shown in this trial, or still due by any visit's step, and the response not ended) wait for the response's end, then the trial ends. A `from` never shown opens no window. The response's end is the entry that ended the window (the press with `response_ends_trial`, the `max_responses`-th press or crossing; its release with `wait_for_key_release`), else the window's end, and the exit is taken at that time (`v2_resp_end_time()`). That end goes to whichever state is current at its time: a key response's collector runs before the frame's samples, and `pl_v2_response()` feeds the samples up to the end itself and claims input complete only to before the earliest stamp still queued (`v2_fed_to()`), so the response waits for the whole feed and its hits, step ends, timed exits and chains through empty or instant states at or before that time go first, in time order, and at one time in rule 4's list order (`v2_hits()`, `v2_feed()`). One state takes the end, once; a pressed response is never scored `timeout`. A response whose `minimum_valid_rt_s` is at or past its `duration_s` leaves no time (ysp/response.h refuses the window): refused at load for literals and one variable's known levels, and before the trial for two variables or a session field, both versions (a reading of 2.6). A key response that nothing ends (no deadline, no count, a press does not end it) is refused at load (F37); a variable `duration_s` that can be 0 is refused at load, and a session field's 0 at the trial's start, before the trial runs, by name, in both versions (`pl_window_check()`). F37 applies to key responses only: a signal-choice response's window with no deadline closes when the trial ends, since the trial's own steps end it. A signal choice's window takes the trial's `duration_s` and `minimum_valid_rt_s` at every arm. A response's end and an `after_s` exit at one time go by the list order of rule 4: the timed exits run after the response's collector in the frame. A cycle with no SURE wait (every wait a region with `stay_s` rounding to 0 ns, a `stay_s` not known above 0 at load such as a session field, or a `signal_lost`) is refused at load (F26). The player checks nothing at the trial's start for F26; its stop on state changes at one time is an internal guard sized from the template (runtime states, `over` rows and 8), which no loaded file reaches, so a chain of 70 states at one time runs. A `stay_s` from a variable chooses the detect's entry at each trial's start: 0 is `now`, as 3.7 says. Rule 8 (reading F38): an exit at time t removes the events of every part of the visit that have not fired and are due at or after t; the ones due before t land in the frame's evaluate, and a flag among them holds for the next state at once. The visit's tweens that have not started by t go, one due exactly at t too, and one that has started stops at the value last drawn. The exception is a hit that the frame's own evaluate finds, such as of a region around a moving target: the steps at that time have landed. The property stays there until a later state's tween of it starts, which starts from that value. If no frame has drawn the end of a tween that ended before the stopped one started, the property keeps that end's value instead (`v2_tweens_stop()`). An earlier state's tween that still drives the property runs on. The waiting rows of frame traces are sized at load (64 a frame trace), and so are a visit's tweens and the state lists (no limit on states); more stream names (traces and rdk stimuli) than the data set's 16 are refused at load by name: a legal definition does not stop mid-session on these bounds |
 | An events template (no `states`) | Its steps split at each `until` into parts, as a state's do, but a part's change is no exit: the events of earlier parts that have not fired and their running tweens go on, as version 1's `to` runs on into `after`. An `until`'s timeout ends the parts with outcome `timeout`, and removes nothing either. When the parts are done, `after` follows them and the response's end, as version 1 (2.5). The response is waited for when its `from` has landed or a part's table shows it (it can land in the frame the parts end); an `until`'s timeout before any table shows `from` does not wait (F35) |
 | A property both tweened and set by a constant in a template's step lists | Refused at load, naming it: a timeline channel is driven by a track or by events, never both, so version 1 refuses it in one table; across states it would stop the session at the second state's entry (reading F36) |
 | Time columns (`{"time": A, "from": B}`) | A stimulus's, a state's and the end's times are their frames' flip record onsets, as the state rows' are; the row waits for them as it waits for its last frame's record |
 | The trial's end, flags, `recenter` | Timeline marks with reserved codes; the end is handled after the frame's `ysig_frame()`. A flag a state's steps set by their end, or by an instant exit, holds for the next state's `if` and table (3.12). A state whose first step is `recenter` arms its exits at the recenter's call (3.12), that state only: after a recenter in a state that is left on the same frame, the next state's exits arm at its entry, before the recenter lands; a recenter at a state's head runs on every visit but the trial's first (3.6 runs that one before the reset) |
-| A sound's `on` | Each frame, `pl_sounds()` queues every sound due within the lead with `yau_play_at()`, once an event. A state's first steps are due at the exit that led to it: a timed exit's are queued before the frame's evaluate, and those of a state that the frame's own hit starts play when their onset fires (`pl_sound_fired()`). A sound due at or after the state's first timed exit is not queued (`pl_v2_steps_limit()`). A queued sound whose step will not land, because a hit or a response took it, or the steps or the trial ended first, is canceled (`pl_play_cancel()`); when that is found after the sound started, the sound is cut off, with no ramp. A response's `from` is the first sound whose onset landed, so a canceled sound opens no window |
+| A sound's `on` | Each frame, `pl_sounds()` queues every sound due within the lead with `yau_play_at()`, once an event. A state's first steps are due at the exit that led to it: a timed exit's are queued before the frame's evaluate, and those of a state that the frame's own hit starts play when their onset fires (`pl_sound_fired()`). A sound of the current state's steps that is due at or after the state's first timed exit is not queued (`pl_v2_steps_limit()`); one that an earlier state's stagger left waiting is. A queued sound whose step will not land, because a hit or a response took it, or the trial ended first, is canceled (`pl_play_cancel()`); when that is found after the sound started, the sound is cut off, with no ramp. A response's `from` is the first sound whose onset landed, so a canceled sound opens no window |
 | `max_visits`, `over` | A visit of no time past the limit, code -2, then `over`'s `to` and `outcome` (F20) |
 | Outcomes (D36, F16), `requeue_outcomes` | The latest outcome set wins; with none set, the response's levels. An outcome in `requeue_outcomes` requeues the trial |
 | `uniform`, `walk2d` (3.14) | ysp/trials.h variables. A leaf draws only what its template reads |
@@ -1313,10 +1317,15 @@ checkpoint each `catchup_ns / 8`, and the newest input can be up to
 
 ### Which hits wait
 
-Every hit, by one rule: a hit at t is final when `t <= G`. A hit whose
-roles all have `B(r)` 0 is final at the poll that found it (its time is
-at or before `P`, and `G = P`), so in a template with no late role
-nothing waits. One horizon per graph,
+Every hit, by one rule: a hit at t is final when `t <= G`. In a template
+with no late role `G = P`, and a report's hit is final at the poll that
+found it. One hit there can be later than the input: the lead rule takes
+a timed exit up to half a frame before its time, and the disarm at that
+time makes an arm that waited for input, on the value held then (an
+until's, when the steps before it end in that half frame). The next
+poll's reports can void its hit. So such a template takes hits up to the
+graph's input time, and the later ones wait in sig.h's queue
+(`v2_drain_to()`). One horizon per graph,
 not one per control: the exit test compares hits of several controls
 and timed exits by time (below), and that needs one bound under which
 every candidate is known. Cost: in a template with one late role, an
@@ -1368,15 +1377,18 @@ and `derived_lost` stop the guard at any bound.
 At each pass of the exit test (after each part of a poll, after
 `ysig_frame()`, after a key response's end), the candidates are: the
 hits drained up to `G`, the `after_s` times, an until's `timeout_s`, the
-steps' end, and the response's end. The player takes the earliest
-candidate whose time is at or before `G`; at one time, the list order.
-A timed candidate (an `after_s`, a timeout, the steps' end, a response's
-end) that the frame's window reaches but that is later than `G` waits
-for `G`, as a hit does. So no candidate is taken while a hit at or
-before its time can still come: a hit that becomes final late cannot
-lose to a timed exit that is later in time. With every bound 0, a timed
-candidate is taken by the lead rule, and a hit later than the poll can
-lose to it. After a take at t, the next state arms at t (a past arm;
+steps' end, and the response's end. A change that is taken arms controls
+at its time, and the hits that these arms give join the candidates
+before the next one is taken: an until that is met when the steps before
+it end goes before a later exit of its state. The player takes the
+earliest candidate whose time is at or before `G`; at one time, the list
+order. A timed candidate (an `after_s`, a timeout, the steps' end, a
+response's end) that the frame's window reaches but that is later than
+`G` waits for `G`, as a hit does. So no candidate is taken while a hit
+at or before its time can still come: a hit that becomes final late
+cannot lose to a timed exit that is later in time. With every bound 0, a
+timed candidate is taken by the lead rule, and a hit later than the poll
+can lose to it. After a take at t, the next state arms at t (a past arm;
 sig.h runs the window again), and its hits up to `G` are drained in the
 same pass, so a chain of states runs at one frame.
 
@@ -1394,7 +1406,24 @@ same pass, so a chain of states runs at one frame.
   participant saw.
 - **Leaving a state** (3.11 rule 8): the old state's events that landed
   between the exit's time and its take were shown and stay in
-  `events.csv`; `ytl_remove()` takes the ones that have not fired.
+  `events.csv`; `ytl_remove()` takes the ones that have not fired. The
+  landed ones win over no step at the exit's time or later, of the next
+  state or of an earlier state's stagger; what they show stays until such
+  a step (`v2_prune_exit()`, `v2_gone_back()`). The lead rule makes the same case with
+  input on time: a step lands up to half a frame before its time, and the
+  next frame finds a hit between the two.
+- **A stimulus's onset**: the first frame whose steps show it once an `on`
+  of it has landed. An `on` can land and lose to a later step (3.11 rule
+  7), so `v2_shown()` looks after the frame's last evaluate, before the
+  frame's trace rows and the trial's end. The onset is that frame's.
+  `<stimulus>_onset_s`, a `time` column, the window of a response from the
+  stimulus and a movement's arm at it all start there. A stimulus that no
+  step shows has no onset; as a response's `from`, see
+  [The response window](#the-response-window). An onset does not see a
+  value form of `visible`, and neither does `<stimulus>_frames`: a
+  stimulus that its form hides has the onset of its `on`.
+  `<stimulus>_offset_s` is from the last `off` that landed. A sound's
+  onset is each landing's.
 - **The trial's end**: the exit to `end` is taken when `G` reaches its
   time. The flush and the next trial's reset are barriers: sig.h drops a
   report stamped before a barrier that arrives after it (`late_barrier`;
@@ -1440,10 +1469,34 @@ same pass, so a chain of states runs at one frame.
   back after the arm. Without it the window never gets an onset again,
   and a state that waits on the response never ends (`player_test`
   `t_v2_signal_from_first`, with `from` after the arm as its control). A
-  `from` that is never shown (a state left at its entry, so its steps do
-  not land) opens no window: a state whose only exit is on the response
+  `from` with no `on` that lands (a state left at its entry, so its steps
+  do not land) opens no window: a state whose only exit is on the response
   then waits until the session's budget. That is the definition's, not
   the wait's.
+- **A `from` whose `on` landed and lost** (experiment_format.md, beside
+  F34): the frame has no onset, so the window cannot open there. A step
+  that shows `from` while the response has not ended opens the window as
+  usual.
+  - With a `duration_s`, the deadline counts from the flip record of the
+    frame where the first such `on` landed (`pl_v2_lost_due()`). So an exit
+    on the response, the trial's end (F34), `after` (F35) and a movement
+    response go on when they do with no press.
+  - With none, nothing ends on that frame. The collector has no onset, so
+    `v2_lost_next()` finds each press, release or movement that would end
+    a window from the lost frame, and `pl_v2_lost_press()` offers it to
+    the state of its time as a response's end: an exit on the response
+    takes it, and the response is over. When the states reach `end` or
+    the events are done, `v2_lost_over()` ends the response, unless an
+    `on` of `from` still waits in the timeline. With late input such a
+    press waits for the horizon, and `from` can show meanwhile. The
+    window's own response then waits too (`pl_v2_lost_waits()`), and if
+    the press takes an exit, `v2_lost_unopen()` takes the onset out of the
+    result, so the row is that of input on time. A press that does nothing
+    stays in the collector's log. When half the log is full,
+    `v2_lost_drop()` takes the oldest presses out, up to one that is still
+    held if the release counts, so that the window's presses have room;
+    `n_early` still counts them.
+  - The row is a `timeout`, which `requeue` sees as no response.
 - A derived event that a run again changes after the player took it
   (at or before `G`) counts `arm_derived_stale`, and the guard stops: a
   report came later than its bound.
@@ -1602,6 +1655,22 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   and restart times.
 - A `when` column's test (and a signal inside a `when`) reads the value
   at the end frame with the input complete only to `G`.
+- More than 32 controls that arm at the trial's onset, in a template with
+  a late role (a real run's raw mice are late by default), stop the
+  session on the guard (`logs full`): the controls that no exit names,
+  and those that the first state's exits name. The arms are ahead of the
+  input, and sig.h holds 32 such arms.
+- More than 32 `until` steps in a row on one control that are met at one
+  time stop the session on the guard (`unverified`): sig.h orders 32
+  groups of calls at one time.
+- A press at the same nanosecond as a state change that arms one control
+  twice, with late input, stopped 1 of 6,000 generated sessions on the
+  guard (`late_unverified`); 1 ns to either side it runs.
+- With a late role, a hit at the same nanosecond as a press goes first,
+  also when the response's exit comes earlier in the list (rule 4).
+- A hold that a still input of one role ends is found at the frame's
+  settle, so in one poll a later hit of another role's control goes
+  before it.
 - At 500 Hz, one frame in about 400,000 of 1.7 to 1.9 ms, with no late
   input too, at a different frame each run: not explained.
 - `--sim` writes its rows in place on the frame thread; `--measure` takes
@@ -1774,6 +1843,11 @@ open.
 | A real run's first frame | Not measured here: ysp/gfx.h, PRIME | The lead-in's blank frames come first, off the data set: a frame after a long setup is often late (ysp/gfx.h, PRIME) |
 | Drop every step of a state that an instant exit leaves | The model's harness, the Linux desktop, `--sim` at 60 Hz, seeds 0 to 499, 2026-12-29: 63 of 500 definitions differ from the model, 57 of them at no open point of the format. An `off` or a `flag` in such a state went with no message | Not used: D20 rule 5 says that the steps land. With the steps at the entry time landed, 0 of 21,000 definitions differ outside the open points (60 and 500 Hz, input 0 and 10 ms late, one and several presses) |
 | A state's tweens in the timeline: posted with the state's table; the same, and a tween that no frame has reached posted again at the state's end after a jump that is due; or kept in a list per channel and each posted for the frame that starts it | The Linux desktop, `--sim`, 2026-12-31: 32,000 generated trials (8,000 at each of 60 and 500 Hz, and 8,000 more at each with input 20 ms and 5 ms late), one property, each frame's value compared with one computed from the format's rules. The trials have two to six states with jumps, tweens, `delay_s`, `wait_s`, a backward `at_s`, three eases and an `until` met as it arms (input on time only), left at a steps' end, at once, by a timer or by a hit. With the table: 5,154 trials differ. Posted again: 1,553. A list: 1, which is the limit with late input above. Not generated: an `until` that a later hit ends, an `until` with late input, a response's exit, `max_visits`, a cycle, a value form, two controls in one state and an events template (`t_v2_last_change` has the events template and a `max_visits` cycle) | A list. The timeline replaces a waiting tween that no onset has reached, so with the table the next state's table removes a change that no frame has drawn. Posted again, a tween that waits for its `delay_s` still goes, and a step that never starts still stops the property. ysp/timeline.h does not change: that a second tween replaces one not started is its rule, and it cannot know that a frame is about to come |
+
+| Which hits a template with no late role takes: every one that sig.h has queued, or those up to the graph's input time | The Linux desktop, `--sim` at 60 and 500 Hz, input on time, 2026-12-31: generated sessions with parts and exits a fraction of a frame apart. Every one: the guard (`late_hits_voided`) stopped 11 of 5,000 at 60 Hz and 12 of 4,998 at 500 Hz. Up to the input time: 0 of 6,000 and 0 of 5,998, the same sessions among them | Up to the input time |
+| The timeline calls for a frame's tweens: one `ytl_run()` for each block of a property's tweens, or one for each pass over the channels | [Frame work of the version 2 examples](#frame-work-of-the-version-2-examples): 80 tweens a visit, 310 against 37 us (p50); 200, 1,680 against 126 us | One a pass. Each call reads the whole key arena, and the check that one failed op posts nothing covers the whole pass |
+| The order of steps on a channel past a prune: an event on each channel that never lands, so the timeline keeps the time of the last; or the last one noted at the prune and put back before an older step | The Linux desktop, `--sim` at 60 Hz, 2026-12-31, 1,200 visits a trial with 200 `on`, `off` and `set` events each, p50: 73 us and 53 us | Noted and put back. Every event is inserted before the ones that never land, which moves them |
+| The steps that a visit's exit, found later, took: out of the timeline one at a time, or in the pass that prunes at the exit | The Linux desktop, `--sim` at 500 Hz, 2026-12-31, p99 of the frame work, which is the exit's frame. 240 landed steps: 1.33 ms and 0.06 ms. A state of 20 `until` parts with 200 steps each: 2.14 ms and 0.06 ms | In the pass. Only a channel where another event waits takes them one at a time: it keeps the time of its last event past a prune |
 
 ### Decisions: which device a role used
 
@@ -2072,15 +2146,19 @@ trial's onset, a signal column read at the end frame's onset, and
 ysp/sig.h's changes to late calls.
 
 The cost of many tweens, `--sim` at 60 Hz, Release, the Linux desktop,
-one core, load 0.7 to 1.5, 2026-12-31, for a trial of about 1,200 state
-visits, one a frame. Each tween that starts searches the timeline's whole
-key arena (`ytl_run()`), so the time grows during the trial.
+CPU 2, load 0.6 to 0.9, 2026-12-31, for a trial of 1,200 state visits, one
+a frame, on five properties a stimulus (`x`, `y` and `color`). Three runs
+each (`--measure`), in us:
 
-| Tweens that start in a visit | Frame work, p50 | p99 |
-|---|---|---|
-| 10 | 33 us | 57 us |
-| 80 | 1.17 ms | 2.14 ms |
-| 200 | 6.85 ms | 12.1 ms |
+| Tweens that start in a visit | 0.1 s each, stopped by the visit's exit: p50 | p99 | 10 ms each: p50 | p99 |
+|---|---|---|---|---|
+| 10 | 4.4 | 6.7 | 5.0 | 8.6 |
+| 80 | 37.4 to 37.6 | 52.3 to 52.5 | 42.6 to 43.0 | 67.9 to 68.2 |
+| 200 | 126 to 127 | 162 | 140 to 142 | 217 |
+
+Each frame's post reads the timeline's whole key arena once, and its
+checks compare each tween with the ones before it, so the time grows
+faster than the count.
 
 Frame work at 500 Hz (`--measure`, in-place writes left out, CPU 2, one
 run at a time, load 1.71 to 1.98 at each start; the pack and the C

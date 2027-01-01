@@ -399,6 +399,7 @@ int pl_build_ops(pl_player* p, const yexp_step* st, int n, ytl_op* ops, int cap,
                     memset(o, 0, sizeof *o);
                     o->op = YTL_OP_WAIT;
                     o->t_ns = stagger;
+                    o->code = PL_WAIT_STAGGER;
                     t += stagger;
                 }
                 o = &ops[c++];
@@ -480,6 +481,9 @@ int pl_build_ops(pl_player* p, const yexp_step* st, int n, ytl_op* ops, int cap,
             int64_t dur = 0, delay = 0;
             for (k = 0; k < s->n_props; k++) {
                 int comp, n_comp = strcmp(s->props[k].key, "color") == 0 ? 3 : 1;
+                /* before the tween: a `then` moves the cursor, and the step
+                 * clears a form at its own time (3.10) */
+                if (p->v2s && (c = pl_v2_clear_ops(p, s->stims[0], s->props[k].key, ops, c, cap)) < 0) return -1;
                 for (comp = 0; comp < n_comp; comp++) {
                     static const char* const cn[3] = { "color_r", "color_g", "color_b" };
                     int ch = pl_channel(p, s->stims[0], n_comp == 3 ? cn[comp] : s->props[k].key);
@@ -493,7 +497,6 @@ int pl_build_ops(pl_player* p, const yexp_step* st, int n, ytl_op* ops, int cap,
                     delay = ops[c].tween.delay_ns;
                     c++;
                 }
-                if (p->v2s && (c = pl_v2_clear_ops(p, s->stims[0], s->props[k].key, ops, c, cap)) < 0) return -1;
             }
             /* 2.5: only `then` moves time. A `to` still running at the
              * trial's end is cut there, so it does not hold back `after` */
@@ -2887,10 +2890,12 @@ static int pl_load_pack(pl_player* p, const ypak_desc* pd) {
         }
     }
     {
-        int cap = 8;
+        int cap = 8, n_keys;
         for (i = 0; i < p->n_tmpls; i++) cap += p->tmpls[i].ops_cap;
+        n_keys = cap * 4;
+        if (p->def->format_version >= 2) cap += pl_v2_waiting(p) + p->n_channels;   /* v2_step_back() */
         p->tl_events = (ytl_event*)pl_alloc(p, sizeof(ytl_event) * (size_t)cap);
-        p->tl_keys = (ytl_key*)pl_alloc(p, sizeof(ytl_key) * (size_t)(cap * 4));
+        p->tl_keys = (ytl_key*)pl_alloc(p, sizeof(ytl_key) * (size_t)n_keys);
         p->fired = (ytl_event*)pl_alloc(p, sizeof(ytl_event) * (size_t)cap);
         if (!p->tl_events || !p->tl_keys || !p->fired) return -1;
         p->fired_cap = cap;
@@ -2900,7 +2905,7 @@ static int pl_load_pack(pl_player* p, const ypak_desc* pd) {
         p->tl_desc.n_channels = p->n_channels;
         p->tl_desc.initial = p->tl_initial;
         p->tl_desc.keys = p->tl_keys;
-        p->tl_desc.key_capacity = cap * 4;
+        p->tl_desc.key_capacity = n_keys;
     }
 
     /* version 2: the graphs, the forms' binds, the samples (v2.c) */

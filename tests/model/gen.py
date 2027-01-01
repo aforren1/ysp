@@ -34,6 +34,19 @@ AVOID = set(filter(None, os.environ.get("GEN_AVOID", "").split(",")))
 # with up to 4 presses a trial (player.md, script:FILE).
 MULTI_ENV = os.environ.get("GEN_MULTI", "") not in ("", "0")
 MULTI = MULTI_ENV
+# GEN_STAGGER=1: on and off steps of two to four stimuli with a stagger_s.
+# GEN_DENSE=1: the hand moves up to four times in a frame, also between an
+# onset and the lead rule's edge, and the arm-order windows keep their
+# samples (a case that reaches that GAP still shows a guard stop).
+# GEN_WAIT=1: states whose only exit is the response, and an `off` of the
+# response's `from` soon after its `on`.
+# GEN_FREE=1: most responses have no deadline, and more steps show `from`;
+# presses a few ms before it shows again, and soon after.
+# Each draws more, so a seed gives another case.
+STAGGER = os.environ.get("GEN_STAGGER", "") not in ("", "0")
+DENSE = os.environ.get("GEN_DENSE", "") not in ("", "0")
+WAIT = os.environ.get("GEN_WAIT", "") not in ("", "0")
+FREE = os.environ.get("GEN_FREE", "") not in ("", "0")
 STIMS = ["st0", "st1", "st2", "st3"]
 FLAGS = ["f0", "f1"]
 MARKS = ["m0", "m1", "m2"]
@@ -69,6 +82,7 @@ class Gen:
     def __init__(self, seed):
         self.rng = random.Random(seed)
         self.seed = seed
+        self.again = 0            # GEN_FREE: when `from` shows after its loss
 
     def steps(self, regions, depth=0, allow_until=True, allow_flag=True, allow_at=True, state=True):
         rng = self.rng
@@ -78,6 +92,11 @@ class Gen:
         n = rng.choice([0, 1, 1, 2, 2, 3, 4])
         for _ in range(n):
             c = rng.random()
+            if STAGGER and rng.random() < 0.3:
+                out.append({rng.choice(["on", "on", "off"]): rng.sample(STIMS, rng.randint(2, 4)), "stagger_s": dur(rng, 1, 12)})
+                if rng.random() < 0.4:
+                    out.append({"wait_s": dur(rng, 1, 6)})
+                continue
             if c < 0.28:
                 out.append({"on": rng.choice(STIMS)})
             elif c < 0.38:
@@ -253,11 +272,25 @@ class Gen:
         # response's from"): add one in the first state or the events.
         if resp:
             on = {"on": resp["from"]}
+            if FREE and rng.random() < 0.85:
+                resp.pop("duration_s", None)
+                if resp.get("response_ends_trial") is False:
+                    resp.setdefault("max_responses", rng.choice([1, 2]))
+            if WAIT:
+                self.waits(t, resp["from"])
             if events_tpl:
                 t["events"].insert(rng.randint(0, len(t["events"])) if not any("until" in s for s in t["events"]) else 0, on)
             else:
                 st = t["states"][rng.randrange(len(t["states"]))]
                 st.setdefault("steps", []).insert(0, on)
+                for st in t["states"] if FREE else ():
+                    if rng.random() < 0.4:
+                        st.setdefault("steps", []).insert(rng.randint(0, len(st.get("steps", []))), on)
+                if FREE and rng.random() < 0.5:
+                    self.again = rng.randint(1, 8) * P
+                    st = t["states"][0]
+                    st["steps"] = [on, {"off": resp["from"]}, {"wait_s": sec(self.again)}, on] + st.get("steps", [])
+        t["record"] = list(STIMS)
         d = {
             "format": "ysp-experiment", "version": 2, "name": "gen%d" % self.seed,
             "stimuli": {s: {"kind": "shape", "shape": "rect", "w": 10, "h": 10} for s in STIMS},
@@ -270,6 +303,26 @@ class Gen:
             d["roles"] = {"hand": {"type": "position2d", "units": "display_px"}}
         return d
 
+    def waits(self, t, frm):
+        rng = self.rng
+        hide = {"off": frm}
+        if rng.random() < 0.5:
+            other = rng.choice([s for s in STIMS if s != frm])
+            hide = {"off": [other, frm], "stagger_s": sec(rng.randint(1, 2 * P))}
+        lists = [t["events"]] if "events" in t else [st.setdefault("steps", []) for st in t["states"]]
+        for steps in lists:
+            if rng.random() < 0.5:
+                steps.insert(0, hide)
+                if rng.random() < 0.5:
+                    steps.insert(0, {"wait_s": sec(rng.randint(1, P))})
+        only = [st for st in t.get("states", []) if rng.random() < 0.5]
+        for st in only:
+            st["exits"] = [{"on": "response", "to": "end" if rng.random() < 0.7 else rng.choice([s["name"] for s in t["states"]])}]
+        names = {st["name"] for st in only}
+        t["exits"] = [e for e in t.get("exits", []) if not names & set(e["in"])]
+        if not t["exits"]:
+            del t["exits"]
+
     def samples(self, regions, span_ns):
         """A hand path: positions inside, on the edge of and outside the
         regions, at times on and near frame onsets."""
@@ -280,6 +333,13 @@ class Gen:
         out = [(M.FRAME0, *rng.choice(pts))]
         t = M.FRAME0
         while t < M.FRAME0 + span_ns:
+            if DENSE:
+                if rng.random() < 0.3:
+                    t += rng.randint(1, 20) * P
+                for _ in range(rng.randint(1, 4)):
+                    t += rng.randint(1, P // 2)
+                    out.append((t, *rng.choice(pts)))
+                continue
             c = rng.random()
             if c < 0.4:
                 t = M.onset(M.hit_frame(t + rng.randint(1, 20) * P))
@@ -358,6 +418,10 @@ class Gen:
                 hold = sec(rng.choice([rng.randint(1, 12) * P + rng.choice([0, 0, -1, 1]),
                                        rng.randint(5, 300) * 1_000_000]))
             rows[i] = [(rng.choice(["f", "j"]), sec(rt), hold)]
+            if self.again and rng.random() < 0.6:
+                rt = max(self.again - rng.randint(1, 20_000_000), 0)
+                rows[i] = [("f", sec(rt), 0.001), ("j", sec(rt + 1_000_000 + rng.randint(1, 30_000_000)), 0.001)]
+                continue
             if MULTI:
                 rows[i] = self.presses(r, dur_ns, mrt, rt, hold)
         return rows
@@ -384,7 +448,7 @@ def make_case(seed):
         for _ in range(12):
             run = M.Run(defn, script, samples)
             run.run()
-            if "arm-order" not in run.gaps or not run.amb:
+            if DENSE or "arm-order" not in run.gaps or not run.amb:
                 break
             samples = [s for s in samples if s[0] not in run.amb or s[0] == M.FRAME0]
         trials, gaps = M.simulate(defn, script, samples)

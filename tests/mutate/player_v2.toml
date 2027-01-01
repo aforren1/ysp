@@ -112,8 +112,8 @@ test = "player"
 expect = "survived"
 note = "Equivalent: v2_timed_to() and pl_v2_frame_timed() take an arm's hit at once, so one round of hits and timed exits settles a frame; the later rounds stay as a guard."
 why = "Rule 5: a hit that starts a state lands on its frame; the loop runs again (F26's named stop)."
-find = '''            if (++guard > 64) { pl_fail(p, "template '%s': a frame's hits never settle", v->def->name); return -1; }'''
-replace = '''            if (++guard > 1) break;'''
+find = '''        if (++guard > 64) { pl_fail(p, "template '%s': a frame's hits never settle", v->def->name); return -1; }'''
+replace = '''        if (++guard > 1) break;'''
 
 [[mutant]]
 id = "v2-11"
@@ -237,8 +237,8 @@ id = "v2-25"
 name = "an events template's after waits only for a landed from"
 test = "player"
 why = "from as the events' last step lands after their end (t_v2_review3)."
-find = '''    if (v->def->response && p->responding && !v->resp_done && (p->from_landed || v->from_pending)) return 0;'''
-replace = '''    if (v->def->response && p->responding && !v->resp_done && p->from_landed) return 0;'''
+find = '''    if (v->def->response && p->responding && !v->resp_done && (p->from_landed || v->from_pending)) {'''
+replace = '''    if (v->def->response && p->responding && !v->resp_done && p->from_landed) {'''
 
 [[mutant]]
 id = "v2-26"
@@ -253,21 +253,21 @@ id = "v2-27"
 name = "an exit removes events due by its time"
 test = "player"
 why = "The off and the flag due by a timed exit in the same frame."
-find = '''                        v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
-                    continue;
-                }
-                if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;'''
-replace = '''                        v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
-                }
-                if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;'''
+find = '''                    v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
+                continue;
+            }
+            if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;'''
+replace = '''                    v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;
+            }
+            if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;'''
 
 [[mutant]]
 id = "v2-28"
 name = "a flag due by an exit's time is not applied before the next state"
 test = "player"
 why = "A flag due by an exit's time applies before the next state (flag_same_frame, flag_at_entry)."
-find = '''                    if (e->kind == YTL_MARK && e->code >= PL_MARK_FLAG && e->code < PL_MARK_FLAG + 2 * 4096 && (e->code - PL_MARK_FLAG) / 2 < v->def->n_flags)
-                        v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;'''
+find = '''                if (e->kind == YTL_MARK && e->code >= PL_MARK_FLAG && e->code < PL_MARK_FLAG + 2 * 4096 && (e->code - PL_MARK_FLAG) / 2 < v->def->n_flags)
+                    v->flags[(e->code - PL_MARK_FLAG) / 2] = ((e->code - PL_MARK_FLAG) & 1) != 0;'''
 replace = ''''''
 
 [[mutant]]
@@ -341,10 +341,10 @@ id = "v2-38"
 name = "states that reach end do not wait for an open window"
 test = "player"
 why = "F34 (3) (window_open_at_end, states_outlast)."
-find = '''                v->end_wait = true;
-                v->end_wait_t = t;
-                return 0;'''
-replace = '''                v->end_wait_t = t;'''
+find = '''                    v->end_wait = true;
+                    v->end_wait_t = t;
+                    return 0;'''
+replace = '''                    v->end_wait_t = t;'''
 
 [[mutant]]
 id = "v2-39"
@@ -404,8 +404,8 @@ id = "v2-45"
 name = "an event at the exit's time kept"
 test = "player"
 why = "Reading F38 (rv4_5 tie)."
-find = '''                if (v2_anchor(p) + e->time_ns < t) {'''
-replace = '''                if (v2_anchor(p) + e->time_ns <= t) {'''
+find = '''            if (v2_anchor(p) + e->time_ns < t) {'''
+replace = '''            if (v2_anchor(p) + e->time_ns <= t) {'''
 
 [[mutant]]
 id = "v2-46"
@@ -598,10 +598,8 @@ id = "v2-71"
 name = "a step after the steps' end lands"
 test = "player"
 why = "Model run 2 (seed 510, vm_backward_at): rule 7."
-find = '''            if (!e || (e->flags & (YTL_EV_FIRED | YTL_EV_SKIPPED)) || v2_anchor(p) + e->time_ns <= t) continue;
-            if (e->kind == YTL_ONSET && e->target == v->from_ch) recount = true;
-            (void)ytl_remove(&p->tl, id);'''
-replace = '''            continue;'''
+find = '''        } else if (step > last) continue;'''
+replace = '''        }'''
 
 [[mutant]]
 id = "v2-72"
@@ -768,8 +766,11 @@ id = "v2-93"
 name = "a response taken before the hits an exit in its batch queued"
 test = "player"
 why = "D20 rule 4 at the response's time: the next visit's arm met by a sample at that time has a hit after the batch; it competes with the response (t_v2_ties, reentry; the model's seed 89320)."
-find = '''            if (best->kind == X_RESPONSE && n < V2_HITQ) {'''
-replace = '''            if (best->kind == X_RESPONSE && n < 0) {'''
+find = '''            armed = true;
+        }
+    }'''
+replace = '''        }
+    }'''
 
 [[mutant]]
 id = "v2-94"
@@ -1589,17 +1590,17 @@ id = "ins-06"
 name = "a jump lands a frame late after a lead-rule exit"
 test = "player"
 why = "D20 rule 5: with the other steps (t_v2_instant_steps, lead)."
-find = '''                due = true;
-'''
-replace = '''                due = false;
-'''
+find = '''            due = true;
+            for (j'''
+replace = '''            due = false;
+            for (j'''
 
 [[mutant]]
 id = "tw-01"
 name = "a step that a backward at_s puts after the steps' end lands"
 test = "player"
 why = "3.11 rule 7 (t_v2_last_change, back)."
-find = '''            if (cur <= last) {'''
+find = '''            if (step <= last) {'''
 replace = '''            if (1) {'''
 
 [[mutant]]
@@ -1647,8 +1648,8 @@ id = "tw-07"
 name = "a tween starts from the driver before the last"
 test = "player"
 why = "t_v2_last_change, end_now."
-find = '''        if (first && w->d.duration_ns > 0) {'''
-replace = '''        if (0) {'''
+find = '''                if (i == first && w->d.duration_ns > 0) {'''
+replace = '''                if (0) {'''
 
 [[mutant]]
 id = "tw-08"
@@ -1678,6 +1679,8 @@ replace = '''    *at = rel;'''
 id = "tw-11"
 name = "a jump shown before its time does not take the channel from a delayed tween"
 test = "player"
+expect = "survived"
+note = "Equivalent: v2_tween_next() does not post a tween that a posted later table's took the channel before; the list only drops it a frame later."
 why = "t_v2_last_change, delay_inst_lead."
 find = '''v->tw[i].posted && (v->tw[i].entry || v->tw[i].start'''
 replace = '''v->tw[i].posted && (0 || v->tw[i].start'''
@@ -1687,7 +1690,7 @@ id = "tw-12"
 name = "a tween of a state that a frame's hit starts waits for the next frame"
 test = "player"
 why = "3.11 rule 5 (t_v2_tween_stop, jump_frame)."
-find = '''                if (pl_v2_tweens_post(p, f) < 0) return -1;
+find = '''    if (pl_v2_tweens_post(p, f) < 0) return -1;
 '''
 replace = ''''''
 
@@ -1725,3 +1728,377 @@ find = '''            if (!q) return -1;
             memcpy(q, v->tw'''
 replace = '''            return -1;
             memcpy(q, v->tw'''
+
+[[mutant]]
+id = "tw-18"
+name = "a frame posts one table's tweens of a property"
+test = "player"
+why = "Two tables' tweens on one frame (t_v2_last_change, end_now)."
+find = '''            if (v2_tween_next(v, ch, onset, wend) >= 0) more = true;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "ord-01"
+name = "a hit later than the input is taken"
+test = "player"
+why = "The lead rule's early exit makes the until's arm on the held value (t_v2_exit_order, the hand leaves)."
+find = '''    return v->late ? v2_horizon(p, v) : v->g.t_cover;'''
+replace = '''    return v->late ? v2_horizon(p, v) : INT64_MAX;'''
+
+[[mutant]]
+id = "ord-02"
+name = "a steps' end in a batch of hits does not drain the until that it arms"
+test = "player"
+why = "Rule 4 (t_v2_exit_order, until at 1.7)."
+find = '''                if (v2_steps_end(p, v, f) < 0) return -1;
+                armed = true;'''
+replace = '''                if (v2_steps_end(p, v, f) < 0) return -1;'''
+
+[[mutant]]
+id = "ord-03"
+name = "a response's end in a batch of hits does not drain what it arms"
+test = "player"
+why = "Rule 4 (t_v2_exit_order, a state left at once)."
+find = '''                    armed = true;
+                    continue;'''
+replace = '''                    continue;'''
+
+[[mutant]]
+id = "ord-04"
+name = "the hits taken stay in the batch, so 64 fill it"
+test = "player"
+why = "t_v2_exit_order, 70 untils."
+find = '''                    if (h[i].node >= 0) { h[m] = h[i]; hg[m++] = hg[i]; }'''
+replace = '''                    { h[m] = h[i]; hg[m++] = hg[i]; }'''
+
+[[mutant]]
+id = "stg-01"
+name = "a stagger's steps after the steps' end never land"
+test = "player"
+why = "3.11 rule 7 (t_v2_after_steps_end)."
+find = '''            if (o.code != PL_WAIT_STAGGER) step = cur;'''
+replace = '''            step = cur;'''
+
+[[mutant]]
+id = "stg-02"
+name = "no room for the staggers that wait"
+test = "player"
+why = "t_v2_after_steps_end, many."
+find = '''    return most * V2_WAIT_VISITS;'''
+replace = '''    return 0;'''
+
+[[mutant]]
+id = "stg-03"
+name = "a sound `from` in a step that never lands holds the end"
+test = "player"
+why = "F34 (t_v2_state_sounds, from_back)."
+find = '''        n = v2_table_take(p, v, ops, n, r->next'''
+replace = '''        for (i = 0; i < n; i++) if (ops[i].op == YTL_OP_ON && ops[i].ch == v->from_ch) v->from_pending = true;
+        n = v2_table_take(p, v, ops, n, r->next'''
+
+[[mutant]]
+id = "ev-01"
+name = "a step that a prune took no longer wins over an older one"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, older)."
+find = '''    l->value = v2_event_value(e);
+    l->has = true;'''
+replace = '''    l->value = v2_event_value(e);'''
+
+[[mutant]]
+id = "ev-02"
+name = "an older step of a state left at its entry wins"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, instant)."
+find = '''        if (v2_event_op(o) && v2_step_back(p, v, o->ch, at) < 0) return -1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "ev-03"
+name = "a step that its state's exit took wins over the next state's"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, gone_waits)."
+find = '''        if (gone && v2_gone_back('''
+replace = '''        if (0 && v2_gone_back('''
+
+[[mutant]]
+id = "ev-04"
+name = "a step that its state's exit took stays over an earlier state's later one"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, gone_pruned)."
+find = '''        if (!l->has || l->t < rel) {'''
+replace = '''        if (1) {'''
+
+[[mutant]]
+id = "ev-05"
+name = "a step that its state's exit took stays over a landed one at the exit's time"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, gone_ties)."
+find = '''        if (!l->has || l->t < rel) {'''
+replace = '''        if (!l->has || l->t <= rel) {'''
+
+[[mutant]]
+id = "ev-06"
+name = "an exit takes the player's own events"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, kept)."
+find = '''e->id >= v->ev1 || e->user == PL_EV_OWN || (e->flags'''
+replace = '''e->id >= v->ev1 || (e->flags'''
+
+[[mutant]]
+id = "ev-07"
+name = "an until's part prunes the steps that its state's exit can take"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, gone_part)."
+find = '''        if (r->first || r->def < 0) v2_prune(p, v);'''
+replace = '''        v2_prune(p, v);'''
+
+[[mutant]]
+id = "ev-08"
+name = "an `after` step older than a landed one wins"
+test = "player"
+why = "3.11 rules 7 and 8 (t_v2_step_order, after)."
+find = '''        else if (v2_event_op(&o) && v2_step_back('''
+replace = '''        else if (last != INT64_MAX && v2_event_op(&o) && v2_step_back('''
+
+[[mutant]]
+id = "ev-10"
+name = "a channel where an event waits forgets no step that its exit took"
+test = "player"
+why = "t_v2_step_order, gone_waits: 3.11 rule 8."
+find = '''        if (v2_drives(&e[i]) && e[i].id >= from && e[i].id < v->ev1 && e[i].user != PL_EV_OWN && e[i].time_ns >= rel && v->last[e[i].target].waits) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "ev-11"
+name = "a taken step's channel is put right before the steps that wait are out"
+test = "player"
+why = "They keep the taken step's time (t_v2_step_order, gone_own)."
+find = '''        while (v->def->states) {'''
+replace = '''        if (gone && v2_gone_back(p, v, t - v2_anchor(p)) < 0) return -1;
+        gone = false;
+        while (v->def->states) {'''
+
+[[mutant]]
+id = "shw-01"
+name = "an `on` that loses on its frame is the onset"
+test = "player"
+why = "F34: a `from` never shown (t_v2_from_shown, same_frame)."
+find = '''        if (!v2_visible(p, stim)) { v->show_list[m++] = stim; continue; }'''
+replace = '''        if (s->on.frame != f->index && !v2_visible(p, stim)) { v->show_list[m++] = stim; continue; }'''
+
+[[mutant]]
+id = "shw-02"
+name = "a stimulus shown after its `on` lost has the lost frame's onset"
+test = "player"
+why = "t_v2_from_shown, back."
+find = '''        if (s->on.frame != f->index) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "shw-03"
+name = "an `on` that lost gives no onset later"
+test = "player"
+why = "t_v2_from_shown, back."
+find = '''        if (!v2_visible(p, stim)) { v->show_list[m++] = stim; continue; }'''
+replace = '''        if (!v2_visible(p, stim)) { s->on_waits = false; continue; }'''
+
+[[mutant]]
+id = "lst-01"
+name = "nothing ends a response whose `from` lost"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, exit)."
+find = '''        v->lost = true;'''
+replace = '''        v->lost = false;'''
+
+[[mutant]]
+id = "lst-02"
+name = "a later frame starts the deadline of a lost `from` again"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, two)."
+find = '''    if (!v->lost) {
+        v->lost = true;'''
+replace = '''    if (1) {
+        v->lost = true;'''
+
+[[mutant]]
+id = "lst-03"
+name = "the end waits for a response with no deadline whose `from` lost"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, end, events_end)."
+find = '''    if (!v->lost || p->from_landed || v->resp_ended || v->resp_dur > 0) return 0;'''
+replace = '''    if (v->lost_t) return 0;'''
+
+[[mutant]]
+id = "lst-04"
+name = "a response with no deadline ends though a step can still show its `from`"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, free_waits)."
+find = '''        if (e[i].kind == YTL_ONSET && e[i].target == v->from_ch && !(e[i].flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) return 0;
+    v->resp_ended = true;'''
+replace = '''        if (0) return 0;
+    v->resp_ended = true;'''
+
+[[mutant]]
+id = "lst-05"
+name = "the exit at a lost `from`'s deadline is at the frame"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, exit_between)."
+find = '''    if (!r->t_onset && v->lost && v->resp_dur > 0) return v->lost_t + v->resp_dur;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "lst-06"
+name = "a lost `from`'s deadline counts from the plan, not the flip record"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, exit_record)."
+find = '''            v->lost_t = yrsp_onset_flip(&f->done[i]).t_ns;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "lst-07"
+name = "a lost `from`'s deadline stands when a frame shows it before"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, later_long)."
+find = '''    if (!v || !v->lost || p->from_landed || v->resp_ended'''
+replace = '''    if (!v || !v->lost || v->resp_ended'''
+
+[[mutant]]
+id = "lst-09"
+name = "a state that a response's end on its landing frame starts lands a frame late"
+test = "player"
+why = "The reading beside F34 (t_v2_from_shown, free_after)."
+find = '''            if (!lost) break;
+'''
+replace = '''            break;
+'''
+
+[[mutant]]
+id = "fre-01"
+name = "a response with no deadline ends as its `from` loses"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, later_state, loop, ends_later, until)."
+find = '''    if (!v->end_wait && !(v->events_done && !v->after_built)) return 0;
+'''
+replace = '''    if (v->resp_dur > 0) return 0;
+    if (v->cur >= 0) return pl_response_end(p, f) < 0 ? -1 : 1;
+'''
+
+[[mutant]]
+id = "fre-02"
+name = "a press before the window opens takes no response exit"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, exit, ends)."
+find = '''        if (t > v->lost_seen && t < best) best = t;'''
+replace = '''        if (0) best = t;'''
+
+[[mutant]]
+id = "fre-03"
+name = "a press in a state with no response exit ends the response"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, later_state)."
+find = '''        if (v2_resp_end(p, v, f, v->resp_pend_t, false) < 0) return -1;
+    }'''
+replace = '''        if (v2_resp_end(p, v, f, v->resp_pend_t, false) < 0) return -1;
+        v->resp_ended = true;
+    }'''
+
+[[mutant]]
+id = "fre-04"
+name = "a press before the window opens skips minimum_valid_rt_s"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, minimum)."
+find = '''    return !(e->flags & YRSP_E_NOT_CHOICE) && e->t >= v->lost_t + v->resp_minrt;'''
+replace = '''    return !(e->flags & YRSP_E_NOT_CHOICE) && e->t >= v->lost_t;'''
+
+[[mutant]]
+id = "fre-05"
+name = "the first press before the window opens counts for max_responses"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, second, second_state)."
+find = '''        if (before < need) continue;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-06"
+name = "a press before the window opens ends at the press, not at its release"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, release)."
+find = '''        if (r->wait_for_key_release && !(e[i].flags & YRSP_E_CROSSING)) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "fre-07"
+name = "presses that did nothing fill the window's log"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, many)."
+find = '''    if (!v->resp_ended && c->n_log >= YRSP_LOG_CAP / 2 && c->status == YRSP_OPEN && !c->closing) v2_lost_drop(p, v, f->onset);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-09"
+name = "a movement before the window opens has no arm"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, move)."
+find = '''        if (v->resp_dur <= 0 && v->resp_from_kind == YEXP_REF_STIMULUS && v->resp_from_index == v->from_stim) v2_resp_arm(p, v, f->onset);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-10"
+name = "the response is over though this frame shows its `from`"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, shown_at_end)."
+find = '''    if (v->show[v->from_stim].on_waits && v2_visible(p, v->from_stim)) return 0;   /* v2_shown() is next */
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-12"
+name = "an early press's exit keeps the window's onset and RT"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, early)."
+find = '''        v2_lost_unopen(p->tmpl->collector);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-13"
+name = "a press that is still held leaves the log"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, held)."
+find = '''        if (j == c->n_log) break;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-14"
+name = "n_early forgets the presses that left the log"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, held, many)."
+find = '''    v->lost_early += n;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-15"
+name = "max_responses forgets the presses that left the log"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, fortieth)."
+find = '''        int before = v->lost_n;'''
+replace = '''        int before = 0;'''
+
+[[mutant]]
+id = "fre-16"
+name = "a press that no state is left to hear holds the window's response"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, early_over)."
+find = '''    if (v->cur < 0) v->resp_pend = false;   /* no state is left to hear it */
+'''
+replace = ''''''

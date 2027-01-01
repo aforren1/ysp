@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.26.2"
+#define PL_VERSION_STRING "0.27.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -152,6 +152,11 @@ enum {
  * list) act when they land. */
 #define PL_MARK_FLAG     ((int32_t)0x7f000000)
 #define PL_MARK_RECENTER ((int32_t)0x7e000000)
+/* in a YTL_OP_WAIT's code, which the timeline does not read: the wait is a
+ * step's stagger (v2_table_take()) */
+#define PL_WAIT_STAGGER  1
+/* in an event's user: no step of the definition, so it has no landing row */
+#define PL_EV_OWN        1u
 
 typedef struct pl_v2 pl_v2;          /* a template's version 2 runtime (v2.c) */
 typedef struct pl_v2_row pl_v2_row;  /* a row's version 2 cells (v2.c)        */
@@ -924,6 +929,7 @@ int  pl_v2_channels(pl_player* p);
 int  pl_v2_load(pl_player* p);
 void pl_v2_close(pl_player* p);
 int  pl_v2_ops_bound(const yexp_template* t);
+int  pl_v2_waiting(const pl_player* p);   /* events that states can leave waiting */
 /* A leaf's run: its `uniform` draws (D29). */
 int  pl_v2_leaf_open(pl_player* p, uint64_t leaf_seed);
 /* A walk2d or uniform variable's value, or 0 when name is none of them. */
@@ -964,6 +970,15 @@ int  pl_v2_eye_roles(pl_player* p);
 bool pl_v2_gaze_wanted(const pl_player* p, const char* role);
 int  pl_v2_response(pl_player* p, const yrsp_result* r, const yscr_frame* f);
 void pl_v2_on_onset(pl_player* p, const ytl_event* e, int stim);
+void pl_v2_landed(pl_player* p, const ytl_event* e, int stim);
+void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s);
+int  pl_response_over(pl_player* p, yrsp_result* r);
+int  pl_response_end(pl_player* p, const yscr_frame* f);
+bool pl_v2_lost_due(pl_player* p, const yscr_frame* f);
+int  pl_v2_lost_press(pl_player* p, const yscr_frame* f);
+int64_t pl_v2_lost_frame(const pl_player* p);
+bool pl_v2_lost_waits(const pl_player* p);
+int  pl_v2_lost_early(const pl_player* p);
 int  pl_v2_step_ops(pl_player* p, const yexp_step* s, ytl_op* ops, int c, int cap);
 int  pl_v2_clear_ops(pl_player* p, const char* stim, const char* prop, ytl_op* ops, int c, int cap);
 bool pl_v2_reads(pl_player* p, const yexp_template* t, const char* name);
@@ -1040,7 +1055,7 @@ int  pl_v2_finish(pl_player* p);
 int  pl_v2_frame_timed(pl_player* p, const yscr_frame* f);
 int  pl_v2_tweens_take(pl_player* p, ytl_op* ops, int n);
 int  pl_v2_tweens_post(pl_player* p, const yscr_frame* f);
-int64_t pl_v2_steps_limit(pl_player* p);
+int64_t pl_v2_steps_limit(pl_player* p, int* first);
 void pl_sounds_end(pl_player* p);
 int  pl_window_check(pl_player* p, const yexp_template* d, int64_t dur, int64_t minrt);
 int  pl_writer_close(pl_player* p);

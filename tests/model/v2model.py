@@ -184,7 +184,7 @@ def _steps(lst):
         if "on" in s or "off" in s:
             k = "on" if "on" in s else "off"
             names = s[k] if isinstance(s[k], list) else [s[k]]
-            out.append((k, names))
+            out.append((k, names, ns_of(s.get("stagger_s", 0))))
         elif "wait_s" in s:
             out.append(("wait", ns_of(s["wait_s"])))
         elif "at_s" in s:
@@ -194,7 +194,7 @@ def _steps(lst):
         elif "flag" in s:
             out.append(("flag", s["flag"], bool(s["value"])))
         elif "set" in s:
-            out.append(("set", s["set"]))
+            out.append(("set", s["set"], s["props"]["x"]))
         elif "until" in s:
             to = s.get("timeout_s")
             out.append(("until", s["until"], ns_of(to) if to is not None else None))
@@ -391,11 +391,12 @@ def predict_refusal(defn):
 
 class Ev:
     """A timeline event of a step (2.5): it lands on the frame its time gives
-    by the lead rule, not before the frame that built its table."""
-    __slots__ = ("t", "kind", "name", "val", "built", "visit", "seq", "landed", "removed", "frame")
+    by the lead rule, not before the frame that built its table. own: the
+    step's time, the cursor, which a stagger counts from."""
+    __slots__ = ("t", "own", "kind", "name", "val", "built", "visit", "seq", "landed", "removed", "frame")
 
-    def __init__(self, t, kind, name, val, built, visit, seq):
-        self.t, self.kind, self.name, self.val = t, kind, name, val
+    def __init__(self, t, kind, name, val, built, visit, seq, own):
+        self.t, self.kind, self.name, self.val, self.own = t, kind, name, val, own
         self.built, self.visit, self.seq = built, visit, seq
         self.landed = self.removed = False
         self.frame = None
@@ -489,13 +490,21 @@ class Trial:
         self.gaps = set()         # the GAPs this trial reached
         self.rows = []            # state rows
         self.lands = []           # (kind, name, frame)
+        self.steps = {}           # (stimulus, prop) -> [key, value, Ev], landed
+        self.moved = set()        # the ones whose last step may have changed
+        self.shows = {}           # (stimulus, prop) -> [[frame, value]], its changes
         self.outcome = None       # D36: the latest set
         self.flag_events = []     # (t, seq, name, value) that happened
         self.visits = {}
         self.done = None          # (time, frame) the states or events ended
         self.end_frame = None
+        self.on = set()           # the stimuli whose `on` has landed
+        self.onsets = {}          # stimulus -> the first frame that shows it
         # response
-        self.L = None             # the `from` landing frame
+        self.L = None             # the frame that first shows `from`
+        self.lost = None          # the first frame where its `on` landed and lost
+        self.n_lost = 0           # presses since, with no deadline and no window
+        self.lost_release = False # such a press waits for its release
         self.press = None         # (t, name, rt) scheduled
         self.pi = 0               # the next scripted press
         self.n_valid = 0          # responses so far
@@ -507,6 +516,7 @@ class Trial:
         self.resp_used = False
         # events templates
         self.ev_done = None
+        self.from_waits = False   # an `on` of `from` waited as they ended
 
 
 class Run:
@@ -556,8 +566,8 @@ class Run:
             for s in lst:
                 k = s[0]
                 if k in ("on", "off"):
-                    for nm in s[1]:
-                        evs.append(self._ev(cur, k, nm, None, frame, visit))
+                    for i, nm in enumerate(s[1]):
+                        evs.append(self._ev(cur + i * s[2], k, nm, None, frame, visit, cur))
                 elif k == "wait":
                     cur += s[1]
                 elif k == "at":
@@ -567,7 +577,7 @@ class Run:
                 elif k == "flag":
                     evs.append(self._ev(cur, "flag", s[1], s[2], frame, visit))
                 elif k == "set":
-                    evs.append(self._ev(cur, "set", s[1], None, frame, visit))
+                    evs.append(self._ev(cur, "set", s[1], s[2], frame, visit))
                 elif k == "if":
                     # 2.5: the steps go in the table when the variable is
                     # true as the table is built; F14: a flag reads there.
@@ -577,9 +587,17 @@ class Run:
         walk(steps)
         return evs, cur
 
-    def _ev(self, t, kind, name, val, frame, visit):
+    def _ev(self, t, kind, name, val, frame, visit, own=None):
         self.seq += 1
-        return Ev(t, kind, name, val, frame, visit, self.seq)
+        return Ev(t, kind, name, val, frame, visit, self.seq, t if own is None else own)
+
+    def lasting(self, v, evs, end):
+        """3.11 rule 7: in a part whose steps end, a step whose own time a
+        backward at_s puts after the end never lands (with late input, not
+        on a frame before the end is found either)."""
+        if v.state is not None and v.state.authored and v.part == len(v.state.parts) - 1:
+            return evs
+        return [e for e in evs if v.state is None or e.own <= end]
 
     def flag_window(self, x):
         """GAP (arm order), now for a future arm only: an arm at a time x
@@ -752,7 +770,16 @@ class Run:
             self.resolve(cands, k, "F", o)
             self.arm_holds(k)
             self.evaluate(k)
+        self.from_lost(k)
+        if tr.done is not None and tr.lost is not None and tr.L is None and tr.resp_end is None and not self.window_open():
+            # The reading beside F34: no later step can show `from`. The
+            # response is over as the states or events end, or on this frame
+            # when an `on` still waited then.
+            tr.resp_end = (onset(k), "deadline")
+            tr.resp_seen = k if tr.from_waits else None
         self.end_check(k)
+        if tr.end_frame is None or tr.end_frame == k:
+            self.shown(k)
 
     def arm_holds(self, k):
         """A hold that an arm of this frame starts (its test true at the
@@ -854,6 +881,20 @@ class Run:
         if tr.resp_end is not None or tr.resp_pending is not None or getattr(tr, "await_release", False):
             return []           # AFTER_END: logged, never a response
         _, name, rt, hold = tr.press[i]
+        if tr.L is None:
+            # The reading beside F34: `from` lost and has no deadline. The
+            # press that would end a window from the lost frame is a
+            # candidate in the state of its time.
+            if rt < r.min_rt or name not in [c[0] for c in r.choices]:
+                return []
+            tr.n_lost += 1
+            if tr.n_lost < (r.max_responses if r.persist else 1) or (r.persist and r.max_responses <= 0):
+                return []
+            if r.wait_release:
+                tr.release = t + min(hold, 2 * NS)
+                tr.lost_release = True
+                return []
+            return [("lost", t, None, None)]
         if rt < r.min_rt or (r.duration > 0 and rt >= r.duration):
             return []           # an anticipation or a late press
         if name not in [c[0] for c in r.choices]:
@@ -874,6 +915,9 @@ class Run:
 
     def feed_release(self, t, k):
         tr = self.tr
+        if tr.lost_release:
+            tr.lost_release = False
+            return [("lost", t, None, None)] if tr.resp_end is None else []
         if not getattr(tr, "await_release", False) or tr.resp_end is not None:
             return []
         tr.await_release = False
@@ -896,9 +940,10 @@ class Run:
 
     def response_frame(self, k):
         tr, r = self.tr, self.tpl.response
-        if r is None or tr.L is None or tr.resp_end is not None:
+        at = tr.L if tr.L is not None else tr.lost
+        if r is None or at is None or tr.resp_end is not None:
             return []
-        if k < tr.L + RECORD_DELAY:
+        if k < at + RECORD_DELAY:
             return []
         if tr.resp_pending is not None:
             t = tr.resp_pending
@@ -909,7 +954,7 @@ class Run:
                 self.gap("response-final-late")
             return [("resp", t, None, None)]
         if r.duration > 0:
-            d = onset(tr.L) + r.duration
+            d = onset(at) + r.duration
             if getattr(tr, "await_release", False):
                 # GAP: a response that waits for its release when the
                 # deadline comes. Read: the response is in; the release ends
@@ -930,12 +975,18 @@ class Run:
         tr, r = self.tr, self.tpl.response
         if r is None or tr.resp_end is not None:
             return False
-        if tr.L is not None:
-            return True
+        if tr.L is not None or (r.frm in tr.on and (r.duration > 0 or self.visible(r.frm))):
+            return True           # shown, or its deadline runs (from_lost)
         return any(ev.kind == "on" and ev.name == r.frm and not ev.removed and not ev.landed
                    for ev in self.pend)
 
     # ------------------------------------------------------------ evaluate
+    def drives(self, ev):
+        """The (stimulus, property) and value that a landed step sets."""
+        if ev.kind == "set":
+            return [((ev.name, "x"), ev.val)]
+        return [((ev.name, "visible"), 1 if ev.kind == "on" else 0)]
+
     def evaluate(self, k):
         tr = self.tr
         landed = []
@@ -953,18 +1004,93 @@ class Run:
             else:
                 kind = {"on": "onset", "off": "offset"}.get(ev.kind, ev.kind)
                 tr.lands.append((kind, ev.name, k))
-            r = self.tpl.response
-            if ev.kind == "on" and r is not None and ev.name == r.frm and tr.L is None:
-                tr.L = k
-                rows = self.script.get(tr.index)
-                if rows:
-                    # player.md: several rows of one trial are several
-                    # presses in time order, each rt from the same onset.
-                    tr.press = [(onset(k) + ns_of(rt_s), name, ns_of(rt_s), ns_of(hold_s))
-                                for (name, rt_s, hold_s) in rows]
+                if ev.kind != "mark":
+                    # 3.11 rule 7: the step with the latest own time wins, at
+                    # one time the later one, whichever lands first
+                    for ch, val in self.drives(ev):
+                        tr.steps.setdefault(ch, []).append([(ev.t, 1, 0, ev.seq), val, ev])
+                        tr.moved.add(ch)
+            if ev.kind == "on":
+                tr.on.add(ev.name)
         self.pend = [e for e in self.pend if not (e.landed or e.removed)]
+        for ch in sorted(tr.moved):
+            lst = tr.steps[ch]
+            val = max(lst, key=lambda s: s[0])[1]
+            # the running visit's exit can still take its steps; of the
+            # others' only the last matters from here on
+            vid = self.cur.vid if self.cur is not None else None
+            tr.steps[ch] = ([s for s in lst if s[2].visit == vid]
+                            + sorted((s for s in lst if s[2].visit != vid), key=lambda s: s[0])[-1:])
+            seen = tr.shows.setdefault(ch, [[tr.k0, 0]])
+            if seen[-1][0] == k:
+                seen.pop()        # evaluated again on this frame (rule 5)
+            if not seen or seen[-1][1] != val:
+                seen.append([k, val])
+        tr.moved.clear()
 
     # ------------------------------------------------------------ states
+    def visible(self, name):
+        s = self.tr.shows.get((name, "visible"))
+        return bool(s and s[-1][1])
+
+    def shown(self, k):
+        """After the frame's last evaluate: a stimulus's onset is the first
+        frame that shows it once an `on` of it has landed; one that lost to a
+        later step (rule 7) shows nothing, and a response's window opens at
+        its `from`'s onset, unless the response has ended."""
+        tr, r = self.tr, self.tpl.response
+        for name in tr.on:
+            if name not in tr.onsets and self.visible(name):
+                tr.onsets[name] = k
+        if r is None or tr.L is not None or tr.resp_end is not None or tr.onsets.get(r.frm) != k:
+            return
+        tr.L = k
+        if tr.lost_release:
+            tr.lost_release, tr.release = False, None
+        self.plan(k)
+
+    def plan(self, k):
+        tr = self.tr
+        rows = self.script.get(tr.index)
+        # a press at the onset itself came in before the frame's evaluate; it
+        # is in the window, with an RT of 0
+        at = [(t, name, 0, hold) for (t, name, _, hold) in (tr.press or [])[:tr.pi] if t == onset(k)]
+        tr.pi = 0
+        if rows:
+            # player.md: several rows of one trial are several presses in time
+            # order, each rt from the same onset.
+            tr.press = at + [(onset(k) + ns_of(rt_s), name, ns_of(rt_s), ns_of(hold_s))
+                        for (name, rt_s, hold_s) in rows]
+
+    def from_lost(self, k):
+        """The first `on` of `from` that lands and loses starts the
+        response's deadline (the reading beside F34). With no deadline
+        nothing ends there: a later step can show `from`, and until then the
+        participant's presses count from this frame (feed_press)."""
+        tr, r = self.tr, self.tpl.response
+        if r is None or tr.L is not None or tr.resp_end is not None or r.frm not in tr.on or self.visible(r.frm):
+            return
+        if tr.lost is None:
+            tr.lost = k
+            if r.duration <= 0:
+                self.plan(k)
+
+    def stuck(self, tr):
+        """Why a trial with no end is a fault, or None when its definition
+        gives it none: a cycle, a region the hand never reaches, a `from`
+        that no step shows, or a window with no deadline and no press. A
+        response with a deadline ends once an `on` of its `from` has landed.
+        One whose `from` lost and has no deadline waits for a press or a
+        later step in a state, never at the end."""
+        r = self.tpl.response
+        if tr.done is not None and (r is None or tr.resp_end is not None or tr.L is None):
+            return "trial %d is at its end and waits for a response that is over or has no window" % tr.index
+        if r is None or tr.resp_end is not None or r.frm not in tr.on:
+            return None
+        if r.duration > 0:
+            return "trial %d waits for a response that has a deadline" % tr.index
+        return None
+
     def visit_timed(self, v):
         """The visit's timed candidates: after_s from the entry frame's onset
         (D20 rule 2), an until's timeout from the wait's entry frame, the
@@ -1010,7 +1136,7 @@ class Run:
         kind, t, x, vid = c
         st = v.state
         n_list = len(st.exits) if st is not None else 0
-        if kind == "resp":
+        if kind in ("resp", "lost"):
             if st is None:
                 return None
             best = None
@@ -1071,10 +1197,11 @@ class Run:
                 # after_s time it is pending once a drained hit is at or
                 # after it (3.11 rule 4: the earliest pending time wins).
                 tr, r = self.tr, self.tpl.response
-                if (r is not None and r.duration > 0 and tr.L is not None and tr.resp_end is None
-                        and k >= tr.L + RECORD_DELAY and not getattr(tr, "await_release", False)
-                        and onset(tr.L) + r.duration <= limit):
-                    d = onset(tr.L) + r.duration
+                at = tr.L if tr.L is not None else tr.lost
+                if (r is not None and r.duration > 0 and at is not None and tr.resp_end is None
+                        and k >= at + RECORD_DELAY and not getattr(tr, "await_release", False)
+                        and onset(at) + r.duration <= limit):
+                    d = onset(at) + r.duration
                     tr.resp_end = (d, "deadline")
                     tr.resp_seen = k
                     c = ("resp", d, None, None)
@@ -1151,6 +1278,20 @@ class Run:
         tr = self.tr
         v = self.cur
         kind = c[0]
+        if kind == "lost":
+            # The reading beside F34: a press with no window ends the
+            # response in a state that has an exit on it; no RT.
+            if tr.resp_end is not None and (tr.resp_used or tr.resp_end[0] < t):
+                return
+            # Late input can find it after the window opened and a press
+            # answered: the earlier press decides, as with input on time.
+            cands[:] = [x for x in cands if x[0] != "resp"]
+            self.carry = [x for x in self.carry if x[0] != "resp"]
+            tr.resp_valid = tr.resp_pending = None
+            tr.await_release = False
+            tr.resp_end = (t, "deadline")
+            tr.resp_seen = k
+            kind = "resp"
         if kind == "resp":
             tr.resp_used = True
             # The current state's entry: an until splits a state's steps
@@ -1258,6 +1399,7 @@ class Run:
             # until's hit.
             self.gap("at-after-until")
         evs, end = self.build(self.tr, parts[v.part], t, f, v.vid)
+        evs = self.lasting(v, evs, end)
         v.events.extend(evs)
         self.pend.extend(evs)
         v.part_end = end
@@ -1267,12 +1409,27 @@ class Run:
         or after the exit's time; events before it happen (a flag among them
         holds at once). GAP: at a steps' end (code -1) or a part's end an
         event at the end's time stays (measured: probe 1's mark at the
-        steps' end lands), so only later ones go."""
+        steps' end lands), so only the steps whose own time is later go:
+        what a stagger puts after the end still runs (rule 7, the decision
+        of 2026-12-31), and goes with an exit of its state."""
         tr = self.tr
+        if not strict:
+            # A step that landed before the exit was found, though its time
+            # is at or after the exit's: the exit took it, so it wins over
+            # no step at that time or later; what it shows stays until one.
+            for ch, lst in tr.steps.items():
+                for s in lst:
+                    if s[2].visit == v.vid and s[0][1] == 1 and s[2].t >= t:
+                        s[0] = (t, 0, s[2].t, s[2].seq)
+                        tr.moved.add(ch)
+            gone = {ev.seq for ev in v.events if ev.landed and ev.kind == "flag" and ev.t >= t}
+            if gone:
+                tr.flag_events = [(t, q - self.seq - 1, n, val) if q in gone else (ft, q, n, val)
+                                  for (ft, q, n, val) in tr.flag_events]
         for ev in v.events:
             if ev.landed or ev.removed:
                 continue
-            if ev.t > t or (not strict and ev.t >= t):
+            if ev.own > t or (not strict and ev.t >= t):
                 ev.removed = True
             elif ev.kind == "flag":
                 tr.flag_events.append((ev.t, ev.seq, ev.name, ev.val))
@@ -1365,6 +1522,7 @@ class Run:
                 # the evaluate.
                 cands.append(("hit", h, nm, v.vid))
         evs, end = self.build(tr, st.parts[0], t, f, v.vid)
+        evs = self.lasting(v, evs, end)
         v.events.extend(evs)
         self.pend.extend(evs)
         v.part_end = end
@@ -1422,6 +1580,8 @@ class Run:
     def events_end(self, t, k):
         # F35: a part's change is no exit; the events' end.
         self.cur = None
+        r = self.tpl.response
+        self.tr.from_waits = r is not None and any(ev.kind == "on" and ev.name == r.frm and not ev.removed and not ev.landed for ev in self.pend)
         self.tr.ev_done = (t, k)
         self.tr.done = (t, k)
 
@@ -1443,7 +1603,8 @@ class Run:
         # Events template (2.5): `after` starts at max(end, events end): end
         # is the response's end (the base time of the frame that took it,
         # ytl_base_time() at its onset), or 0 with no response.
-        if self.window_open():
+        # `after` is built once, so a `from` that only `after` shows holds nothing.
+        if getattr(tr, "after_built", None) is None and self.window_open():
             return
         if getattr(tr, "after_built", None) is None:
             start = tr.done[0]
@@ -1452,7 +1613,10 @@ class Run:
             evs, end = self.build(tr, tpl.after, start, k, -1)
             self.pend.extend(evs)
             tr.after_built = (start, end, k)
-            # The end MARK at the after's end.
+            # The end MARK at the after's end; version 1 puts it at the
+            # latest of its steps, so a stagger that ends later is not cut.
+            end = max([end] + [e.t for e in evs])
+            tr.after_built = (start, end, k)
             tr.after_end = end
             self.evaluate(k)
         start, end, kb = tr.after_built
@@ -1493,6 +1657,7 @@ def simulate(defn, script=None, samples=None):
             "trial_index": tr.index,
             "first_frame": tr.k0,
             "hang": tr.end_frame is None,
+            "stuck": run.stuck(tr) if tr.end_frame is None else None,
             "loop": getattr(tr, "loop", False),
             "gaps": sorted(tr.gaps),
             "end_frame": tr.end_frame,
@@ -1500,7 +1665,9 @@ def simulate(defn, script=None, samples=None):
             "states": [{"text": n, "frame": f, "t_s": fmt(onset(f)), "end_s": fmt(e), "code": c}
                        for (n, f, e, c) in tr.rows],
             "lands": [{"kind": kd, "name": nm, "frame": f, "t_s": fmt(onset(f))} for (kd, nm, f) in tr.lands],
+            "shows": {"%s.%s" % ch: s for ch, s in sorted(tr.shows.items())},
             "outcome": run.outcome_of(tr),
+            "onsets": {n: k for n, k in sorted(tr.onsets.items())},
             "response": tr.resp_valid[0] if tr.resp_valid else "",
             "rt_s": fmt(tr.resp_valid[1]) if tr.resp_valid else "",
             "flags": {f: (1 if run.flag_at(tr, f) else 0) for f in run.tpl.flags},

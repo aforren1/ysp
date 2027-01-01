@@ -844,3 +844,13 @@ test = "player"
 why = "The steps after it are later than the exit (t_v2_instant_steps, tween)."
 find = '''                    ops[c++].t_ns = delay + dur;'''
 replace = '''                    ops[c++].t_ns = 0;'''
+
+[[mutant]]
+id = "form-01"
+name = "a `then` does not clear the property's form at its own time"
+test = "player"
+why = "Format 3.10 (t_v2_then_form)."
+find = '''                if (p->v2s && (c = pl_v2_clear_ops(p, s->stims[0], s->props[k].key, ops, c, cap)) < 0) return -1;
+                for (comp'''
+replace = '''                if (p->v2s && s->op == YEXP_TO && (c = pl_v2_clear_ops(p, s->stims[0], s->props[k].key, ops, c, cap)) < 0) return -1;
+                for (comp'''
