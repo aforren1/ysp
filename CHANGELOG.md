@@ -5,6 +5,13 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-31: player 0.28.0
+
+- On a rig, a raw mouse is 4 ms late by default. A trial scored by a movement (a
+  `signal` choice) could then lose the response, give a wrong `rt_s`, end late, never
+  end or stop, if the hand rested for a frame or more before the movement armed or
+  after it moved. Such trials now give the results of input on time.
+
 ## 2026-12-31: player 0.27.0
 
 - Breaking: a staggered `on` or `off` past its state's steps lands; only its state's

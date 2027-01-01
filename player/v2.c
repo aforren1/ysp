@@ -4281,6 +4281,24 @@ int pl_v2_frame_input(pl_player* p, const yscr_frame* f) {
  * and its derived events, each one earlier than a hit's arm of the
  * collector before that arm (v2_resp_arm()). Format 3.11 rule 4 feeds each
  * event alone; --test-feed-each does, to check the results match. */
+/* The trial's graph: the derived events that are final, with the hits
+ * between them, to the response's collector. */
+static int v2_take_derived(pl_player* p, pl_v2* v, const yscr_frame* f) {
+    int k;
+    int64_t gd = v2_horizon(p, v);
+    v->n_der = ysig_derived_to(&v->g, v->der, v->der_cap, v2_drain_to(p, v));
+    if (v->n_der < 0) v->n_der = 0;
+    if (p->tmpl->collector)
+        for (k = 0; k < v->n_der; k++)
+            if (v->late && v->der[k].t < v->g_der && v->der[k].t < v->arm_min) return v2_beyond(p, v, "a derived event", v->der[k].t, v->g_der);
+    if (gd > v->g_der) v->g_der = gd;
+    v->arm_min = INT64_MAX;
+    if (v2_hits(p, v, f) < 0) return -1;
+    for (k = 0; k < v->n_der; k++) if (p->tmpl->collector) yrsp_feed(p->tmpl->collector, &v->der[k]);
+    v->n_der = 0;
+    return 0;
+}
+
 static int v2_feed_part(pl_player* p, pl_v2* v, const yscr_frame* f, int n) {
     pl_v2_session* S = p->v2s;
     int ti;
@@ -4290,18 +4308,7 @@ static int v2_feed_part(pl_player* p, pl_v2* v, const yscr_frame* f, int n) {
         if (n == 1) (void)ysig_feed(&w->g, S->batch);
         else (void)ysig_feed_n(&w->g, S->batch, n);
         if (w == v) {
-            int k;
-            int64_t gd = v2_horizon(p, v);
-            v->n_der = ysig_derived_to(&w->g, v->der, v->der_cap, v2_drain_to(p, v));
-            if (v->n_der < 0) v->n_der = 0;
-            if (p->tmpl->collector)
-                for (k = 0; k < v->n_der; k++)
-                    if (v->late && v->der[k].t < v->g_der && v->der[k].t < v->arm_min) return v2_beyond(p, v, "a derived event", v->der[k].t, v->g_der);
-            if (gd > v->g_der) v->g_der = gd;
-            v->arm_min = INT64_MAX;
-            if (v2_hits(p, v, f) < 0) return -1;
-            for (k = 0; k < v->n_der; k++) if (p->tmpl->collector) yrsp_feed(p->tmpl->collector, &v->der[k]);
-            v->n_der = 0;
+            if (v2_take_derived(p, v, f) < 0) return -1;
         } else {
             /* not the trial's graph (between trials, or another template's):
              * no one takes its hits and events, but sig.h counts one handed
@@ -4432,6 +4439,10 @@ static int v2_feed(pl_player* p, const yscr_frame* f, int64_t limit) {
         }
     }
     if (rc == 0 && nb) rc = v2_feed_part(p, v, f, nb);
+    /* A hand that is still sends nothing: its last movement is final when the
+     * horizon passes it, not when it moves again, and an arm after that must
+     * not find it in the queue. To the horizon of a poll with samples */
+    if (rc == 0 && !fed && v && v->late && v->def->response && v->def->response->signal_choices && S->poll_frame != f->index) rc = v2_take_derived(p, v, f);
     YRT_ZONE_VALUE(zs, fed);
     YRT_ZONE_END(zs);
     if (rc < 0) return -1;

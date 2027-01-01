@@ -518,6 +518,17 @@ def do_visuomotor(a, ex):
         status = "exact" if not d else ("FAIL" if klass == "exact" or over else klass)
         bad += 1 if (d and (klass == "exact" or over)) else 0
         report.append(("path.csv %s <- --traj %s" % (pc, cc), "%d/%d differ" % (d, len(path)), status, why or "equal"))
+    # the same hand late, as a rig's raw mouse is (4 ms by default): every
+    # response at its time on time. rt_s counts from the target's onset,
+    # which the later exits move by whole frames
+    for late in ("0.004", "0.05"):
+        p2 = os.path.join(a.out, "visuomotor_late")
+        player(a.bin, [pack, "--out", p2, "--samples", smp, "--test-sample-late", "hand=" + late] + common)
+        rows2 = read_csv(os.path.join(p2, "trials.csv"))
+        at = lambda r: round(float(r["target_onset_s"]) + float(r["rt_s"]), 6) if r["rt_s"] else None
+        d = sum((x["response"], at(x), x["mt_s"], x["outcome"]) != (y["response"], at(y), y["mt_s"], y["outcome"]) for x, y in zip(rows, rows2)) + abs(len(rows) - len(rows2))
+        report.append(("hand %s s late: response, its time, mt_s, outcome" % late, "%d/%d differ" % (d, len(rows)), "FAIL" if d else "exact", "against the run on time"))
+        bad += 1 if d else 0
     # every other column of the program's files, and why it is not compared
     for cc, why in (("cycle", "analysis: rep plus 0, 5 or 15 by node (3.18)"), ("hand_third_deg", "analysis on streams/path.csv"),
                     ("hand_pv_deg", "analysis on streams/path.csv"), ("n_samples", "analysis: the rows of streams/path.csv a trial"),

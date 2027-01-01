@@ -880,8 +880,8 @@ name = "derived events drained past the horizon"
 test = "player"
 env = { YPL_HZ = "500" }
 why = "H1: ysig_derived_to(..., G); an event handed out that a run again changes counts arm_derived_stale."
-find = '''v->n_der = ysig_derived_to(&w->g, v->der, v->der_cap, v2_drain_to(p, v));'''
-replace = '''v->n_der = ysig_derived_to(&w->g, v->der, v->der_cap, INT64_MAX);'''
+find = '''v->n_der = ysig_derived_to(&v->g, v->der, v->der_cap, v2_drain_to(p, v));'''
+replace = '''v->n_der = ysig_derived_to(&v->g, v->der, v->der_cap, INT64_MAX);'''
 
 [[mutant]]
 id = "v2-105"
@@ -1004,8 +1004,8 @@ id = "v2-115"
 name = "N1 does not stop on a derived event before a used horizon"
 test = "player"
 why = "R5 (ii): a derived event behind the horizon that no arm since explains came late (t_v2_n1_derived)."
-find = '''                    if (v->late && v->der[k].t < v->g_der && v->der[k].t < v->arm_min) return v2_beyond(p, v, "a derived event", v->der[k].t, v->g_der);'''
-replace = '''                    (void)0;'''
+find = '''            if (v->late && v->der[k].t < v->g_der && v->der[k].t < v->arm_min) return v2_beyond(p, v, "a derived event", v->der[k].t, v->g_der);'''
+replace = '''            (void)0;'''
 
 [[mutant]]
 id = "v2-116"
@@ -2100,5 +2100,14 @@ name = "a press that no state is left to hear holds the window's response"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, early_over)."
 find = '''    if (v->cur < 0) v->resp_pend = false;   /* no state is left to hear it */
+'''
+replace = ''''''
+
+[[mutant]]
+id = "still-01"
+name = "a movement waits for the hand's next report"
+test = "player"
+why = "docs/player.md, The response window: a still hand sends none (t_v2_move_still)."
+find = '''    if (rc == 0 && !fed && v && v->late && v->def->response && v->def->response->signal_choices && S->poll_frame != f->index) rc = v2_take_derived(p, v, f);
 '''
 replace = ''''''
