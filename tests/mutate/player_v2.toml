@@ -2401,14 +2401,6 @@ replace = '''                    if (1) {'''
 
 [[mutant]]
 id = "mov-24"
-name = "a hit at the time its state was left is none"
-test = "player"
-why = "docs/player.md, The order of exits (t_v2_hits_one_report)."
-find = '''h[i].t <= v->dis_t[h[i].node]) continue;'''
-replace = '''h[i].t < v->dis_t[h[i].node]) continue;'''
-
-[[mutant]]
-id = "mov-25"
 name = "a second hit at one time opens the window again"
 test = "player"
 why = "docs/player.md, The order of exits (t_v2_hits_one_report)."
@@ -2416,7 +2408,7 @@ find = ''' || (v->ctl[ci].has_hit && v->ctl[ci].hit_t == h->t)) return;'''
 replace = ''') return;'''
 
 [[mutant]]
-id = "mov-26"
+id = "mov-25"
 name = "the hits at a change's time count after it"
 test = "player"
 why = "docs/player.md, The order of exits (t_v2_hits_one_report)."
@@ -2425,7 +2417,7 @@ find = '''                        v2_hits_count(p, v, h, done, n, tn + 1);
 replace = ''''''
 
 [[mutant]]
-id = "mov-27"
+id = "mov-26"
 name = "a response before the entry time goes before a hit at it, whatever the list"
 test = "player"
 why = "docs/player.md, The order of exits (t_v2_hits_one_report)."

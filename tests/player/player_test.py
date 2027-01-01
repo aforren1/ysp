@@ -4485,10 +4485,12 @@ def t_v2_hits_one_report(ctx):
             for before in (0.0003, 0.0023, 0.0094):
                 m = round(hit - before, 6)
                 rows = sorted([(0, "hand", 0), (0, "other", 0), (m, "hand", 40), (hit, "other", 60)])
-                for c, second in ((("far", "near"), "far"), (("near", "far"), "near")):
-                    # the regions nest; or the same one is in both states
+                for second, turn in (("far", 0), ("far", 1), ("near", 0), ("near", 1)):
+                    # the regions nest; or the same one is in both states. c
+                    # does not take the response, wherever its list has it
                     a = {"name": "a", "steps": on, "exits": [{"on": "near", "to": "c"}]}
-                    st = [a, {"name": "c", "steps": [], "exits": [{"on": second, "to": "z"}, {"on": "response", "to": "y"}, {"after_s": 0.1, "to": "x"}]}] + tail
+                    ex = [{"on": second, "to": "z"}, {"on": "response", "to": "y"}]
+                    st = [a, {"name": "c", "steps": [], "exits": (ex[::-1] if turn else ex) + [{"after_s": 0.1, "to": "x"}]}] + tail
                     r = v2_move_run(ctx, "one report", {"near": reg(30), "far": reg(45), "go": go}, st, resp, rows, late, ([("a", hit), ("c", hit), ("z", None)], m, "responded"), roles=roles, cols=cols if second == "far" else None)
                     if second == "far":
                         columns(r, hit, "one report, %d ms late" % late)
