@@ -5,6 +5,19 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2026-12-31: player 0.28.0
+
+- On a rig, a raw mouse is 4 ms late by default. A trial scored by a movement (a
+  `signal` choice) could then lose it, give a wrong `rt_s`, end late, never end or stop:
+  with a hand at rest, or a movement as it armed or just before a deadline or state end.
+  Such trials now give the on-time results, but for docs/player.md, "Late input: open".
+- More than 32 controls armed at one time no longer stop a session with a late role.
+
+## 2026-12-31: ysp/sig.h 0.8.2
+
+- As many arms can wait for their input as the graph has detects, 32 or more (they
+  were 32). The arena grows by 64 bytes, and by about 0.6 KB a detect above 32.
+
 ## 2026-12-31: player 0.27.0
 
 - Breaking: a staggered `on` or `off` past its state's steps lands; only its state's

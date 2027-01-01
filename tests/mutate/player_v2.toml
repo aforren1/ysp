@@ -626,7 +626,7 @@ test = "player"
 expect = "survived"
 note = "Equivalent: v2_resp_states() next runs v2_timed_to() with the response offered, which with the trial running settles at the response's time (not after the onset) and drains the hits before it takes anything, and its early return on a false ytl_window() is unreachable there, since the player never stops or pauses PL_BASE_TRIAL (anchored at each trial's start, before any response) and base times saturate only past 2^62 ns. Kept as a guard against a change to v2_timed_to()."
 why = "Rule 4 (vm_settle): a hold met before a response's end."
-find = '''            if (ysig_settle(&v->g, t) == 0) rc = v2_hits(p, v, f);'''
+find = '''            if (v2_settle(v, t) == 0) rc = v2_hits(p, v, f);'''
 replace = ''''''
 
 [[mutant]]
@@ -634,7 +634,7 @@ id = "v2-75"
 name = "no settle at the frame's onset before its timed changes"
 test = "player"
 why = "Rule 4 (vm_settle_timed): a hold met before a timed exit, a steps' end or a step."
-find = '''                if (ysig_settle(&v->g, fed) < 0 || v2_hits(p, v, f) < 0) return -1;'''
+find = '''                if (v2_settle(v, fed) < 0 || v2_hits(p, v, f) < 0) return -1;'''
 replace = ''''''
 
 [[mutant]]
@@ -880,8 +880,8 @@ name = "derived events drained past the horizon"
 test = "player"
 env = { YPL_HZ = "500" }
 why = "H1: ysig_derived_to(..., G); an event handed out that a run again changes counts arm_derived_stale."
-find = '''v->n_der = ysig_derived_to(&w->g, v->der, v->der_cap, v2_drain_to(p, v));'''
-replace = '''v->n_der = ysig_derived_to(&w->g, v->der, v->der_cap, INT64_MAX);'''
+find = '''v->n_der = ysig_derived_to(&v->g, v->der, v->der_cap, dt);'''
+replace = '''v->n_der = ysig_derived_to(&v->g, v->der, v->der_cap, INT64_MAX);'''
 
 [[mutant]]
 id = "v2-105"
@@ -1004,8 +1004,8 @@ id = "v2-115"
 name = "N1 does not stop on a derived event before a used horizon"
 test = "player"
 why = "R5 (ii): a derived event behind the horizon that no arm since explains came late (t_v2_n1_derived)."
-find = '''                    if (v->late && v->der[k].t < v->g_der && v->der[k].t < v->arm_min) return v2_beyond(p, v, "a derived event", v->der[k].t, v->g_der);'''
-replace = '''                    (void)0;'''
+find = '''            if (v->late && v->der[k].t < v->g_der && v->der[k].t < v->arm_min) return v2_beyond(p, v, "a derived event", v->der[k].t, v->g_der);'''
+replace = '''            (void)0;'''
 
 [[mutant]]
 id = "v2-116"
@@ -1080,8 +1080,10 @@ id = "v2-124"
 name = "a movement's origin is the last trial's place"
 test = "player"
 why = "3.11, 3.13: the last position fed before the arm, the hand's place at the onset (t_v2_move_origin)."
-find = '''            seed_origin = tb == f->onset;'''
-replace = '''            seed_origin = false;'''
+find = '''        if (r->signal_choices) {
+            /* a movement with no origin'''
+replace = '''        if (0) {
+            /* a movement with no origin'''
 
 [[mutant]]
 id = "v2-125"
@@ -2037,7 +2039,7 @@ id = "fre-07"
 name = "presses that did nothing fill the window's log"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, many)."
-find = '''    if (!v->resp_ended && c->n_log >= YRSP_LOG_CAP / 2 && c->status == YRSP_OPEN && !c->closing) v2_lost_drop(p, v, f->onset);
+find = '''    if (!v->resp_ended && !v->resp_pend && c->n_log >= YRSP_LOG_CAP / 2 && c->status == YRSP_OPEN && !c->closing) v2_lost_drop(p, v, f->onset);
 '''
 replace = ''''''
 
@@ -2046,7 +2048,7 @@ id = "fre-09"
 name = "a movement before the window opens has no arm"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, move)."
-find = '''        if (v->resp_dur <= 0 && v->resp_from_kind == YEXP_REF_STIMULUS && v->resp_from_index == v->from_stim) v2_resp_arm(p, v, f->onset);
+find = '''        if (v->resp_dur <= 0 && v->resp_from_kind == YEXP_REF_STIMULUS && v->resp_from_index == v->from_stim) v2_onset_arm(p, v, f->onset, false);
 '''
 replace = ''''''
 
@@ -2100,5 +2102,94 @@ name = "a press that no state is left to hear holds the window's response"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, early_over)."
 find = '''    if (v->cur < 0) v->resp_pend = false;   /* no state is left to hear it */
+'''
+replace = ''''''
+
+[[mutant]]
+id = "still-01"
+name = "a movement waits for the hand's next report"
+test = "player"
+why = "docs/player.md, The response window: a still hand sends none (t_v2_move_still)."
+find = '''    if (rc == 0 && !fed && v && v->late && v->def->response && v->def->response->signal_choices && S->poll_frame != f->index) rc = v2_take_derived(p, v, f, INT64_MAX);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "org-01"
+name = "a hit's arm leaves the events before it in sig.h's queue"
+test = "player"
+why = "A movement's origin is its place at the arm, late input too (t_v2_move_arm_late, leave)."
+find = '''    while (v->late && p->tmpl->collector && (n ='''
+replace = '''    while (0 && (n ='''
+
+[[mutant]]
+id = "org-02"
+name = "an arm at an onset does not wait for the input up to it"
+test = "player"
+why = "A movement's origin is its place at the arm, late input too (t_v2_move_arm_late, first and later)."
+find = '''    if (v->late && t > v2_horizon(p, v)) {
+        if (v->n_arm_at'''
+replace = '''    if (0) {
+        if (v->n_arm_at'''
+
+[[mutant]]
+id = "org-03"
+name = "a lost movement's turn comes after the real onset's arm"
+test = "player"
+why = "A movement's origin is its place at the arm, late input too (t_v2_move_arm_late, lost_early)."
+find = '''        if (real && v2_lost_take(p, v, f, false) < 0) return -1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "org-04"
+name = "an onset past the lost deadline opens a window with late input"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_arm_late, lost_deadline)."
+find = '''    return v && v->late && v->lost &&'''
+replace = '''    return 0 && v && v->lost &&'''
+
+[[mutant]]
+id = "org-05"
+name = "an arm found while the response's end is taken empties the log"
+test = "player"
+why = "The row keeps the response that the exit took (t_v2_move_row_late)."
+find = '''    if (v->resp_taking) { v->arm_next = t; return; }
+'''
+replace = ''''''
+
+[[mutant]]
+id = "org-06"
+name = "a movement starts from the last trial's place with late input"
+test = "player"
+why = "A movement's origin is its place at the arm, late input too (t_v2_move_origin)."
+find = '''        if (r->signal_choices) {
+            /* a movement with no origin'''
+replace = '''        if (r->signal_choices && !v->late) {
+            /* a movement with no origin'''
+
+[[mutant]]
+id = "org-07"
+name = "the deadline is judged before the last movements are in"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_deadline_late)."
+find = '''    if (v->resp_dur > 0 && c->onset.t_ns + v->resp_dur < end) end = c->onset.t_ns + v->resp_dur;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "org-09"
+name = "a state's own end goes before the last movements are in"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_state_end_late)."
+find = '''    end = v2_state_end(p, v);'''
+replace = '''    end = INT64_MAX;'''
+
+[[mutant]]
+id = "org-08"
+name = "a take claims input that the graph has not reached"
+test = "player"
+why = "A still hand's hold that ends after the take is no late report (t_v2_move_hold_late)."
+find = '''        if (used < g) g = used;
 '''
 replace = ''''''

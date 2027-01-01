@@ -1,4 +1,4 @@
-/* ysp/sig.h - v0.8.1 - public domain single-header signal path
+/* ysp/sig.h - v0.8.2 - public domain single-header signal path
  *
  *   Continuous input to stimuli: a small graph, fixed at open, from input
  *   sources through per-sample transforms and maps to stimulus channels,
@@ -432,8 +432,8 @@
 
 #define YSIG_VERSION_MAJOR 0
 #define YSIG_VERSION_MINOR 8
-#define YSIG_VERSION_PATCH 1
-#define YSIG_VERSION_STRING "0.8.1"
+#define YSIG_VERSION_PATCH 2
+#define YSIG_VERSION_STRING "0.8.2"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -692,7 +692,8 @@ typedef struct ysig_stats {
     int64_t  arm_past_far;      /* such arms before the window's oldest
                                  * checkpoint: the newest value           */
     int64_t  arm_past_full;     /* such arms after the window's logs ran
-                                 * full: the newest value                 */
+                                 * full, and an arm ahead of the input with
+                                 * no room to wait: the newest value      */
     int64_t  arm_hits_retracted;/* hits handed out before such an arm
                                  * that the run again does not find and
                                  * the caller may have taken: any
@@ -1257,11 +1258,11 @@ typedef struct ysig__cu {
 /* the arms that wait for input past their time (rule 3) and the
  * calls of their groups; the disarms of the open gap. Live state only: a
  * run again does not change it (no image copies it). */
-#define YSIG__WAIT_CAP 32
+#define YSIG__WAIT_MIN 32   /* wt->cap is this or more (ysig__wait_cap()) */
 #define YSIG__WAIT_CALLS 64
 #define YSIG__GAP_DIS 16
 /* a past group's block: its calls, and the waiting groups they let in */
-#define YSIG__BLK (2 * YSIG__WAIT_CALLS + YSIG__WAIT_CAP + 1)
+#define YSIG__BLK(cap) (2 * YSIG__WAIT_CALLS + (cap) + 1)
 #define YSIG__FPW YSIG__FPW_
 /* xf: the footprint of its group's calls that stayed where made (no
  * window, or not logged): still the group's footprint for rule 3 */
@@ -1289,16 +1290,15 @@ typedef struct ysig__ucg {
                             * at INT64_MIN                               */
 } ysig__ucg;
 typedef struct ysig__ucc { uint64_t gid; int64_t t; int kind, node; } ysig__ucc;
-#define YSIG__UCG 33       /* the waiting arms, and the one going in      */
-#define YSIG__UCC 96
-/* the footprints' pool: dw words each (the graph's nodes, not 512) */
-#define YSIG__UFP (2 * YSIG__UCG)
+#define YSIG__UCG(cap) ((cap) + 1)   /* the waiting arms, and the one going in */
+#define YSIG__UCC(cap) ((cap) + YSIG__WAIT_CALLS)
 typedef struct ysig__wt {
+    int        cap;                         /* waiting arms               */
     int        n, nc, n_dis, gap_n, fired;   /* fired: one went in this gap */
     uint64_t   gap_f[YSIG__FPW];            /* the open gap's footprint */
     int64_t    nfg;                         /* N(F(G)) of the arm made now */
     uint64_t   seq;                         /* calls made, numbered      */
-    ysig__wa   a[YSIG__WAIT_CAP];
+    ysig__wa*  a;                           /* cap of them                */
     ysig_entry calls[YSIG__WAIT_CALLS];
     uint64_t   call_seq[YSIG__WAIT_CALLS];
     int64_t    call_n[YSIG__WAIT_CALLS];    /* the input time at each call  */
@@ -1312,14 +1312,15 @@ typedef struct ysig__wt {
     int        n_unv, unv_at;
     ysig__ux*  op;          /* with a window: catchup_calls of them      */
     int        n_op, cap_op;
-    int        cas_kind, cas_depth, n_cg, n_cc, cas_stack[YSIG__UCG], cas_top;
+    int        cas_kind, cas_depth, n_cg, n_cc, cas_top;
+    int*       cas_stack;
     int        cas_dis;     /* condition 4: a disarm (the open gap's, or of
                              * a group let in) since the last arm or input
                              * comes before the cascade                  */
     /* S1' (b): waiting groups at the let-in time of an open gap's state
      * call that it meets. A call of a group lets them in (inclusive by
      * key), one in no group does not: known when an arm ends the gap */
-    uint64_t   tie_seq[YSIG__WAIT_CAP];
+    uint64_t*  tie_seq;
     int        n_tie;
     int        cas_dax;     /* X1: the trigger is a disarm_at of node
                              * cas_dax - 1 (0 none): it lets in
@@ -1341,8 +1342,8 @@ typedef struct ysig__wt {
     int64_t    cas_t;
     uint64_t   cas_f[YSIG__FPW];
     int        cas_all;
-    ysig__ucg  cg[YSIG__UCG];
-    ysig__ucc  cc[YSIG__UCC];
+    ysig__ucg* cg;
+    ysig__ucc* cc;
 } ysig__wt;
 struct ysig_graph;
 static void ysig__before_input(struct ysig_graph* g, int64_t t, const uint64_t* f, int fs);
@@ -2164,10 +2165,19 @@ static size_t ysig__state_size(const ysig_desc* d, const ysig_node* nd) {
     }
 }
 
+/* The arms that can wait: every detect of the graph armed once, at one time
+ * (a caller that arms one detect again and again ahead of the input can
+ * need more: arm_past_full) */
+static int ysig__wait_cap(const ysig__an* a) {
+    int i, n = 0;
+    for (i = 0; i < a->n; i++) n += a->node[i]->op == YSIG_OP_DETECT;
+    return n > YSIG__WAIT_MIN ? n : YSIG__WAIT_MIN;
+}
+
 /* Every block of the arena, measured (g NULL) or placed. */
 static size_t ysig__layout(const ysig_desc* d, const ysig__an* a, ysig_graph* g, char* base) {
     size_t off = 0, at;
-    int i, n = a->n;
+    int i, n = a->n, cap = ysig__wait_cap(a);
     at = ysig__al(&off, sizeof(ysig__nd) * (size_t)n);
     if (g) g->nd = (ysig__nd*)(void*)(base + at);
     at = ysig__al(&off, sizeof(ysig_value) * (size_t)n);
@@ -2193,11 +2203,23 @@ static size_t ysig__layout(const ysig_desc* d, const ysig__an* a, ysig_graph* g,
     if (g) { g->down = (uint64_t*)(void*)(base + at); g->dw = (n + 63) / 64; }
     at = ysig__al(&off, sizeof(ysig__wt));
     if (g) g->wt = (ysig__wt*)(void*)(base + at);
-    at = ysig__al(&off, sizeof(uint64_t) * (size_t)YSIG__UFP * (size_t)((n + 63) / 64));
+    if (g) g->wt->cap = cap;
+    at = ysig__al(&off, sizeof(ysig__wa) * (size_t)cap);
+    if (g) g->wt->a = (ysig__wa*)(void*)(base + at);
+    at = ysig__al(&off, sizeof(uint64_t) * (size_t)cap);
+    if (g) g->wt->tie_seq = (uint64_t*)(void*)(base + at);
+    at = ysig__al(&off, sizeof(int) * (size_t)YSIG__UCG(cap));
+    if (g) g->wt->cas_stack = (int*)(void*)(base + at);
+    at = ysig__al(&off, sizeof(ysig__ucc) * (size_t)YSIG__UCC(cap));
+    if (g) g->wt->cc = (ysig__ucc*)(void*)(base + at);
+    at = ysig__al(&off, sizeof(ysig__ucg) * (size_t)YSIG__UCG(cap));
+    if (g) g->wt->cg = (ysig__ucg*)(void*)(base + at);
+    /* the footprints' pool: dw words each (the graph's nodes, not 512) */
+    at = ysig__al(&off, sizeof(uint64_t) * 2u * (size_t)YSIG__UCG(cap) * (size_t)((n + 63) / 64));
     if (g) {
         uint64_t* q = (uint64_t*)(void*)(base + at);
         int dw = (n + 63) / 64, j;
-        for (j = 0; j < YSIG__UCG; j++, q += 2 * dw) { g->wt->cg[j].F = q; g->wt->cg[j].Fa = q + dw; }
+        for (j = 0; j < YSIG__UCG(cap); j++, q += 2 * dw) { g->wt->cg[j].F = q; g->wt->cg[j].Fa = q + dw; }
     }
     for (i = 0; i < n; i++) {
         const ysig_node* nd = a->node[i];
@@ -2283,7 +2305,7 @@ static size_t ysig__layout(const ysig_desc* d, const ysig__an* a, ysig_graph* g,
             at = ysig__al(&off, sizeof(ysig__dl) * (size_t)DC);
             if (cu) cu->tmpd = (ysig__dl*)(void*)(base + at);
         }
-        at = ysig__al(&off, sizeof(ysig__call) * YSIG__BLK);
+        at = ysig__al(&off, sizeof(ysig__call) * (size_t)YSIG__BLK(cap));
         if (cu) cu->blk = (ysig__call*)(void*)(base + at);
         at = ysig__al(&off, sizeof(ysig__call) * (size_t)C);
         if (cu) {
@@ -5006,7 +5028,7 @@ static int ysig__cas_group(ysig_graph* g, const ysig__wa* a, const ysig_entry* c
     ysig__ucg* c;
     int i;
     if (!w->cas_kind) return -1;
-    if (w->n_cg == YSIG__UCG) { ysig__unv(g, a->seq); return -1; }
+    if (w->n_cg == YSIG__UCG(w->cap)) { ysig__unv(g, a->seq); return -1; }
     c = &w->cg[w->n_cg];
     c->gid = a->seq;
     c->t = a->t;
@@ -5045,13 +5067,13 @@ static int ysig__cas_group(ysig_graph* g, const ysig__wa* a, const ysig_entry* c
     c->ncalls = nc;
     c->placed = 0;
     c->first = c->last = w->n_cc;
-    if (w->cas_top < YSIG__UCG) w->cas_stack[w->cas_top++] = w->n_cg;
+    if (w->cas_top < YSIG__UCG(w->cap)) w->cas_stack[w->cas_top++] = w->n_cg;
     return w->n_cg++;
 }
 static void ysig__cas_call(ysig_graph* g, int ci, uint64_t gid, int64_t t, int kind, int node) {
     ysig__wt* w = g->wt;
     if (ci < 0) return;
-    if (w->n_cc == YSIG__UCC) { ysig__unv(g, gid); return; }
+    if (w->n_cc == YSIG__UCC(w->cap)) { ysig__unv(g, gid); return; }
     w->cc[w->n_cc].gid = gid;
     w->cc[w->n_cc].t = t;
     w->cc[w->n_cc].kind = kind;
@@ -5428,7 +5450,7 @@ static void ysig__dis_last(ysig_graph* g) {
     tmp = cu->blk;
     for (s = from, wr = from; s < cu->c_head; s++) {
         ysig__call* c = &cu->calls[s % (uint64_t)cu->C];
-        if (c->e.kind == YSIG_J_DISARM && !c->wp) { if (n < YSIG__BLK) tmp[n++] = *c; continue; }
+        if (c->e.kind == YSIG_J_DISARM && !c->wp) { if (n < YSIG__BLK(g->wt->cap)) tmp[n++] = *c; continue; }
         if (wr != s) cu->calls[wr % (uint64_t)cu->C] = *c;
         wr++;
     }
@@ -5509,7 +5531,7 @@ static void ysig__tie_note(ysig_graph* g, int64_t t, const uint64_t* f) {
         ysig__wait_fp(g, &w->a[k], fa);
         if (!ysig__fp_meets(g, fa, f)) continue;
         for (j = 0; j < w->n_tie && w->tie_seq[j] != w->a[k].seq; j++) { }
-        if (j == w->n_tie && w->n_tie < YSIG__WAIT_CAP) w->tie_seq[w->n_tie++] = w->a[k].seq;
+        if (j == w->n_tie && w->n_tie < w->cap) w->tie_seq[w->n_tie++] = w->a[k].seq;
     }
 }
 /* the noted groups still waiting */
@@ -5790,7 +5812,7 @@ static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, 
     if (kslot < 0) { g->st.late_far++; return 0; }
     if (b != cu->c_head) {
         /* to the log's end first, the calls after it down */
-        if (n > YSIG__BLK) { g->st.late_full++; return 0; }
+        if (n > (uint64_t)YSIG__BLK(g->wt->cap)) { g->st.late_full++; return 0; }
         for (i = 0; i < n; i++) cu->blk[i] = cu->calls[(a + i) % C];
         for (s = b; s < cu->c_head; s++) cu->calls[(s - n) % C] = cu->calls[s % C];
         for (i = 0; i < n; i++) cu->calls[(cu->c_head - n + i) % C] = cu->blk[i];
@@ -6085,7 +6107,7 @@ static void ysig__wait_blk(ysig_graph* g, int k, int* nb) {
     ysig__call* c;
     for (i = 0; i < nc; i++) { calls[i] = w->calls[a.c0 + i]; cseq[i] = w->call_seq[a.c0 + i]; cn[i] = w->call_n[a.c0 + i]; }
     ysig__wait_drop(w, k);
-    for (i = 0; i < nc && *nb < YSIG__BLK - 1; i++) {
+    for (i = 0; i < nc && *nb < YSIG__BLK(w->cap) - 1; i++) {
         uint64_t f[YSIG__FPW];
         ysig__state_fp(g, &calls[i], f);
         /* S1': an ahead group's call at its N(F(c)), earlier than its
@@ -6099,7 +6121,7 @@ static void ysig__wait_blk(ysig_graph* g, int k, int* nb) {
         c->wp = 1; c->wnode = a.node; c->wseq = a.seq; c->cseq = cseq[i]; c->n_at = cn[i]; c->gid = a.seq;
         if (c->e.kind == YSIG_J_DISARM) ysig__wait_cancel(g, c->e.node, a.t, cseq[i]);
     }
-    if (a.node >= 0 && *nb < YSIG__BLK - 1) {
+    if (a.node >= 0 && *nb < YSIG__BLK(w->cap) - 1) {
         uint64_t f[YSIG__FPW];
         int w2;
         for (w2 = 0; w2 < g->dw; w2++) f[w2] = 0;
@@ -6232,7 +6254,7 @@ static void ysig__arm_wait(ysig_graph* g, int node, int64_t t, uint64_t seq) {
         kslot = ysig__ck_at(cu, from, INT64_MAX);
         if (kslot < 0) stays = 1;
     }
-    if (w->n + 1 + (stays ? 0 : nb) > YSIG__WAIT_CAP || w->nc + (stays ? 0 : nc + nw) + w->n_dis > YSIG__WAIT_CALLS) {
+    if (w->n + 1 + (stays ? 0 : nb) > w->cap || w->nc + (stays ? 0 : nc + nw) + w->n_dis > YSIG__WAIT_CALLS) {
         /* no room to wait: made at once on the input known, counted */
         ysig_entry e;
         int logged = 0;
@@ -6413,19 +6435,23 @@ static int ysig__unv_x_ok(ysig_graph* g, uint64_t xi, uint64_t gid, int64_t t, i
 static int ysig__unv_spans(ysig_graph* g, uint64_t first, uint64_t last, uint64_t gid) {
     /* condition 1: another group with calls before first and after last */
     ysig__cu* cu = g->cu;
-    uint64_t ids[64], s;
-    int n = 0, i;
-    for (s = last + 1; s < cu->c_head; s++) {
-        uint64_t x = cu->calls[s % (uint64_t)cu->C].gid;
-        if (!x || x == gid) continue;
-        for (i = 0; i < n && ids[i] != x; i++) { }
-        if (i == n) { if (n == 64) return 1; ids[n++] = x; }
-    }
-    for (s = cu->c_tail; s < first && n; s++) {
-        uint64_t x = cu->calls[s % (uint64_t)cu->C].gid;
-        if (!x) continue;
-        for (i = 0; i < n; i++) if (ids[i] == x) return 1;
-    }
+    uint64_t ids[64], s, u = last + 1;
+    int n, i;
+    do {   /* 64 groups after it at a time */
+        for (n = 0; u < cu->c_head; u++) {
+            uint64_t x = cu->calls[u % (uint64_t)cu->C].gid;
+            if (!x || x == gid) continue;
+            for (i = 0; i < n && ids[i] != x; i++) { }
+            if (i < n) continue;
+            if (n == 64) break;
+            ids[n++] = x;
+        }
+        for (s = cu->c_tail; s < first && n; s++) {
+            uint64_t x = cu->calls[s % (uint64_t)cu->C].gid;
+            if (!x) continue;
+            for (i = 0; i < n; i++) if (ids[i] == x) return 1;
+        }
+    } while (u < cu->c_head);
     return 0;
 }
 static void ysig__unv_place(ysig_graph* g, int kslot, uint64_t pos, int nb) {
@@ -6695,7 +6721,7 @@ static void ysig__arm_past(ysig_graph* g, ysig_entry* e, uint64_t seq) {
         ysig__call* blk = cu->blk;
         int nb = 0;
         ysig__gap_unplace(g, from, end);
-        for (s = from; s < end && nb < YSIG__BLK - 1; s++) {
+        for (s = from; s < end && nb < YSIG__BLK(g->wt->cap) - 1; s++) {
             ysig__call* c = &cu->calls[s % (uint64_t)cu->C];
             uint64_t fs[YSIG__FPW];
             if (c->wp) continue;

@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.27.0"
+#define PL_VERSION_STRING "0.28.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -978,6 +978,7 @@ bool pl_v2_lost_due(pl_player* p, const yscr_frame* f);
 int  pl_v2_lost_press(pl_player* p, const yscr_frame* f);
 int64_t pl_v2_lost_frame(const pl_player* p);
 bool pl_v2_lost_waits(const pl_player* p);
+bool pl_v2_lost_past(const pl_player* p, int64_t onset);
 int  pl_v2_lost_early(const pl_player* p);
 int  pl_v2_step_ops(pl_player* p, const yexp_step* s, ytl_op* ops, int c, int cap);
 int  pl_v2_clear_ops(pl_player* p, const char* stim, const char* prop, ytl_op* ops, int c, int cap);
@@ -1001,7 +1002,7 @@ int  pl_v2_session_end(pl_player* p, yjs_arena* a);
 int  pl_v2_arm_counts(pl_player* p, int64_t c[PL_ARM_COUNTS]);
 int  pl_v2_late_frames(pl_player* p, int64_t* n);
 int  pl_v2_exit_lag_max(pl_player* p, int64_t* ns);
-int64_t pl_v2_collector_now(pl_player* p, int64_t onset);
+int64_t pl_v2_collector_now(pl_player* p, const yscr_frame* f);
 bool pl_v2_any_graph(pl_player* p);
 int  pl_v2_streams(pl_player* p);
 /* The running template's version 2 runtime, or none (a version 1 template). */

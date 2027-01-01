@@ -765,8 +765,10 @@ cannot be taken back once made: they stay where made, and the arm waits
 (counted in `arm_past_off`; with a window whose log did not keep one of
 them, in `arm_past_full`). A disarm can wait: it takes effect at the end
 of its gap (below), so in an ahead group it waits with the arm, with or
-without a window. At most 32 arms and 64 group calls wait; an arm with
-no room is made at once on the input known, counted in `arm_past_full`.
+without a window. As many arms can wait as the graph has detects, 32 or more, so
+every detect can be armed once ahead of the input. At most 64 group calls
+wait. An arm with no room is made at once on the input known, counted in
+`arm_past_full`.
 
 A read in an open gap (`ysig_value_of()`, `ysig_value_at()`,
 `ysig_detected()`, `ysig_derived()`, `ysig_get_stats()`) returns the
@@ -1889,6 +1891,10 @@ A window's arena is the graph's plus:
 - room in the live hit queue for `catchup_calls` hits beyond 64 (88 bytes
   each).
 
+The arms that can wait are part of every arena, with a window or without
+one. Each detect above 32 adds about 0.6 KB
+([The room for waiting arms](#the-room-for-waiting-arms)).
+
 Each checkpoint image keeps room for 64 hits, as the queue holds outside
 a run again. The live queue keeps room for `catchup_calls` hits beyond
 64: a run again may queue up to that many (more count in `hits_lost`),
@@ -2463,6 +2469,8 @@ linked sections have the conditions.
 | Option | Measured | Decision |
 |---|---|---|
 | An arm in the past: catch up on the input's ring, or run again from a checkpoint | Linux desktop, `-O2`, pinned to CPU 2, 2026-11-12, 27 nodes, window of 4 frames: one arm half a frame back 8.7 us at 1 kHz; 8 arms half a frame back with four 8 kHz devices 1.6 ms of a 16.7 ms frame. Not measured for the catch-up: it was right for one source with rising times only | A window of checkpoints, calls and ring writes, run again ([The window of checkpoints](#the-window-of-checkpoints), [An arm in the past: cost](#an-arm-in-the-past-cost)) |
+| Room for the arms that wait: 32; a higher constant; or the graph's detects, 32 or more | Linux desktop, GCC 12.2, 2026-12-31, arena sizes ([The room for waiting arms](#the-room-for-waiting-arms)). With 32, the 33rd control that arms at a trial's onset fell back (`arm_past_full`). A constant of 512 (the most nodes): 220 KB more in a graph of one detect with a window. The graph's detects: 64 bytes more with 32 detects or fewer, 125 KB (2.5 %) at 250 | The graph's detects |
+| Arms at one time as one group, so that one run again places them all | Not measured: a group is one arm and its state calls, so this changes R, its oracle and the exactness conditions. It would also cut the cost of a state change with many exits (player.md, "Late input: open") | Not taken |
 | A checkpoint image's hit queue: 64 plus `catchup_calls`, or 64 | GCC 12.2, a 3-node graph, machine not recorded, recorded in git on 2026-11-13: with the full room, 4 frames and 1024 calls 1.55 MB, 8 frames and 2^20 calls 1.26 GB. The cut saves `catchup_frames` x `catchup_calls` x 96 bytes | 64; a checkpoint taken with more queued is not kept ([Memory of the window](#memory-of-the-window)) |
 | Checkpoints: one at each frame, or spaced in input time | Not measured: one at each frame makes the window's span and the images' memory depend on the display's rate | Spaced by `catchup_ns / 8`, at most `catchup_frames` (1 to 8) images ([The window in time](#the-window-in-time)) |
 | Late input: the player waits for complete input, the guard stops, or the header places it at its time | Linux desktop, i5-14500, the model's harness, 1,000 cases a run: with late reports kept in call order, the player (player.md, "Decisions: limits counted in frames") stopped on the guard in 24, 41 and 58 of 1,000 cases at 500 Hz for samples 5, 10 and 20 ms late, and the window's length did not change that. Not measured: a wait alone makes drawing lag by the lateness | The header places it at its time; the window bounds the lateness it absorbs. The player waits for complete input too ([Late input](#late-input)) |
@@ -2582,6 +2590,20 @@ graph; the machine is not recorded, and git records the numbers on
 | 4, 1024 | 1.55 MB |
 | 4, 16384 | 14.1 MB |
 | 8, 2^20 | 1.26 GB |
+
+### The room for waiting arms
+
+`ysig_arena_size()`, one source and n regions (a distance and a detect
+each), GCC 12.2, x86-64, 2026-12-31. The window: 8 images, 1,024 calls,
+16,384 ring writes, final rows.
+
+| Detects | No window, room for 32 | No window | Window, room for 32 | Window |
+|---|---|---|---|---|
+| 1 | 30,336 | 30,400 | 2,623,952 | 2,624,016 |
+| 32 | 62,448 | 62,512 | 2,906,304 | 2,906,368 |
+| 33 | 63,456 | 63,760 | 2,915,120 | 2,915,664 |
+| 100 | 135,936 | 154,224 | 3,527,120 | 3,561,728 |
+| 250 | 311,568 | 384,000 | 4,906,720 | 5,031,472 |
 
 ### The player's arms
 

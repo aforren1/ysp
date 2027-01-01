@@ -505,7 +505,7 @@ int main(void) {
     pen_at(20 * MS, 4.5);
     { double e[] = { 15 }; expect_hits(h, hits(h, 64), e, 1); }
 
-    /* 21. No room: at most 32 arms wait. 33 ahead arms of one detect (taus
+    /* 21. No room: at most 32 arms wait in a graph of 32 detects or fewer. 33 ahead arms of one detect (taus
      * 20..52 ms, N = 1): the 33rd is made at once on the input known,
      * counted in arm_past_full. */
     g_case = "ahead-no-room";
