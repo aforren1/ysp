@@ -2388,7 +2388,7 @@ void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s) {
             if (e->kind == YTL_OFFSET) st->offset_frame = e->frame;
         }
     /* one that shows after the response has ended opens no window */
-    if (e->kind == YTL_ONSET && !p->from_landed && p->tmpl->collector && (p->responding || !p->tmpl->v2) &&
+    if (e->kind == YTL_ONSET && !p->from_landed && p->tmpl->collector && (p->responding || !p->tmpl->v2) && !pl_v2_lost_past(p, e->onset) &&
         s->kind != YEXP_SOUND && strcmp(p->tmpl->def->response->from, s->name) == 0) {
         yrsp_onset o = yrsp_onset_landing(e);
         /* tests: a plan earlier than the flip record will say, as

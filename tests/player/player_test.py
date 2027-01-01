@@ -4226,6 +4226,105 @@ def t_v2_move_still(ctx):
         check(got[:2] == ("go", 0.263), "move still home, %d ms late: %s, want the response 13 reports of 2 px after 0.25 s" % (late, got))
 
 
+def t_v2_move_arm_late(ctx):
+    # a hand that moves while a movement arms: the origin is its place at the
+    # arm (3.9; before the report that armed it), at every lateness. Each
+    # response against a calculation from the samples alone
+    P = period_ns(ctx)
+    sec = lambda k: round(k * P / 1e9, 9)
+    hand = {"hand": {"type": "position2d", "units": "display_px"}}
+    hands = {n: {"type": "position2d", "units": "display_px"} for n in ("left", "right")}
+    smp = os.path.join(ctx.out, "v2_move_arm.csv")
+    # 1 px/ms from 0 to 180 and back, a report each ms; gaps: none for 30 of
+    # each 90 ms, the hand at rest meanwhile
+    path, x, d = [(0.0, 0)], 0, 1
+    for k in range(4000):
+        if k // 30 % 3 != 1:
+            x, d = x + d, -1 if x >= 180 else 1 if x <= 0 else d
+            path.append((round(0.001 * k + 0.00037, 6), x))
+    lv = {"control": "region", "of": "hand", "radius": 20, "outside": True}
+    go = lambda **k: dict({"control": "movement", "of": "hand", "onset": 25}, **k)
+    on, W = {"on": "t"}, {"wait_s": 1}
+    lose = {"name": "a", "steps": [{"on": "s"}, {"wait_s": sec(4)}, on, {"off": "t"}, {"wait_s": sec(6)}, on, W]}
+    rsp = {"choices": [{"signal": "go"}], "from": "t", "duration_s": 0.5, "response_ends_trial": True}
+    free = {k: rsp[k] for k in rsp if k != "duration_s"}
+
+    def crossing(s, arm, incl, t_on, onset=25):
+        o, up = 0, True
+        for t, v in s:
+            if t < arm or (incl and t <= arm):
+                o = v
+            elif up and abs(v - o) >= onset:
+                up = False
+                if t >= t_on:
+                    return round(t, 6)
+            elif not up and abs(v - o) < onset:
+                up = True
+    for nm, controls, states, resp in (
+            ("first", {"go": go(**{"from": "t"})}, [{"name": "a", "steps": [on, W]}], rsp),
+            ("trial", {"go": go()}, [{"name": "a", "steps": [on, W]}], rsp),
+            ("later", {"go": go(**{"from": "t"})}, [{"name": "a", "steps": [{"on": "s"}, {"wait_s": 0.123}, on, W]}], rsp),
+            ("leave", {"go": go(**{"from": "lv"}), "lv": lv}, [{"name": "a", "steps": [{"on": "s"}], "exits": [{"on": "lv", "to": "b"}]}, {"name": "b", "steps": [on, W]}], rsp),
+            ("two", {"go": go(of="left", **{"from": "lv"}), "go2": go(of="right", onset=18, **{"from": "lv"}), "lv": dict(lv, of="left")},
+             [{"name": "a", "steps": [{"on": "s"}], "exits": [{"on": "lv", "to": "b"}]}, {"name": "b", "steps": [on, W]}], dict(rsp, choices=[{"signal": "go"}, {"signal": "go2"}])),
+            # `from` lost, and shown later: from the place at the real onset;
+            # and where a movement after the lost one has its turn first
+            ("lost", {"go": go(onset=75, **{"from": "t"})}, [lose], free),
+            ("lost_early", {"go": go(onset=10, **{"from": "t"})}, [lose], free),
+            # the deadline of the lost `on` is at the real onset
+            ("lost_deadline", {"go": go(**{"from": "t"})}, [lose], dict(rsp, duration_s=sec(6)))):
+        roles = hands if nm == "two" else hand
+        other = [(t + 2e-5, 90 - v) for t, v in path]
+        write_samples(smp, [(t, r, v, 0) for (t, r, v) in sorted([(t, "left" if nm == "two" else "hand", v) for t, v in path] + ([(t, "right", v) for t, v in other] if nm == "two" else []))])
+        want = None
+        for late in (0, 4, 10, 20):
+            t = {"controls": controls, "states": states, "response": resp, "record": ["t"]}
+            r = Run(ctx, "v2_move_arm_%s_%d" % (nm, late), v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps 3"]}], roles=roles),
+                    args=["--samples", smp, "--max-seconds", "10"] + ([a for h in roles for a in ("--test-sample-late", "%s=%.9f" % (h, late / 1000))] if late else []))
+            if not check(r.rc == 0 and len(r.trials) == 3, "move arm %s, %d ms late: exit %d %s" % (nm, late, r.rc, r.err[-300:])):
+                continue
+            t00 = min(float(e["t_s"]) for e in r.events if e["kind"] == "onset")
+            if nm.startswith("lost"):   # the first trial alone: the next ones start later
+                x = r.trials[0]
+                got = (x["response"], x["rt_s"], x["outcome"], x["onset_frame"])
+                want = want or got
+                check(got == want and (x["response"] == "go") == (nm == "lost"), "move arm %s, %d ms late: %s, on time %s" % (nm, late, got, want))
+                continue
+            for k, x in enumerate(r.trials):
+                e = [q for q in r.events if int(q["trial_index"]) == k]
+                t_on = float(x["t_onset_s"]) - t00
+                arm = t_on if nm not in ("leave", "two") else [float(q["end_s"]) - t00 for q in e if q["kind"] == "state"][0]
+                need = [(crossing(s, arm, nm not in ("leave", "two"), t_on, n), c) for s, n, c in ((path, 25, "go"),) + (((other, 18, "go2"),) if nm == "two" else ())]
+                need = min(q for q in need if q[0] is not None)
+                got = (round(t_on + float(x["rt_s"]), 6), x["response"]) if x["rt_s"] else None
+                check(got == need or (got and got[1] == need[1] and abs(got[0] - need[0]) < 3e-6), "move arm %s, %d ms late, trial %d: %s, want %s" % (nm, late, k, got, need))
+
+
+def t_v2_move_row_late(ctx):
+    # a hit of the movement's `from` just after the movement that ended the
+    # trial, found with it in one frame with late input: the row keeps the
+    # response that the exit took
+    hand = {"hand": {"type": "position2d", "units": "display_px"}}
+    smp = os.path.join(ctx.out, "v2_move_row.csv")
+    write_samples(smp, [(round(0.001 * k + 0.00037, 6), "hand", max(0, k - 40), 0) for k in range(400)])
+    lv = {"control": "region", "of": "hand", "radius": 20, "outside": True, "stay_s": 0.08}
+    n = 0
+    for onset in range(72, 84):
+        for late in (4, 10, 20):
+            t = {"controls": {"lv": lv, "go": {"control": "movement", "of": "hand", "onset": onset, "from": "lv"}},
+                 "states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"on": "lv", "to": "b"}]},
+                            {"name": "b", "steps": [{"on": "t"}], "exits": [{"on": "response", "to": "end"}, {"on": "lv", "to": "c"}]}, {"name": "c", "steps": [{"wait_s": 0.1}]}],
+                 "response": {"choices": [{"signal": "go"}], "from": "t", "response_ends_trial": True}}
+            r = Run(ctx, "v2_move_row_%d_%d" % (onset, late), v2base({"t": t}, [{"name": "l", "trial": "t"}], roles=hand),
+                    args=["--samples", smp, "--max-seconds", "10", "--test-sample-late", "hand=%.9f" % (late / 1000)])
+            x = r.trials[0] if r.rc == 0 and r.trials else {}
+            ends = [(e["text"], e["code"]) for e in r.events if e["kind"] == "state"] if x else []
+            took = ends[-1:] and ends[-1][1] == "0"   # the response's exit, b's or the one that c gets
+            n += bool(took)
+            check(x and not int(x["rsp_flags"]) & 0x8000 and (not took or x["response"] == "go"), "move row, onset %d, %d ms late: exit %d %s, response %r, rsp_flags %s" % (onset, late, r.rc, ends, x.get("response"), x.get("rsp_flags")))
+    check(n > 5, "move row: the response ends %d trials" % n)
+
+
 def t_v2_many_controls(ctx):
     # more controls than 32 arm at one time, with late input ahead of it: at
     # the trial's onset (recorded ones and the first state's exits) and at a
@@ -4438,6 +4537,23 @@ def t_v2_move_origin(ctx):
         got = r.trials[1].get("response") if r.rc == 0 and len(r.trials) > 1 else None
         check(r.rc == 0 and got == ("go" if v else ""),
               "%s: the hand steps %+.4f s from trial 1's onset: response %r (exit %d %s)" % (nm, dj, got, r.rc, r.err[-300:] if r.rc else ""))
+    # late input: the step comes before the horizon of trial 1's start, and no
+    # report follows until the trial runs
+    for late in (0.004, 0.02):
+        slow = ["--test-sample-late", "hand=%g" % late, "--max-seconds", "20"]
+        smp = os.path.join(ctx.out, "v2_move_origin_late.csv")
+        write_samples(smp, [(0.001 * k, "hand", 0, 0) for k in range(1000)])
+        r = Run(ctx, "v2_move_origin_late_still", d, args=["--samples", smp] + slow)
+        t = [float(e["t_s"]) for e in r.events if e["kind"] == "state"] if r.rc == 0 else []
+        if not check(len(t) == 2, "v2_move_origin, %g s late: exit %d %s" % (late, r.rc, r.err[-300:])):
+            continue
+        T1 = t[1] - t[0]
+        for back in (0.1, 0.4, 0.8):
+            j = round(T1 - late - back * P, 6)
+            write_samples(smp, [(0.001 * k, "hand", 0, 0) for k in range(int(j * 1000))] + [(j, "hand", 100, 0)] + [(round(T1 + 0.05 + 0.001 * k, 6), "hand", 100, 0) for k in range(100)])
+            r = Run(ctx, "v2_move_origin_late", d, args=["--samples", smp] + slow)
+            got = r.trials[1].get("response") if r.rc == 0 and len(r.trials) > 1 else None
+            check(got == "", "v2_move_origin: %g s late, a step %.1f periods before the horizon of trial 1's onset: response %r (exit %d %s)" % (late, back, got, r.rc, r.err[-300:] if r.rc else ""))
 
 
 def t_v2_signal_column_late(ctx):
@@ -4716,7 +4832,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

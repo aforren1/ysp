@@ -1465,6 +1465,14 @@ same pass, so a chain of states runs at one frame.
   The player takes the events once a frame, also when no report came
   (`v2_take_derived()`). A hand at rest sends none, and its last movement
   is final when `G` passes it, not at its next report.
+- **The origin** of a movement with no `origin` is the place of its `of`
+  at the arm. An arm at a hit or a state's entry first takes the events
+  before it out of sig.h (`v2_der_upto()`): its time is at or before `G`,
+  so they are final. An arm at an onset (the movement's `from` is a
+  stimulus, or the trial's first frame) is later than `G`. It waits until
+  the events up to the onset are in (`v2_onset_arm()`,
+  `v2_onset_arms()`). No later event comes before it, so the response's
+  time, the exit's frame and the deadline do not change.
 - The arm (`yrsp_arm()`) clears the collector's onset, but `$rt_s` and
   the deadline count from the `from` stimulus's onset (3.13). When that
   stimulus lands before the movements' `from` (for example at the
@@ -1652,21 +1660,12 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
 
 ### Late input: open
 
-- A movement that arms while the hand moves. The collector takes its
-  origin from the last event fed before the arm, and the reports between
-  `G` and the arm's time come after it. So the origin is up to the
-  lateness plus a frame old, and the response can come early, late or
-  not at all. The origin of the format is `of`'s value at the arm
-  (experiment_format.md, "movement"). Against a calculation from the
-  samples alone ([Late movement times](#late-movement-times)), a movement
-  that arms at a stimulus's onset was wrong in 48 of 150 trials at 60 Hz
-  and 4 ms late. A hand at rest at the arm is right.
-- Input before the trial's onset for nodes with time state (`speed`,
-  `peak`, `signal_lost`): the reset at `G + 1 ns` restarts them there,
-  not at `T`. A fix needs a ysp/sig.h trial reset with separate barrier
-  and restart times.
-- A `when` column's test (and a signal inside a `when`) reads the value
-  at the end frame with the input complete only to `G`.
+- A movement whose `from` is a state that a timed exit (`after_s`) or a
+  steps' end starts between two frames, with input on time too. The
+  reports between that time and the poll reach the collector before the
+  arm, so the origin is up to a frame late. Against a calculation from the
+  samples ([Late movement times](#late-movement-times)): 38 of 150 trials
+  on time at 60 Hz, 13 at 500 Hz.
 - A state with many exits on controls drops frames when it starts at a
   hit, with input on time too: each of its arms is in the past and runs the
   window again. The worst frame of a state change, two hands at 1 kHz, the
@@ -1897,6 +1896,7 @@ open.
 | Option | Measured | Decision |
 |---|---|---|
 | A movement's events with a late role: when a report comes; once a frame, to the horizon of a frame with reports; or once a frame, to the newest horizon | The visuomotor example with the C program's hand, `--sim`, 60 and 500 Hz, the Linux desktop, 2026-12-31. 160 trials, 159 movement responses on time. When a report comes: 3 at 4, 10 and 50 ms late. Once a frame: 159, each at its time on time. To the newest horizon: not measured, each exit one frame sooner | Once a frame, to the horizon of a frame with reports: a session with a report in every frame is unchanged |
+| A movement's arm with a late role: at once, from the last event that is in; or from the place at the arm's time | The same hand as in [Late movement times](#late-movement-times), 60 Hz, 4 ms late, a report each ms. At once: 67 of 150 trials wrong at the trial's first stimulus, 43 at a later one, 52 as the hand leaves a region, 11 of 91 at a hold's end. From the place at the arm's time: 0 | From the place at the arm's time |
 | Take hits at once, with late reports placed at their time | The model's harness, the Linux desktop, 1,000 cases a run, 2026-11-15. Guard stops per 1,000 sessions at 0, 5, 10, 20, 40 and 60 ms late: at 60 Hz 23, 30, 31, 68, 92 and 337; at 500 Hz 6, 72, 96, 124, 105 and 204. The bimanual example stopped at 10 ms late | Not used: a late report moves or removes a hit already taken |
 | Take hits at once, with no late placement | The same harness and machine: at 60 Hz 1, 5, 9, 43, 69 and 76; at 500 Hz 0, 24, 41, 58, 58 and 57 | Not used |
 | Wait for complete input: take a hit only when the input is complete to its time | The same harness and machine, 0 to 60 ms late, 60 and 500 Hz: no guard stop; the exit lag stays under the lateness plus a frame ([Late input: exit lag and agreement](#late-input-exit-lag-and-agreement)). Frame work at 60 Hz with no lateness: p99 within 3 us of a build without the wait ([Frame work of the version 2 examples](#frame-work-of-the-version-2-examples)) | Used. Exits and state changes lag by the lateness; every recorded time stays exact |
@@ -2153,21 +2153,25 @@ stop in any run.
 
 ### Late movement times
 
-The Linux desktop, `--sim`, 2026-12-31. 150 generated trials a cell: a
-hand that rests and moves (300 to 3,000 px/s, 1 kHz reports), a
-movement of 25 px. Each response's time is compared with a calculation
-from the samples alone. On time, all agree but one tie of a report with a
-hold's end. The table has the trials whose response differs, 4 ms late:
+The Linux desktop, `--sim`, 2026-12-31. 75 generated sessions of two
+trials a cell: a hand that rests and moves (300 to 3,000 px/s, 1 kHz
+reports), a movement of 25 px. Each response's time is compared with a
+calculation from the samples alone, where the origin is the place at the
+arm. The table has the trials whose response differs, of 150 (of about 90
+for the hold), on time and 4, 10 and 20 ms late:
 
-| The movement arms at | 60 Hz | 500 Hz |
-|---|---|---|
-| The trial's first stimulus | 0 | 0 |
-| The end of a hold (0.06 s) in a region | 13 | 10 |
-| A stimulus shown later, the hand at rest or not | 48 | 47 |
-| The time the hand leaves a region | 103 | 0 |
+| The movement arms at | 60 Hz, on time | 60 Hz, late | 500 Hz, on time | 500 Hz, late |
+|---|---|---|---|---|
+| The trial's first frame, or its first stimulus | 0 | 0, 0, 0 | 0 | 0, 0, 0 |
+| The end of a hold (0.06 s) in a region | 0 | 0, 0, 0 | 0 | 0, 0, 0 |
+| A stimulus shown later | 0 | 0, 0, 0 | 0 | 1, 0, 0 |
+| The time the hand leaves a region | 0 | 0, 0, 0 | 0 | 0, 0, 0 |
+| A state that a timed exit starts | 38 | 8, 22, 39 | 13 | 13, 12, 10 |
 
-The result is the same for a mouse that sends no report at rest and for a
-device that reports always.
+The one trial is a tie: a report 25.0 px from the origin, which single
+precision puts below 25. Reports at 125 Hz and 8 kHz, and a mouse that
+sends no report at rest, give the same zeros but for such ties. The last
+row is a limit of the player ([Late input: open](#late-input-open)).
 
 ### Frame work of the version 2 examples
 

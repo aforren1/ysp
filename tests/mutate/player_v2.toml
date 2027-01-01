@@ -1080,8 +1080,10 @@ id = "v2-124"
 name = "a movement's origin is the last trial's place"
 test = "player"
 why = "3.11, 3.13: the last position fed before the arm, the hand's place at the onset (t_v2_move_origin)."
-find = '''            seed_origin = tb == f->onset;'''
-replace = '''            seed_origin = false;'''
+find = '''        if (r->signal_choices) {
+            /* a movement with no origin'''
+replace = '''        if (0) {
+            /* a movement with no origin'''
 
 [[mutant]]
 id = "v2-125"
@@ -2037,7 +2039,7 @@ id = "fre-07"
 name = "presses that did nothing fill the window's log"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, many)."
-find = '''    if (!v->resp_ended && c->n_log >= YRSP_LOG_CAP / 2 && c->status == YRSP_OPEN && !c->closing) v2_lost_drop(p, v, f->onset);
+find = '''    if (!v->resp_ended && !v->resp_pend && c->n_log >= YRSP_LOG_CAP / 2 && c->status == YRSP_OPEN && !c->closing) v2_lost_drop(p, v, f->onset);
 '''
 replace = ''''''
 
@@ -2046,7 +2048,7 @@ id = "fre-09"
 name = "a movement before the window opens has no arm"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, move)."
-find = '''        if (v->resp_dur <= 0 && v->resp_from_kind == YEXP_REF_STIMULUS && v->resp_from_index == v->from_stim) v2_resp_arm(p, v, f->onset);
+find = '''        if (v->resp_dur <= 0 && v->resp_from_kind == YEXP_REF_STIMULUS && v->resp_from_index == v->from_stim) v2_onset_arm(p, v, f->onset, false);
 '''
 replace = ''''''
 
@@ -2111,3 +2113,57 @@ why = "docs/player.md, The response window: a still hand sends none (t_v2_move_s
 find = '''    if (rc == 0 && !fed && v && v->late && v->def->response && v->def->response->signal_choices && S->poll_frame != f->index) rc = v2_take_derived(p, v, f);
 '''
 replace = ''''''
+
+[[mutant]]
+id = "org-01"
+name = "a hit's arm leaves the events before it in sig.h's queue"
+test = "player"
+why = "A movement's origin is its place at the arm, late input too (t_v2_move_arm_late, leave)."
+find = '''    while (v->late && p->tmpl->collector && (n ='''
+replace = '''    while (0 && (n ='''
+
+[[mutant]]
+id = "org-02"
+name = "an arm at an onset does not wait for the input up to it"
+test = "player"
+why = "A movement's origin is its place at the arm, late input too (t_v2_move_arm_late, first and later)."
+find = '''    if (v->late && t > v2_horizon(p, v)) {
+        if (v->n_arm_at'''
+replace = '''    if (0) {
+        if (v->n_arm_at'''
+
+[[mutant]]
+id = "org-03"
+name = "a lost movement's turn comes after the real onset's arm"
+test = "player"
+why = "A movement's origin is its place at the arm, late input too (t_v2_move_arm_late, lost_early)."
+find = '''        if (real && v2_lost_take(p, v, f, false) < 0) return -1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "org-04"
+name = "an onset past the lost deadline opens a window with late input"
+test = "player"
+why = "docs/player.md, The response window (t_v2_move_arm_late, lost_deadline)."
+find = '''    return v && v->late && v->lost &&'''
+replace = '''    return 0 && v && v->lost &&'''
+
+[[mutant]]
+id = "org-05"
+name = "an arm found while the response's end is taken empties the log"
+test = "player"
+why = "The row keeps the response that the exit took (t_v2_move_row_late)."
+find = '''    if (v->resp_taking) { v->arm_next = t; return; }
+'''
+replace = ''''''
+
+[[mutant]]
+id = "org-06"
+name = "a movement starts from the last trial's place with late input"
+test = "player"
+why = "A movement's origin is its place at the arm, late input too (t_v2_move_origin)."
+find = '''        if (r->signal_choices) {
+            /* a movement with no origin'''
+replace = '''        if (r->signal_choices && !v->late) {
+            /* a movement with no origin'''
