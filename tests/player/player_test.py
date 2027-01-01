@@ -2914,6 +2914,11 @@ def t_v2_from_free(ctx):
             ("release", [lose(**rsp), w], dict(once, wait_for_key_release=True), still, [(3, 4)], (None, None, 15, [("a", 0, 10, 0), ("w", 10, 15, -1)])),
             # presses before do not count in the window, nor fill its log
             ("second_later", [a, b, w], twice, still, [3, 7], (12, 3, 24, [("a", 0, 12, 0), ("b", 12, 19, 0), ("w", 19, 24, -1)])),
+            # the last of them is held when half the log is full
+            ("held", [lose(**then(66)), st("b", **rsp), w], dict(once, wait_for_key_release=True), still, [(1.3 + 2 * i, 0.5) for i in range(31)] + [(63.3, 1.2), (100, 1)],
+             (None, None, 72, [("a", 0, 66, 0), ("b", 66, 67.5, 0), ("w", 68, 72.5, -1)])),
+            # the log loses presses that max_responses counts
+            ("fortieth", [lose(**then(158)), st("b", **rsp), w], dict(once, max_responses=40), still, many, (None, None, 165, [("a", 0, 158, 0), ("b", 158, 160.3, 0), ("w", 161, 165.3, -1)])),
             ("many", [lose(**then(300)), b, w], once, still, many, (300, 1.3, 306, [("a", 0, 300, 0), ("b", 300, 301.3, 0), ("w", 302, 306.3, -1)])),
             # two presses, a hit between them and one after them, all in one
             # frame: their time order counts, also when they are found late
@@ -2941,10 +2946,45 @@ def t_v2_from_free(ctx):
                 check([g[0::2] for g in got] == [(n, c) for n, _, _, c in rows] and all(e is None or e == int(e) or e == g[1] for g, (_, _, e, _) in zip(got, rows)), "from free %s, late %s: states %s, want %s" % (nm, slow, got, rows))
                 continue
             check((num(float(x["t_onset_s"]) - t0) if x["t_onset_s"] else None, num(x["time_elapsed_s"])) == (shown, end), "from free %s: onset %s, end %s, want %s" % (nm, x["t_onset_s"], num(x["time_elapsed_s"]), want))
+            if nm in ("held", "fortieth", "many"):
+                n = {"held": 32, "fortieth": 41, "many": 70}[nm]
+                check((x["n_early"], x["rsp_flags"]) == (str(n), {"held": "16", "fortieth": "16", "many": "1"}[nm]), "from free %s: n_early %s, rsp_flags %s" % (nm, x["n_early"], x["rsp_flags"]))
             got = [(g[0], int(e["frame"]), g[1] if w4[2] is not None else None, g[2]) for g, e, w4 in zip(got, [e for e in r.events if e["kind"] == "state"], rows)] if len(got) == len(rows) else got
             check(got == rows, "from free %s: states %s, want %s" % (nm, got, rows))
+    # late input finds an early press's exit after t has shown and a press has
+    # answered it: the earlier one decides, as with input on time. In a state
+    # with no exit on the response it does nothing
+    ms = lambda q: q * 1e6 / P
+    rows = {}
+    for nm, st0, rt in (("early", lose(wait(1), on, **rsp), None), ("early_none", lose(wait(1), on, wait(40)), 0.9),
+                        # the states end before the press, and t shows later
+                        ("early_over", lose(wait(0.5), {"on": ["s", "t"], "stagger_s": sec(2)}), 0.9),
+                        ("early_release", lose(wait(1), on, **rsp), None)):
+        for slow in (0, 4, 10, 20):
+            smp, scr = os.path.join(ctx.out, "v2_free_early.csv"), os.path.join(ctx.out, "v2_free_early_script.csv")
+            write_samples(smp, [(0, "hand", 0, 0)])
+            with open(scr, "w", newline="\n") as f:
+                f.write("trial_index,response,rt_s,hold_s\n0,left,%.9f,%.9f\n" % (sec(0.5 if nm == "early_release" else 0.9), sec(0.3)))
+            t = {"controls": ctl, "record": ["t"], "states": [st0] if nm == "early_over" else [st0, w], "response": dict({"role": "r", "choices": ["left", "right"], "from": "t"}, **dict(once, wait_for_key_release=nm == "early_release"))}
+            r = Run(ctx, "v2_from_free_%s_%d" % (nm, slow), v2base({"t": t}, [{"name": "l", "trial": "t"}], stimuli=stim, roles={"hand": {"type": "position2d_relative", "units": "display_px"}}, extra=key),
+                    args=["--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp, "--participant", "script:" + scr] + (["--test-sample-late", "hand=%.9f" % sec(ms(slow))] if slow else []))
+            x = r.trials[0] if r.trials else {}
+            if not check(r.rc == 0 and x, "from free %s, %d ms late: exit %d %s" % (nm, slow, r.rc, r.err[-300:])):
+                continue
+            got = tuple(x[k] for k in ("outcome", "response", "rt_s", "onset_frame", "onset_tier", "onset_residual_s", "landing_residual_s", "rsp_tier", "rsp_flags"))
+            rows.setdefault(nm, got)
+            want = ("timeout", "", "") if rt is None else ("responded", "left", "%.9f" % sec(rt))
+            check(got[:3] == want and got == rows[nm], "from free %s, %d ms late: %s, on time %s, want %s" % (nm, slow, got, rows[nm], want))
     # a movement: from its place at the lost frame, then at the real onset
     go = {"go": {"control": "movement", "of": "hand", "onset": 25, "from": "t"}}
+    for slow in (0, 4, 10, 20):   # one before the real onset and one after it
+        smp = os.path.join(ctx.out, "v2_free_move.csv")
+        write_samples(smp, [(sec(q / 2 - (0.2 if q == 8 else 0)), "hand", 30 if q == 8 else -30 if q == 11 else 0, 0) for q in range(1, 60)])
+        t = {"controls": go, "states": [lose(wait(1), on, **rsp), w], "response": {"choices": [{"signal": "go"}], "from": "t", "response_ends_trial": False, "max_responses": 1}}
+        r = Run(ctx, "v2_from_free_move_early_%d" % slow, v2base({"t": t}, [{"name": "l", "trial": "t"}], stimuli=stim, roles={"hand": {"type": "position2d_relative", "units": "display_px"}}),
+                args=["--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp] + (["--test-sample-late", "hand=%.9f" % sec(ms(slow))] if slow else []))
+        x = r.trials[0] if r.trials else {}
+        check(r.rc == 0 and x and (x["outcome"], x["response"], x["rt_s"], x["onset_frame"]) == ("timeout", "", "", ""), "from free, an early movement, %d ms late: exit %d %s" % (slow, r.rc, [x.get(k) for k in ("outcome", "response", "rt_s", "onset_frame")]))
     for nm, states, n, want in (("move", [lose(**rsp), w], 1, ("timeout", None, 6.4)), ("move_later", [a, b, w], 1, ("responded", 0.4, 12.4)), ("move_second", [a, b, w], 2, ("responded", 0.4, 16.4))):
         smp = os.path.join(ctx.out, "v2_free_move.csv")
         with open(smp, "w", newline="\n") as f:

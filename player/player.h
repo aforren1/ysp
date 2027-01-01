@@ -977,6 +977,8 @@ int  pl_response_end(pl_player* p, const yscr_frame* f);
 bool pl_v2_lost_due(pl_player* p, const yscr_frame* f);
 int  pl_v2_lost_press(pl_player* p, const yscr_frame* f);
 int64_t pl_v2_lost_frame(const pl_player* p);
+bool pl_v2_lost_waits(const pl_player* p);
+int  pl_v2_lost_early(const pl_player* p);
 int  pl_v2_step_ops(pl_player* p, const yexp_step* s, ytl_op* ops, int c, int cap);
 int  pl_v2_clear_ops(pl_player* p, const char* stim, const char* prop, ytl_op* ops, int c, int cap);
 bool pl_v2_reads(pl_player* p, const yexp_template* t, const char* name);

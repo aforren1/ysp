@@ -1088,3 +1088,11 @@ why = "The reading beside F34 (t_v2_from_free, later_state)."
 find = '''            p->press_planned = p->press_pending = false;
 '''
 replace = ''''''
+
+[[mutant]]
+id = "fre-17"
+name = "the window's response does not wait for an earlier press"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, early)."
+find = '''        if (p->responding && !pl_v2_lost_waits(p) && (st'''
+replace = '''        if (p->responding && (st'''

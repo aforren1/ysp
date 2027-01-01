@@ -40,7 +40,8 @@ MULTI = MULTI_ENV
 # samples (a case that reaches that GAP still shows a guard stop).
 # GEN_WAIT=1: states whose only exit is the response, and an `off` of the
 # response's `from` soon after its `on`.
-# GEN_FREE=1: most responses have no deadline, and more steps show `from`.
+# GEN_FREE=1: most responses have no deadline, and more steps show `from`;
+# presses a few ms before it shows again, and soon after.
 # Each draws more, so a seed gives another case.
 STAGGER = os.environ.get("GEN_STAGGER", "") not in ("", "0")
 DENSE = os.environ.get("GEN_DENSE", "") not in ("", "0")
@@ -81,6 +82,7 @@ class Gen:
     def __init__(self, seed):
         self.rng = random.Random(seed)
         self.seed = seed
+        self.again = 0            # GEN_FREE: when `from` shows after its loss
 
     def steps(self, regions, depth=0, allow_until=True, allow_flag=True, allow_at=True, state=True):
         rng = self.rng
@@ -284,6 +286,10 @@ class Gen:
                 for st in t["states"] if FREE else ():
                     if rng.random() < 0.4:
                         st.setdefault("steps", []).insert(rng.randint(0, len(st.get("steps", []))), on)
+                if FREE and rng.random() < 0.5:
+                    self.again = rng.randint(1, 8) * P
+                    st = t["states"][0]
+                    st["steps"] = [on, {"off": resp["from"]}, {"wait_s": sec(self.again)}, on] + st.get("steps", [])
         t["record"] = list(STIMS)
         d = {
             "format": "ysp-experiment", "version": 2, "name": "gen%d" % self.seed,
@@ -412,6 +418,10 @@ class Gen:
                 hold = sec(rng.choice([rng.randint(1, 12) * P + rng.choice([0, 0, -1, 1]),
                                        rng.randint(5, 300) * 1_000_000]))
             rows[i] = [(rng.choice(["f", "j"]), sec(rt), hold)]
+            if self.again and rng.random() < 0.6:
+                rt = max(self.again - rng.randint(1, 20_000_000), 0)
+                rows[i] = [("f", sec(rt), 0.001), ("j", sec(rt + 1_000_000 + rng.randint(1, 30_000_000)), 0.001)]
+                continue
             if MULTI:
                 rows[i] = self.presses(r, dur_ns, mrt, rt, hold)
         return rows

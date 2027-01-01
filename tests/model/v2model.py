@@ -516,6 +516,7 @@ class Trial:
         self.resp_used = False
         # events templates
         self.ev_done = None
+        self.from_waits = False   # an `on` of `from` waited as they ended
 
 
 class Run:
@@ -772,10 +773,10 @@ class Run:
         self.from_lost(k)
         if tr.done is not None and tr.lost is not None and tr.L is None and tr.resp_end is None and not self.window_open():
             # The reading beside F34: no later step can show `from`. The
-            # response is over as the states or events end; one that lost
-            # after that end is over on this frame.
+            # response is over as the states or events end, or on this frame
+            # when an `on` still waited then.
             tr.resp_end = (onset(k), "deadline")
-            tr.resp_seen = k if tr.done[1] < k else None
+            tr.resp_seen = k if tr.from_waits else None
         self.end_check(k)
         if tr.end_frame is None or tr.end_frame == k:
             self.shown(k)
@@ -1051,11 +1052,14 @@ class Run:
     def plan(self, k):
         tr = self.tr
         rows = self.script.get(tr.index)
+        # a press at the onset itself came in before the frame's evaluate; it
+        # is in the window, with an RT of 0
+        at = [(t, name, 0, hold) for (t, name, _, hold) in (tr.press or [])[:tr.pi] if t == onset(k)]
         tr.pi = 0
         if rows:
             # player.md: several rows of one trial are several presses in time
             # order, each rt from the same onset.
-            tr.press = [(onset(k) + ns_of(rt_s), name, ns_of(rt_s), ns_of(hold_s))
+            tr.press = at + [(onset(k) + ns_of(rt_s), name, ns_of(rt_s), ns_of(hold_s))
                         for (name, rt_s, hold_s) in rows]
 
     def from_lost(self, k):
@@ -1277,8 +1281,14 @@ class Run:
         if kind == "lost":
             # The reading beside F34: a press with no window ends the
             # response in a state that has an exit on it; no RT.
-            if tr.resp_end is not None:
+            if tr.resp_end is not None and (tr.resp_used or tr.resp_end[0] < t):
                 return
+            # Late input can find it after the window opened and a press
+            # answered: the earlier press decides, as with input on time.
+            cands[:] = [x for x in cands if x[0] != "resp"]
+            self.carry = [x for x in self.carry if x[0] != "resp"]
+            tr.resp_valid = tr.resp_pending = None
+            tr.await_release = False
             tr.resp_end = (t, "deadline")
             tr.resp_seen = k
             kind = "resp"
@@ -1570,6 +1580,8 @@ class Run:
     def events_end(self, t, k):
         # F35: a part's change is no exit; the events' end.
         self.cur = None
+        r = self.tpl.response
+        self.tr.from_waits = r is not None and any(ev.kind == "on" and ev.name == r.frm and not ev.removed and not ev.landed for ev in self.pend)
         self.tr.ev_done = (t, k)
         self.tr.done = (t, k)
 

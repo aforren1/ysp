@@ -262,6 +262,8 @@ struct pl_v2 {
     bool lost, lost_in;
     int64_t lost_frame, lost_t;
     int64_t lost_seen;         /* the last press before a window that counted */
+    int lost_n, lost_early;    /* of the presses that left the collector's
+                                * log: those that count, and all            */
     bool end_wait;             /* F34: the states reached `end`; the trial
                                 * waits for the response's end              */
     int64_t end_wait_t, resp_dur, resp_minrt;
@@ -3756,12 +3758,28 @@ static int v2_steps_end(pl_player* p, pl_v2* v, const yscr_frame* f) {
     return v2_enter(p, v, to, t, f, false);
 }
 
+/* With late input a press from before the window can end the response after
+ * the window has opened, with a press of its own. The result is that of input
+ * on time: no window opened, and every press was early. */
+static void v2_lost_unopen(yrsp_collector* c) {
+    int i;
+    c->have_onset = c->have_plan = c->record_in = 0;
+    c->status = YRSP_OPEN;
+    c->closing = c->ended_by = 0;
+    c->end_entry = -1;
+    for (i = 0; i < c->n_log; i++) {
+        c->log[i].flags &= (uint16_t)~(YRSP_E_ENDED | YRSP_E_AFTER_END);
+        c->log[i].arrival_class = YRSP_E_EARLY;
+    }
+}
+
 /* F34 (2): a response exit; the deadline's outcome is "timeout" unless
  * the exit gives one. */
 static int v2_take_resp(pl_player* p, pl_v2* v, const v2_exit* e, int64_t t, const yscr_frame* f, bool responded) {
     v2_exit x = *e;
     if (!v->resp_ended) {   /* pl_v2_lost_press() */
         yrsp_result r;
+        v2_lost_unopen(p->tmpl->collector);
         v->resp_ended = true;
         p->responding = false;
         if (pl_response_over(p, &r) < 0) return -1;
@@ -4098,6 +4116,7 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     v->from_pending = false;
     v->resp_ended = v->end_wait = v->lost = v->lost_in = false;
     v->lost_seen = INT64_MIN;
+    v->lost_n = v->lost_early = 0;
     v->resp_tie_t = INT64_MIN;
     v->resp_taken = false;
     v->last_eval_rel = 0;
@@ -5068,6 +5087,42 @@ int64_t pl_v2_lost_frame(const pl_player* p) {
     return v && v->lost && !p->from_landed && !v->resp_ended && v->resp_dur <= 0 ? v->lost_frame : -1;
 }
 
+/* Whether a press from before the window waits for late input: an exit that
+ * it takes ends the response before the window's own press does. */
+bool pl_v2_lost_waits(const pl_player* p) {
+    const pl_v2* v = p->tmpl->v2;
+    return v && v->resp_pend && !v->resp_ended;
+}
+
+/* The early presses that are no longer in the collector's log. */
+int pl_v2_lost_early(const pl_player* p) { return p->tmpl->v2 ? p->tmpl->v2->lost_early : 0; }
+
+static bool v2_lost_counts(const pl_v2* v, const yrsp_entry* e) {
+    return !(e->flags & YRSP_E_NOT_CHOICE) && e->t >= v->lost_t + v->resp_minrt;
+}
+
+/* Presses that did nothing must leave room in the log for the window's. The
+ * oldest go, up to one that can still count: in the window (a negative
+ * minimum_valid_rt_s), or at its release. */
+static void v2_lost_drop(pl_player* p, pl_v2* v, int64_t now) {
+    yrsp_collector* c = p->tmpl->collector;
+    int i, j, n;
+    if (p->from_landed && c->onset.t_ns < now) now = c->onset.t_ns;
+    if (v->resp_minrt < 0) now += v->resp_minrt;
+    for (n = 0; n < c->n_log && c->log[n].t < now; n++) {
+        const yrsp_entry* e = &c->log[n];
+        if (!v->def->response->wait_for_key_release || (e->flags & (YRSP_E_CROSSING | YRSP_E_RELEASED | YRSP_E_NOT_CHOICE))) continue;
+        /* held: a later repeat of it (allow_held_key) stands for it */
+        for (j = n + 1; j < c->n_log; j++)
+            if (c->log[j].kind == e->kind && c->log[j].control == e->control && c->log[j].device == e->device && !(c->log[j].flags & YRSP_E_RELEASED)) break;
+        if (j == c->n_log) break;
+    }
+    for (i = 0; i < n; i++) v->lost_n += v2_lost_counts(v, &c->log[i]);
+    v->lost_early += n;
+    c->n_log -= n;
+    memmove(c->log, c->log + n, sizeof c->log[0] * (size_t)c->n_log);
+}
+
 /* With no deadline and no window yet: the next press (or its release, or a
  * movement) that would end a window from the lost frame, into resp_pend. */
 static bool v2_lost_next(pl_player* p, pl_v2* v, int64_t now) {
@@ -5077,11 +5132,10 @@ static bool v2_lost_next(pl_player* p, pl_v2* v, int64_t now) {
     const yrsp_entry* e = yrsp_entries(c, &n);
     int64_t best = INT64_MAX;
     for (i = 0; need > 0 && i < n; i++) {
-        int before = 0;
+        int before = v->lost_n;
         int64_t t = e[i].t;
         if (e[i].flags & YRSP_E_NOT_CHOICE) continue;
-        for (j = 0; j < n; j++)
-            before += !(e[j].flags & YRSP_E_NOT_CHOICE) && e[j].t >= v->lost_t + v->resp_minrt && (e[j].t < t || (e[j].t == t && j <= i));
+        for (j = 0; j < n; j++) before += v2_lost_counts(v, &e[j]) && (e[j].t < t || (e[j].t == t && j <= i));
         if (before < need) continue;
         if (r->wait_for_key_release && !(e[i].flags & YRSP_E_CROSSING)) {
             if (e[i].flags & YRSP_E_RELEASED) t = e[i].t_release;
@@ -5104,6 +5158,7 @@ int pl_v2_lost_press(pl_player* p, const yscr_frame* f) {
     pl_v2* v = p->tmpl->v2;
     yrsp_collector* c = p->tmpl->collector;
     if (!v || !v->def->states || !v->lost || v->resp_ended || v->resp_dur > 0 || !v2_lost_final(v, f)) return 0;
+    if (v->cur < 0) v->resp_pend = false;   /* no state is left to hear it */
     while (!v->resp_ended && v->cur >= 0 && (v->resp_pend || v2_lost_next(p, v, f->onset))) {
         if (v->has_graph && v->late) {
             if (v2_feed(p, f, v->resp_pend_t) < 0) return -1;
@@ -5112,13 +5167,7 @@ int pl_v2_lost_press(pl_player* p, const yscr_frame* f) {
         v->resp_pend = false;
         if (v2_resp_end(p, v, f, v->resp_pend_t, false) < 0) return -1;
     }
-    /* presses that did nothing must leave room in the log for the window's */
-    if (!v->resp_ended && !p->from_landed && c->n_log >= YRSP_LOG_CAP / 2 && c->n_log > c->d.max_responses) {
-        yrsp_arm(c, f->onset);
-        yrsp_set_window(c, v->resp_minrt, v->resp_dur);
-        yrsp_set_wait_final(c, PL_WAIT_FINAL_NS);
-        v2_resp_arm(p, v, f->onset);   /* a movement's origin */
-    }
+    if (!v->resp_ended && c->n_log >= YRSP_LOG_CAP / 2 && c->status == YRSP_OPEN && !c->closing) v2_lost_drop(p, v, f->onset);
     return 0;
 }
 
@@ -5243,7 +5292,17 @@ void pl_v2_on_onset(pl_player* p, const ytl_event* e, int stim) {
     pl_v2* v = p->tmpl ? p->tmpl->v2 : NULL;
     if (!v || stim < 0) return;
     if (v->stim_onset[stim] < 0) { v->stim_onset[stim] = e->onset; v->stim_frame[stim] = e->frame; }
-    if (v->resp_from_kind == YEXP_REF_STIMULUS && v->resp_from_index == stim && v->stim_frame[stim] == e->frame) v2_resp_arm(p, v, e->onset);
+    if (v->resp_from_kind == YEXP_REF_STIMULUS && v->resp_from_index == stim && v->stim_frame[stim] == e->frame) {
+        if (v->lost && v->def->response->signal_choices) {
+            /* the arm empties the log: late input can bring more movements
+             * from before this onset, and max_responses counts on */
+            int i, n;
+            const yrsp_entry* l = yrsp_entries(p->tmpl->collector, &n);
+            for (i = 0; i < n; i++) v->lost_n += v2_lost_counts(v, &l[i]);
+            v->lost_early = 0;
+        }
+        v2_resp_arm(p, v, e->onset);
+    }
 }
 
 /* The time the response ended (2.6, F34): the entry that ended the

@@ -1487,9 +1487,15 @@ same pass, so a chain of states runs at one frame.
     the state of its time as a response's end: an exit on the response
     takes it, and the response is over. When the states reach `end` or
     the events are done, `v2_lost_over()` ends the response, unless an
-    `on` of `from` still waits in the timeline. A press that does nothing
-    stays in the collector's log, so the player arms the collector again
-    when half the log is full: the window's presses must have room.
+    `on` of `from` still waits in the timeline. With late input such a
+    press waits for the horizon, and `from` can show meanwhile. The
+    window's own response then waits too (`pl_v2_lost_waits()`), and if
+    the press takes an exit, `v2_lost_unopen()` takes the onset out of the
+    result, so the row is that of input on time. A press that does nothing
+    stays in the collector's log. When half the log is full,
+    `v2_lost_drop()` takes the oldest presses out, up to one that is still
+    held if the release counts, so that the window's presses have room;
+    `n_early` still counts them.
   - The row is a `timeout`, which `requeue` sees as no response.
 - A derived event that a run again changes after the player took it
   (at or before `G`) counts `arm_derived_stale`, and the guard stops: a

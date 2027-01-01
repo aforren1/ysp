@@ -617,7 +617,10 @@ that structure; it does not invent a new one.
     `response_ends_trial` adds), and the response has ended with outcome
     `"timeout"`. In a state with no such exit it does nothing. So one press
     before `from` shows is not enough for a trial that shows it later: the
-    window waits for a new press.
+    window waits for a new press. The times decide, also when late input
+    lets the player find that exit only after `from` has shown and a press
+    has answered it: the earlier press ends the response, with no onset
+    and no RT.
   - With no `duration_s`, the response also ends, with outcome
     `"timeout"`, when the states reach `end` or the events are done, or,
     if an `on` of `from` still waits then, when the last one loses. So the

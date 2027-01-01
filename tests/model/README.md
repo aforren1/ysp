@@ -59,7 +59,8 @@ Options:
   `off` of the response's `from` near its `on`, so that the `on` can lose.
 - `GEN_FREE=1` makes most responses with no `duration_s`, and shows their
   `from` in more states. With `GEN_WAIT=1`, a `from` with no deadline
-  loses, and can show later.
+  loses, and can show later. Some presses come up to 20 ms before it
+  shows, with another soon after (use `--late`).
 - `GEN_DENSE=1` moves the hand up to four times in a frame. The samples
   stay in the windows of the GAP `arm-order`, so more cases differ at a
   GAP, but a stop of the player's guard still shows.

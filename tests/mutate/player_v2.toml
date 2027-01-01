@@ -2012,8 +2012,8 @@ id = "fre-04"
 name = "a press before the window opens skips minimum_valid_rt_s"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, minimum)."
-find = '''            before += !(e[j].flags & YRSP_E_NOT_CHOICE) && e[j].t >= v->lost_t + v->resp_minrt &&'''
-replace = '''            before += !(e[j].flags & YRSP_E_NOT_CHOICE) && e[j].t >= v->lost_t &&'''
+find = '''    return !(e->flags & YRSP_E_NOT_CHOICE) && e->t >= v->lost_t + v->resp_minrt;'''
+replace = '''    return !(e->flags & YRSP_E_NOT_CHOICE) && e->t >= v->lost_t;'''
 
 [[mutant]]
 id = "fre-05"
@@ -2037,8 +2037,9 @@ id = "fre-07"
 name = "presses that did nothing fill the window's log"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, many)."
-find = '''    if (!v->resp_ended && !p->from_landed && c->n_log >= YRSP_LOG_CAP / 2 &&'''
-replace = '''    if (0 &&'''
+find = '''    if (!v->resp_ended && c->n_log >= YRSP_LOG_CAP / 2 && c->status == YRSP_OPEN && !c->closing) v2_lost_drop(p, v, f->onset);
+'''
+replace = ''''''
 
 [[mutant]]
 id = "fre-09"
@@ -2055,5 +2056,49 @@ name = "the response is over though this frame shows its `from`"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, shown_at_end)."
 find = '''    if (v->show[v->from_stim].on_waits && v2_visible(p, v->from_stim)) return 0;   /* v2_shown() is next */
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-12"
+name = "an early press's exit keeps the window's onset and RT"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, early)."
+find = '''        v2_lost_unopen(p->tmpl->collector);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-13"
+name = "a press that is still held leaves the log"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, held)."
+find = '''        if (j == c->n_log) break;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-14"
+name = "n_early forgets the presses that left the log"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, held, many)."
+find = '''    v->lost_early += n;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "fre-15"
+name = "max_responses forgets the presses that left the log"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, fortieth)."
+find = '''        int before = v->lost_n;'''
+replace = '''        int before = 0;'''
+
+[[mutant]]
+id = "fre-16"
+name = "a press that no state is left to hear holds the window's response"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, early_over)."
+find = '''    if (v->cur < 0) v->resp_pend = false;   /* no state is left to hear it */
 '''
 replace = ''''''

@@ -1700,6 +1700,7 @@ static int pl_record_in(pl_player* p, const yscr_record* rec) {
 
 static const yrsp_result* pl_finish(pl_player* p, yrsp_result* r) {
     yrsp_finish(p->tmpl->collector, r);
+    r->n_early += pl_v2_lost_early(p);
     return r;
 }
 
@@ -2406,7 +2407,7 @@ void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s) {
 
 /* The response is over: its result, for the row and for what follows. */
 int pl_response_over(pl_player* p, yrsp_result* r) {
-    yrsp_finish(p->tmpl->collector, r);
+    pl_finish(p, r);
     p->live_res = *r;   /* what `after` shows; the row keeps it (pl_end_trial()) */
     p->have_live = true;
     pl_env_response(p, r);
@@ -2785,7 +2786,8 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
             YRT_ZONE_END(zu);
         }
         if (p->responding && pl_v2_lost_press(p, &fc) < 0) return -1;
-        if (p->responding && (st == YRSP_ENDED || pl_v2_lost_due(p, &fc)) && pl_response_end(p, f) < 0) return -1;
+        /* the window's own response waits for an earlier press's turn */
+        if (p->responding && !pl_v2_lost_waits(p) && (st == YRSP_ENDED || pl_v2_lost_due(p, &fc)) && pl_response_end(p, f) < 0) return -1;
     }
     /* version 2: the timed exits after the response's collector, so a
      * response's end and an after_s exit at one time go by list order */
