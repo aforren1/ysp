@@ -503,6 +503,8 @@ class Trial:
         # response
         self.L = None             # the frame that first shows `from`
         self.lost = None          # the first frame where its `on` landed and lost
+        self.n_lost = 0           # presses since, with no deadline and no window
+        self.lost_release = False # such a press waits for its release
         self.press = None         # (t, name, rt) scheduled
         self.pi = 0               # the next scripted press
         self.n_valid = 0          # responses so far
@@ -756,15 +758,7 @@ class Run:
                     if h is not None:
                         cands.append(("until", h, None, self.cur.vid))
             if not cands:
-                cands = self.from_lost(k)
-                if not cands:
-                    break
-                if self.cur is None:
-                    break         # the end's wait or `after` hears it
-                self.resolve(cands, k, "F", o)
-                self.arm_holds(k)
-                self.evaluate(k)
-                continue
+                break
             rounds += 1
             if rounds > 1:
                 # GAP (3.11 rule 5): a hold armed by a state that a frame's
@@ -775,6 +769,13 @@ class Run:
             self.resolve(cands, k, "F", o)
             self.arm_holds(k)
             self.evaluate(k)
+        self.from_lost(k)
+        if tr.done is not None and tr.lost is not None and tr.L is None and tr.resp_end is None and not self.window_open():
+            # The reading beside F34: no later step can show `from`. The
+            # response is over as the states or events end; one that lost
+            # after that end is over on this frame.
+            tr.resp_end = (onset(k), "deadline")
+            tr.resp_seen = k if tr.done[1] < k else None
         self.end_check(k)
         if tr.end_frame is None or tr.end_frame == k:
             self.shown(k)
@@ -879,6 +880,20 @@ class Run:
         if tr.resp_end is not None or tr.resp_pending is not None or getattr(tr, "await_release", False):
             return []           # AFTER_END: logged, never a response
         _, name, rt, hold = tr.press[i]
+        if tr.L is None:
+            # The reading beside F34: `from` lost and has no deadline. The
+            # press that would end a window from the lost frame is a
+            # candidate in the state of its time.
+            if rt < r.min_rt or name not in [c[0] for c in r.choices]:
+                return []
+            tr.n_lost += 1
+            if tr.n_lost < (r.max_responses if r.persist else 1) or (r.persist and r.max_responses <= 0):
+                return []
+            if r.wait_release:
+                tr.release = t + min(hold, 2 * NS)
+                tr.lost_release = True
+                return []
+            return [("lost", t, None, None)]
         if rt < r.min_rt or (r.duration > 0 and rt >= r.duration):
             return []           # an anticipation or a late press
         if name not in [c[0] for c in r.choices]:
@@ -899,6 +914,9 @@ class Run:
 
     def feed_release(self, t, k):
         tr = self.tr
+        if tr.lost_release:
+            tr.lost_release = False
+            return [("lost", t, None, None)] if tr.resp_end is None else []
         if not getattr(tr, "await_release", False) or tr.resp_end is not None:
             return []
         tr.await_release = False
@@ -956,7 +974,7 @@ class Run:
         tr, r = self.tr, self.tpl.response
         if r is None or tr.resp_end is not None:
             return False
-        if tr.L is not None or r.frm in tr.on:
+        if tr.L is not None or (r.frm in tr.on and (r.duration > 0 or self.visible(r.frm))):
             return True           # shown, or its deadline runs (from_lost)
         return any(ev.kind == "on" and ev.name == r.frm and not ev.removed and not ev.landed
                    for ev in self.pend)
@@ -1026,7 +1044,14 @@ class Run:
         if r is None or tr.L is not None or tr.resp_end is not None or tr.onsets.get(r.frm) != k:
             return
         tr.L = k
+        if tr.lost_release:
+            tr.lost_release, tr.release = False, None
+        self.plan(k)
+
+    def plan(self, k):
+        tr = self.tr
         rows = self.script.get(tr.index)
+        tr.pi = 0
         if rows:
             # player.md: several rows of one trial are several presses in time
             # order, each rt from the same onset.
@@ -1035,30 +1060,31 @@ class Run:
 
     def from_lost(self, k):
         """The first `on` of `from` that lands and loses starts the
-        response's deadline (the reading beside F34). With no deadline the
-        response ends there, once no step that waits can show `from`."""
+        response's deadline (the reading beside F34). With no deadline
+        nothing ends there: a later step can show `from`, and until then the
+        participant's presses count from this frame (feed_press)."""
         tr, r = self.tr, self.tpl.response
         if r is None or tr.L is not None or tr.resp_end is not None or r.frm not in tr.on or self.visible(r.frm):
-            return []
+            return
         if tr.lost is None:
             tr.lost = k
-        if r.duration > 0 or any(ev.kind == "on" and ev.name == r.frm and not ev.removed and not ev.landed for ev in self.pend):
-            return []
-        tr.resp_end = (onset(k), "deadline")
-        tr.resp_seen = k
-        return [("resp", onset(k), None, None)]
+            if r.duration <= 0:
+                self.plan(k)
 
     def stuck(self, tr):
         """Why a trial with no end is a fault, or None when its definition
         gives it none: a cycle, a region the hand never reaches, a `from`
         that no step shows, or a window with no deadline and no press. A
-        response with a deadline ends once an `on` of its `from` has landed,
-        and one with none ends when that `on` lost."""
+        response with a deadline ends once an `on` of its `from` has landed.
+        One whose `from` lost and has no deadline waits for a press or a
+        later step in a state, never at the end."""
         r = self.tpl.response
+        if tr.done is not None and (r is None or tr.resp_end is not None or tr.L is None):
+            return "trial %d is at its end and waits for a response that is over or has no window" % tr.index
         if r is None or tr.resp_end is not None or r.frm not in tr.on:
             return None
-        if r.duration > 0 or tr.L is None:
-            return "trial %d waits for a response that has a deadline or has lost its `from`" % tr.index
+        if r.duration > 0:
+            return "trial %d waits for a response that has a deadline" % tr.index
         return None
 
     def visit_timed(self, v):
@@ -1106,7 +1132,7 @@ class Run:
         kind, t, x, vid = c
         st = v.state
         n_list = len(st.exits) if st is not None else 0
-        if kind == "resp":
+        if kind in ("resp", "lost"):
             if st is None:
                 return None
             best = None
@@ -1248,6 +1274,14 @@ class Run:
         tr = self.tr
         v = self.cur
         kind = c[0]
+        if kind == "lost":
+            # The reading beside F34: a press with no window ends the
+            # response in a state that has an exit on it; no RT.
+            if tr.resp_end is not None:
+                return
+            tr.resp_end = (t, "deadline")
+            tr.resp_seen = k
+            kind = "resp"
         if kind == "resp":
             tr.resp_used = True
             # The current state's entry: an until splits a state's steps

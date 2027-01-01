@@ -2807,12 +2807,10 @@ def t_v2_from_shown(ctx):
             # the lost deadline is at 11, the window from 8 on
             ("later_long", [first(stag(4.2, "off")), b, c(on, wait(4), on, wait(90))], 8, None, (6,)),
             ("later_past", [first(stag(4.2, "off")), b, c(on, wait(4), on, wait(3))], 8, 11, (2, stay)),
-            # no deadline: the response ends as the `on` loses, unless one waits
-            ("free", [first(stag(4.2, "off")), b, c(on, wait(6))], None, 5, (0,)),
-            ("free_exit", [first(wait(3), on, wait(0.3), off, exits=rsp)], None, 3, (0,)),
+            # no deadline: at the end of the states or events the response ends,
+            # unless an `on` waits (the states before that: t_v2_from_free)
             ("free_after", {"events": [{"on": "s"}, stag(5.2, "on"), stag(5.4, "off"), {"until": "far"}], "after": [{"mark": "m"}, wait(2)]}, None, 7, (0,)),
             ("free_waits", [first(stag(4.2, "off")), b, c(on, stag(4, "on"), wait(90))], 8, None, (0,)),
-            ("free_gone", [first(stag(4.2, "off")), b, c(on, stag(9, "on"), exits=[{"after_s": sec(3), "to": "d"}]), {"name": "d", "steps": [wait(90)]}], None, 8, (0,)),
             # frame 4 shows the later `off`, which the exit then takes
             ("back", [first(stag(4.2, "on")), {"name": "b", "steps": [wait(4.4), off], "exits": far}, c(wait(90))], 5, None, ()),
             ("form", [first(), b, c(on, form("vfar"), wait(90))], 5, None, ()),
@@ -2825,7 +2823,7 @@ def t_v2_from_shown(ctx):
         dur = opt[0] if opt else 60
         for kind in ("key", "move", "late"):
             slow = 2.3 if kind == "late" else 0
-            if slow and nm not in ("never", "exit_hit", "exit", "free"):
+            if slow and nm not in ("never", "exit_hit", "exit"):
                 continue
             t = dict({"controls": dict(ctl), "record": ["t"], "columns": {"at_s": {"time": "t", "from": "s"}}}, **(states if isinstance(states, dict) else {"states": states}))
             t["response"] = dict({"from": "t"}, **({"duration_s": sec(dur)} if dur else {}))
@@ -2869,6 +2867,98 @@ def t_v2_from_shown(ctx):
     t = {"states": [first(wait(3), on, wait(0.3), off, exits=rsp)], "response": {"role": "r", "choices": ["left", "right"], "from": "t", "duration_s": sec(6)}, "requeue_outcomes": ["timeout"]}
     r = Run(ctx, "v2_from_shown_requeue", v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps 2"], "requeue": "no_response"}], stimuli=stim, extra=key), args=["--max-seconds", "20", "--max-trials", "5"])
     check(r.rc == 0 and len(r.trials) == 5 and all(x["outcome"] == "timeout" for x in r.trials), "from shown requeue: exit %d %s, %d trials" % (r.rc, r.err[-300:], len(r.trials)))
+
+
+def t_v2_from_free(ctx):
+    # `from` lost, and the response has no deadline: nothing ends there. A
+    # press before a step shows `from` is no response to it, but it takes an
+    # exit on the response; a real showing opens the window. The participant
+    # answers the lost frame, and again the real onset
+    P = period_ns(ctx)
+    sec = lambda k: round(k * P / 1e9, 9)
+    wait = lambda k: {"wait_s": sec(k)}
+    ctl = {"far": {"control": "region", "of": "hand", "radius": 5, "outside": True}, "near": {"control": "region", "of": "hand", "radius": 5},
+           "held": {"control": "region", "of": "hand", "radius": 5, "outside": True, "stay_s": sec(0.3)},
+           "drawn": {"control": "region", "of": "hand", "radius": 5, "outside": True, "rate": "frame"}}
+    stim = {n: {"kind": "shape", "w": 10, "h": 10} for n in ("s", "t")}
+    key = {"devices": {"r": {"direction": "in", "family": ["keyboard"], "required": True}}}
+    on, off = {"on": "t"}, {"off": "t"}
+    st = lambda n, *steps, **kw: dict({"name": n, "steps": list(steps)}, **kw)
+    lose = lambda *more, **kw: st("a", {"on": "s"}, wait(3), on, off, *more, **kw)
+    then = lambda k, to="b": {"exits": [{"after_s": sec(k), "to": to}]}
+    rsp = {"exits": [{"on": "response", "to": "w"}]}
+    w, once, twice = st("w", wait(5)), {"response_ends_trial": False, "max_responses": 1}, {"response_ends_trial": False, "max_responses": 2}
+    b, a = st("b", on, **rsp), lose(**then(12))
+    # t is on for less than a frame: the hand goes back
+    loop = [st("f", {"on": "s"}, off, exits=[{"on": "held", "to": "c"}]), st("c", on, exits=rsp["exits"] + [{"on": "near", "to": "f"}]), w]
+    back, still = [(4.1, 9), (4.7, 0), (12, 9)], []
+    many = [(1.3 + 4 * i, 0.5) for i in range(70)]
+    # presses (frames after the lost frame, and after the real onset; and
+    # held): t's onset, the RT, the trial's end, and the states (name,
+    # frame, the exit's time where it is a press's, code)
+    for nm, states, resp, samples, presses, want in (
+            ("later_state", [a, b, w], once, still, [3], (12, 3, 20, [("a", 0, 12, 0), ("b", 12, 15, 0), ("w", 15, 20, -1)])),
+            ("loop", loop, once, back, [3], (13, 3, 21, [("f", 0, None, 0), ("c", 5, None, 1), ("f", 5, None, 0), ("c", 13, 16, 0), ("w", 16, 21, -1)])),
+            ("exit", [lose(**rsp), w], once, still, [3.4], (None, None, 11, [("a", 0, 6.4, 0), ("w", 7, 11.4, -1)])),
+            ("ends", [a, b, w], {}, still, [3], (None, None, 6, [("a", 0, 6, 1)])),
+            ("ends_later", [a, b, w], {}, still, [10], (12, 10, 27, [("a", 0, 12, 0), ("b", 12, 22, 0), ("w", 22, 27, -1)])),
+            ("until", [lose({"until": "far"}, on)], {}, back, [4], (5, 4, 9, [("a", 0, 4.1, -1)])),
+            ("end", [lose(wait(3))], {}, still, [], (None, None, 6, [("a", 0, 6, -1)])),
+            # the frame that shows t ends the states, and the end waits
+            ("shown_at_end", [lose(wait(3.8), on, wait(9), exits=[{"on": "drawn", "to": "end"}])], {}, [(6.5, 9)], [5], (7, 5, 12, [("a", 0, 7, 0)])),
+            ("events_end", {"events": [{"on": "s"}, wait(3), on, off, wait(3)], "after": [wait(2)]}, {}, still, [], (None, None, 8, [])),
+            # presses that main's window does not end on
+            ("minimum", [lose(**rsp), w], dict(once, minimum_valid_rt_s=sec(5)), still, [3, 7], (None, None, 15, [("a", 0, 10, 0), ("w", 10, 15, -1)])),
+            ("second", [lose(**rsp), w], twice, still, [3, 7], (None, None, 15, [("a", 0, 10, 0), ("w", 10, 15, -1)])),
+            ("second_state", [lose(**then(5)), st("b", **rsp), w], twice, still, [3, 7], (None, None, 15, [("a", 0, 5, 0), ("b", 5, 10, 0), ("w", 10, 15, -1)])),
+            ("release", [lose(**rsp), w], dict(once, wait_for_key_release=True), still, [(3, 4)], (None, None, 15, [("a", 0, 10, 0), ("w", 10, 15, -1)])),
+            # presses before do not count in the window, nor fill its log
+            ("second_later", [a, b, w], twice, still, [3, 7], (12, 3, 24, [("a", 0, 12, 0), ("b", 12, 19, 0), ("w", 19, 24, -1)])),
+            ("many", [lose(**then(300)), b, w], once, still, many, (300, 1.3, 306, [("a", 0, 300, 0), ("b", 300, 301.3, 0), ("w", 302, 306.3, -1)])),
+            # two presses, a hit between them and one after them, all in one
+            # frame: their time order counts, also when they are found late
+            ("order", [lose(exits=[{"on": "far", "to": "b"}]), st("b", exits=rsp["exits"] + [{"on": "near", "to": "n"}]), st("n", wait(9)), w], once, [(5.3, 9), (5.8, 0)], [(2.1, 0.1), (2.5, 0.2)],
+             (None, None, 10, [("a", 0, 5.3, 0), ("b", 6, 5.5, 0), ("w", 6, 10.5, -1)]))):
+        for slow in ((0, 2.3) if nm in ("loop", "exit", "order", "second_state") else (0,)):
+            rows = [p if isinstance(p, tuple) else (p, 0.5) for p in presses]
+            smp, scr = os.path.join(ctx.out, "v2_free.csv"), os.path.join(ctx.out, "v2_free_script.csv")
+            with open(smp, "w", newline="\n") as f:
+                f.write("t_s,role,x,y\n0,hand,0,0\n" + "".join("%.9f,hand,%g,0\n" % (sec(t), x if i == 0 else x - samples[i - 1][1]) for i, (t, x) in enumerate(samples)))
+            with open(scr, "w", newline="\n") as f:
+                f.write("trial_index,response,rt_s,hold_s\n" + "".join("0,left,%.9f,%.9f\n" % (sec(t), sec(h)) for t, h in rows))
+            t = dict({"controls": ctl, "record": ["t"], "response": dict({"role": "r", "choices": ["left", "right"], "from": "t"}, **resp)}, **(states if isinstance(states, dict) else {"states": states}))
+            r = Run(ctx, "v2_from_free_%s%s" % (nm, "_late" if slow else ""), v2base({"t": t}, [{"name": "l", "trial": "t"}], stimuli=stim, roles={"hand": {"type": "position2d_relative", "units": "display_px"}}, extra=key),
+                    args=["--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp, "--participant", "script:" + scr] + (["--test-sample-late", "hand=%.9f" % sec(slow)] if slow else []))
+            x = r.trials[0] if r.trials else {}
+            if not check(r.rc == 0 and x, "from free %s, late %s: exit %d %s" % (nm, slow, r.rc, r.err[-300:])):
+                continue
+            t0 = min(float(e["t_s"]) for e in r.events if e["kind"] == "onset")
+            num = lambda v: round(float(v) * 1e9 / P, 2) if v else None
+            shown, rt, end, rows = want
+            got = [(e["text"], num(float(e["end_s"]) - t0), int(e["code"])) for e in r.events if e["kind"] == "state"]
+            check((x["outcome"], x["response"]) == (("timeout", "") if rt is None else ("responded", "left")) and num(x["rt_s"]) == rt, "from free %s, late %s: %s %r, rt %s, want %s" % (nm, slow, x["outcome"], x["response"], num(x["rt_s"]), rt))
+            if slow:      # found later: the times of hits and presses stand
+                check([g[0::2] for g in got] == [(n, c) for n, _, _, c in rows] and all(e is None or e == int(e) or e == g[1] for g, (_, _, e, _) in zip(got, rows)), "from free %s, late %s: states %s, want %s" % (nm, slow, got, rows))
+                continue
+            check((num(float(x["t_onset_s"]) - t0) if x["t_onset_s"] else None, num(x["time_elapsed_s"])) == (shown, end), "from free %s: onset %s, end %s, want %s" % (nm, x["t_onset_s"], num(x["time_elapsed_s"]), want))
+            got = [(g[0], int(e["frame"]), g[1] if w4[2] is not None else None, g[2]) for g, e, w4 in zip(got, [e for e in r.events if e["kind"] == "state"], rows)] if len(got) == len(rows) else got
+            check(got == rows, "from free %s: states %s, want %s" % (nm, got, rows))
+    # a movement: from its place at the lost frame, then at the real onset
+    go = {"go": {"control": "movement", "of": "hand", "onset": 25, "from": "t"}}
+    for nm, states, n, want in (("move", [lose(**rsp), w], 1, ("timeout", None, 6.4)), ("move_later", [a, b, w], 1, ("responded", 0.4, 12.4)), ("move_second", [a, b, w], 2, ("responded", 0.4, 16.4))):
+        smp = os.path.join(ctx.out, "v2_free_move.csv")
+        with open(smp, "w", newline="\n") as f:
+            f.write("t_s,role,x,y\n0,hand,0,0\n%.9f,hand,30,0\n" % sec(1.4) + "".join("%.9f,hand,%d,0\n" % (sec(6.4 + 2 * i), 30 if i % 2 == 0 else -30) for i in range(20)))
+        t = {"controls": go, "states": states, "response": {"choices": [{"signal": "go"}], "from": "t", "response_ends_trial": False, "max_responses": n}}
+        r = Run(ctx, "v2_from_free_" + nm, v2base({"t": t}, [{"name": "l", "trial": "t"}], stimuli=stim, roles={"hand": {"type": "position2d_relative", "units": "display_px"}}),
+                args=["--max-seconds", "20", "--sim-gain", "hand=1", "--samples", smp])
+        x = r.trials[0] if r.trials else {}
+        if not check(r.rc == 0 and x, "from free %s: exit %d %s" % (nm, r.rc, r.err[-300:])):
+            continue
+        t0 = min(float(e["t_s"]) for e in r.events if e["kind"] == "onset")
+        num = lambda v: round(float(v) * 1e9 / P, 2) if v else None
+        ends = [num(float(e["end_s"]) - t0) for e in r.events if e["kind"] == "state" and e["text"] in ("a", "b")]
+        check((x["outcome"], num(x["rt_s"]), ends[-1]) == (want[0], want[1] and round(want[1], 2), want[2]), "from free %s: %s, rt %s, ends %s, want %s" % (nm, x["outcome"], num(x["rt_s"]), ends, want))
 
 
 def t_v2_after_steps_end(ctx):
@@ -4514,7 +4604,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

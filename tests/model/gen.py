@@ -40,10 +40,12 @@ MULTI = MULTI_ENV
 # samples (a case that reaches that GAP still shows a guard stop).
 # GEN_WAIT=1: states whose only exit is the response, and an `off` of the
 # response's `from` soon after its `on`.
+# GEN_FREE=1: most responses have no deadline, and more steps show `from`.
 # Each draws more, so a seed gives another case.
 STAGGER = os.environ.get("GEN_STAGGER", "") not in ("", "0")
 DENSE = os.environ.get("GEN_DENSE", "") not in ("", "0")
 WAIT = os.environ.get("GEN_WAIT", "") not in ("", "0")
+FREE = os.environ.get("GEN_FREE", "") not in ("", "0")
 STIMS = ["st0", "st1", "st2", "st3"]
 FLAGS = ["f0", "f1"]
 MARKS = ["m0", "m1", "m2"]
@@ -268,6 +270,10 @@ class Gen:
         # response's from"): add one in the first state or the events.
         if resp:
             on = {"on": resp["from"]}
+            if FREE and rng.random() < 0.85:
+                resp.pop("duration_s", None)
+                if resp.get("response_ends_trial") is False:
+                    resp.setdefault("max_responses", rng.choice([1, 2]))
             if WAIT:
                 self.waits(t, resp["from"])
             if events_tpl:
@@ -275,6 +281,9 @@ class Gen:
             else:
                 st = t["states"][rng.randrange(len(t["states"]))]
                 st.setdefault("steps", []).insert(0, on)
+                for st in t["states"] if FREE else ():
+                    if rng.random() < 0.4:
+                        st.setdefault("steps", []).insert(rng.randint(0, len(st.get("steps", []))), on)
         t["record"] = list(STIMS)
         d = {
             "format": "ysp-experiment", "version": 2, "name": "gen%d" % self.seed,

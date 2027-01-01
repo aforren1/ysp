@@ -1693,7 +1693,7 @@ static int pl_on_record(pl_player* p, const yscr_record* rec) {
 /* One flip record, and the scripted press planned from its onset. */
 static int pl_record_in(pl_player* p, const yscr_record* rec) {
     if (pl_on_record(p, rec) < 0) return -1;
-    if (p->from_landed && !p->press_planned && rec->index == p->from_frame && p->tmpl && p->tmpl->collector && !p->silent)
+    if (((p->from_landed && rec->index == p->from_frame) || rec->index == pl_v2_lost_frame(p)) && !p->press_planned && p->tmpl && p->tmpl->collector && !p->silent)
         pl_participant_arm(p, rec->onset ? rec->onset : rec->planned);
     return 0;
 }
@@ -2394,20 +2394,30 @@ void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s) {
          * a landing frame shown late gives (player_test.py) */
         o.t_ns -= p->args.plan_early_ns;
         yrsp_set_onset(p->tmpl->collector, &o);
+        if (!p->tmpl->def->response->signal_choices && pl_v2_lost_frame(p) >= 0) {
+            /* the scripted participant answers what is now on the screen */
+            p->press_planned = p->press_pending = false;
+            if (p->script_k >= 0) pl_participant_plan(p, p->script[p->script_k].trial);
+        }
         p->from_landed = true;
         p->from_frame = e->frame;
     }
+}
+
+/* The response is over: its result, for the row and for what follows. */
+int pl_response_over(pl_player* p, yrsp_result* r) {
+    yrsp_finish(p->tmpl->collector, r);
+    p->live_res = *r;   /* what `after` shows; the row keeps it (pl_end_trial()) */
+    p->have_live = true;
+    pl_env_response(p, r);
+    return pl_response_trigger(p, r);
 }
 
 /* The response has ended, on frame f: what follows it. */
 int pl_response_end(pl_player* p, const yscr_frame* f) {
     yrsp_result live;
     int64_t bt = 0;
-    yrsp_finish(p->tmpl->collector, &live);
-    p->live_res = live;   /* what `after` shows; the row keeps it (pl_end_trial()) */
-    p->have_live = true;
-    pl_env_response(p, &live);
-    if (pl_response_trigger(p, &live) < 0) return -1;
+    if (pl_response_over(p, &live) < 0) return -1;
     if (p->tmpl->v2) {
         /* version 2: an exit on the response (3.11 rule 11); an
          * events template's `after` once its events are done too */
@@ -2774,6 +2784,7 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
             st = yrsp_update_frame(p->tmpl->collector, &fc);
             YRT_ZONE_END(zu);
         }
+        if (p->responding && pl_v2_lost_press(p, &fc) < 0) return -1;
         if (p->responding && (st == YRSP_ENDED || pl_v2_lost_due(p, &fc)) && pl_response_end(p, f) < 0) return -1;
     }
     /* version 2: the timed exits after the response's collector, so a

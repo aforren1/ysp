@@ -57,6 +57,9 @@ Options:
   a `stagger_s`.
 - `GEN_WAIT=1` makes states whose only exit is on the response, and an
   `off` of the response's `from` near its `on`, so that the `on` can lose.
+- `GEN_FREE=1` makes most responses with no `duration_s`, and shows their
+  `from` in more states. With `GEN_WAIT=1`, a `from` with no deadline
+  loses, and can show later.
 - `GEN_DENSE=1` moves the hand up to four times in a frame. The samples
   stay in the windows of the GAP `arm-order`, so more cases differ at a
   GAP, but a stop of the player's guard still shows.

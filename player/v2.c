@@ -261,6 +261,7 @@ struct pl_v2 {
      * and that frame's onset, the plan until its flip record is in */
     bool lost, lost_in;
     int64_t lost_frame, lost_t;
+    int64_t lost_seen;         /* the last press before a window that counted */
     bool end_wait;             /* F34: the states reached `end`; the trial
                                 * waits for the response's end              */
     int64_t end_wait_t, resp_dur, resp_minrt;
@@ -3029,12 +3030,17 @@ static bool v2_head_recenter(const yexp_state* st, const yexp_step* s) {
  * has ended (version 1's rule, 2.5): from the later of the two. A response
  * whose `from` never landed (an until's timeout before it) is not waited
  * for (reading F35). */
+static bool v2_visible(const pl_player* p, int stim);
+static int v2_lost_over(pl_player* p, pl_v2* v);
 static int v2_after(pl_player* p, pl_v2* v) {
     int64_t start = v->events_end_rel;
     if (v->after_built || !v->events_done) return 0;
     /* `from` landed, or a table of this trial shows it (its onset can land
      * in this frame's evaluate, after the events' end) */
-    if (v->def->response && p->responding && !v->resp_done && (p->from_landed || v->from_pending)) return 0;
+    if (v->def->response && p->responding && !v->resp_done && (p->from_landed || v->from_pending)) {
+        int rc = v2_lost_over(p, v);
+        if (rc <= 0) return rc;
+    }
     if (v->resp_done && v->resp_bt > start) start = v->resp_bt;
     v->after_built = true;
     return pl_after_build(p, start);
@@ -3453,9 +3459,13 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
              * trial's end, as before (else nothing would end the trial) */
             if (v->def->response && p->responding && !v->resp_ended && (p->from_landed || v->from_pending) &&
                 (v->def->response->ends_trial || v->resp_dur > 0 || v->def->response->max_responses > 0)) {
-                v->end_wait = true;
-                v->end_wait_t = t;
-                return 0;
+                int rc = v2_lost_over(p, v);
+                if (rc < 0) return -1;
+                if (!rc) {
+                    v->end_wait = true;
+                    v->end_wait_t = t;
+                    return 0;
+                }
             }
             return v2_end_mark(p, v, t);
         }
@@ -3750,6 +3760,12 @@ static int v2_steps_end(pl_player* p, pl_v2* v, const yscr_frame* f) {
  * the exit gives one. */
 static int v2_take_resp(pl_player* p, pl_v2* v, const v2_exit* e, int64_t t, const yscr_frame* f, bool responded) {
     v2_exit x = *e;
+    if (!v->resp_ended) {   /* pl_v2_lost_press() */
+        yrsp_result r;
+        v->resp_ended = true;
+        p->responding = false;
+        if (pl_response_over(p, &r) < 0) return -1;
+    }
     if (!responded && !x.outcome && !x.outcome_text) x.outcome_text = "timeout";
     return v2_take(p, v, &x, t, f, true);
 }
@@ -4081,6 +4097,7 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     v->visit = 0;
     v->from_pending = false;
     v->resp_ended = v->end_wait = v->lost = v->lost_in = false;
+    v->lost_seen = INT64_MIN;
     v->resp_tie_t = INT64_MIN;
     v->resp_taken = false;
     v->last_eval_rel = 0;
@@ -4981,40 +4998,128 @@ static void v2_shown(pl_player* p, pl_v2* v, const yscr_frame* f) {
     v->n_show = m;
 }
 
+/* The states or the events are done, and wait for a response with no deadline
+ * whose `from` lost. No later state can show it: 1, and the response is over,
+ * unless a step that waits still can. */
+static int v2_lost_over(pl_player* p, pl_v2* v) {
+    yrsp_result r;
+    const ytl_event* e;
+    int i, n = 0;
+    if (!v->lost || p->from_landed || v->resp_ended || v->resp_dur > 0) return 0;
+    if (v->show[v->from_stim].on_waits && v2_visible(p, v->from_stim)) return 0;   /* v2_shown() is next */
+    e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
+    for (i = 0; i < n; i++)
+        if (e[i].kind == YTL_ONSET && e[i].target == v->from_ch && !(e[i].flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) return 0;
+    v->resp_ended = true;
+    p->responding = false;
+    return pl_response_over(p, &r) < 0 ? -1 : 1;
+}
+
 /* A response whose `from` landed and lost has no onset, so its window cannot
  * open; what waits for its end must still get one. It is the deadline from
  * that frame's onset (pl_v2_lost_due()), as when no one responds. With no
- * deadline it is this frame, once no step that waits can show `from`: 1 when
- * the response ended here. */
+ * deadline a later step can still open the window: until then a press can end
+ * the response (pl_v2_lost_press()), and so does the end of the states or the
+ * events. 1 when that end had waited for this frame. */
 static int v2_from_lost(pl_player* p, pl_v2* v, const yscr_frame* f) {
-    const ytl_event* e;
-    int i, n = 0;
+    int rc;
+    int64_t bt = 0;
     if (v->from_stim < 0 || !p->responding || v->resp_ended || !v->show[v->from_stim].on_waits || v2_visible(p, v->from_stim)) return 0;
     if (!v->lost) {
         v->lost = true;
         v->lost_frame = f->index;
         v->lost_t = f->onset - p->args.plan_early_ns;   /* tests: as pl_stim_landed()'s */
+        /* a movement is measured from here until the window opens */
+        if (v->resp_dur <= 0 && v->resp_from_kind == YEXP_REF_STIMULUS && v->resp_from_index == v->from_stim) v2_resp_arm(p, v, f->onset);
     }
-    if (v->resp_dur > 0) return 0;
-    e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
-    for (i = 0; i < n; i++)
-        if (e[i].kind == YTL_ONSET && e[i].target == v->from_ch && !(e[i].flags & (YTL_EV_FIRED | YTL_EV_SKIPPED))) return 0;
-    return pl_response_end(p, f) < 0 ? -1 : 1;
+    if (!v->end_wait && !(v->events_done && !v->after_built)) return 0;
+    if ((rc = v2_lost_over(p, v)) <= 0) return rc;
+    if (!v->end_wait) {
+        ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
+        return pl_v2_events_response(p, bt) < 0 ? -1 : 1;
+    }
+    v->end_wait = false;
+    return v2_end_mark(p, v, f->onset > v->end_wait_t ? f->onset : v->end_wait_t) < 0 ? -1 : 1;
 }
 
-/* Whether that deadline has passed at f's onset. It is a window's
- * (yrsp_update_frame()): from the flip record of its frame, and not before
- * that is in. */
-bool pl_v2_lost_due(pl_player* p, const yscr_frame* f) {
-    pl_v2* v = p->tmpl->v2;
+/* Whether the flip record of the lost frame is in, as a window waits for its
+ * own (yrsp_update_frame()). */
+static bool v2_lost_final(pl_v2* v, const yscr_frame* f) {
     int i;
-    if (!v || !v->lost || p->from_landed || v->resp_ended || v->resp_dur <= 0) return false;
     for (i = 0; !v->lost_in && i < f->n_done; i++)
         if (f->done[i].index == v->lost_frame) {
             v->lost_t = yrsp_onset_flip(&f->done[i]).t_ns;
             v->lost_in = true;
         }
-    return f->onset >= v->lost_t + v->resp_dur && (v->lost_in || f->onset >= v->lost_t + PL_WAIT_FINAL_NS);
+    return v->lost_in || f->onset >= v->lost_t + PL_WAIT_FINAL_NS;
+}
+
+/* Whether that deadline has passed at f's onset. */
+bool pl_v2_lost_due(pl_player* p, const yscr_frame* f) {
+    pl_v2* v = p->tmpl->v2;
+    if (!v || !v->lost || p->from_landed || v->resp_ended || v->resp_dur <= 0) return false;
+    return v2_lost_final(v, f) && f->onset >= v->lost_t + v->resp_dur;
+}
+
+/* The frame whose onset the scripted participant takes for the response's
+ * `from` that lost, or -1. */
+int64_t pl_v2_lost_frame(const pl_player* p) {
+    const pl_v2* v = p->tmpl ? p->tmpl->v2 : NULL;
+    return v && v->lost && !p->from_landed && !v->resp_ended && v->resp_dur <= 0 ? v->lost_frame : -1;
+}
+
+/* With no deadline and no window yet: the next press (or its release, or a
+ * movement) that would end a window from the lost frame, into resp_pend. */
+static bool v2_lost_next(pl_player* p, pl_v2* v, int64_t now) {
+    const yexp_response* r = v->def->response;
+    const yrsp_collector* c = p->tmpl->collector;
+    int i, j, n, need = c->d.persist ? c->d.max_responses : 1;
+    const yrsp_entry* e = yrsp_entries(c, &n);
+    int64_t best = INT64_MAX;
+    for (i = 0; need > 0 && i < n; i++) {
+        int before = 0;
+        int64_t t = e[i].t;
+        if (e[i].flags & YRSP_E_NOT_CHOICE) continue;
+        for (j = 0; j < n; j++)
+            before += !(e[j].flags & YRSP_E_NOT_CHOICE) && e[j].t >= v->lost_t + v->resp_minrt && (e[j].t < t || (e[j].t == t && j <= i));
+        if (before < need) continue;
+        if (r->wait_for_key_release && !(e[i].flags & YRSP_E_CROSSING)) {
+            if (e[i].flags & YRSP_E_RELEASED) t = e[i].t_release;
+            else if (now < t + c->max_hold_ns) continue;
+        }
+        if (p->from_landed && t >= c->onset.t_ns) continue;
+        if (t > v->lost_seen && t < best) best = t;
+    }
+    if (best == INT64_MAX) return false;
+    v->resp_pend = true;
+    v->resp_pend_t = v->lost_seen = best;
+    v->resp_pend_responded = false;
+    return true;
+}
+
+/* That press is a candidate as the response's end is: the state of its time
+ * takes its response exit, and the response is over with no RT
+ * (v2_take_resp()). In a state with none it does nothing. */
+int pl_v2_lost_press(pl_player* p, const yscr_frame* f) {
+    pl_v2* v = p->tmpl->v2;
+    yrsp_collector* c = p->tmpl->collector;
+    if (!v || !v->def->states || !v->lost || v->resp_ended || v->resp_dur > 0 || !v2_lost_final(v, f)) return 0;
+    while (!v->resp_ended && v->cur >= 0 && (v->resp_pend || v2_lost_next(p, v, f->onset))) {
+        if (v->has_graph && v->late) {
+            if (v2_feed(p, f, v->resp_pend_t) < 0) return -1;
+            if (v->resp_pend_t > v2_horizon(p, v)) return 0;
+        }
+        v->resp_pend = false;
+        if (v2_resp_end(p, v, f, v->resp_pend_t, false) < 0) return -1;
+    }
+    /* presses that did nothing must leave room in the log for the window's */
+    if (!v->resp_ended && !p->from_landed && c->n_log >= YRSP_LOG_CAP / 2 && c->n_log > c->d.max_responses) {
+        yrsp_arm(c, f->onset);
+        yrsp_set_window(c, v->resp_minrt, v->resp_dur);
+        yrsp_set_wait_final(c, PL_WAIT_FINAL_NS);
+        v2_resp_arm(p, v, f->onset);   /* a movement's origin */
+    }
+    return 0;
 }
 
 /* After ytl_evaluate(): the graph's frame (3.6), the hits it found (rule 5),

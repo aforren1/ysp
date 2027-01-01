@@ -200,7 +200,7 @@ def trial_gaps(exp, diff):
     before it agree, so an earlier GAP did not change rows)."""
     if not diff or exp.get("refused") is not None or not diff.startswith("trial "):
         return exp.get("gaps", []) if diff and not diff.startswith("trial ") else []
-    i = int(diff.split()[1])
+    i = int(diff.split()[1].rstrip(":"))
     tr = exp["trials"]
     return tr[i]["gaps"] if i < len(tr) else []
 

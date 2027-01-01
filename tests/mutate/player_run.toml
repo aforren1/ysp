@@ -1079,3 +1079,12 @@ test = "player"
 why = "The reading beside F34 (t_v2_from_shown, later_past)."
 find = ''' && (p->responding || !p->tmpl->v2) &&'''
 replace = ''' &&'''
+
+[[mutant]]
+id = "fre-11"
+name = "the scripted participant does not answer the window after a lost `from`"
+test = "player"
+why = "The reading beside F34 (t_v2_from_free, later_state)."
+find = '''            p->press_planned = p->press_pending = false;
+'''
+replace = ''''''
