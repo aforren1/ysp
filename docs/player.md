@@ -1558,10 +1558,10 @@ at rest ends before that hit is then out, and in its place.
     input they start on a later frame than the recenter, whose onset can be
     after their time: the arm is then at that onset. A recenter that had
     landed when an exit at or before its step's time was found delays no arm:
-    on time the exit takes the step out (F38). An arm later than `T` is ahead of the input, and sig.h puts the
-    calls before an arm in its group, which waits. So the player settles the
-    graph at `T` between the recenter and that arm, and the recenter stays at
-    `T`.
+    on time the exit takes the step out (F38). An arm later than `T` is ahead
+    of the input, and sig.h puts the calls before an arm in its group, which
+    waits. So the player settles the graph at `T` between the recenter and
+    that arm, and the recenter stays at `T`.
   - **The window of a movement from such a state** opens at the same time
     (`pl_v2_on_mark()`), also when the state was left at its entry. From the
     entry to there no movement counts, in an earlier visit's window too
@@ -2848,17 +2848,20 @@ build before, but 12 sessions: one that did not end, and 11 with trials that
 end before the movements' arm, where a movement is found (1) or one from
 before the window is no longer in `n_early` (10).
 
-Frame work at 500 Hz, `--measure`, CPU 2, the 1-minute load 9.7 at the start
-and 7.0 at the end, the median of three runs: two cursors, two movements, three regions, a peak and a trace,
-five states, with two recenters a state or none. p50 (p99) in us, before and
-with the rules:
+Frame work at 500 Hz, `--measure`, CPU 2, nothing else measured or built, the
+1-minute load 1.03 at the start and 0.96 at the end, the median of three
+runs: two cursors, two movements, three regions, a peak and a trace, five
+states, with two recenters a state or none. p50 (p99) in us, before and with
+the rules:
 
 | Recenters | Reports | On time, before | On time | 4 ms late, before | 4 ms late |
 |---|---|---|---|---|---|
-| None | 1 kHz | 2.9 (10.6) | 2.9 (10.2) | 13.8 (27.3) | 13.8 (27.6) |
-| None | 8 kHz | 12.3 (46.6) | 12.2 (48.5) | 234.1 (430.2) | 233.3 (431.8) |
-| Two a state | 1 kHz | 3.0 (18.4) | 2.9 (18.6) | 16.8 (32.8) | 16.9 (32.8) |
-| Two a state | 8 kHz | 12.4 (95.6) | 12.3 (97.6) | 382.6 (483.0) | 382.3 (482.9) |
+| None | 1 kHz | 2.9 (10.0) | 2.9 (10.2) | 13.8 (27.4) | 13.8 (27.3) |
+| None | 8 kHz | 12.3 (46.3) | 12.2 (48.8) | 233.8 (429.2) | 234.5 (431.7) |
+| Two a state | 1 kHz | 2.9 (18.3) | 2.9 (18.8) | 16.8 (32.5) | 16.9 (32.6) |
+| Two a state | 8 kHz | 12.3 (94.6) | 12.5 (99.6) | 382.6 (477.2) | 382.9 (481.7) |
+| The same, the movements from such a state | 1 kHz | 2.9 (18.4) | 2.9 (18.8) | 16.8 (33.1) | 16.9 (33.2) |
+| The same | 8 kHz | 12.4 (95.0) | 12.5 (99.1) | 382.7 (477.0) | 382.7 (482.2) |
 
 A movement from a state that starts with a recenter (D44): the same runs, 600
 sessions a cell of two to four states with such a state as the `from`. 0 of
