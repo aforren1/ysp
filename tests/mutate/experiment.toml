@@ -2936,7 +2936,7 @@ id = "mix-20"
 name = "a shape's parameters are never lengths"
 test = "experiment"
 why = "D43: bad/v2_annulus_px_on_deg."
-find = '''(yexp__shape_lengths[i].lengths >> (row->key[7] - '0') & 1) != 0;'''
+find = '''((yexp__shape_lengths[i].lengths >> (row->key[7] - '0')) & 1) != 0;'''
 replace = '''false;'''
 
 [[mutant]]

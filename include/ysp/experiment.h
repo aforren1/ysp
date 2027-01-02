@@ -3879,7 +3879,7 @@ static bool yexp__prop_is_length(const yexp_row* row, const yexp_stim* st) {
     sh = yexp_prop_get(st->props, st->n_props, st->kind == YEXP_SHAPE ? "shape" : "aperture");
     if (!sh) return false;
     for (i = 0; i < sizeof yexp__shape_lengths / sizeof yexp__shape_lengths[0]; i++)
-        if (yexp__streq(yexp__shape_lengths[i].shape, sh->value->str)) return (yexp__shape_lengths[i].lengths >> (row->key[7] - '0') & 1) != 0;
+        if (yexp__streq(yexp__shape_lengths[i].shape, sh->value->str)) return ((yexp__shape_lengths[i].lengths >> (row->key[7] - '0')) & 1) != 0;
     return false;
 }
 

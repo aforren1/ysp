@@ -5,6 +5,14 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-02: ysp/experiment.h 0.8.0
+
+- Breaking: a definition is refused when a role gives a stimulus a length (`w`, `sigma`,
+  `stroke`, a vertex) in units that are not the display's, or a place in px on a `deg`
+  display or the reverse; 5 cm gave a width of 5 px. So is a region with one side in px
+  and the other in deg. Use a cursor with a `workspace_cm` role, or give the role the units
+  that the message names. Other files keep their canonical bytes and IDs.
+
 ## 2027-01-02: ysp/experiment.h 0.7.0
 
 - Breaking: a definition that uses a role in centimeters as a stimulus's `x` or `y` on a
