@@ -1902,7 +1902,7 @@ static void run_unit_mix(void) {
     };
     static yexp_report r;
     char doc[4096];
-    int u, a, b, k, n_rows, refused = 0, legal = 0, free_keys = 0;
+    int u, a, b, k, n_rows, refused = 0, legal = 0, free_keys = 0, px_keys = 0;
     const yexp_row* rows = yexp_defaults(2, &n_rows);
 #define UM_HEAD V2H "\"display\":{\"units\":\"%s\"},\"roles\":{\"a\":{\"type\":\"position2d\",\"units\":\"%s\"},\"b\":{\"type\":\"position2d\",\"units\":\"%s\"},\"c\":{\"type\":\"position2d\",\"units\":\"workspace_cm\"}}," \
                 "\"stimuli\":{\"s\":{%s}},\"trials\":{\"t\":{\"controls\":{\"cur\":{\"control\":\"cursor\",\"role\":\"c\"}," \
@@ -1918,6 +1918,7 @@ static void run_unit_mix(void) {
         const yexp_row* row = &rows[k];
         int kind;
         if (strcmp(yexp_section_name(row->section), "stimulus") || (row->flags & 0x02u) || !strncmp(row->key, "shape_p", 7)) continue;
+        px_keys += (row->flags & 0x40u) != 0;
         for (kind = 0; kind < 10; kind++) {
             char step[160], want[160];
             if (!(row->kinds & (1u << kind))) continue;
@@ -1927,12 +1928,15 @@ static void run_unit_mix(void) {
                 continue;
             }
             if (!(row->flags & 0x60u)) free_keys++;
-            for (u = 0; u < 3; u++)
+            for (u = 0; u < 3; u++) {
+                /* the unit that the property takes, and whether it is px on a
+                 * display in other units */
+                char fits = (row->flags & 0x40u) ? 'p' : disp[u][0];
+                bool px = (row->flags & 0x40u) != 0 && u != 0;
                 for (a = 0; a < 5; a++) {
-                    bool px = (row->flags & 0x40u) != 0 && u != 0;
                     const char* fix;
                     int rc = UM_LOAD_S(disp[u], role[a].units, "device", stim[kind], "", step, "");
-                    if (!(row->flags & 0x60u) || role[a].cls == '-' || role[a].cls == disp[u][0] || (px && role[a].cls == 'p')) {
+                    if (!(row->flags & 0x60u) || role[a].cls == '-' || role[a].cls == fits) {
                         legal++;
                         CHECK2(rc == YEXP_OK, "a property from a role that fits it", UM_MSG);
                         continue;
@@ -1948,9 +1952,17 @@ static void run_unit_mix(void) {
                     CHECK2(UM_LOAD_S(disp[u], fix ? fix : role[a].units, "device", stim[kind], "", step, "") == YEXP_OK, "the fix for a place or a length loads", UM_MSG);
                     snprintf(step, sizeof step, ",{\"set\":\"s\",\"props\":{\"%s\":{\"signal\":\"a.x\"}}}", row->key);
                 }
+                /* a cursor and a moving target load in every property, also in
+                 * one in px: D43, "NOT DECIDED", 1 */
+                for (a = 0; a < 2; a++) {
+                    snprintf(step, sizeof step, ",{\"set\":\"s\",\"props\":{\"%s\":{\"signal\":\"%s.x\"}}}", row->key, a ? "mt" : "cur");
+                    CHECK2(UM_LOAD_S(disp[u], "device", "device", stim[kind], "", step, "") == YEXP_OK, "a property from a cursor or a moving target", UM_MSG);
+                }
+                snprintf(step, sizeof step, ",{\"set\":\"s\",\"props\":{\"%s\":{\"signal\":\"a.x\"}}}", row->key);
+            }
         }
     }
-    CHECK(refused > 500 && legal > 700 && free_keys > 50, "the properties that a step can set");
+    CHECK(refused > 500 && legal > 700 && free_keys > 50 && px_keys == 8, "the properties that a step can set");
     printf("  units: %d pairs of a property and a role refused, %d legal\n", refused, legal);
     {
         /* shape_p0 to shape_p3: L a length, - an angle, a count, a ratio or

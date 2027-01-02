@@ -1,0 +1,55 @@
+{
+  "format": "ysp-experiment",
+  "version": 2,
+  "name": "units",
+  "display": {
+    "units": "cm"
+  },
+  "roles": {
+    "hand": {
+      "type": "position2d",
+      "units": "workspace_cm"
+    }
+  },
+  "stimuli": {
+    "s": {
+      "kind": "shape",
+      "w": 1,
+      "h": 1
+    }
+  },
+  "trials": {
+    "t": {
+      "states": [
+        {
+          "name": "a",
+          "steps": [
+            {
+              "on": "s"
+            },
+            {
+              "set": "s",
+              "props": {
+                "stroke": {
+                  "signal": "hand.x"
+                }
+              }
+            }
+          ],
+          "exits": [
+            {
+              "after_s": 0.5,
+              "to": "end"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "timeline": [
+    {
+      "name": "m",
+      "trial": "t"
+    }
+  ]
+}

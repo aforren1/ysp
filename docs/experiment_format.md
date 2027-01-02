@@ -1160,21 +1160,27 @@ Needed by the acceptance tasks: item 5 only.
   9. D43 has the other places where the hand's centimeters can meet the
      display's units.
 
-**D43. A place or a length takes a role in its own units. DECIDED (2027-01-02, the user): the loader refuses a role as a stimulus's place or length when its units are not the display's, and a region whose two sides are in two units. Point 1 under "NOT DECIDED" has the lengths that are always in px. The points under "NOT DECIDED" are open.**
+**D43. A place or a length takes a role in its own units. DECIDED (2027-01-02, the user): the loader refuses a role as a stimulus's place or length when its units are not the display's, and a region whose two sides are in two units. A length that is in px on every display takes a role in `display_px` only. The points under "NOT DECIDED" are open.**
 - Options: (a) refuse at load; (b) convert through the rig's `view`, as a
   cursor does; (c) use the number as it is.
 - Evidence: with (c), a hand at 5 cm puts a stimulus at 5 px, and a region
   of radius 10 px around the hand does not contain the hand's own cursor:
   at 32 px per cm the cursor is at 160 px and the region's center at 5 px.
   A hand at 5 cm gives a width of 5 px, and a gaze at 5 deg puts a stimulus
-  at 5 px. Nothing reports it. (b) gives a second way to do what a cursor
-  does, without its gain and `about`.
+  at 5 px. On a display in `deg`, a gaze at 5 deg gives a `stroke` of 5 px,
+  not about 159 (at 32 px per cm and 57 cm). Nothing reports it. (b) gives
+  a second way to do what a cursor does, without its gain and `about`.
 - Choice: (a). The units are px, deg or cm; `display_cm` and
   `workspace_cm` are both cm and can meet. The places:
-  1. A property of a stimulus that is a coordinate or a length (3.4 lists
-     them), from `{"signal": "ROLE.x"}` in a `set` step, against
-     `display.units`. So `workspace_cm` is legal only on a display in `cm`.
-  2. A region's `of` against its `center` `{"signal": NAME}`. A cursor and
+  1. A property of a stimulus that is a coordinate or a length in
+     `display.units` (3.4 lists them), from `{"signal": "ROLE.x"}` in a `set`
+     step, against `display.units`. So `workspace_cm` is legal only on a
+     display in `cm`.
+  2. A property that is a length in px on every display (`stroke`,
+     `edge_width`, `offset`, `dash`, `gap`, `dash_offset`, `dot_size`,
+     `check`: ysp/gfx.h), against px. Only `display_px` is legal, on every
+     display.
+  3. A region's `of` against its `center` `{"signal": NAME}`. A cursor and
      a moving target are in `display.units`. Two roles in one unit are
      legal, also when it is not the display's.
 - At a viewing distance near 57 cm, 1 cm is about 1 deg, so cm against deg
@@ -1186,20 +1192,23 @@ Needed by the acceptance tasks: item 5 only.
      lane in `display.units`, so it is right for a size as well as for a
      place: 5 cm is 160 px at 32 px per cm.
   2. For a role in `display_px`, `display_deg` or `display_cm`, the
-     display's units. The rig's `signals` need no change: the player
-     converts between these three through the `view` (devices_spec 11.2).
+     display's units, or `display_px` for a length in px. The rig's
+     `signals` need no change: the player converts between these three
+     through the `view` (devices_spec 11.2).
   3. For a `workspace_cm` role of 1 or 3 lanes, and for one in a length that
-     is in px on a display in `deg`, a display unit. Here the rig's signal
-     needs a display unit too: no rig converts `workspace_cm`, and the
+     is in px on a display in `deg` or `cm`, a display unit. Here the rig's
+     signal needs a display unit too: no rig converts `workspace_cm`, and the
      player refuses the start.
+
+  A role that also gives a place, or is in a cursor, cannot have `display_px`
+  on a display in `deg` or `cm`. There the length in px needs a role of its
+  own. One raw mouse cannot feed two roles (devices_spec 11.2).
 - NOT DECIDED, as built:
-  1. Some lengths are in px on every display (`stroke`, `edge_width`,
-     `offset`, `dash`, `gap`, `dash_offset`, `dot_size`, `check`:
-     ysp/gfx.h). On a display in `deg` or `cm` the loader takes a role in
-     `display_px` there, and the result is right. It also takes a role in
-     the display's units, a cursor and a moving target, and the number is
-     used as it is: a role in `display_deg` at 5 gives a stroke of 5 px. The
-     loader could refuse those.
+  1. A cursor and a moving target load in a length that is in px. On a
+     display in `deg` or `cm` the number is used as it is: a cursor at 5 deg
+     gives a stroke of 5 px. They stay legal for now (2027-01-02, the user):
+     for a cursor from a hand in `workspace_cm` a message has no good fix to
+     name.
   2. `shape_p0` to `shape_p3` are compared only where the stimulus's shape has
      a length there, also where the drawing does not read it: `shape_p1` of a
      polygon aperture, or of an rdk's `rect`. In an arc's sweep, a polygon's
@@ -1865,8 +1874,8 @@ both (D21).
   (`display_px` for `px`, `display_cm` for `cm`, `display_deg` for
   `deg`) and not `workspace_cm`. A moving target has no role: its
   amplitudes are in `display.units`. In a `set` step, the loader refuses a
-  place or a length from a role in other units than the display's (D43); a
-  length that is in px on every display also takes `display_px`. To give a
+  place or a length from a role in other units than the display's (D43). A
+  length that is in px on every display takes `display_px` only. To give a
   stimulus the place of a hand in `workspace_cm`, or a size from it, give a
   cursor the role (`"role": "hand"`) and use the cursor: `{"signal":
   "cursor.x"}`, or its `stimulus`. A size needs a cursor with no `gain` and no
@@ -1883,9 +1892,9 @@ both (D21).
   | `display.units` | `x`, `y`, `w`, `h`, `sigma`, `noise_scale`, an artwork's `size`, the vertices `p0` to `p31`, and those of `shape_p0` to `shape_p3` that are a length for the stimulus's `shape` or `aperture` (a radius, a width, a thickness) |
   | px, on every display | `stroke`, `edge_width`, `offset`, `dash`, `gap`, `dash_offset`, `dot_size`, `check` |
 
-  The second row takes a role in `display_px` on every display, and a role
-  in the display's units (D43). Every other property is no length and takes
-  a role in any units.
+  The second row takes a role in `display_px` only, on every display (D43).
+  In both rows a role in `"device"` loads: the loader does not know its unit.
+  Every other property is no length and takes a role in any units.
 - **From the hand to the cursor** (D42). A cursor's value is in
   `display.units`:
 
@@ -1920,7 +1929,7 @@ both (D21).
   |---|---|---|---|
   | A role in a cursor (`role`, `x`, `y`, `mean`) | the role's | `display.units`; k for `workspace_cm` | the display's units or `workspace_cm`, one unit per cursor |
   | `{"signal": ROLE.x}` in a place or a length in `display.units` | the role's | `display.units` | one unit: px, deg or cm |
-  | `{"signal": ROLE.x}` in a length in px | the role's | px | `display_px` or the display's units |
+  | `{"signal": ROLE.x}` in a length in px | the role's | px | `display_px` |
   | `{"signal": ROLE.x}` in another property | the role's | the property's | no |
   | `{"signal": NAME}` of a cursor or a moving target | `display.units` | the property's | no; not needed for a place or a length in `display.units` |
   | `{"signal": NAME}` of a `distance`, or of a `peak` | those of its `of`, times `scale`; those of its `of` per second | the property's | no |
@@ -2597,7 +2606,7 @@ Each refusal names the key and its line and column, as in version 1.
 | Templates | `states` with `events` or `after`; `exits` without `states`; `after` without `events` and with `states`; a template control with a top-level control's name |
 | Names | a clash in the namespace (3.9); with `states`, `end` or `response` as a name, or a state with a template's or a variable's name; a flag with a variable's name; a lane that the value does not have; a name alone with more than one lane in a one-lane place |
 | Controls | an unknown kind; a key that the kind does not have; a missing required key; `of` naming a trace, a movement or nothing; `role` with `x`, `y` or `mean`, or none of them; a `transform` other than the three forms; `freeze_at` naming a control with no hits; a cursor whose role's units are not the display's or `workspace_cm`; a cursor with roles in two units; a region whose `of` and signal `center` are in two of px, deg and cm (D43); `radius`, `onset`, `speed_below`, `lag_s`, `after_s` or `gain` not above 0; a `gain` above 1e12, or from a variable that a rule draws (`gain` also in a lookup's entry and in a level known at load); `stay_s` or `ramp_s` below 0; a moving target's lanes of different lengths, or more than 64 components; two moving targets with a different `from` in one template (D39); a sample trace of more than 4 lanes; a movement that no response names |
-| Value forms | a form outside the places of 3.10; a test naming a name with no test; `above` on a value of more than one lane; a `set` of `x` or `y` of a control's `stimulus`; a place or a length from a role whose units are not the display's, or also not px for a length in px (3.4, D43) |
+| Value forms | a form outside the places of 3.10; a test naming a name with no test; `above` on a value of more than one lane; a `set` of `x` or `y` of a control's `stimulus`; a place or a length from a role whose units are not the display's; a length in px from a role whose units are not `display_px` (3.4, D43) |
 | States and exits | a duplicate state; `to` naming no state; an exit with both `on` and `after_s`; `if` on an `on` or `after_s` exit; `after_s` not above 0; a state whose exits are all instant and whose last exit has an `if`; a shared exit with no `in`, an `in` naming no state, or an instant shared exit; `max_visits` below 1, or one of `max_visits` and `over` without the other; a cycle of instant exits only (D20 rule 6); a `requeue_outcomes` value that no exit, `over` or response can give (a warning) |
 | Steps | `until` naming a name with no hits; `timeout_s` not above 0; `at_s` after an `until` in `events`; `flag` naming no flag, or a `value` that is not a bool; a step that names a control; `recenter` on a role that cannot be relative, or a `to` that is not a point |
 | Responses | signal choices with `role`, `key_answer`, `trigger`, `allow_held_key` or `wait_for_key_release`; signal and key choices in one response; a signal choice naming no movement; movements with different `from` |
