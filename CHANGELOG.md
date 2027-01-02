@@ -7,15 +7,15 @@ version, and what changed for a caller. Newest first. Entries before
 
 ## 2027-01-01: player 0.30.0
 
-- A cursor's `gain` and a cursor from a role in `workspace_cm`
-  (docs/experiment.md, "How-to: change the gain between the hand and the cursor"). The
-  second needs the rig's `view`, also in px: `session.json` then has
-  `display_units_per_cm`, and `pl_check()` lists `PL_NEED_VIEW` with the value 3.
+- A cursor's `gain`, and a cursor from a hand in `workspace_cm` (docs/experiment.md), which
+  needs the rig's `view`, also in px: `PL_NEED_VIEW` 3, `display_units_per_cm`.
 - A template's ninth and later cursors take their `transform`; they had none.
+- A control's value that is no number stops the trial with its name, and `--sim` asks
+  for a role's scale in the role's own unit.
 
 ## 2027-01-01: ysp/experiment.h 0.6.0
 
-- A cursor takes `gain`, a number above 0, a variable or a lookup, default 1. Its roles
+- A cursor takes `gain`, above 0 to 1e12, a number, variable or lookup, default 1. Its roles
   can be in `workspace_cm`, and then all are. Canonical bytes and IDs do not change.
 
 ## 2027-01-01: player 0.29.0

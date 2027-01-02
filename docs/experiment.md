@@ -83,10 +83,23 @@ for a tablet (format 3.5).
    moves the cursor as far as the hand moves, in all `display.units`.
 3. Put the numbers of a control in the units of what it tests: `of` the
    hand in cm, `of` the cursor in `display.units`.
-4. Give the cursor the start position as its `about`. The cursor is at
-   `about` when the hand is at `about` / k (format 3.4), at every gain. At
-   any other hand place, a change of gain moves the cursor at the trial's
-   start.
+4. Put the start position where a change of gain does not move the cursor.
+   The cursor is at `about` when the hand is at `about` / k (format 3.4),
+   at every gain. At any other hand place, a change of gain moves the
+   cursor at the trial's start.
+   - A start at the center of the display: leave `about` at its default,
+     [0, 0], and give `recenter` the point [0, 0].
+   - A start off the center: use `display.units` `cm`, and give `about` and
+     `recenter` the same point, for example [0, 6]. The cursor is then at
+     [0, 6] cm at every gain.
+   - Do not give `about` another value than [0, 0] on a display in `px` or
+     `deg` if a `recenter` places the hand. `recenter` is in cm of the hand,
+     and `about` / k depends on the rig. With `about` [0, 200] px,
+     `recenter` to [0, 0] and 32 px per cm, the gains 1, 2 and 0.5 start
+     the cursor at y = 0, -200 and 100 px.
+5. To draw the gain at random for each trial, use a node's `vars`:
+   `{"gain": {"choice": [0.5, 2]}}`. A variable that a rule draws
+   (`var gain choice 0.5 2`) is text, and the loader refuses it here.
 
 Example: a block at gain 1, then one at gain 0.6. A movement of the hand of
 1 cm is the response. The trial ends when the cursor is 250 px from the

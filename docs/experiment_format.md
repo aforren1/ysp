@@ -1126,36 +1126,39 @@ learn").
    `yexp_defaults(2)` lists the same rows, checked by the loader's test.
 Needed by the acceptance tasks: item 5 only.
 
-**D42. A cursor's gain, and a cursor from a role in centimeters. DECIDED (2026-12-31, the user); the readings below are NOT DECIDED.**
-- Options: for the gain: (a) a key `gain` on a cursor, set per trial as
-  `transform` is; (b) a scale inside `transform`; (c) the rig's scale per
-  count. For a `workspace_cm` role: (d) the player converts through the
-  rig's `view`, so gain 1 moves the cursor as far as the hand; (e) the
-  author writes the display units per centimeter in the definition.
+**D42. A cursor's gain, and a cursor from a role in centimeters. DECIDED (2026-12-31, the user): a cursor has a gain, and a role in centimeters can drive a cursor. The details below are NOT DECIDED.**
+- Options: for the gain: (a) a key `gain` on a cursor; (b) a scale inside
+  `transform`; (c) the rig's scale per count. For a `workspace_cm` role:
+  (d) the player converts through the rig's `view`, so gain 1 moves the
+  cursor as far as the hand; (e) the author writes the display units per
+  centimeter in the definition.
 - Evidence: visuomotor gain adaptation changes the gain by block and keeps
   the rotation, so a gain inside `transform` would repeat each rotation
   for each gain. (c) changes the hand's own values, its trace and its
   thresholds with the gain. With (e) a definition is correct on one
-  display only. Two maps stay apart: the rig profile owns the device to
-  the hand (counts to cm), and the experiment owns the hand to the screen.
-- Decision: (a) and (d), for a cursor only. 3.4 has the formula.
-- Readings, NOT DECIDED:
-  1. The gain applies before the rotation or the mirror, about the same
-     `about`. One number scales both lanes, so the order does not change
-     the result.
-  2. Every entry of a `gain` lookup is above 0, also an entry that no
-     level reaches. A level of a table column or of a rule that is known
-     at load is refused at load.
-  3. `about` is in `display.units`. A `recenter` is in the role's units.
+  display only.
+- NOT DECIDED, as built (3.4 has the formula):
+  1. (a), set per trial as `transform` is, and (d): gain 1 moves the
+     cursor as far as the hand. k comes from the display's width only.
+  2. The roles of one cursor are in one unit.
+  3. A start with no `view` is refused, also with `display.units` `px`.
+  4. The gain and the rotation or the mirror have one center, `about`.
+     One number scales both lanes, so their order does not change the
+     result.
+  5. A gain is at most 1e12, and so is its product with k. Every entry of
+     a `gain` lookup is in range, also an entry that no level reaches. A
+     level of a table column is refused at load, and so is a variable that
+     a rule draws: its values are text to the player.
+  6. `about` is in `display.units` and a `recenter` in the role's units.
      With a `workspace_cm` role on a display in `px` or `deg`, the hand
      place under an `about` other than [0, 0] depends on the rig, and no
-     `to` in the definition names it.
-  4. A change of gain moves the cursor at the trial's start, unless the
+     `to` in the definition names it. In `cm` both are one point.
+  7. A change of gain moves the cursor at the trial's start, unless the
      hand is at the place of `about`. Nothing recenters the hand.
-  5. The loader does not compare the units of a region's `of` with those
+  8. `session.json` has k as `display_units_per_cm` (3.15).
+  9. The loader does not compare the units of a region's `of` with those
      of its `center` `{"signal": NAME}`, or the units of a value form with
      those of the stimulus (finding F7).
-
 
 ## Part 2: Reference
 
@@ -1822,6 +1825,9 @@ both (D21).
   | `px` | `width_px` / `width_mm` x 10 |
   | `deg` | `width_px` / `width_mm` x 10 / the px per degree at the center (`yrig_ppd()`) |
 
+  `view` has no height: k is the same for x and y, so the display's pixels
+  must be square.
+
   Without a `view` the session does not start, also with `display.units`
   `px`. The roles of one cursor are in one unit. The hand place that maps
   to `about` is `about` / k, at every gain. `workspace_cm` has the frame
@@ -1946,7 +1952,7 @@ A control whose hits an exit names arms at its state's entry time
 | `x`, `y` | each `"ROLE.x"` or `"ROLE.y"`: one lane of a role | | `select` per lane, then `join` |
 | `mean` | array of 2 to 4 roles of one type | | `mean` |
 | `transform` | `"identity"`, `{"rotation_deg": A}`, `{"mirror_deg": A}`, or a lookup that gives one of them | `"identity"` | `affine`: `angle` -A, or `m` (3.4), set per trial |
-| `gain` | number above 0, a variable or a lookup that gives one (3.4, D42) | `1` | `affine` `m`, times the rig's scale for a `workspace_cm` role, set per trial |
+| `gain` | number above 0, at most 1e12, a variable or a lookup that gives one; not a variable that a rule draws, which is text (3.4, D42) | `1` | `affine` `m`, times the rig's scale for a `workspace_cm` role, set per trial |
 | `about` | point in `display.units`: the center of the rotation, the mirror and the gain | `[0, 0]` | `affine` `pre` (`about` / k, 3.4) and `post` |
 | `stimulus` | a stimulus whose `x` and `y` follow the value for the whole trial | none | `bind` to its `x` and `y` channels |
 | `freeze_at` | a control with hits: from that hit's sample to the trial's end the value holds (D18) | none | `latch` on the hit's `detect` (`out` hit) |
@@ -1954,7 +1960,7 @@ A control whose hits an exit names arms at its state's entry time
 A change of `gain` between two trials moves the cursor at the second
 trial's start, as a change of `transform` does, unless the hand is at the
 place that maps to `about`. A value of `gain` that is known only at run
-time (a session field, a jitter, a method's level) and is not above 0
+time (a session field, a jitter, a method's level) and is out of range
 stops the session at that trial's start, before the trial runs.
 
 A step cannot give `x` or `y` of a cursor's `stimulus` another value; to
@@ -2491,7 +2497,7 @@ Each refusal names the key and its line and column, as in version 1.
 | Roles | an unknown `type` or `units`; `allow_relative` on a type other than `position2d` |
 | Templates | `states` with `events` or `after`; `exits` without `states`; `after` without `events` and with `states`; a template control with a top-level control's name |
 | Names | a clash in the namespace (3.9); with `states`, `end` or `response` as a name, or a state with a template's or a variable's name; a flag with a variable's name; a lane that the value does not have; a name alone with more than one lane in a one-lane place |
-| Controls | an unknown kind; a key that the kind does not have; a missing required key; `of` naming a trace, a movement or nothing; `role` with `x`, `y` or `mean`, or none of them; a `transform` other than the three forms; `freeze_at` naming a control with no hits; a cursor whose role's units are not the display's or `workspace_cm`; a cursor with roles in two units; `radius`, `onset`, `speed_below`, `lag_s`, `after_s` or `gain` not above 0 (for `gain` also in a lookup's entry and in a level known at load); `stay_s` or `ramp_s` below 0; a moving target's lanes of different lengths, or more than 64 components; two moving targets with a different `from` in one template (D39); a sample trace of more than 4 lanes; a movement that no response names |
+| Controls | an unknown kind; a key that the kind does not have; a missing required key; `of` naming a trace, a movement or nothing; `role` with `x`, `y` or `mean`, or none of them; a `transform` other than the three forms; `freeze_at` naming a control with no hits; a cursor whose role's units are not the display's or `workspace_cm`; a cursor with roles in two units; `radius`, `onset`, `speed_below`, `lag_s`, `after_s` or `gain` not above 0; a `gain` above 1e12, or from a variable that a rule draws (`gain` also in a lookup's entry and in a level known at load); `stay_s` or `ramp_s` below 0; a moving target's lanes of different lengths, or more than 64 components; two moving targets with a different `from` in one template (D39); a sample trace of more than 4 lanes; a movement that no response names |
 | Value forms | a form outside the places of 3.10; a test naming a name with no test; `above` on a value of more than one lane; a `set` of `x` or `y` of a control's `stimulus` |
 | States and exits | a duplicate state; `to` naming no state; an exit with both `on` and `after_s`; `if` on an `on` or `after_s` exit; `after_s` not above 0; a state whose exits are all instant and whose last exit has an `if`; a shared exit with no `in`, an `in` naming no state, or an instant shared exit; `max_visits` below 1, or one of `max_visits` and `over` without the other; a cycle of instant exits only (D20 rule 6); a `requeue_outcomes` value that no exit, `over` or response can give (a warning) |
 | Steps | `until` naming a name with no hits; `timeout_s` not above 0; `at_s` after an `until` in `events`; `flag` naming no flag, or a `value` that is not a bool; a step that names a control; `recenter` on a role that cannot be relative, or a `to` that is not a point |

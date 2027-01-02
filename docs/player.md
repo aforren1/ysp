@@ -1767,6 +1767,13 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   early (`--test-poll-lead 0.012`): 12 of 400 stop, and 17 take another
   exit. 60 and 500 Hz and 1.5 ms: 3 and 4 of 800. A raw mouse has 4 ms by
   default, and waits.
+- A `recenter` at a trial's start, a moving hand and late reports: the
+  reports from before the start that come after it still move the hand. The
+  sample traces and the drawn place have that motion, for the whole trial.
+  The frame traces' rows before the first report from after the start do
+  not have it, and a region that is met at the start gives a hit with the
+  value of those rows. `--sim`, 2 px each ms, 4 ms late: 8 px, and a first
+  row of 0 px.
 - On time with two hands and a key response, a hand at rest in a region as a
   state starts gives its hit at the entry time after the other hand's next
   report is taken, so a later hit of that hand can win. `--sim`, generated
