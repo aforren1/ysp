@@ -1625,7 +1625,7 @@ id = "v-19"
 name = "a cursor's role in other units"
 test = "experiment"
 why = "3.4: a cursor gives display positions."
-find = '''if (!sr->failed_ && sr->units != yexp__display_role_units(c->d))'''
+find = '''if (!sr->failed_ && sr->units != yexp__display_role_units(c->d) && sr->units != YEXP_UNITS_WORKSPACE_CM)'''
 replace = '''if (0)'''
 
 [[mutant]]
@@ -2658,3 +2658,78 @@ test = "experiment"
 why = "2.6 reading (run_window: the minimum's level against the duration)."
 find = '''        int64_t d = dv ? x : yexp__lit_ns(r->duration), m = dv ? yexp__lit_ns(r->min_rt) : x;'''
 replace = '''        int64_t d = x, m = yexp__lit_ns(r->min_rt);'''
+
+[[mutant]]
+id = "gain-01"
+name = "a gain's literal of 0 accepted"
+test = "experiment"
+why = "D42: bad/v2_gain_zero, v2_gain_negative and the lookups."
+find = '''    yexp__above0(c, v, elem, "gain");
+'''
+replace = ''''''
+
+[[mutant]]
+id = "gain-02"
+name = "a lookup's entries of a gain not read"
+test = "experiment"
+why = "D42: bad/v2_gain_lookup_zero; an entry of 0 would stop the session at its trial."
+find = '''for (k = 0; k < v->n; k++) yexp__gain_ok(c, v->map[k].value, elem);'''
+replace = ''';'''
+
+[[mutant]]
+id = "gain-03"
+name = "a gain through a variable can be 0"
+test = "experiment"
+why = "D42: bad/v2_gain_var_zero, v2_gain_uniform_zero."
+find = '''"speed_lag_s", "after_s", "gain", NULL };'''
+replace = '''"speed_lag_s", "after_s", NULL };'''
+
+[[mutant]]
+id = "gain-04"
+name = "a table's gains not checked"
+test = "experiment"
+why = "D42: a column that holds 0 (run_v2)."
+find = '''yexp__streq(x->props[k].key, "gain")) yexp__check_gain_levels(c, s, v, elem);'''
+replace = '''yexp__streq(x->props[k].key, "gain")) { }'''
+
+[[mutant]]
+id = "gain-05"
+name = "a level of 0 is a gain"
+test = "experiment"
+why = "D42: a column of 0 and 1 (run_v2)."
+find = '''!= YJS_OK || x > 0) continue;'''
+replace = '''!= YJS_OK || x >= 0) continue;'''
+
+[[mutant]]
+id = "gain-06"
+name = "gain goes on a region too"
+test = "experiment"
+why = "D42: a cursor only (bad/v2_gain_region)."
+find = '''{ YEXP__S_CONTROL, 0x0001, YEXP__T_NUM, 0, "gain", "1", NULL },'''
+replace = '''{ YEXP__S_CONTROL, 0x0003, YEXP__T_NUM, 0, "gain", "1", NULL },'''
+
+[[mutant]]
+id = "gain-07"
+name = "a hand in cm drives no cursor"
+test = "experiment"
+why = "D42: good/v2_gain."
+find = ''' && sr->units != YEXP_UNITS_WORKSPACE_CM)'''
+replace = ''')'''
+
+[[mutant]]
+id = "gain-08"
+name = "x in px and y in cm"
+test = "experiment"
+why = "3.4: one unit a cursor (bad/v2_cursor_xy_units)."
+find = '''                if (q && c->r->n_errors == before) yexp__cursor_same_units(c, &x->x, r, elem, key);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "gain-09"
+name = "a mean of px and cm"
+test = "experiment"
+why = "3.4: one unit a cursor (bad/v2_cursor_mean_units)."
+find = '''                if (q > 0 && c->r->n_errors == before) yexp__cursor_same_units(c, &x->items[0], r, elem, "mean");
+'''
+replace = ''''''

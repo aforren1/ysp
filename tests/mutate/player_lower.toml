@@ -473,8 +473,8 @@ id = "ck-08"
 name = "the view need says deg for cm"
 test = "check"
 why = "bimanual's units are cm: view::2."
-find = '''        pl_need_add(p, PL_NEED_VIEW, NULL, p->def->units == 2 ? 2 : 1);'''
-replace = '''        pl_need_add(p, PL_NEED_VIEW, NULL, 1);'''
+find = '''        else pl_need_add(p, PL_NEED_VIEW, NULL, p->def->units == 2 ? 2 : 1);'''
+replace = '''        else pl_need_add(p, PL_NEED_VIEW, NULL, 1);'''
 
 [[mutant]]
 id = "ck-09"
@@ -854,3 +854,19 @@ find = '''                if (p->v2s && (c = pl_v2_clear_ops(p, s->stims[0], s->
                 for (comp'''
 replace = '''                if (p->v2s && s->op == YEXP_TO && (c = pl_v2_clear_ops(p, s->stims[0], s->props[k].key, ops, c, cap)) < 0) return -1;
                 for (comp'''
+
+[[mutant]]
+id = "gain-01"
+name = "a hand in cm on a px display starts with no view"
+test = "player"
+why = "D42 (t_v2_gain_refused)."
+find = '''|| p->def->units == 2 || cm_cursor) &&'''
+replace = '''|| p->def->units == 2) &&'''
+
+[[mutant]]
+id = "gain-02"
+name = "the need of a hand in cm says deg"
+test = "check"
+why = "case_cm_hand: view:hand:3."
+find = '''if (px) pl_need_add(p, PL_NEED_VIEW, cm_role, 3);'''
+replace = '''if (px) pl_need_add(p, PL_NEED_VIEW, cm_role, 1);'''
