@@ -1539,14 +1539,32 @@ at rest ends before that hit is then out, and in its place.
   template has a graph of its own, and the recenter runs in each
   (`v2_recenter()`):
   - The trial's graph, for a recenter after the trial's start: the player
-    settles the graph at `T` first. So sig.h places the late report before
-    the recenter and runs the window again. What ends at or before `T` (a
-    hit, a movement) reads the report's motion.
+    settles the graph at `T` first, also when the frame's input has ended the
+    trial. So sig.h places the late report before the recenter and runs the
+    window again. What ends at or before `T` (a hit, a movement) reads the
+    report's motion.
   - Every graph, for a recenter at the trial's start, and the other
     templates' graphs for each recenter: a reset after the recenter is a
     barrier, and sig.h places no report before one. So the graph takes the
     report with no motion, per role (`v2_batch_of()`). It does not leave the
     report out, because a `signal_lost` counts the silence from it.
+  - **Arms.** A state that starts with a recenter arms its exits' controls
+    when the recenter lands, at the later of `T` and the state's entry time
+    (`pl_v2_on_mark()`): the lead rule lands it up to half a frame before the
+    entry. Until then `v2_hits()` takes no exit on a control: a hit in
+    between is of the last state's arm. An `until` right after a recenter is
+    the same. An arm later than `T` is ahead of the input, and sig.h puts the
+    calls before an arm in its group, which waits. So the player settles the
+    graph at `T` between the recenter and that arm, and the recenter stays at
+    `T`.
+  - **Movements** (format 3.7, D44). sig.h gives no derived event for a
+    recenter, and the collector knows places only. So the player gives it the
+    place of the movement's `of` at `T`, after the events up to `T` and
+    before the later ones (`v2_places()`, `v2_place()`). With late input it
+    waits until the input is complete to `T`, as an arm does, because the
+    place of a cursor of two hands needs both. A movement with no `origin`
+    is then measured from that place. With an `origin`, a jump past `onset`
+    in the open window logs nothing and needs a return first.
   - NOT DECIDED: the time is the frame's onset, in a real run too. 3.6 says
     the poll's time, which in `--sim` is the onset. In a real run the poll is
     up to a frame earlier, and the motion between the two would move the hand
@@ -1596,14 +1614,18 @@ at rest ends before that hit is then out, and in its place.
     columns, the traces). The row, the outcome and the tally wait for the
     next poll, which comes before the next trial starts (`v2_hold()`).
 - **The origin** of a movement with no `origin` is the place of its `of`
-  at the arm. An arm at a hit or a state's entry first takes the events
+  at the arm, or the place that a later recenter gives it (above, "A
+  recenter"). An arm at a hit or a state's entry first takes the events
   before it out of sig.h (`v2_der_upto()`): its time is at or before `G`,
   so they are final. An arm later than the input waits until the events up
   to it are in (`v2_onset_arms()`): with a late role one at an onset (the
   movement's `from` is a stimulus, or the trial's first frame), and with
   every bound 0 one at the entry of a state that the lead rule starts up to
   half a frame early (`v2_state_arm()`). No later event comes before it, so
-  the response's time, the exit's frame and the deadline do not change.
+  the response's time, the exit's frame and the deadline do not change. A
+  timed exit that the lead rule takes meanwhile does not wait for it, and a
+  trial that ends in that frame makes the arm first, for the movements up to
+  its exact end.
 - The arm (`yrsp_arm()`) clears the collector's onset, but `$rt_s` and
   the deadline count from the `from` stimulus's onset (3.13). When that
   stimulus lands before the movements' `from` (for example at the
@@ -1807,35 +1829,25 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   early (`--test-poll-lead 0.012`): 12 of 400 stop, and 17 take another
   exit. 60 and 500 Hz and 1.5 ms: 3 and 4 of 800. A raw mouse has 4 ms by
   default, and waits.
-- A `recenter` as the first step of a later state, on time too, has two
-  faults:
-  - The lead rule starts the state up to half a frame before its entry time,
-    and the state's exits arm at that frame. A control that the state before
-    also names stops the session on the guard (docs/sig.md, W2). Another
-    control's hit at the entry is lost, and it gives no other. `--sim`,
-    60 Hz: a state with `{"after_s": 0.0534}` and an exit on a region, then
-    a state with a `recenter` and an exit on the same region stops. With the
-    region in the second state only, a hand at rest in it does not end that
-    state. With `after_s` 0.045 it does.
-  - A hit between the state's entry time and the recenter ends the state,
-    when the state before armed that control. `--sim`, 60 Hz: a region with
-    `stay_s` 0.0453 in both states and `{"after_s": 0.0419}` first: the
-    second state ends at 0.0453 s, before its recenter at 0.05 s. The state
-    after it then arms before the recenter, which moves back to that time.
-- A `recenter` in `after` has no effect, and the player does not say so.
-- With late input, a movement is lost when the other hand's hit ends the trial
-  within about one frame, less the bound, of the movement's `from` onset:
-  12.7 ms at 60 Hz and 4 ms late. The onset's arm is still pending at the
-  trial's end, and `pl_v2_frame_eval()` derives the last values without it.
-  `--sim`, generated sessions: 17 of 62,696 trials.
-- On time and late: after a `recenter` in a later state, or as the first step
-  of `events`, a movement with no `origin` can keep the place from before the
-  recenter. The recenter's jump is then the movement, and the reaction time is
-  near 0. `--sim`: a state with `{"after_s": 0.1}`, then one with a `recenter`
-  and the `from` stimulus, and a reach 200 ms after it: reaction times of
-  0.205, 0.0034, 0.0068 and 0.0001 s. With an `origin` at the recenter's
-  place they are right, and so are they with the `recenter` first in the
-  trial.
+- With late input, a movement whose `from` is a region is measured from a
+  later place when the region's hit is at the entry of a state that a timed
+  exit or a steps' end starts. The events of the poll go in before that
+  arm. `--sim`, 60 Hz: `{"after_s": 0.047}`, then a state with an exit on a
+  region that the hand is in, and a hand at 2 px/ms. The response is at
+  0.0513 s on time, at 0.0543 s at 4 and 10 ms late, and at 0.0673 s at
+  20 ms late. At 500 Hz, 1 to 1.5 ms later in generated sessions. With the
+  state as the `from`, all are right.
+- With every bound 0 and a poll before the onset, a movement with no `origin`
+  from the trial's first frame is measured from the place at that poll, and
+  a deadline between a poll and its onset can end the response and still keep
+  a movement before it. `--sim`, 1 px each ms: the reaction time is short by
+  the lead, 2 ms of 9.6 at 1.5 ms and 9 ms at 12 ms. A raw mouse has 4 ms by
+  default, and its movements wait for the input.
+- A hold that runs in a region as a recenter moves the hand out of it does not
+  end until the hand's next report (ysp/sig.h: a detect sees the point at its
+  next value). A raw mouse at rest sends none, so the hold is met. `--sim`:
+  `stay_s` 0.1 and a recenter to 80 px outside after 0.05 s, with no report:
+  a hit at 0.1 s; with a report each ms: none.
 - A frame that takes much longer than a period can fill the window's logs or
   leave the window, and the session stops on the guard. `--sim` with frames
   left out in a test build, two raw mice 4 ms late: at 8 kHz, 70 ms runs and
@@ -2118,6 +2130,9 @@ open.
 | Feed a frame's samples before the trial start's reset and arms | A count of late input in a scratch ysp/sig.h, `--sim`, the Linux desktop, 2026-11-14. Samples fed after the arms: 16 late inputs in the bimanual example (both hands' samples 16.5 to 16.7 ms before a trial's first onset), 17 in the `--sim` tests, 0 in visuomotor. Samples first: 0 of 64,776, 300,144 and 3,241,997 input calls | Used: fed after the arms, the samples are input later than the arms they precede |
 | Stop on sig.h's `unverified` count (with condition 2 (b)'s exception for a group of an arm and its disarms, and condition 3 for groups that wait only) | The model's harness, the Linux desktop, 2026-11-14, seeds 72001 to 82000 and `GEN_MULTI=1` 29001 to 34000. Without the exception: `unverified` above 0 in 4 of 4,878 sessions and 3 of 2,394, one shape (condition 2 (b): a waiting arm and a later waiting group at the same time that its disarm meets, let in by one input). With it: 0 in all 7,272 sessions, no guard stop, the same 57 and 22 mismatches, all at a GAP | Used: an unverified arm stops the session |
 | A recenter and the reports from before it that come later, where sig.h cannot place them: count their motion; take them with no motion; or settle each graph at the recenter and keep every reset after it | The Linux desktop, `--sim`, 2027-01-02, 2 px each ms. Counted: 8 px off at 4 ms late for the whole trial at the trial's start, and for each other template's next trial after a later recenter. No motion: 0 ([Two hands and a recenter with late reports](#two-hands-and-a-recenter-with-late-reports)). The settle: not measured; a graph with no trial takes no checkpoint, so its logs fill when recenters come closer together than the lateness | No motion |
+| A movement with no `origin` after a recenter: from the last place before the window opened; or from the recentered place (format D44) | The Linux desktop, `--sim`, 2027-01-02. From the last place, a reach 200 ms after the recenter: reaction times of 0.205, 0.0034, 0.0068 and 0.0001 s. From the recentered place: the samples' times in every session of [Recenters and movements](#recenters-and-movements) with a late role but 3 of 7,200 | From the recentered place |
+| How the collector gets the place: an event of sig.h's emit at the recenter; or the value of `of` at the recenter's time, from its ring | Not measured. An event changes ysp/sig.h's output for every caller and its reference; the ring is there, and a late report corrects it | The value |
+| The arms of a state that starts with a recenter: at the recenter's frame; or at the later of it and the entry | The Linux desktop, `--sim`, 2027-01-02. At the frame: 47 of 1,800 generated sessions on time stop on the guard, and a region that the hand is in at the entry gives no hit. At the later: 0, and its hit is at the entry | At the later |
 
 ### Decisions: signal roles on a rig
 
@@ -2722,11 +2737,13 @@ calculation from the samples alone.
 | 1,500, 4 ms late, the poll 12 ms before the onset | 60 Hz | 4,469 | 10 |
 | The same, 1.5 ms | 500 Hz | 4,469 | 5 |
 
-None has full logs or a trial that waits for the hands to stop. The sessions
-that differ have a fault of [Late input: open](#late-input-open): a later
-state's recenter (189 with relative hands, 15 with the early poll), the lead
-rule's timed exit with the template's roles on time (5), or a lost movement
-in a trial that ends within its first frames (17).
+None has full logs or a trial that waits for the hands to stop. On that build,
+the sessions that differ have a later state that starts with a recenter (189
+with relative hands, 15 with the early poll) or a movement in a trial that
+ends within its first frames (17), both measured in
+[Recenters and movements](#recenters-and-movements), or the lead rule's timed
+exit with the template's roles on time (5,
+[Late input: open](#late-input-open)).
 
 Frame work at 500 Hz, `--measure`, CPU 2, load 1.5 to 2.4, five runs each, the
 median: three cursors, three regions, a peak and two traces, 20 trials in two
@@ -2741,6 +2758,55 @@ On time and both 4 ms late, a build without the two rules is within 2%. The
 logs' part for the wait adds to a template's graph 0.2 to 0.8 MB of 6.9 to
 7.7 MB for that definition at 4 ms late, 0.3 to 1.6 MB of 11.5 to 16.9 MB for
 the bimanual example's two, and nothing with every bound 0.
+
+### Recenters and movements
+
+The Linux desktop, `--sim`, 2027-01-02. Generated sessions, 600 a cell, three
+trials each: one or two hands (0.5 to 2 kHz, rests with and without reports),
+a cursor of one or both with and without `gain` and `about`, one to three
+regions, one to four states or an `events` list, recenters first in a state
+and after other steps, timed entries off the frame grid, and in 4 of 5 a
+movement with or without `origin`, from a stimulus, a state, a region or
+nothing. Every exit, its time, its frame, the outcome and the response's time
+are compared with a calculation from the samples alone. Sessions that differ,
+with the recenter rules and on the build before them:
+
+| Late (hand, left), poll | 60 Hz | 120 Hz | 500 Hz | 60 Hz before | 120 Hz before | 500 Hz before |
+|---|---|---|---|---|---|---|
+| On time | 1 | 0 | 0 | 154 | 135 | 137 |
+| 4 and 4 ms | 0 | 0 | 0 | 146 | 123 | 129 |
+| 4 and 1 ms | 0 | 0 | 0 | 146 | 122 | 129 |
+| 33 and 4 ms | 1 | 1 | 1 | 130 | 128 | 136 |
+| 4 and 4 ms, poll 1.5 ms early | 0 | 0 | 0 | 143 | 121 | 135 |
+| On time, poll 1.5 ms early | 23 | 22 | 53 | 166 | 150 | 175 |
+
+Of the 2,505 sessions that differed on the build before, 1,951 have a wrong
+reaction time first; 47 of the first row stopped on the guard. The four of the
+first five rows are one hold that a hand at rest ends and three hits of a
+region at a timed entry. Of the last row's 98, 58 stop on the guard: a report
+between the poll and the onset takes a hit back. In 25 a trial starts from the
+place at the poll: with that place the calculation agrees. The other 15 agree
+with the poll at the onset; the four of them that were read have a hold that
+ends between the poll and the onset. All are faults of
+[Late input: open](#late-input-open).
+
+Without a recenter in a later state, 6,400 generated sessions (60, 120 and
+500 Hz, on time and late) and the six examples give the same CSV files as the
+build before, but 12 sessions: one that did not end, and 11 with trials that
+end before the movements' arm, where a movement is found (1) or one from
+before the window is no longer in `n_early` (10).
+
+Frame work at 500 Hz, `--measure`, CPU 2, load 1.1 to 1.3, the median of three
+or five runs: two cursors, two movements, three regions, a peak and a trace,
+five states, with two recenters a state or none. p50 (p99) in us, before and
+with the rules:
+
+| Recenters | Reports | On time, before | On time | 4 ms late, before | 4 ms late |
+|---|---|---|---|---|---|
+| None | 1 kHz | 2.9 (10.5) | 2.9 (10.2) | 13.7 (27.2) | 13.7 (27.5) |
+| None | 8 kHz | 12.2 (46.7) | 12.2 (48.2) | 233.8 (428.4) | 233.7 (430.8) |
+| Two a state | 1 kHz | 2.9 (20.4) | 2.9 (20.0) | 17.1 (37.6) | 17.1 (37.8) |
+| Two a state | 8 kHz | 12.2 (98.9) | 12.2 (98.6) | 383.2 (465.1) | 383.1 (465.4) |
 
 ### Arms in the past and the settle
 

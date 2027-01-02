@@ -5,6 +5,18 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-02: player 0.31.0
+
+- Wrong reaction times: a movement with no `origin` after a `recenter` in a later state, or
+  in `events`, took the recenter's jump for the movement. `rt_s` was near 0 (0.0001 to 0.007 s
+  for a reach at 0.2 s) in trials whose hand was `onset` or more from `to`, and measured from
+  the wrong place in the others. It is now measured from `to`; a jump is never a movement.
+- A state that starts with a `recenter` and is entered by a timer: no stop on the guard, no
+  lost hit at the entry, and no exit on a hit from before the recenter.
+- No endless run with a movement, a timed exit in the first half frame and a role with no
+  lateness bound; no movement lost in a trial of a few ms with late input; a `recenter` in a
+  trial's last frame no longer leaves the next trial's hand off.
+
 ## 2027-01-02: ysp/experiment.h 0.10.0
 
 - Breaking: a `recenter` in `after` is refused; the player ignored it. Put it first in
