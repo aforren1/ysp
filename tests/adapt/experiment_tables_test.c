@@ -199,6 +199,55 @@ static void check_rdk(void) {
     }
 }
 
+/* --- units -------------------------------------------------------------- */
+
+/* A row's unit as the loader compares it with a signal role's (D43): 0x20 a
+ * length in display.units (gfx's "u"), 0x40 a length in px. Every number that
+ * a step can set has a source with a unit, so a new property cannot pass
+ * without one. */
+static void check_units(void) {
+    int n, i, bit, lengths = 0;
+    int st = sect_id("stimulus");
+    const yexp_row* rows = yexp_defaults(2, &n);
+    for (i = 0; i < n; i++) {
+        const yexp_row* r = &rows[i];
+        bool lit = (r->flags & 0x02u) != 0;
+        if (r->section != st) continue;
+        if ((r->flags & 0x60u) == 0x60u) FAIL("stimulus key %s: two units", r->key);
+        if (r->type != YEXP__T_NUM) {
+            g_checks++;
+            if (r->flags & 0x60u) FAIL("stimulus key %s: a unit on a key that is no number", r->key);
+            continue;
+        }
+        for (bit = 0; bit < 10; bit++) {
+            const char* unit = NULL;
+            unsigned want;
+            int m, k;
+            if (!(r->kinds & (1u << bit))) continue;
+            {
+                const ygfx_param* p = ygfx_params(&m);
+                for (k = 0; k < m; k++) if ((gfx_mask(p[k].kinds) & (1u << bit)) && !strcmp(p[k].name, r->key)) unit = p[k].unit;
+            }
+            if (bit == YEXP_RDK) {
+                const yrdk_param* p = yrdk_params(&m);
+                for (k = 0; k < m; k++) if (!strcmp(p[k].name, r->key)) unit = p[k].unit;
+            }
+            /* p[] is also a user program's: no unit there; a vertex here */
+            if (bit == YEXP_SHAPE && r->key[0] == 'p' && r->key[1] >= '0' && r->key[1] <= '9') unit = "u";
+            if (!strcmp(r->key, "width")) unit = "u";               /* a text's, as its size */
+            /* read once, by an open, a layout or a play; no step sets them */
+            if (!unit && (lit || !strcmp(r->key, "density") || !strcmp(r->key, "lead") || !strcmp(r->key, "db"))) unit = "";
+            g_checks++;
+            if (!unit) { FAIL("stimulus key %s, kind %d: no table gives its unit", r->key, bit); continue; }
+            want = !strcmp(unit, "u") ? 0x20u : !strcmp(unit, "px") ? 0x40u : 0u;
+            lengths += want != 0;
+            if ((r->flags & 0x60u) != want) FAIL("stimulus key %s, kind %d: the unit is '%s'; the format's row has flags 0x%02x", r->key, bit, unit, (unsigned)r->flags);
+        }
+    }
+    g_checks++;
+    if (lengths < 90) FAIL("only %d lengths", lengths);
+}
+
 /* --- methods ----------------------------------------------------------- */
 
 typedef struct pmap { const char* table_name; const char* key; } pmap;
@@ -325,6 +374,7 @@ static void check_reverse(void) {
 int main(void) {
     check_gfx();
     check_rdk();
+    check_units();
     check_methods();
     check_response();
     check_timeline();

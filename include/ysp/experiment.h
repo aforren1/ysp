@@ -1,4 +1,4 @@
-/* ysp/experiment.h - v0.7.0 - public domain single-header loader for experiment definitions
+/* ysp/experiment.h - v0.8.0 - public domain single-header loader for experiment definitions
  *
  *   Reads a ysp experiment definition of format version 1 or 2
  *   (docs/experiment_format.md, the pack's EXPERIMENT entry) into a checked,
@@ -71,9 +71,10 @@
  *   YEXP_V_SIGNAL, YEXP_V_TEST, YEXP_V_WHEN, YEXP_V_HIT and YEXP_V_TIME; a
  *   cursor's transform is YEXP_V_TRANSFORM or the string "identity", and its
  *   gain a number above 0; its roles are all in the display's units or all
- *   in workspace_cm (3.4: the program scales them by the rig's view). No
- *   signal role gives centimeters to a stimulus's x or y on a display in px
- *   or deg, and no region compares the two (D43); vars
+ *   in workspace_cm (3.4: the program scales them by the rig's view). A
+ *   signal role that gives a stimulus's place or length has the display's
+ *   units, and a region compares one unit (D43: px, deg or cm; a length that
+ *   is in px on every display, such as a stroke, also takes display_px); vars
  *   take YEXP_V_UNIFORM and YEXP_V_WALK2D (3.14). The form says what was
  *   written and checked; it lowers nothing (no ysp/sig.h node exists here).
  *
@@ -172,9 +173,9 @@
 #define YSP_EXPERIMENT_H_INCLUDED
 
 #define YEXP_VERSION_MAJOR 0
-#define YEXP_VERSION_MINOR 7
+#define YEXP_VERSION_MINOR 8
 #define YEXP_VERSION_PATCH 0
-#define YEXP_VERSION_STRING "0.7.0"
+#define YEXP_VERSION_STRING "0.8.0"
 #define YEXP_MAX_GAIN 1e12   /* a cursor's gain (format 3.7): ysp/sig.h's affine takes no larger matrix */
 
 /* The newest format version this header reads (D12). */
@@ -773,6 +774,11 @@ enum {
 #define YEXP__R_NONE 0x04u   /* optional, with no default                    */
 #define YEXP__R_SELF 0x08u   /* the section's builder writes the canonical key */
 #define YEXP__R_STEP 0x10u   /* version 2: a step's property, no stimulus key (D41) */
+/* A stimulus property's unit, where a signal role's can differ from it (D43).
+ * experiment_tables_test.c compares them with the units of ysp/gfx.h's table,
+ * so that a new property cannot miss its own. */
+#define YEXP__R_LEN  0x20u   /* a length or a coordinate in display.units    */
+#define YEXP__R_PX   0x40u   /* a length in px, in every display.units       */
 
 /* Blocks that both versions' tables share. */
 #define YEXP__ROWS_SESSION_ROLE \
@@ -807,7 +813,7 @@ enum {
     { YEXP__S_STIM, 0x0061, YEXP__T_ENUM, 0, "blend", "\"over\"", "over=0,add=1,multiply=2" }, \
     { YEXP__S_STIM, 0x0001, YEXP__T_ENUM, 0, "cap", "\"butt\"", "butt=0,round=1,square=2" }, \
     { YEXP__S_STIM, 0x0100, YEXP__T_INT, 0, "channels", "0", NULL }, \
-    { YEXP__S_STIM, 0x0008, YEXP__T_NUM, 0, "check", "1", NULL }, \
+    { YEXP__S_STIM, 0x0008, YEXP__T_NUM, YEXP__R_PX, "check", "1", NULL }, \
     { YEXP__S_STIM, 0x0200, YEXP__T_ENUM, 0, "chroma", "\"sited\"", "sited=0,nearest=1" }, \
     { YEXP__S_STIM, 0x0080, YEXP__T_ENUM, 0, "clock", "\"onset\"", "onset=0,frames=1" }, \
     { YEXP__S_STIM, 0x0080, YEXP__T_NUM, 0, "coherence", "0", NULL }, \
@@ -815,8 +821,8 @@ enum {
     { YEXP__S_STIM, 0x021e, YEXP__T_NUM, 0, "contrast", "1", NULL }, \
     { YEXP__S_STIM, 0x0080, YEXP__T_INT, 0, "count", "0", NULL }, \
     { YEXP__S_STIM, 0x0210, YEXP__T_INT, 0, "coverage", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "dash", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "dash_offset", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_PX, "dash", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_PX, "dash_offset", "0", NULL }, \
     { YEXP__S_STIM, 0x0001, YEXP__T_INT, 0, "dash_snap", "0", NULL }, \
     { YEXP__S_STIM, 0x0100, YEXP__T_NUM, 0, "db", "0", NULL }, \
     { YEXP__S_STIM, 0x0200, YEXP__T_INT, 0, "decode_threads", "0", NULL }, \
@@ -827,17 +833,17 @@ enum {
     { YEXP__S_STIM, 0x021e, YEXP__T_NUM, 0, "dir_r", "0", NULL }, \
     { YEXP__S_STIM, 0x0080, YEXP__T_NUM, 0, "direction", "0", NULL }, \
     { YEXP__S_STIM, 0x0008, YEXP__T_ENUM, 0, "dist", "\"uniform\"", "uniform=0,binary=1,gaussian=2,simplex=3" }, \
-    { YEXP__S_STIM, 0x0080, YEXP__T_NUM, 0, "dot_size", "0", NULL }, \
+    { YEXP__S_STIM, 0x0080, YEXP__T_NUM, YEXP__R_PX, "dot_size", "0", NULL }, \
     { YEXP__S_STIM, 0x000b, YEXP__T_ENUM, 0, "edge", "\"hard\"", "hard=0,cosine=1,gaussian=2" }, \
     { YEXP__S_STIM, 0x0080, YEXP__T_ENUM, 0, "edge", "\"wrap\"", "wrap=0,replot=1" }, \
-    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, 0, "edge_width", "0", NULL }, \
+    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, YEXP__R_PX, "edge_width", "0", NULL }, \
     { YEXP__S_STIM, 0x0020, YEXP__T_STR, YEXP__R_REQ | YEXP__R_LIT, "font", NULL, NULL }, \
     { YEXP__S_STIM, 0x0080, YEXP__T_DUR, 0, "frame_s", "0", NULL }, \
     { YEXP__S_STIM, 0x0100, YEXP__T_INT, 0, "frames", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "gap", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_PX, "gap", "0", NULL }, \
     { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, 0, "gate", "1", NULL }, \
     { YEXP__S_STIM, 0x0200, YEXP__T_ENUM, 0, "gpu_path", "\"auto\"", "auto=0,upload=1,shared=2,gpu=3" }, \
-    { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, 0, "h", "0", NULL }, \
+    { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, YEXP__R_LEN, "h", "0", NULL }, \
     { YEXP__S_STIM, 0x0200, YEXP__T_ENUM, 0, "hw_decode", "\"auto\"", "auto=0,off=1,dxva=2,videotoolbox=3,vaapi=4" }, \
     { YEXP__S_STIM, 0x0001, YEXP__T_ENUM, 0, "join", "\"round\"", "round=0,miter=1,bevel=2" }, \
     { YEXP__S_STIM, 0x03ff, YEXP__T_ENUM, YEXP__R_REQ, "kind", NULL, "shape=0,grating=1,gabor=2,noise=3,image=4,text=5,artwork=6,rdk=7,sound=8,video=9" }, \
@@ -858,45 +864,45 @@ enum {
     { YEXP__S_STIM, 0x0080, YEXP__T_ENUM, 0, "noise", "\"direction\"", "direction=0,position=1,walk=2" }, \
     { YEXP__S_STIM, 0x0008, YEXP__T_NUM, 0, "noise_gain", "0.5", NULL }, \
     { YEXP__S_STIM, 0x0008, YEXP__T_NUM, 0, "noise_lacunarity", "2", NULL }, \
-    { YEXP__S_STIM, 0x0008, YEXP__T_NUM, 0, "noise_scale", "0", NULL }, \
+    { YEXP__S_STIM, 0x0008, YEXP__T_NUM, YEXP__R_LEN, "noise_scale", "0", NULL }, \
     { YEXP__S_STIM, 0x0008, YEXP__T_NUM, 0, "noise_z", "0", NULL }, \
     { YEXP__S_STIM, 0x0008, YEXP__T_INT, 0, "octaves", "1", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "offset", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_PX, "offset", "0", NULL }, \
     { YEXP__S_STIM, 0x0100, YEXP__T_INT, 0, "offset", "0", NULL }, \
     { YEXP__S_STIM, 0x02f1, YEXP__T_NUM, 0, "opacity", "1", NULL }, \
     { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, 0, "ori", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p0", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p1", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p10", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p11", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p12", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p13", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p14", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p15", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p16", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p17", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p18", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p19", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p2", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p20", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p21", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p22", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p23", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p24", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p25", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p26", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p27", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p28", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p29", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p3", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p30", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p31", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p4", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p5", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p6", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p7", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p8", "0", NULL }, \
-    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "p9", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p0", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p1", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p10", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p11", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p12", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p13", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p14", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p15", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p16", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p17", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p18", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p19", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p2", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p20", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p21", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p22", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p23", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p24", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p25", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p26", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p27", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p28", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p29", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p3", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p30", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p31", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p4", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p5", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p6", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p7", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p8", "0", NULL }, \
+    { YEXP__S_STIM, 0x0001, YEXP__T_NUM, YEXP__R_LEN, "p9", "0", NULL }, \
     { YEXP__S_STIM, 0x0006, YEXP__T_NUM, 0, "phase", "0", NULL }, \
     { YEXP__S_STIM, 0x0200, YEXP__T_INT, 0, "pin_cpu", "0", NULL }, \
     { YEXP__S_STIM, 0x02ff, YEXP__T_ENUM, 0, "place", "\"center\"", "center=0,top_left=1,top=2,top_right=3,left=4,right=5,bottom_left=6,bottom=7,bottom_right=8" }, \
@@ -908,14 +914,14 @@ enum {
     { YEXP__S_STIM, 0x0080, YEXP__T_INT, 0, "sets", "1", NULL }, \
     { YEXP__S_STIM, 0x0006, YEXP__T_NUM, 0, "sf", "0", NULL }, \
     { YEXP__S_STIM, 0x0001, YEXP__T_ENUM, 0, "shape", "\"rect\"", "rect=0,circle=1,annulus=2,line=3,polygon=4,cross=5,no_aperture=6,mask_tex=7,rrect=8,arc=9,pie=10,capsule=11,ngon=12,star=13,ellipse=14,qbezier=15,polyline=16,compound=17" }, \
-    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, 0, "shape_p0", "0", NULL }, \
-    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, 0, "shape_p1", "0", NULL }, \
-    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, 0, "shape_p2", "0", NULL }, \
-    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, 0, "shape_p3", "0", NULL }, \
-    { YEXP__S_STIM, 0x0004, YEXP__T_NUM, 0, "sigma", "0", NULL }, \
+    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, YEXP__R_LEN, "shape_p0", "0", NULL }, \
+    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, YEXP__R_LEN, "shape_p1", "0", NULL }, \
+    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, YEXP__R_LEN, "shape_p2", "0", NULL }, \
+    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, YEXP__R_LEN, "shape_p3", "0", NULL }, \
+    { YEXP__S_STIM, 0x0004, YEXP__T_NUM, YEXP__R_LEN, "sigma", "0", NULL }, \
     { YEXP__S_STIM, 0x0080, YEXP__T_ENUM, 0, "signal", "\"same\"", "same=0,different=1,least_recent=2" }, \
-    { YEXP__S_STIM, 0x0020, YEXP__T_NUM, YEXP__R_REQ | YEXP__R_LIT, "size", NULL, NULL }, \
-    { YEXP__S_STIM, 0x0040, YEXP__T_NUM, 0, "size", "0", NULL }, \
+    { YEXP__S_STIM, 0x0020, YEXP__T_NUM, YEXP__R_REQ | YEXP__R_LIT | YEXP__R_LEN, "size", NULL, NULL }, \
+    { YEXP__S_STIM, 0x0040, YEXP__T_NUM, YEXP__R_LEN, "size", "0", NULL }, \
     { YEXP__S_STIM, 0x0080, YEXP__T_NUM, 0, "speed", "0", NULL }, \
     { YEXP__S_STIM, 0x0002, YEXP__T_INT, 0, "square", "0", NULL }, \
     { YEXP__S_STIM, 0x0210, YEXP__T_NUM, 0, "src_h", "0", NULL }, \
@@ -923,7 +929,7 @@ enum {
     { YEXP__S_STIM, 0x0210, YEXP__T_NUM, 0, "src_x", "0", NULL }, \
     { YEXP__S_STIM, 0x0210, YEXP__T_NUM, 0, "src_y", "0", NULL }, \
     { YEXP__S_STIM, 0x0200, YEXP__T_BOOL, 0, "strict_cadence", "false", NULL }, \
-    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, 0, "stroke", "0", NULL }, \
+    { YEXP__S_STIM, 0x008b, YEXP__T_NUM, YEXP__R_PX, "stroke", "0", NULL }, \
     { YEXP__S_STIM, 0x008b, YEXP__T_ENUM, 0, "stroke_align", "\"center\"", "center=0,inside=1,outside=2" }, \
     { YEXP__S_STIM, 0x0020, YEXP__T_TEXT, YEXP__R_REQ, "text", NULL, NULL }, \
     { YEXP__S_STIM, 0x0010, YEXP__T_RES, YEXP__R_REQ, "texture", NULL, NULL }, \
@@ -936,10 +942,10 @@ enum {
     { YEXP__S_STIM, 0x0001, YEXP__T_NUM, 0, "trim_start", "0", NULL }, \
     { YEXP__S_STIM, 0x0200, YEXP__T_RES, YEXP__R_REQ, "video", NULL, NULL },
 #define YEXP__ROWS_STIM_B \
-    { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, 0, "w", "0", NULL }, \
-    { YEXP__S_STIM, 0x0020, YEXP__T_NUM, YEXP__R_LIT, "width", "0", NULL }, \
-    { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, 0, "x", "0", NULL }, \
-    { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, 0, "y", "0", NULL },
+    { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, YEXP__R_LEN, "w", "0", NULL }, \
+    { YEXP__S_STIM, 0x0020, YEXP__T_NUM, YEXP__R_LIT | YEXP__R_LEN, "width", "0", NULL }, \
+    { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, YEXP__R_LEN, "x", "0", NULL }, \
+    { YEXP__S_STIM, 0x02ff, YEXP__T_NUM, YEXP__R_LEN, "y", "0", NULL },
 #define YEXP__ROWS_METHODS \
     { YEXP__S_STAIR, 0xffff, YEXP__T_INT, 0, "est_reversals", "0", NULL }, \
     { YEXP__S_STAIR, 0xffff, YEXP__T_INT, 0, "est_trials", "0", NULL }, \
@@ -3797,6 +3803,8 @@ static int yexp__display_role_units(const yexp_def* d) {
     return d->units == 2 ? YEXP_UNITS_DISPLAY_CM : d->units == 1 ? YEXP_UNITS_DISPLAY_DEG : YEXP_UNITS_DISPLAY_PX;
 }
 
+static const char* yexp__display_unit_name(const yexp_def* d) { return d->units == 2 ? "cm" : d->units == 1 ? "deg" : "px"; }
+
 static const char* const yexp__units_names[] = { "display_px", "display_cm", "display_deg", "workspace_cm", "device" };
 
 /* A cursor's role against the display's units (3.4, 3.16; finding F7). One
@@ -3808,7 +3816,7 @@ static void yexp__cursor_units(yexp__ctx* c, const yexp_ref* r, const char* elem
     sr = &c->d->sigroles[r->index];
     if (!sr->failed_ && sr->units != yexp__display_role_units(c->d) && sr->units != YEXP_UNITS_WORKSPACE_CM)
         yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in %s and the display in %s; a cursor gives display positions, so its roles are in %s or workspace_cm (3.4)",
-                  elem, key, sr->name, yexp__units_names[sr->units], c->d->units == 2 ? "cm" : c->d->units == 1 ? "deg" : "px", yexp__units_names[yexp__display_role_units(c->d)]);
+                  elem, key, sr->name, yexp__units_names[sr->units], yexp__display_unit_name(c->d), yexp__units_names[yexp__display_role_units(c->d)]);
 }
 
 /* One scale and one 'about' serve the whole cursor, so its roles share
@@ -3824,7 +3832,9 @@ static void yexp__cursor_same_units(yexp__ctx* c, const yexp_ref* a, const yexp_
                   elem, key, rb->name, yexp__units_names[rb->units], ra->name, yexp__units_names[ra->units]);
 }
 
-static bool yexp__units_cm(int units) { return units == YEXP_UNITS_DISPLAY_CM || units == YEXP_UNITS_WORKSPACE_CM; }
+/* The unit of a role's numbers: the hand's centimeters and the display's are
+ * one length. */
+static int yexp__unit_of(int units) { return units == YEXP_UNITS_WORKSPACE_CM ? YEXP_UNITS_DISPLAY_CM : units; }
 
 /* The units of a value with a place: a role's, or the display's for a cursor
  * and a moving target. YEXP_UNITS_DEVICE: not comparable, so never refused. */
@@ -3835,41 +3845,71 @@ static int yexp__ref_units(const yexp__ctx* c, const yexp_ref* r) {
     return YEXP_UNITS_DEVICE;
 }
 
-/* A role whose centimeters meet px or deg, or the reverse (D43). `with` and
- * its units are what it meets. */
-static void yexp__cm_mix(yexp__ctx* c, const yexp_ref* r, const char* elem, const char* key, const char* with, const char* with_units) {
+/* A role whose units are not those of what it meets (D43): `with` and its
+ * units. want: the units that the role then needs. */
+static void yexp__unit_mix(yexp__ctx* c, const yexp_ref* r, const char* elem, const char* key, const char* with, const char* with_units, int want) {
     const yexp_sigrole* sr = &c->d->sigroles[r->index];
     /* the names take most of a message: the advice has no second copy of one.
-     * A cursor takes roles of 2 lanes only (3.7) */
-    if (sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2)
+     * A cursor takes roles of 2 lanes only (3.7), and gives the display's
+     * units: with a gain of 1 and no rotation, the hand's own lanes, so it
+     * serves a size as well as a place */
+    if (sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2 && want == yexp__display_role_units(c->d))
         yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in workspace_cm and %s in %s; use a cursor with this 'role' (3.4)", elem, key, sr->name, with, with_units);
     else
         yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in %s and %s in %s; give it the units %s (3.4)", elem, key, sr->name, yexp__units_names[sr->units], with, with_units,
-                  yexp__units_names[yexp__display_role_units(c->d)]);
+                  yexp__units_names[want]);
 }
 
-/* A step's {"signal": ROLE.x} for x or y of a stimulus. A cursor and a moving
- * target give the display's units. */
-static void yexp__place_units(yexp__ctx* c, const yexp_value* v, const char* elem, const char* key) {
+/* Which of shape_p0 to shape_p3 are lengths for a shape or an aperture, a bit
+ * each (gfx.h, ygfx_shape_kind): the others are an angle, a count, a ratio or
+ * not read. */
+static const struct { const char* shape; uint8_t lengths; } yexp__shape_lengths[] = {
+    { "rect", 0x2 }, { "circle", 0 }, { "annulus", 0x1 }, { "line", 0x1 }, { "polygon", 0x2 }, { "cross", 0x1 },
+    { "no_aperture", 0 }, { "mask_tex", 0 }, { "rrect", 0xf }, { "arc", 0x2 }, { "pie", 0 }, { "capsule", 0x3 },
+    { "ngon", 0x2 }, { "star", 0x4 }, { "ellipse", 0 }, { "qbezier", 0x1 }, { "polyline", 0x1 }, { "compound", 0x8 }
+};
+
+/* Whether a stimulus's property is a length: shape_p0 to shape_p3 by the
+ * stimulus's shape, which is a literal. */
+static bool yexp__prop_is_length(const yexp_row* row, const yexp_stim* st) {
+    const yexp_prop* sh;
+    size_t i;
+    if (!(row->flags & (YEXP__R_LEN | YEXP__R_PX))) return false;
+    if (strncmp(row->key, "shape_p", 7) != 0) return true;
+    sh = yexp_prop_get(st->props, st->n_props, st->kind == YEXP_SHAPE ? "shape" : "aperture");
+    if (!sh) return false;
+    for (i = 0; i < sizeof yexp__shape_lengths / sizeof yexp__shape_lengths[0]; i++)
+        if (yexp__streq(yexp__shape_lengths[i].shape, sh->value->str)) return (yexp__shape_lengths[i].lengths >> (row->key[7] - '0') & 1) != 0;
+    return false;
+}
+
+/* A step's {"signal": ROLE.x} for a stimulus's place or length. A cursor and a
+ * moving target give the display's units. */
+static void yexp__length_units(yexp__ctx* c, const yexp_value* v, const yexp_row* row, const yexp_stim* st, const char* elem) {
     yexp_ref r;
-    int u;
+    int u, du = yexp__display_role_units(c->d);
+    if (!yexp__prop_is_length(row, st)) return;
     memset(&r, 0, sizeof r);
     r.name = v->str;
     r.pos_ = v->pos;
     if (!yexp__resolve_name(c, &r) || r.kind != YEXP_REF_ROLE) return;
     u = yexp__ref_units(c, &r);
-    if (u != YEXP_UNITS_DEVICE && yexp__units_cm(u) != (c->d->units == 2))
-        yexp__cm_mix(c, &r, elem, key, "the display", c->d->units == 2 ? "cm" : c->d->units == 1 ? "deg" : "px");
+    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == du) return;
+    if (!(row->flags & YEXP__R_PX) || du == YEXP_UNITS_DISPLAY_PX)
+        yexp__unit_mix(c, &r, elem, row->key, "the display", yexp__display_unit_name(c->d), du);
+    else if (u != YEXP_UNITS_DISPLAY_PX)   /* a stroke is in px on every display */
+        yexp__unit_mix(c, &r, elem, row->key, "this key", "px", YEXP_UNITS_DISPLAY_PX);
 }
 
 /* A region's `of` against its center {"signal": NAME}. */
 static void yexp__region_units(yexp__ctx* c, const yexp_control* x, const char* elem) {
-    int uo = yexp__ref_units(c, &x->of), uc = yexp__ref_units(c, &x->center);
-    if (uo == YEXP_UNITS_DEVICE || uc == YEXP_UNITS_DEVICE || yexp__units_cm(uo) == yexp__units_cm(uc)) return;
-    /* the one that is not as the display is a role: every control here gives
-     * the display's units */
-    if (yexp__units_cm(uc) != (c->d->units == 2)) yexp__cm_mix(c, &x->center, elem, "center", "'of'", yexp__units_names[uo]);
-    else yexp__cm_mix(c, &x->of, elem, "of", "'center'", yexp__units_names[uc]);
+    int uo = yexp__ref_units(c, &x->of), uc = yexp__ref_units(c, &x->center), du = yexp__display_role_units(c->d);
+    if (uo == YEXP_UNITS_DEVICE || uc == YEXP_UNITS_DEVICE || yexp__unit_of(uo) == yexp__unit_of(uc)) return;
+    /* each one that is not as the display is a role: every control here gives
+     * the display's units. With two, the advice for one alone would leave two
+     * units */
+    if (yexp__unit_of(uc) != du) yexp__unit_mix(c, &x->center, elem, "center", "'of'", yexp__units_names[uo], du);
+    if (yexp__unit_of(uo) != du) yexp__unit_mix(c, &x->of, elem, "of", "'center'", yexp__units_names[uc], du);
 }
 
 /* Every name of one scope's controls, now that the names are known (3.9). */
@@ -4395,8 +4435,8 @@ static void yexp__parse_props(yexp__ctx* c, const yjs_value* props, const yexp_s
                 xy->next = c->xy;
                 c->xy = xy;
             }
-            if (slot.v->kind == YEXP_V_SIGNAL) yexp__place_units(c, slot.v, elem, m->key);
         }
+        if (slot.v->kind == YEXP_V_SIGNAL) yexp__length_units(c, slot.v, &c->rows[ri], st, elem);
         pr[n].key = c->rows[ri].key;
         pr[n].value = slot.v;
         pr[n].given = true;
