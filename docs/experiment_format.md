@@ -1201,14 +1201,21 @@ Needed by the acceptance tasks: item 5 only.
      player refuses the start.
 
   A role that also gives a place, or is in a cursor, cannot have `display_px`
-  on a display in `deg` or `cm`. There the length in px needs a role of its
-  own. One raw mouse cannot feed two roles (devices_spec 11.2).
+  on a display in `deg` or `cm`. One raw mouse cannot feed two roles
+  (devices_spec 11.2), but one role can drive two controls. Give the length
+  in px a second cursor from the same role, with no `about` and no
+  `transform`, and with a `gain` that is the display's px per unit: 32 on a
+  display in `cm` at 32 px per cm. A `distance` with that number as its
+  `scale` is the other way, for a length that is not negative. Both hold a
+  number of one rig: another display needs another number. Two gaze roles
+  can read one eye tracker, so a gaze can have a role in `display_px` for
+  the length.
 - NOT DECIDED, as built:
   1. A cursor and a moving target load in a length that is in px. On a
      display in `deg` or `cm` the number is used as it is: a cursor at 5 deg
      gives a stroke of 5 px. They stay legal for now (2027-01-02, the user):
      for a cursor from a hand in `workspace_cm` a message has no good fix to
-     name.
+     name, and a second cursor whose `gain` is the px per unit needs them.
   2. `shape_p0` to `shape_p3` are compared only where the stimulus's shape has
      a length there, also where the drawing does not read it: `shape_p1` of a
      polygon aperture, or of an rdk's `rect`. In an arc's sweep, a polygon's
@@ -1879,7 +1886,9 @@ both (D21).
   stimulus the place of a hand in `workspace_cm`, or a size from it, give a
   cursor the role (`"role": "hand"`) and use the cursor: `{"signal":
   "cursor.x"}`, or its `stimulus`. A size needs a cursor with no `gain` and no
-  `transform`. No cursor takes a `display_px`, `display_deg` or `display_cm`
+  `transform`. That cursor is in `display.units`, so on a display in `deg` or
+  `cm` it is wrong for a length that is in px: D43 has the ways to give one.
+  No cursor takes a `display_px`, `display_deg` or `display_cm`
   role that is not in the display's units, or a role of 1 or 3 lanes: give
   that role the display's units. Then also change each number that is in the
   role's units, such as a region's `radius` and a movement's `onset`: the
