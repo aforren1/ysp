@@ -2775,3 +2775,114 @@ find = '''        if (want == YEXP__W_GAIN) {
             /* a rule's draw'''
 replace = '''        if (0) {
             /* a rule's draw'''
+
+[[mutant]]
+id = "mix-01"
+name = "a hand in cm is a place in px"
+test = "experiment"
+why = "3.4, D43: 5 cm is drawn at 5 px (bad/v2_place_cm_on_px)."
+find = '''if (slot.v->kind == YEXP_V_SIGNAL) yexp__place_units(c, slot.v, elem, m->key);'''
+replace = ''''''
+
+[[mutant]]
+id = "mix-02"
+name = "only workspace_cm is centimeters"
+test = "experiment"
+why = "D43: bad/v2_place_display_cm_on_px."
+find = '''return units == YEXP_UNITS_DISPLAY_CM || units == YEXP_UNITS_WORKSPACE_CM;'''
+replace = '''return units == YEXP_UNITS_WORKSPACE_CM;'''
+
+[[mutant]]
+id = "mix-03"
+name = "a cm display is a px one"
+test = "experiment"
+why = "D43: a hand in cm on a cm display is legal (good/v2_units_cm)."
+find = '''yexp__units_cm(u) != (c->d->units == 2))
+'''
+replace = '''yexp__units_cm(u))
+'''
+
+[[mutant]]
+id = "mix-04"
+name = "device units are px"
+test = "experiment"
+why = "D43: the loader knows nothing of them (run_unit_mix)."
+find = '''if (u != YEXP_UNITS_DEVICE && yexp__units_cm(u)'''
+replace = '''if (yexp__units_cm(u)'''
+
+[[mutant]]
+id = "mix-05"
+name = "a region's units are not compared"
+test = "experiment"
+why = "D43: bad/v2_center_cm_hand, v2_center_px_cursor."
+find = '''                else yexp__region_units(c, x, elem);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mix-06"
+name = "a region of device units is refused"
+test = "experiment"
+why = "D43: the loader knows nothing of them (run_unit_mix)."
+find = '''if (uo == YEXP_UNITS_DEVICE || uc == YEXP_UNITS_DEVICE || yexp__units_cm(uo)'''
+replace = '''if (yexp__units_cm(uo)'''
+
+[[mutant]]
+id = "mix-07"
+name = "any two units of a region differ"
+test = "experiment"
+why = "D43: px against deg is not decided, and a hand in cm against a pen in display_cm is legal."
+find = '''yexp__units_cm(uo) == yexp__units_cm(uc)) return;'''
+replace = '''uo == uc) return;'''
+
+[[mutant]]
+id = "mix-08"
+name = "a region's message names the other side"
+test = "experiment"
+why = "D43: the role that is not in the display's kind of units is the one to change (bad/v2_center_px_cursor)."
+find = '''if (yexp__units_cm(uc) != (c->d->units == 2)) yexp__cm_mix('''
+replace = '''if (1) yexp__cm_mix('''
+
+[[mutant]]
+id = "mix-09"
+name = "a moving target has no units"
+test = "experiment"
+why = "D43: it is in display.units (run_unit_mix)."
+find = '''(r->control->kind == YEXP_CURSOR || r->control->kind == YEXP_MOVING_TARGET)'''
+replace = '''(r->control->kind == YEXP_CURSOR)'''
+
+[[mutant]]
+id = "mix-10"
+name = "the advice of a cursor for every role"
+test = "experiment"
+why = "D43: a cursor takes no display_cm on px (bad/v2_place_display_cm_on_px)."
+find = '''    if (sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2)
+'''
+replace = '''    if (sr->lanes == 2)
+'''
+
+[[mutant]]
+id = "mix-13"
+name = "the advice of a cursor for a role of 1 or 3 lanes"
+test = "experiment"
+why = "3.7: a cursor takes roles of 2 lanes, so the advice does not load (run_unit_mix)."
+find = '''sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2)'''
+replace = '''sr->units == YEXP_UNITS_WORKSPACE_CM)'''
+
+[[mutant]]
+id = "mix-11"
+name = "a refused display counts as px"
+test = "experiment"
+why = "One mistake is one error (run_unit_mix)."
+find = '''        c->no_units = u == NULL;
+'''
+replace = '''        c->no_units = false;
+'''
+
+[[mutant]]
+id = "mix-12"
+name = "a refused role counts as px"
+test = "experiment"
+why = "One mistake is one error (run_unit_mix)."
+find = '''return c->d->sigroles[r->index].failed_ ? YEXP_UNITS_DEVICE : c->d->sigroles[r->index].units;'''
+replace = '''return c->d->sigroles[r->index].units;'''

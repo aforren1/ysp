@@ -1872,6 +1872,120 @@ static void run_f26b(void) {
     }
 }
 
+/* Centimeters against px or deg (format D43): every pair of units at each of
+ * the two places the loader compares, and the shapes that stay legal. */
+static void run_unit_mix(void) {
+    static const char* const disp[3] = { "px", "deg", "cm" };
+    /* p: px or deg; c: cm; -: not comparable */
+    static const struct { const char* units; char cls; } role[5] = {
+        { "display_px", 'p' }, { "display_deg", 'p' }, { "display_cm", 'c' }, { "workspace_cm", 'c' }, { "device", '-' }
+    };
+    static yexp_report r;
+    char doc[4096];
+    int u, a, b, k, refused = 0, legal = 0;
+#define UM_HEAD V2H "\"display\":{\"units\":\"%s\"},\"roles\":{\"a\":{\"type\":\"position2d\",\"units\":\"%s\"},\"b\":{\"type\":\"position2d\",\"units\":\"%s\"},\"c\":{\"type\":\"position2d\",\"units\":\"workspace_cm\"}}," \
+                "\"stimuli\":{\"s\":{\"kind\":\"shape\"}},\"trials\":{\"t\":{\"controls\":{\"cur\":{\"control\":\"cursor\",\"role\":\"c\"}," \
+                "\"mt\":{\"control\":\"moving_target\",\"x\":{\"amplitudes\":[1],\"freqs_hz\":[1],\"phases\":[0]},\"y\":{\"amplitudes\":[1],\"freqs_hz\":[1],\"phases\":[0]}}%s}," \
+                "\"states\":[{\"name\":\"st\",\"steps\":[{\"on\":\"s\"}%s]}]%s}},\"timeline\":[{\"name\":\"m\",\"trial\":\"t\"}]}"
+#define UM_LOAD(du, ua, ub, ctl, step, more) (snprintf(doc, sizeof doc, UM_HEAD, du, ua, ub, ctl, step, more), load_rc(doc, NULL, &r))
+    for (u = 0; u < 3; u++) {
+        char dc = u == 2 ? 'c' : 'p';
+        for (a = 0; a < 5; a++)
+            for (k = 0; k < 2; k++) {
+                char step[160], want[160];
+                int rc;
+                snprintf(step, sizeof step, ",{\"set\":\"s\",\"props\":{\"%s\":{\"signal\":\"a.%s\"}}}", k ? "y" : "x", k ? "x" : "y");
+                rc = UM_LOAD(disp[u], role[a].units, "device", "", step, "");
+                if (role[a].cls == '-' || role[a].cls == dc) { legal++; CHECK2(rc == YEXP_OK, "a place in the display's kind of units", r.n_diags ? r.diags[0].msg : doc); continue; }
+                refused++;
+                snprintf(want, sizeof want, ": '%s': the role 'a' is in %s and the display in %s; ", k ? "y" : "x", role[a].units, disp[u]);
+                CHECK2(rc == YEXP_ERR_REFUSED && r.n_errors == 1 && strstr(r.diags[0].msg, want) &&
+                       (strstr(r.diags[0].msg, "use a cursor with this 'role'") != NULL) == (a == 3), "a place in cm on px or deg, or the reverse", r.n_diags ? r.diags[0].msg : doc);
+            }
+        /* a region: 5 is the cursor and 6 the moving target, in the display's
+         * units */
+        for (a = 0; a < 7; a++)
+            for (b = 0; b < 7; b++) {
+                static const char* const du[3] = { "display_px", "display_deg", "display_cm" };
+                char ctl[200], want[200];
+                char ca = a < 5 ? role[a].cls : dc, cb = b < 5 ? role[b].cls : dc;
+                const char* ua = a < 5 ? role[a].units : du[u];
+                const char* ub = b < 5 ? role[b].units : du[u];
+                int rc;
+                snprintf(ctl, sizeof ctl, ",\"r\":{\"control\":\"region\",\"radius\":1,\"of\":\"%s\",\"center\":{\"signal\":\"%s\"}}", a == 5 ? "cur" : a == 6 ? "mt" : "a", b == 5 ? "cur" : b == 6 ? "mt" : "b");
+                rc = UM_LOAD(disp[u], a < 5 ? ua : "device", b < 5 ? ub : "device", ctl, "", "");
+                if (ca == '-' || cb == '-' || ca == cb) { legal++; CHECK2(rc == YEXP_OK, "a region in one kind of units", r.n_diags ? r.diags[0].msg : doc); continue; }
+                refused++;
+                if (cb != dc) snprintf(want, sizeof want, "control 'r': 'center': the role 'b' is in %s and 'of' in %s; ", ub, ua);
+                else snprintf(want, sizeof want, "control 'r': 'of': the role 'a' is in %s and 'center' in %s; ", ua, ub);
+                CHECK2(rc == YEXP_ERR_REFUSED && r.n_errors == 1 && strstr(r.diags[0].msg, want), "a region of cm with a center in px or deg, or the reverse", r.n_diags ? r.diags[0].msg : doc);
+            }
+    }
+    CHECK(refused == 2 * 6 + 3 * 16 && legal == 2 * 9 + 3 * 33, "every pair of units");
+    {
+        /* legal with a hand in cm on a px display: a control in the hand's
+         * own units, the hand in the data and in a when's test; not decided
+         * (D43), so as before: a size, and a place from a distance */
+        static const char* const ok[][2] = {
+            { ",\"r\":{\"control\":\"region\",\"of\":\"a\",\"center\":[1,2],\"radius\":1,\"speed_below\":3}", "" },
+            { ",\"d\":{\"control\":\"distance\",\"of\":\"a\",\"center\":[1,2]},\"p\":{\"control\":\"peak\",\"of\":\"a\"},\"tr\":{\"control\":\"trace\",\"of\":[\"a\",\"cur\"]}", "" },
+            { "", ",{\"set\":\"s\",\"props\":{\"x\":{\"when\":{\"signal\":\"a.x\",\"above\":2},\"then\":100,\"else\":0}}}" },
+            { "", ",{\"set\":\"s\",\"props\":{\"opacity\":{\"signal\":\"a.x\"}}}" },
+            { "", ",{\"set\":\"s\",\"props\":{\"w\":{\"signal\":\"a.x\"},\"h\":{\"signal\":\"a.y\"}}}" },
+            { ",\"d\":{\"control\":\"distance\",\"of\":\"a\",\"scale\":32}", ",{\"set\":\"s\",\"props\":{\"x\":{\"signal\":\"d\"}}}" },
+            { "", ",{\"set\":\"s\",\"props\":{\"x\":{\"signal\":\"cur.x\"},\"y\":{\"signal\":\"mt.y\"}}}" },
+        };
+        size_t q;
+        for (q = 0; q < sizeof ok / sizeof ok[0]; q++)
+            CHECK2(UM_LOAD("px", "workspace_cm", "device", ok[q][0], ok[q][1], ",\"columns\":{\"x\":{\"signal\":\"a.x\"},\"y\":{\"signal\":\"a.y\"}}") == YEXP_OK, "legal with a hand in cm", r.n_diags ? r.diags[0].msg : doc);
+    }
+    /* one mistake is one error: a role or a display that is refused already */
+    CHECK2(UM_LOAD("mm", "workspace_cm", "device", ",\"r\":{\"control\":\"region\",\"radius\":1,\"of\":\"a\",\"center\":{\"signal\":\"cur\"}}", ",{\"set\":\"s\",\"props\":{\"x\":{\"signal\":\"a.x\"}}}", "") == YEXP_ERR_REFUSED &&
+           r.n_errors == 1, "a display in unknown units", r.n_diags ? r.diags[r.n_diags - 1].msg : doc);
+    CHECK2(UM_LOAD("cm", "mm", "device", ",\"r\":{\"control\":\"region\",\"radius\":1,\"of\":\"a\",\"center\":{\"signal\":\"cur\"}}", ",{\"set\":\"s\",\"props\":{\"x\":{\"signal\":\"a.x\"}}}", "") == YEXP_ERR_REFUSED &&
+           r.n_errors == 1, "a role in unknown units", r.n_diags ? r.diags[r.n_diags - 1].msg : doc);
+    {
+        /* the longest names of a template, a control and the roles: the
+         * advice is whole. A long state name too would cut the place before
+         * the role, not the advice */
+        static const char* const ru[3] = { "workspace_cm", "display_cm", "display_deg" };
+        char nt[64], nc[64], nr[64], no[64];
+        memset(nt, 't', 63); memset(nc, 'c', 63); memset(nr, 'r', 63); memset(no, 'o', 63);
+        nt[63] = nc[63] = nr[63] = no[63] = 0;
+        for (k = 0; k < 9; k++) {
+            int way = k / 3, v = k % 3;
+            const char* ou = v == 2 ? "display_cm" : "display_deg";
+            size_t n;
+            snprintf(doc, sizeof doc, V2H "\"display\":{\"units\":\"%s\"},\"roles\":{\"%s\":{\"type\":\"position2d\",\"units\":\"%s\"},\"%s\":{\"type\":\"position2d\",\"units\":\"%s\"}},"
+                     "\"stimuli\":{\"s\":{\"kind\":\"shape\"}},\"trials\":{\"%s\":{\"controls\":{\"%s\":{\"control\":\"region\",\"radius\":1,\"of\":\"%s\",\"center\":{\"signal\":\"%s\"}}},"
+                     "\"states\":[{\"name\":\"%s\",\"steps\":[{\"on\":\"s\"}%s%s%s]}]}},\"timeline\":[{\"name\":\"m\",\"trial\":\"%s\"}]}",
+                     v == 2 ? "cm" : "deg", nr, ru[v], no, ou, nt, nc, way == 1 ? nr : no, way == 0 ? nr : no, "st",
+                     way == 2 ? ",{\"set\":\"s\",\"props\":{\"x\":{\"signal\":\"" : "", way == 2 ? nr : "", way == 2 ? ".x\"}}}" : "", nt);
+            CHECK2(load_rc(doc, NULL, &r) == YEXP_ERR_REFUSED && r.n_errors == 1, "a refusal with long names", r.n_diags ? r.diags[0].msg : doc);
+            n = strlen(r.diags[0].msg);
+            CHECK2(n > 6 && n < YEXP_MSG_BYTES && strcmp(r.diags[0].msg + n - 6, " (3.4)") == 0 && strstr(r.diags[0].msg, nr) && strstr(r.diags[0].msg, nt), "a long message is whole", r.diags[0].msg);
+        }
+    }
+#undef UM_LOAD
+#undef UM_HEAD
+    {
+        /* a role that no cursor takes gets the advice that loads */
+        static const char* const type[2] = { "scalar", "position3d" };
+        static const char* const sig[2] = { "h", "h.z" };
+        for (k = 0; k < 4; k++) {
+            const char* units = k & 1 ? "display_px" : "workspace_cm";
+            int rc;
+            snprintf(doc, sizeof doc, V2H "\"roles\":{\"h\":{\"type\":\"%s\",\"units\":\"%s\"}},\"stimuli\":{\"s\":{\"kind\":\"shape\"}},"
+                     "\"trials\":{\"t\":{\"states\":[{\"name\":\"st\",\"steps\":[{\"on\":\"s\"},{\"set\":\"s\",\"props\":{\"x\":{\"signal\":\"%s\"}}}]}]}},"
+                     "\"timeline\":[{\"name\":\"m\",\"trial\":\"t\"}]}", type[k / 2], units, sig[k / 2]);
+            rc = load_rc(doc, NULL, &r);
+            if (k & 1) CHECK2(rc == YEXP_OK, "the advice for a role that no cursor takes", r.n_diags ? r.diags[0].msg : doc);
+            else CHECK2(rc == YEXP_ERR_REFUSED && r.n_errors == 1 && strstr(r.diags[0].msg, "'h' is in workspace_cm and the display in px; give it the units display_px (3.4)"),
+                        "no advice of a cursor for 1 or 3 lanes", r.n_diags ? r.diags[0].msg : doc);
+        }
+    }
+}
+
 int main(void) {
     const char* env = getenv("YEXP_CORPUS");
     if (env) g_corpus = env;
@@ -1887,6 +2001,7 @@ int main(void) {
     run_host();
     run_v2();
     run_v2_linear();
+    run_unit_mix();
     run_arena();
     run_defaults();
     run_defaults_page();

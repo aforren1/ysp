@@ -1,0 +1,23 @@
+{
+  "format": "ysp-experiment", "version": 2, "name": "units_cm",
+  "display": { "units": "cm" },
+  "roles": {
+    "hand": { "type": "position2d", "units": "workspace_cm", "allow_relative": true },
+    "pen":  { "type": "position2d", "units": "display_cm" }
+  },
+  "stimuli": { "s": { "kind": "shape", "w": 1, "h": 1 } },
+  "trials": {
+    "t": {
+      "controls": {
+        "cursor": { "control": "cursor", "role": "hand" },
+        "near":   { "control": "region", "of": "cursor", "center": { "signal": "hand" }, "radius": 1 },
+        "on_pen": { "control": "region", "of": "hand", "center": { "signal": "pen" }, "radius": 1 }
+      },
+      "states": [
+        { "name": "go", "steps": [{ "on": "s" }, { "set": "s", "props": { "x": { "signal": "hand.x" }, "y": { "signal": "pen.y" } } }],
+          "exits": [{ "on": "near", "to": "end" }, { "on": "on_pen", "to": "end" }, { "after_s": 0.5, "to": "end" }] }
+      ]
+    }
+  },
+  "timeline": [{ "name": "m", "trial": "t" }]
+}

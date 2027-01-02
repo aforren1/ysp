@@ -1,4 +1,4 @@
-/* ysp/experiment.h - v0.6.0 - public domain single-header loader for experiment definitions
+/* ysp/experiment.h - v0.7.0 - public domain single-header loader for experiment definitions
  *
  *   Reads a ysp experiment definition of format version 1 or 2
  *   (docs/experiment_format.md, the pack's EXPERIMENT entry) into a checked,
@@ -71,7 +71,9 @@
  *   YEXP_V_SIGNAL, YEXP_V_TEST, YEXP_V_WHEN, YEXP_V_HIT and YEXP_V_TIME; a
  *   cursor's transform is YEXP_V_TRANSFORM or the string "identity", and its
  *   gain a number above 0; its roles are all in the display's units or all
- *   in workspace_cm (3.4: the program scales them by the rig's view); vars
+ *   in workspace_cm (3.4: the program scales them by the rig's view). No
+ *   signal role gives centimeters to a stimulus's x or y on a display in px
+ *   or deg, and no region compares the two (D43); vars
  *   take YEXP_V_UNIFORM and YEXP_V_WALK2D (3.14). The form says what was
  *   written and checked; it lowers nothing (no ysp/sig.h node exists here).
  *
@@ -170,9 +172,9 @@
 #define YSP_EXPERIMENT_H_INCLUDED
 
 #define YEXP_VERSION_MAJOR 0
-#define YEXP_VERSION_MINOR 6
+#define YEXP_VERSION_MINOR 7
 #define YEXP_VERSION_PATCH 0
-#define YEXP_VERSION_STRING "0.6.0"
+#define YEXP_VERSION_STRING "0.7.0"
 #define YEXP_MAX_GAIN 1e12   /* a cursor's gain (format 3.7): ysp/sig.h's affine takes no larger matrix */
 
 /* The newest format version this header reads (D12). */
@@ -1411,6 +1413,7 @@ typedef struct yexp__ctx {
     int*               top_stack;     /* the top-level controls the template marked */
     int                top_sp;
     const yjs_value*   states_src;    /* the template's states, for a state's place */
+    bool               no_units;      /* display.units is refused: unknown   */
 } yexp__ctx;
 
 static bool yexp__streq(const char* a, const char* b) { return strcmp(a, b) == 0; }
@@ -3386,10 +3389,12 @@ static void yexp__parse_display(yexp__ctx* c, const yjs_value* src, yjs_value** 
     int mt = 0;
     d->background[0] = d->background[1] = d->background[2] = 0.5;
     if (!src) return;
+    c->no_units = true;
     s = yexp__object(c, YEXP__S_DISPLAY, 0xffffu, src, "display", &cd);
     if (!s) return;
     {
         const char* u = yexp__v_str(yexp__slotv(c, s, YEXP__S_DISPLAY, "units"));
+        c->no_units = u == NULL;
         d->units_deg = u && yexp__streq(u, "deg");
         d->units = !u ? 0 : yexp__streq(u, "deg") ? 1 : yexp__streq(u, "cm") ? 2 : 0;
         u = yexp__v_str(yexp__slotv(c, s, YEXP__S_DISPLAY, "calibration"));
@@ -3819,6 +3824,54 @@ static void yexp__cursor_same_units(yexp__ctx* c, const yexp_ref* a, const yexp_
                   elem, key, rb->name, yexp__units_names[rb->units], ra->name, yexp__units_names[ra->units]);
 }
 
+static bool yexp__units_cm(int units) { return units == YEXP_UNITS_DISPLAY_CM || units == YEXP_UNITS_WORKSPACE_CM; }
+
+/* The units of a value with a place: a role's, or the display's for a cursor
+ * and a moving target. YEXP_UNITS_DEVICE: not comparable, so never refused. */
+static int yexp__ref_units(const yexp__ctx* c, const yexp_ref* r) {
+    if (c->no_units) return YEXP_UNITS_DEVICE;
+    if (r->kind == YEXP_REF_ROLE) return c->d->sigroles[r->index].failed_ ? YEXP_UNITS_DEVICE : c->d->sigroles[r->index].units;
+    if (r->kind == YEXP_REF_CONTROL && (r->control->kind == YEXP_CURSOR || r->control->kind == YEXP_MOVING_TARGET)) return yexp__display_role_units(c->d);
+    return YEXP_UNITS_DEVICE;
+}
+
+/* A role whose centimeters meet px or deg, or the reverse (D43). `with` and
+ * its units are what it meets. */
+static void yexp__cm_mix(yexp__ctx* c, const yexp_ref* r, const char* elem, const char* key, const char* with, const char* with_units) {
+    const yexp_sigrole* sr = &c->d->sigroles[r->index];
+    /* the names take most of a message: the advice has no second copy of one.
+     * A cursor takes roles of 2 lanes only (3.7) */
+    if (sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2)
+        yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in workspace_cm and %s in %s; use a cursor with this 'role' (3.4)", elem, key, sr->name, with, with_units);
+    else
+        yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in %s and %s in %s; give it the units %s (3.4)", elem, key, sr->name, yexp__units_names[sr->units], with, with_units,
+                  yexp__units_names[yexp__display_role_units(c->d)]);
+}
+
+/* A step's {"signal": ROLE.x} for x or y of a stimulus. A cursor and a moving
+ * target give the display's units. */
+static void yexp__place_units(yexp__ctx* c, const yexp_value* v, const char* elem, const char* key) {
+    yexp_ref r;
+    int u;
+    memset(&r, 0, sizeof r);
+    r.name = v->str;
+    r.pos_ = v->pos;
+    if (!yexp__resolve_name(c, &r) || r.kind != YEXP_REF_ROLE) return;
+    u = yexp__ref_units(c, &r);
+    if (u != YEXP_UNITS_DEVICE && yexp__units_cm(u) != (c->d->units == 2))
+        yexp__cm_mix(c, &r, elem, key, "the display", c->d->units == 2 ? "cm" : c->d->units == 1 ? "deg" : "px");
+}
+
+/* A region's `of` against its center {"signal": NAME}. */
+static void yexp__region_units(yexp__ctx* c, const yexp_control* x, const char* elem) {
+    int uo = yexp__ref_units(c, &x->of), uc = yexp__ref_units(c, &x->center);
+    if (uo == YEXP_UNITS_DEVICE || uc == YEXP_UNITS_DEVICE || yexp__units_cm(uo) == yexp__units_cm(uc)) return;
+    /* the one that is not as the display is a role: every control here gives
+     * the display's units */
+    if (yexp__units_cm(uc) != (c->d->units == 2)) yexp__cm_mix(c, &x->center, elem, "center", "'of'", yexp__units_names[uo]);
+    else yexp__cm_mix(c, &x->of, elem, "of", "'center'", yexp__units_names[uc]);
+}
+
 /* Every name of one scope's controls, now that the names are known (3.9). */
 static void yexp__resolve_controls(yexp__ctx* c, const yexp_control* ctls, int n, const char* prefix) {
     int i, q;
@@ -3862,6 +3915,7 @@ static void yexp__resolve_controls(yexp__ctx* c, const yexp_control* ctls, int n
                 if (cp && cp->value->kind == YEXP_V_SIGNAL) ((yexp_value*)(void*)cp->value)->n = (uint32_t)x->center.lanes;   /* this load's own */
                 if (x->of.kind != YEXP_REF_NONE && x->center.lanes != x->of.lanes)
                     yexp__err(c, x->center.pos_, "%s: 'center': '%s' gives %d lane%s and 'of' %d; the center has the lanes of 'of' (D28)", elem, x->center.name, x->center.lanes, x->center.lanes == 1 ? "" : "s", x->of.lanes);
+                else yexp__region_units(c, x, elem);
             }
             break;
         case YEXP_MOVEMENT:
@@ -4341,6 +4395,7 @@ static void yexp__parse_props(yexp__ctx* c, const yjs_value* props, const yexp_s
                 xy->next = c->xy;
                 c->xy = xy;
             }
+            if (slot.v->kind == YEXP_V_SIGNAL) yexp__place_units(c, slot.v, elem, m->key);
         }
         pr[n].key = c->rows[ri].key;
         pr[n].value = slot.v;
