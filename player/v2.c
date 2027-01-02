@@ -2765,7 +2765,11 @@ static int v2_item(pl_player* p, const yexp_value* v, int elem, double* out, int
         if (pl_eval(p, &p->env, &x.items[elem], &y) < 0) return -1;
         x = y;
     }
-    if (x.kind != YEXP_V_NUMBER && x.kind != YEXP_V_BOOL) { pl_fail(p, "a control's number is not a number"); return -1; }
+    if (x.kind == YEXP_V_STRING) {
+        pl_fail(p, "the text '%.60s' where a number goes (a variable that a rule draws is text; a node's vars with a choice keep numbers)", x.str ? x.str : "");
+        return -1;
+    }
+    if (x.kind != YEXP_V_NUMBER && x.kind != YEXP_V_BOOL) { pl_fail(p, "no value where a number goes"); return -1; }
     *out = (how == P_SEC || how == P_ENTRY) && (x.flags & YEXP_VF_DURATION) ? (double)x.i / 1e9 : x.num;
     if (how == P_NEG) *out = -*out;
     /* 3.7: a hold of 0 (in ns, as the loader rounds) is entry now, else arm */
@@ -2788,13 +2792,34 @@ static void v2_cs90(double deg, double* c, double* s) {
     *s = sin(deg * 3.14159265358979323846 / 180.0);
 }
 
+/* A failed value's message with the control and the key that hold it: a
+ * parameter keeps its value's address only. */
+static int v2_value_failed(pl_player* p, const pl_v2* v, const yexp_value* val) {
+    int i, k;
+    for (i = 0; i < v->n_ctl; i++) {
+        const yexp_control* d = v->ctl[i].def;
+        const char* key = val == d->sx.phases ? "x" : val == d->sy.phases ? "y" : NULL;
+        for (k = 0; !key && k < d->n_props; k++) {
+            const yexp_value* w = d->props[k].value;
+            if (val == w || (w->kind == YEXP_V_ARRAY && w->n == 2 && (val == &w->items[0] || val == &w->items[1]))) key = d->props[k].key;
+        }
+        if (key) {
+            char was[300];
+            snprintf(was, sizeof was, "%.299s", p->error);
+            snprintf(p->error, sizeof p->error, "template '%s': control '%s': '%s': %s", v->def->name, d->name, key, was);
+            break;
+        }
+    }
+    return -1;
+}
+
 static int v2_params_apply(pl_player* p, pl_v2* v) {
     int i;
     for (i = 0; i < v->n_params; i++) {
         const v2_param* q = &v->params[i];
         double x;
         bool ok;
-        if (v2_item(p, q->v, q->elem, &x, q->how) < 0) return -1;
+        if (v2_item(p, q->v, q->elem, &x, q->how) < 0) return v2_value_failed(p, v, q->v);
         ok = q->param >= 0 ? ysig_set(&v->g, q->node, q->param, x) : ysig_set_data(&v->g, q->node, -1 - q->param, x);
         if (q->param == YSIG_DETECT_ENTRY && v->det_now) v->det_now[q->node] = x == YSIG_ENTRY_NOW;
         if (!ok) {
@@ -2808,7 +2833,7 @@ static int v2_params_apply(pl_player* p, pl_v2* v) {
         const double per = v->xform[i].k;
         pl_val x;
         if (v->xform[i].v) {
-            if (pl_eval(p, &p->env, v->xform[i].v, &x) < 0) return -1;
+            if (pl_eval(p, &p->env, v->xform[i].v, &x) < 0) return v2_value_failed(p, v, v->xform[i].v);
             if (x.kind == YEXP_V_TRANSFORM && x.str && strcmp(x.str, "rotation_deg") == 0) angle = -x.num;   /* y down: ccw on screen */
             else if (x.kind == YEXP_V_TRANSFORM && x.str && strcmp(x.str, "mirror_deg") == 0) {
                 double c, s;
@@ -2821,16 +2846,16 @@ static int v2_params_apply(pl_player* p, pl_v2* v) {
         }
         if (v->xform[i].about) {
             if (v->xform[i].about->kind == YEXP_V_ARRAY) {
-                if (v2_item(p, &v->xform[i].about->items[0], -1, &ax, P_NUM) < 0 || v2_item(p, &v->xform[i].about->items[1], -1, &ay, P_NUM) < 0) return -1;
-            } else if (v2_item(p, v->xform[i].about, 0, &ax, P_NUM) < 0 || v2_item(p, v->xform[i].about, 1, &ay, P_NUM) < 0) return -1;
+                if (v2_item(p, &v->xform[i].about->items[0], -1, &ax, P_NUM) < 0 || v2_item(p, &v->xform[i].about->items[1], -1, &ay, P_NUM) < 0) return v2_value_failed(p, v, v->xform[i].about);
+            } else if (v2_item(p, v->xform[i].about, 0, &ax, P_NUM) < 0 || v2_item(p, v->xform[i].about, 1, &ay, P_NUM) < 0) return v2_value_failed(p, v, v->xform[i].about);
         }
-        if (v->xform[i].gain && v2_item(p, v->xform[i].gain, -1, &gain, P_NUM) < 0) return -1;
-        if (!(gain > 0)) {
-            pl_fail(p, "template '%s': control '%s': 'gain' is %g in this trial; a gain is above 0 (3.7)", v->def->name, v->xform[i].name, gain);
+        if (v->xform[i].gain && v2_item(p, v->xform[i].gain, -1, &gain, P_NUM) < 0) return v2_value_failed(p, v, v->xform[i].gain);
+        if (!(gain > 0 && gain <= YEXP_MAX_GAIN)) {
+            pl_fail(p, "template '%s': control '%s': 'gain' is %g in this trial; a gain is above 0, at most 1e12 (3.7)", v->def->name, v->xform[i].name, gain);
             return -1;
         }
         scale = gain * per;
-        if (!(scale > 0 && scale <= 1e12)) {
+        if (!(scale > 0 && scale <= YEXP_MAX_GAIN)) {
             /* past the affine's range, or a product that rounds to 0, which
              * the affine reads as the identity */
             pl_fail(p, "template '%s': control '%s': 'gain' %g times %g display units per role unit is out of range (above 0, to 1e12)",

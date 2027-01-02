@@ -1,0 +1,62 @@
+{
+  "format": "ysp-experiment",
+  "version": 2,
+  "roles": {
+    "hand": {
+      "type": "position2d",
+      "units": "display_px"
+    }
+  },
+  "stimuli": {
+    "s": {
+      "kind": "shape"
+    }
+  },
+  "trials": {
+    "t": {
+      "controls": {
+        "cur": {
+          "control": "cursor",
+          "role": "hand",
+          "gain": {
+            "by": "$p",
+            "map": {
+              "x": 1,
+              "y": 1000000000001
+            }
+          }
+        }
+      },
+      "states": [
+        {
+          "name": "a",
+          "steps": [
+            {
+              "on": "s"
+            }
+          ],
+          "exits": [
+            {
+              "after_s": 1,
+              "to": "end"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "timeline": [
+    {
+      "name": "m",
+      "trial": "t",
+      "vars": {
+        "p": {
+          "choice": [
+            "x",
+            "y"
+          ]
+        }
+      }
+    }
+  ]
+}

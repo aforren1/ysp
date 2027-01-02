@@ -2272,7 +2272,7 @@ id = "w-03"
 name = "0 through a variable taken as above 0"
 test = "experiment"
 why = "3.16: above 0, literal or variable."
-find = '''        else if (want == YEXP__W_POS && !(v->num > 0)) yexp__type_err(c, pos, elem, key, name, "a number not above 0", want);'''
+find = '''        else if ((want == YEXP__W_POS || want == YEXP__W_GAIN) && !(v->num > 0)) yexp__type_err(c, pos, elem, key, name, "a number not above 0", want);'''
 replace = ''''''
 
 [[mutant]]
@@ -2664,9 +2664,8 @@ id = "gain-01"
 name = "a gain's literal of 0 accepted"
 test = "experiment"
 why = "D42: bad/v2_gain_zero, v2_gain_negative and the lookups."
-find = '''    yexp__above0(c, v, elem, "gain");
-'''
-replace = ''''''
+find = '''!(v->num > 0 && v->num <= YEXP_MAX_GAIN))'''
+replace = '''!(v->num <= YEXP_MAX_GAIN))'''
 
 [[mutant]]
 id = "gain-02"
@@ -2681,8 +2680,9 @@ id = "gain-03"
 name = "a gain through a variable can be 0"
 test = "experiment"
 why = "D42: bad/v2_gain_var_zero, v2_gain_uniform_zero."
-find = '''"speed_lag_s", "after_s", "gain", NULL };'''
-replace = '''"speed_lag_s", "after_s", NULL };'''
+find = '''            if (yexp__streq(x->props[k].key, "gain")) want = YEXP__W_GAIN;
+'''
+replace = ''''''
 
 [[mutant]]
 id = "gain-04"
@@ -2697,8 +2697,8 @@ id = "gain-05"
 name = "a level of 0 is a gain"
 test = "experiment"
 why = "D42: a column of 0 and 1 (run_v2)."
-find = '''!= YJS_OK || x > 0) continue;'''
-replace = '''!= YJS_OK || x >= 0) continue;'''
+find = '''!= YJS_OK || (x > 0 && x <= YEXP_MAX_GAIN)) continue;'''
+replace = '''!= YJS_OK || (x >= 0 && x <= YEXP_MAX_GAIN)) continue;'''
 
 [[mutant]]
 id = "gain-06"
@@ -2733,3 +2733,45 @@ why = "3.4: one unit a cursor (bad/v2_cursor_mean_units)."
 find = '''                if (q > 0 && c->r->n_errors == before) yexp__cursor_same_units(c, &x->items[0], r, elem, "mean");
 '''
 replace = ''''''
+
+[[mutant]]
+id = "gain-10"
+name = "a literal gain past the limit"
+test = "experiment"
+why = "D42: bad/v2_gain_big, v2_gain_lookup_big."
+find = '''!(v->num > 0 && v->num <= YEXP_MAX_GAIN))'''
+replace = '''!(v->num > 0))'''
+
+[[mutant]]
+id = "gain-11"
+name = "a gain past the limit through a variable"
+test = "experiment"
+why = "D42: bad/v2_gain_var_big."
+find = '''else if (want == YEXP__W_GAIN && !(v->num <= YEXP_MAX_GAIN))'''
+replace = '''else if (0)'''
+
+[[mutant]]
+id = "gain-12"
+name = "a uniform gain that can pass the limit"
+test = "experiment"
+why = "D42: bad/v2_gain_uniform_big."
+find = '''else if (want == YEXP__W_GAIN && !(v->items[1].num <= YEXP_MAX_GAIN))'''
+replace = '''else if (0)'''
+
+[[mutant]]
+id = "gain-13"
+name = "a column's gain past the limit"
+test = "experiment"
+why = "D42: a level of 2e12 (run_v2)."
+find = '''!= YJS_OK || (x > 0 && x <= YEXP_MAX_GAIN)) continue;'''
+replace = '''!= YJS_OK || x > 0) continue;'''
+
+[[mutant]]
+id = "gain-14"
+name = "a rule's draw is a gain"
+test = "experiment"
+why = "D42: bad/v2_gain_rule; it is text, and the session would stop at the trial."
+find = '''        if (want == YEXP__W_GAIN) {
+            /* a rule's draw'''
+replace = '''        if (0) {
+            /* a rule's draw'''

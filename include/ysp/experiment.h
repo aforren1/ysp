@@ -173,6 +173,7 @@
 #define YEXP_VERSION_MINOR 6
 #define YEXP_VERSION_PATCH 0
 #define YEXP_VERSION_STRING "0.6.0"
+#define YEXP_MAX_GAIN 1e12   /* a cursor's gain (format 3.7): ysp/sig.h's affine takes no larger matrix */
 
 /* The newest format version this header reads (D12). */
 #define YEXP_FORMAT_VERSION 2
@@ -3605,7 +3606,7 @@ static bool yexp__parse_sines(yexp__ctx* c, const yjs_value* src, const char* el
 
 /* The control keys whose value is above 0 (3.16), literal or variable. */
 static bool yexp__key_above0(const char* key) {
-    static const char* const k[] = { "radius", "onset", "speed_below", "lag_s", "speed_lag_s", "after_s", "gain", NULL };
+    static const char* const k[] = { "radius", "onset", "speed_below", "lag_s", "speed_lag_s", "after_s", NULL };
     int i;
     for (i = 0; k[i]; i++)
         if (yexp__streq(key, k[i])) return true;
@@ -3620,12 +3621,13 @@ static void yexp__above0(yexp__ctx* c, const yexp_value* v, const char* elem, co
         yexp__err(c, v->pos, "%s: '%s' is above 0", elem, key);
 }
 
-/* A gain's literals, a lookup's entries too: an entry of 0 would stop the
- * session at the trial that reaches it. */
+/* A gain's literals, a lookup's entries too: an entry out of range would
+ * stop the session at the trial that reaches it. */
 static void yexp__gain_ok(yexp__ctx* c, const yexp_value* v, const char* elem) {
     uint32_t k;
     if (!v) return;
-    yexp__above0(c, v, elem, "gain");
+    if (v->kind == YEXP_V_NUMBER && !(v->num > 0 && v->num <= YEXP_MAX_GAIN))
+        yexp__err(c, v->pos, v->num > 0 ? "%s: 'gain' is at most 1e12 (3.7)" : "%s: 'gain' is above 0", elem);
     if (v->kind == YEXP_V_LOOKUP)
         for (k = 0; k < v->n; k++) yexp__gain_ok(c, v->map[k].value, elem);
 }
@@ -6301,10 +6303,10 @@ static bool yexp__resolve(yexp__ctx* c, const yexp__scope* s, const char* name, 
 }
 
 /* What a use expects of a variable's value, where its type is known. */
-enum { YEXP__W_ANY, YEXP__W_NUM, YEXP__W_NONNEG, YEXP__W_BOOL, YEXP__W_TEXT, YEXP__W_VEC3, YEXP__W_NUMS, YEXP__W_POS, YEXP__W_POINT };
+enum { YEXP__W_ANY, YEXP__W_NUM, YEXP__W_NONNEG, YEXP__W_BOOL, YEXP__W_TEXT, YEXP__W_VEC3, YEXP__W_NUMS, YEXP__W_POS, YEXP__W_POINT, YEXP__W_GAIN };
 static const char* const yexp__want_names[] = { "any value", "a number", "a number of at least 0", "a boolean (true or false)", "text", "[r, g, b]",
-                                                "an array of numbers", "a number above 0", "a point [x, y]" };
-#define YEXP__W_IS_NUM(w) ((w) == YEXP__W_NUM || (w) == YEXP__W_NONNEG || (w) == YEXP__W_POS)
+                                                "an array of numbers", "a number above 0", "a point [x, y]", "a number above 0, at most 1e12" };
+#define YEXP__W_IS_NUM(w) ((w) == YEXP__W_NUM || (w) == YEXP__W_NONNEG || (w) == YEXP__W_POS || (w) == YEXP__W_GAIN)
 
 static void yexp__check_value(yexp__ctx* c, const yexp__scope* s, const yexp_value* v, int need, int want, const char* elem, const char* key);
 
@@ -6345,7 +6347,8 @@ static void yexp__type_value(yexp__ctx* c, const yexp__scope* s, const yexp_valu
         break;
     case YEXP_V_NUMBER:
         if (want == YEXP__W_NONNEG && v->num < 0) yexp__type_err(c, pos, elem, key, name, "a negative number", want);
-        else if (want == YEXP__W_POS && !(v->num > 0)) yexp__type_err(c, pos, elem, key, name, "a number not above 0", want);
+        else if ((want == YEXP__W_POS || want == YEXP__W_GAIN) && !(v->num > 0)) yexp__type_err(c, pos, elem, key, name, "a number not above 0", want);
+        else if (want == YEXP__W_GAIN && !(v->num <= YEXP_MAX_GAIN)) yexp__type_err(c, pos, elem, key, name, "a number above 1e12", want);
         else if (!YEXP__W_IS_NUM(want)) yexp__type_err(c, pos, elem, key, name, "a number", want);
         break;
     case YEXP_V_STRING:
@@ -6392,7 +6395,8 @@ static void yexp__type_value(yexp__ctx* c, const yexp__scope* s, const yexp_valu
         /* one value: a number; n values: an array of them (3.14) */
         if (v->i > 1) { if (want != YEXP__W_NUMS) yexp__type_err(c, pos, elem, key, name, "an array of numbers", want); }
         else if (want == YEXP__W_NONNEG && v->items[0].num < 0) yexp__type_err(c, pos, elem, key, name, "a number that can be negative", want);
-        else if (want == YEXP__W_POS && !(v->items[0].num > 0)) yexp__type_err(c, pos, elem, key, name, "a number that can be 0 or less", want);
+        else if ((want == YEXP__W_POS || want == YEXP__W_GAIN) && !(v->items[0].num > 0)) yexp__type_err(c, pos, elem, key, name, "a number that can be 0 or less", want);
+        else if (want == YEXP__W_GAIN && !(v->items[1].num <= YEXP_MAX_GAIN)) yexp__type_err(c, pos, elem, key, name, "a number that can be above 1e12", want);
         else if (!YEXP__W_IS_NUM(want)) yexp__type_err(c, pos, elem, key, name, "a number", want);
         break;
     default: break;
@@ -6458,6 +6462,12 @@ static void yexp__type_var(yexp__ctx* c, const yexp__scope* s, const char* name,
         for (i = 0; i < r.rv->n_values; i++) {
             all_num = all_num && yexp__text_is_number(r.rv->values[i]);
             all_bool = all_bool && yexp__text_is_bool(r.rv->values[i]);
+        }
+        if (want == YEXP__W_GAIN) {
+            /* a rule's draw is text to the program, also one that reads as a
+             * number: it would stop the session at the trial */
+            yexp__err(c, pos, "%s: '%s': '$%s' is drawn by a rule, which gives text; for a number use \"vars\": {\"%s\": {\"choice\": [0.5, 2]}} (2.4)", elem, key, name, name);
+            break;
         }
         if (!r.rv->n_values) break;
         if (YEXP__W_IS_NUM(want) && !all_num) yexp__type_err(c, pos, elem, key, name, "text", want);
@@ -7035,8 +7045,8 @@ static void yexp__check_outcome(yexp__ctx* c, const yexp__scope* s, const yexp_v
     }
 }
 
-/* A gain's levels known at load (a table's column, a rule's values): one
- * not above 0 would stop the session at its trial. */
+/* A gain's levels known at load (a table's column): one out of range would
+ * stop the session at its trial. */
 static void yexp__check_gain_levels(yexp__ctx* c, const yexp__scope* s, const yexp_value* v, const char* elem) {
     int i;
     c->n_lv = 0;
@@ -7045,8 +7055,8 @@ static void yexp__check_gain_levels(yexp__ctx* c, const yexp__scope* s, const ye
     yexp__lv_unique(c);
     for (i = 0; i < c->n_lv; i++) {
         double x;
-        if (yjs_parse_double(c->lv[i], strlen(c->lv[i]), &x) != YJS_OK || x > 0) continue;
-        yexp__err(c, v->pos, "%s: 'gain': it takes the value %s in node '%s'; a gain is above 0 (3.7)", elem, c->lv[i], s->leaf ? s->leaf->path : "");
+        if (yjs_parse_double(c->lv[i], strlen(c->lv[i]), &x) != YJS_OK || (x > 0 && x <= YEXP_MAX_GAIN)) continue;
+        yexp__err(c, v->pos, "%s: 'gain': it takes the value %s in node '%s'; a gain is above 0, at most 1e12 (3.7)", elem, c->lv[i], s->leaf ? s->leaf->path : "");
         return;
     }
 }
@@ -7064,6 +7074,7 @@ static void yexp__check_control_vars(yexp__ctx* c, yexp__scope* s, const yexp_co
             want = ty == YEXP__T_DUR ? YEXP__W_NONNEG : ty == YEXP__T_NUM ? YEXP__W_NUM : (ty == YEXP__T_POINT || ty == YEXP__T_CENTER) ? YEXP__W_POINT : YEXP__W_ANY;
             /* the literal's rule, also through a variable (3.16: above 0) */
             if (yexp__key_above0(x->props[k].key)) want = YEXP__W_POS;
+            if (yexp__streq(x->props[k].key, "gain")) want = YEXP__W_GAIN;
         }
         if (v->kind == YEXP_V_SIGNAL && !v->by) continue;
         {

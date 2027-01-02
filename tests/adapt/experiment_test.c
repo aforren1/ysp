@@ -1073,6 +1073,12 @@ static int flag_level(void* ctx, const char* table, int col, int l, char* b, siz
     return 1;
 }
 
+/* One level, a gain past the limit. */
+static int big_level(void* ctx, const char* table, int col, int l, char* b, size_t cap) {
+    (void)ctx; (void)table; (void)col;
+    return l ? -1 : snprintf(b, cap, "2000000000000");
+}
+
 /* The ID, and that the canonical bytes give back the same form and ID. */
 static void id_roundtrip(const char* doc, uint8_t id[32]) {
     static yexp_report r, r2;
@@ -1516,8 +1522,15 @@ static void run_v2(void) {
         CHECK(load_rc(GT_DOC("{\"by\":\"$f\",\"map\":{\"0\":2,\"1\":3}}", ",\"timeline_variables\":\"t.pstb\""), &h, &r) == YEXP_OK, "a lookup by that column");
         CHECK(load_rc(GT_DOC("{\"by\":\"$q\",\"map\":{\"a\":2,\"b\":\"$f\"}}", ",\"timeline_variables\":\"t.pstb\",\"vars\":{\"q\":{\"choice\":[\"a\",\"b\"]}}"), &h, &r) == YEXP_ERR_REFUSED &&
               strstr(r.diags[0].msg, "'gain': it takes the value 0"), "a lookup with an entry from that column");
-        CHECK(load_rc(GT_DOC("\"$g\"", ",\"rules\":[\"var g choice 1 -2\"]"), NULL, &r) == YEXP_ERR_REFUSED && strstr(r.diags[0].msg, "'gain': it takes the value -2"), "a rule's choice of gains with one below 0");
-        CHECK(load_rc(GT_DOC("\"$g\"", ",\"rules\":[\"var g choice 1 2\"]"), NULL, &r) == YEXP_OK, "a rule's choice of gains");
+        h.level = big_level;
+        CHECK(load_rc(GT_DOC("\"$f\"", ",\"timeline_variables\":\"t.pstb\""), &h, &r) == YEXP_ERR_REFUSED && r.n_errors == 1 &&
+              strstr(r.diags[0].msg, "'gain': it takes the value 2000000000000 in node 'm'"), "a column of gains that holds 2e12");
+        /* a rule's draw is text to the player, and the session would stop
+         * at the first trial */
+        CHECK(load_rc(GT_DOC("\"$g\"", ",\"rules\":[\"var g choice 0.5 2\"]"), NULL, &r) == YEXP_ERR_REFUSED && r.n_errors == 1 &&
+              strstr(r.diags[0].msg, "'gain': '$g' is drawn by a rule, which gives text; for a number use \"vars\": {\"g\": {\"choice\": [0.5, 2]}}"), "a rule's choice of gains");
+        CHECK(load_rc(GT_DOC("\"$g\"", ",\"vars\":{\"g\":{\"choice\":[0.5,2]}}"), NULL, &r) == YEXP_OK, "a choice of gains in vars");
+        CHECK(load_rc(GT_DOC("{\"by\":\"$g\",\"map\":{\"0.5\":0.5,\"2\":2}}", ",\"rules\":[\"var g choice 0.5 2\"]"), NULL, &r) == YEXP_OK, "a lookup by a rule's choice");
         CHECK(load_rc(GT_DOC("\"$participant\"", ""), NULL, &r) == YEXP_OK, "a session field: its value is the run's");
     }
     /* several errors in one pass: three refused names in one template */

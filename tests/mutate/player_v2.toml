@@ -2514,8 +2514,8 @@ name = "a run-time gain of 0 runs"
 test = "player"
 env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "D42: a session field's 0 (t_v2_gain_refused)."
-find = '''if (!(gain > 0)) {'''
-replace = '''if (!(gain >= 0)) {'''
+find = '''if (!(gain > 0 && gain <= YEXP_MAX_GAIN)) {'''
+replace = '''if (!(gain >= 0 && gain <= YEXP_MAX_GAIN)) {'''
 
 [[mutant]]
 id = "gain-11"
@@ -2523,8 +2523,8 @@ name = "a product that rounds to 0 is the identity"
 test = "player"
 env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "The affine reads four zeros as no matrix (t_v2_gain_refused)."
-find = '''if (!(scale > 0 && scale <= 1e12)) {'''
-replace = '''if (!(scale <= 1e12)) {'''
+find = '''if (!(scale > 0 && scale <= YEXP_MAX_GAIN)) {'''
+replace = '''if (!(scale <= YEXP_MAX_GAIN)) {'''
 
 [[mutant]]
 id = "gain-12"
@@ -2532,7 +2532,7 @@ name = "a gain past the affine's range has no named error"
 test = "player"
 env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "t_v2_gain_refused."
-find = '''if (!(scale > 0 && scale <= 1e12)) {'''
+find = '''if (!(scale > 0 && scale <= YEXP_MAX_GAIN)) {'''
 replace = '''if (!(scale > 0)) {'''
 
 [[mutant]]
@@ -2589,3 +2589,30 @@ env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "Twelve cursors, each with its gain (t_v2_gain_one)."
 find = '''for (i = 0; i < v->n_xform; i++) {'''
 replace = '''for (i = 0; i < v->n_xform && i < 8; i++) {'''
+
+[[mutant]]
+id = "gain-19"
+name = "a run-time gain past the limit"
+test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
+why = "D42: a session field's 2e12 (t_v2_gain_refused)."
+find = '''if (!(gain > 0 && gain <= YEXP_MAX_GAIN)) {'''
+replace = '''if (!(gain > 0)) {'''
+
+[[mutant]]
+id = "val-01"
+name = "a control's failed value without its name"
+test = "player"
+env = { YPL_ONLY = "t_v2_value_named" }
+why = "docs/experiment_format.md 3.7 (t_v2_value_named)."
+find = '''        if (v2_item(p, q->v, q->elem, &x, q->how) < 0) return v2_value_failed(p, v, q->v);'''
+replace = '''        if (v2_item(p, q->v, q->elem, &x, q->how) < 0) return -1;'''
+
+[[mutant]]
+id = "val-02"
+name = "a point's element not found"
+test = "player"
+env = { YPL_ONLY = "t_v2_value_named" }
+why = "t_v2_value_named, the center."
+find = '''(val == &w->items[0] || val == &w->items[1])'''
+replace = '''(val == &w->items[0])'''

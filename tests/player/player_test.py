@@ -128,7 +128,7 @@ class Run:
             self.err = out
             return
         cmd = [ctx.player, self.pack, "--out", self.data, "--sim", "--seed", "99", "--field", "participant=3"] + (args or [])
-        if ctx.hz is not None:
+        if ctx.hz is not None and "--sim-hz" not in cmd:   # a case's own rate wins
             cmd += ["--sim-hz", ctx.hz]
         self.rc, self.err = self._run("player", cmd)
         if definition.get("version") == 2:
@@ -1330,6 +1330,12 @@ def rate(ctx):
     return float(ctx.hz) if getattr(ctx, "hz", None) is not None else 60.0
 
 
+def at_500(ctx):
+    """The option that runs a 60 Hz suite's case at 500 Hz (what it checks
+    shows only there); none at another rate."""
+    return ["--sim-hz", "500"] if rate(ctx) == 60 else []
+
+
 def fr(ctx, sec):
     """The frame whose onset is sec seconds after the first's, at this rate
     (sec a whole number of frames at 60 Hz and at the rates tested)."""
@@ -1975,9 +1981,9 @@ def t_v2_gain_refused(ctx):
     r = one("px_norig", "px", "display_px", 2)
     check(r.rc == 0 and len(r.trials) == 3, "a gain on a px hand needs no view: exit %d %s" % (r.rc, r.err[-300:]))
     f = {"session": {"fields": {"participant": {"type": "integer", "required": True}, "g": {"type": "integer", "required": True}}}}
-    for g, n in ((0, 0), (-2, 0), (2, 3)):
+    for g, n in ((0, 0), (-2, 0), (2 * 10 ** 12, 0), (2, 3)):
         r = one("field%d" % g, "px", "display_px", "$g", ["--field", "g=%d" % g], extra=f)
-        check(len(r.trials) == n and (r.rc == 0 if n else r.rc != 0 and "control 'cur': 'gain' is %d in this trial; a gain is above 0" % g in r.err),
+        check(len(r.trials) == n and (r.rc == 0 if n else r.rc != 0 and "control 'cur': 'gain' is %d in this trial; a gain is above 0, at most 1e12" % g in r.err.replace("2e+12", "2000000000000")),
               "a session field's gain %d: exit %d, %d rows %s" % (g, r.rc, len(r.trials), r.err[-300:]))
     # the trials before the one it stops are kept
     r = one("rep", "px", "display_px", {"by": "$rep", "map": {"0": 1, "1": 1, "2": "$trial_index"}})
@@ -1997,6 +2003,26 @@ def t_v2_gain_refused(ctx):
         json.dump(prof, q)
     r = one("small", "deg", "workspace_cm", 5e-324, ["--rig", far])
     check(r.rc != 0 and not r.trials and "display units per role unit is out of range" in r.err, "a product that rounds to 0: exit %d %s" % (r.rc, r.err[-300:]))
+
+
+def t_v2_value_named(ctx):
+    """A number that is text at run time: a variable that a rule draws loads
+    (a lookup may never reach it) and stops the session at the trial, with
+    the control and the key in the message."""
+    roles = {"hand": {"type": "position2d", "units": "display_px"}}
+    for key, want, ctl in (("radius", "control 'c': 'radius'", {"control": "region", "of": "hand", "radius": "$g"}),
+                           ("speed_below", "control 'c': 'speed_below'", {"control": "region", "of": "hand", "radius": 5, "speed_below": "$g"}),
+                           ("center", "control 'c': 'center'", {"control": "region", "of": "hand", "radius": 5, "center": [1, "$g"]}),
+                           ("scale", "control 'c': 'scale'", {"control": "distance", "of": "hand", "scale": {"by": "$q", "map": {"a": 1, "b": "$g"}}}),
+                           ("about", "control 'c': 'about'", {"control": "cursor", "role": "hand", "about": ["$g", 0]}),
+                           ("transform", "control 'c': 'transform'", {"control": "cursor", "role": "hand", "transform": {"rotation_deg": "$g"}})):
+        t = {"controls": {"a": {"control": "region", "of": "hand", "radius": 5}, "c": ctl}, "states": [{"name": "go", "steps": [{"on": "s"}], "exits": [{"after_s": 0.1, "to": "end"}]}]}
+        for q in ("a", "b"):
+            r = Run(ctx, "v2_value_named", v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["var g choice 0.5 2"], "vars": {"q": q}}], roles=roles))
+            if key == "scale" and q == "a":
+                check(r.rc == 0 and len(r.trials) == 1, "a rule's draw that no trial reads: exit %d %s" % (r.rc, r.err[-300:]))
+            else:
+                check(r.rc != 0 and "template 't': %s: the text '" % want in r.err and "where a number goes" in r.err, "a rule's draw in %s: exit %d %s" % (key, r.rc, r.err[-300:]))
 
 
 def t_v2_gain_doc(ctx):
@@ -3384,7 +3410,7 @@ def t_v2_state_sounds(ctx):
     # the landing's residual all the same
     for off_ms in (0.2, 0.9, 1.5):
         r, rows, _ = one("from_early_%g" % off_ms, {"states": [{"name": "a", "steps": [{"on": "s"}, {"wait_s": 0.2 + off_ms / 1000}, {"on": "beep"}, {"wait_s": 2}]}],
-                                                    "response": dict(resp, **{"from": "beep"})}, args=["--rt", "0.3"] + ([] if ctx.hz else ["--sim-hz", "500"]), extra=key)
+                                                    "response": dict(resp, **{"from": "beep"})}, args=["--rt", "0.3"] + at_500(ctx), extra=key)
         check([x["landing_residual_s"] for x in r.trials] == ["0.000000000"] and near(float(r.trials[0]["rt_s"]), 0.3), "sounds from_early %g ms: %s" % (off_ms, [(x["landing_residual_s"], x["rt_s"]) for x in r.trials]))
     # `from` queued ahead by a state that ended, then shown by the next
     r, rows, _ = one("from_replaced", {"states": [a(0.2, steps=ahead), {"name": "b", "steps": [{"on": "beep"}, {"wait_s": 2}]}], "response": dict(resp, **{"from": "beep"})}, args=["--rt", "0.3"], extra=key)
@@ -3421,14 +3447,14 @@ def t_v2_state_sounds(ctx):
     # (at 500 Hz: at 60 Hz a cancel always comes before the sound's time)
     for d_ms in (0, 1, 3, 6, 15):
         r, rows, _ = one("just_after_%d" % d_ms, {"states": [a(0.2, steps=[{"wait_s": 0.2 + d_ms / 1000}, {"on": "beep"}]), {"name": "b", "exits": end}]},
-                         args=[] if ctx.hz else ["--sim-hz", "500"])
+                         args=at_500(ctx))
         check(rows == [], "sounds just_after %d ms: %s" % (d_ms, rows))
     # a stagger's sound after its state's steps have ended plays on time, also
     # when the state that runs then ends by a timed exit just before it
     late_on = [{"on": ["s", "beep"], "stagger_s": 0.23}, {"wait_s": 0.1}]
     for nm, more in (("stagger", [{"name": "b", "exits": end}]), ("stagger_exit", [{"name": "b", "exits": [{"after_s": 0.1298, "to": "c"}]}, {"name": "c", "exits": end}])):
         # at 500 Hz too, where one seen only after that exit starts late
-        r, rows, _ = one(nm, {"states": [{"name": "a", "steps": late_on}] + more}, args=[] if ctx.hz or nm == "stagger" else ["--sim-hz", "500"])
+        r, rows, _ = one(nm, {"states": [{"name": "a", "steps": late_on}] + more}, args=[] if nm == "stagger" else at_500(ctx))
         check(len(rows) == 1 and near(rows[0][1], 0.23) and abs(rows[0][2]) < 1e-4 and not rows[0][3] & 2, "sounds %s: on time: %s" % (nm, rows))
     r, rows, _ = one("stagger_own", {"states": [{"name": "a", "steps": late_on, "exits": [{"after_s": 0.2, "to": "b"}]}, {"name": "b", "exits": end}]})
     check(rows == [], "sounds stagger_own: its state's exit takes it: %s" % rows)
@@ -3436,8 +3462,8 @@ def t_v2_state_sounds(ctx):
     # later, so the step at 0.22 s lands, and its sound was queued for it
     r, rows, _ = one("late_exit", {"controls": hits, "states": [{"name": "a", "steps": [{"on": "s"}, {"wait_s": 0.22}, {"on": "beep"}],
                                                                 "exits": [{"on": "far", "to": "end"}, {"after_s": 0.2, "to": "b"}]}, {"name": "b", "exits": end}]},
-                     args=["--sim-gain", "hand=1", "--samples", still, "--test-sample-late", "hand=0.03"] + ([] if ctx.hz else ["--sim-hz", "500"]), roles=hand)
-    check(rate(ctx) == 60 and ctx.hz or len(rows) == 1 and near(rows[0][1], 0.22) and abs(rows[0][2]) < 1e-4 and not rows[0][3] & 2, "sounds late_exit: on time: %s" % rows)
+                     args=["--sim-gain", "hand=1", "--samples", still, "--test-sample-late", "hand=0.03"] + at_500(ctx), roles=hand)
+    check(len(rows) == 1 and near(rows[0][1], 0.22) and abs(rows[0][2]) < 1e-4 and not rows[0][3] & 2, "sounds late_exit: on time: %s" % rows)
     # two onsets at one time are one sound
     for nm, tm, ver in (("same_v1", {"events": [{"on": "beep"}, {"on": "beep"}, {"wait_s": 0.3}]}, 1),
                         ("same_v2", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}], "exits": [{"to": "c"}]}, {"name": "c", "steps": [{"on": "beep"}], "exits": end}]}, 2)):
@@ -4738,7 +4764,7 @@ def t_v2_hits_one_report(ctx):
     # the lead rule shows c before its entry time, and a movement comes
     # between the two: the response and the hit of a region that the hand is
     # in are both at the entry time, and the list decides
-    entry, m = (0.1031, 0.1018) if ctx.hz is None else (0.1128, 0.1123)
+    entry, m = (0.1031, 0.1018) if rate(ctx) == 60 else (0.1128, 0.1123)
     for ex, to in (([{"on": "near", "to": "z"}, {"on": "response", "to": "y"}], "z"), ([{"on": "response", "to": "y"}, {"on": "near", "to": "z"}], "y")):
         v2_move_run(ctx, "one report, an early entry", {"near": reg(30), "go": go}, [{"name": "a", "steps": on, "exits": [{"after_s": entry, "to": "c"}]}, {"name": "c", "steps": [], "exits": ex}] + tail, resp,
                     [(0, "hand", 0), (0, "other", 0), (0.05, "other", 60), (m, "hand", 40)], 0, ([("a", entry), ("c", entry), (to, None)], m, "responded"), roles=roles)
@@ -4781,7 +4807,7 @@ def t_v2_move_from_left(ctx):
 
 def v2_started(ctx, entry, late):
     """When a state that a timed exit at `entry` starts has started: the lead rule's frame, if that is earlier. With late input the exit waits for it."""
-    period = 1 / float(ctx.hz or 60)
+    period = 1 / rate(ctx)
     k = int(entry / period + 1e-6)
     return k * period if not late and entry - k * period <= period / 2 else entry
 
@@ -4795,7 +4821,7 @@ def t_v2_response_state(ctx):
     # started
     hear = [{"on": "response", "to": "d"}]
     d = {"name": "d", "steps": [{"wait_s": 0.02}]}
-    lead = 0.006 if ctx.hz is None else 0.0015
+    lead = 0.006 if rate(ctx) == 60 else 0.0015
     roles = {k: {"type": "position2d", "units": "display_px"} for k in ("hand", "other")}
     smp = os.path.join(ctx.out, "v2_response_state.csv")
     for at in (0.1061, 0.1149):
@@ -4804,7 +4830,7 @@ def t_v2_response_state(ctx):
                                  ("deaf", {"steps": [{"on": "t"}]}, {"steps": [{"on": "s"}], "exits": hear + [{"after_s": 0.1, "to": "n"}]}, False)):
             for late, early in ((0, 0), (4, 0), (0, lead)):
                 start = v2_started(ctx, at, late)
-                shown = round(at * float(ctx.hz or 60)) / float(ctx.hz or 60)   # the target, on time
+                shown = round(at * rate(ctx)) / rate(ctx)   # the target, on time
                 for who in ("key", "move"):
                     for k in range(-9, 10):
                         # from the target's onset: a press before it is early
@@ -4861,7 +4887,7 @@ def t_v2_move_before_state(ctx):
                             [x for x in rows if x[1] == "other" or x[0] == 0], late, ([("a", entry), ("b", end), (to, None)], None, "timeout"), roles=("hand", "other"))
                 v2_move_run(ctx, "move before state, until", {"go": go, "h": h}, [{"name": "b", "steps": on + [{"until": "h"}, {"wait_s": 0.3}], "exits": hear[:1] + [{"after_s": 0.3, "to": "n"}]}] + tail, resp, rows, late,
                             ([("b", move), ("r", None)], move, "responded"), roles=("hand", "other"))
-    if ctx.hz is None:
+    if rate(ctx) == 60:
         # the onset's record comes after the until was taken: the movement
         # from the part before it still counts
         v2_move_run(ctx, "move before state, a late record", {"go": go, "h": h}, [{"name": "b", "steps": on + [{"until": "h"}, {"wait_s": 0.3}], "exits": hear[:1] + [{"after_s": 0.3, "to": "n"}]}] + tail, resp,
@@ -4878,7 +4904,7 @@ def t_v2_move_record_lost(ctx):
     far = dict(reg, radius=80)
     for late in (0, 4, 10):
         for gap in (0.001, 0.02, 0.04):
-            for delay in (-1, 6, 8) if ctx.hz is None else (-1,):
+            for delay in (-1, 6, 8) if rate(ctx) == 60 else (-1,):
                 v2_move_run(ctx, "move record lost, %d" % delay, {"go": go, "reg": reg, "far": far}, [b] + tail, {"choices": [{"signal": "go"}], "from": "t", "max_responses": 1, "duration_s": 0.5},
                             [(0, "hand", 0), (0.0031, "hand", 30), (round(0.0031 + gap, 6), "hand", 60)], late, ([("b", 0.0031 + gap), ("g", None)], 0.0031, None), args=["--test-onset-delay", str(delay)])
 
@@ -5504,7 +5530,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_value_named, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
