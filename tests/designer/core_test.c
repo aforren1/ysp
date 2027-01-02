@@ -269,6 +269,12 @@ static void test_open_save(void) {
 
     /* the description as the path; a version 1 file migrated */
     if (project_copy("rdk", rdk_files, dir, sizeof dir)) { CHECK(0, "copy rdk"); return; }
+    path2(p2, sizeof p2, dir, "experiment.json");
+    disk = read_all(p2, &n);
+    t = disk ? replaced(disk, "\"version\": 2", "\"version\": 1", &m) : NULL;
+    CHECK(t && dsg_write_file(p2, t, m, err, sizeof err) == 0, "a version 1 copy of rdk");
+    free(t);
+    free(disk);
     path2(p2, sizeof p2, dir, "pack.json");
     CHECK(dsg_project_open(&p, p2, err, sizeof err) == 0 && strcmp(p.folder, dir) == 0, "open by its description: %s", err);
     CHECK(p.version == 1 && p.migrated && strstr(p.text, "\"version\": 2") && !strstr(p.saved, "\"version\": 2"),
@@ -308,8 +314,8 @@ static void test_view(void) {
     CHECK(dsg_view_read(dir, &w, err, sizeof err) == 0 && w.caret_line == 12 && w.caret_column == 7 && w.scroll_y == 340.5f &&
           w.imgui_ini_len == v.imgui_ini_len && memcmp(w.imgui_ini, ini, v.imgui_ini_len) == 0, "it reads back");
     dsg_view_free(&w);
-    CHECK(dsg_project_open(&p, dir, err, sizeof err) == 0 && p.view.caret_line == 12 && p.note[0] != 0,
-          "open reads it (note: '%s')", p.note);
+    CHECK(dsg_project_open(&p, dir, err, sizeof err) == 0 && p.view.caret_line == 12 && p.note[0] == 0,
+          "open reads it, with nothing to note ('%s')", p.note);
     {
         /* the definition is not touched by the view (format D13) */
         char* disk;

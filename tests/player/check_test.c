@@ -520,9 +520,30 @@ static void case_run_only(void) {
         }
         strcat(more, "\"dots\": {");
         e = def ? edit(def, "\"dots\": {", more, NULL) : NULL;
-        CHECK(e && run_check(pkk, e, &r) == PL_CHECK_REFUSED && strstr(r.message, "yds_stream: 16 streams already (YDS_MAX_STREAMS)"),
+        CHECK(e && run_check(pkk, e, &r) == PL_CHECK_REFUSED && strstr(r.message, "17 streams (trace names and rdk stimuli); the data set holds 16"),
               "17 rdk streams: status %d: %s", r.status, r.message ? r.message : "");
         printf("  17 rdk streams (%d): %s\n", r.status, r.message ? r.message : "");
+        if (e) pl_close(&P);
+        free(e);
+        /* 15 rdk and an eye tracker's two: the first count leaves the
+         * tracker's out, so the data set's own limit refuses it */
+        memset(&r, 0, sizeof r);
+        more[0] = 0;
+        for (j = 0; j < YDS_MAX_STREAMS - 2; j++) {
+            char one[128];
+            snprintf(one, sizeof one, "\"r%02d\": { \"kind\": \"rdk\", \"w\": 100, \"count\": 20, \"speed\": 200, \"dot_size\": 4 },\n    ", j);
+            strcat(more, one);
+        }
+        strcat(more, "\"dots\": {");
+        e = def ? edit(def, "\"dots\": {", more, NULL) : NULL;
+        if (e) {
+            char* e2 = edit(e, "\"devices\": {", "\"devices\": { \"eye\": { \"direction\": \"in\", \"family\": [\"eyelink\"], \"required\": true },", NULL);
+            free(e);
+            e = e2;
+        }
+        CHECK(e && run_check(pkk, e, &r) == PL_CHECK_REFUSED && strstr(r.message, "yds_stream: 16 streams already (YDS_MAX_STREAMS)"),
+              "15 rdk streams and an eye tracker: status %d: %s", r.status, r.message ? r.message : "");
+        printf("  15 rdk streams and an eye tracker (%d): %s\n", r.status, r.message ? r.message : "");
         if (e) pl_close(&P);
         free(e);
         free(def);

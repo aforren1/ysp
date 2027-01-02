@@ -1,5 +1,5 @@
 {
-  "format": "ysp-experiment", "version": 1, "name": "rdk_direction",
+  "format": "ysp-experiment", "version": 2, "name": "rdk_direction",
   "devices": { "resp": { "direction": "in", "family": ["keyboard"], "required": true } },
   "stimuli": {
     "fix": { "kind": "shape", "shape": "cross", "w": 16, "h": 16, "shape_p0": 3,

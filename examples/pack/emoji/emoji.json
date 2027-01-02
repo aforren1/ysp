@@ -1,5 +1,5 @@
 {
-  "format": "ysp-experiment", "version": 1, "name": "emoji",
+  "format": "ysp-experiment", "version": 2, "name": "emoji",
   "display": { "background": [0.5, 0.5, 0.5] },
   "devices": { "resp": { "direction": "in", "family": ["keyboard"], "required": true } },
   "stimuli": {
