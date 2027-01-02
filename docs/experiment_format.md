@@ -1281,7 +1281,14 @@ Needed by the acceptance tasks: item 5 only.
      recenter's frame. In a column, `"from": STATE` is the state's entry
      frame's onset (3.9), the frame of the recenter.
   8. In a second visit, a response that the first visit's window gave stays.
-  9. A report stamped at the recenter's time or before it is before it, also
+  9. A state that starts right after a `recenter` of another state, for
+     example the last step of the state before it or the step of an instant
+     state, arms as if the `recenter` were its own first step: its controls,
+     and the window of a movement `from` it. So a hand that the recenter takes
+     out of a region gives no hit there. A `recenter` whose time is at or
+     after the exit that led to the state did not run (3.11 rule 8), and
+     delays nothing.
+  10. A report stamped at the recenter's time or before it is before it, also
      when it comes late.
 
 ## Part 2: Reference
@@ -2543,7 +2550,7 @@ Steps that version 2 adds or changes (2.5 holds for the rest):
 | `{"until": C, "timeout_s": t}` | 3.11 rule 9 (D16) |
 | `{"set": S, "props": {P: FORM}}` | 3.10: `YTL_SET_VALUE` on P's selector channels |
 | `{"at_s": t}` in a state | from the state's entry time (3.11 rule 6) |
-| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`. A state whose first step it is arms the controls that its exits name at the later of that call's time and the state's entry time, and takes no exit on them before (the lead rule can land the call up to half a frame before the entry: 3.11 rule 2). A movement `from` that state opens its window at the same time (D44). An `until` after a `recenter` arms in the same way, at the later of the call and the end of the steps before it. Not in `after`. Its jump and a movement: 3.7. `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
+| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`. A state whose first step it is arms the controls that its exits name at the later of that call's time and the state's entry time, and takes no exit on them before (the lead rule can land the call up to half a frame before the entry: 3.11 rule 2). A movement `from` that state opens its window at the same time (D44). A state that starts after a `recenter` of an earlier state, and an `until` after one, arm in the same way: at the later of the call and their own start. Not in `after`. Its jump and a movement: 3.7. `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
 | `{"flag": F, "value": B}` | the player sets F when the step lands; `$F` reads it when a later state's table is built |
 | `{"mark": NAME}` | as 2.5; NAME is a label (D41) |
 

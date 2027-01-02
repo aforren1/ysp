@@ -1552,10 +1552,13 @@ at rest ends before that hit is then out, and in its place.
     when the recenter lands, at the later of `T` and the state's entry time
     (`pl_v2_on_mark()`): the lead rule lands it up to half a frame before the
     entry. Until then `v2_hits()` takes no exit on a control: a hit in
-    between is of the last state's arm. An `until` after a recenter is the
-    same. With late input its wait starts on a later frame than the recenter,
-    whose onset can be after the wait's time: the arm is then at that onset
-    (`v2_enter()`). An arm later than `T` is ahead of the input, and sig.h puts the
+    between is of the last state's arm. An `until` after a recenter, and a
+    state that starts after a recenter of an earlier one, are the same
+    (`v2_rc_before()`), whatever exit or steps' end led to them. With late
+    input they start on a later frame than the recenter, whose onset can be
+    after their time: the arm is then at that onset. A recenter that had
+    landed when an exit at or before its step's time was found delays no arm:
+    on time the exit takes the step out (F38). An arm later than `T` is ahead of the input, and sig.h puts the
     calls before an arm in its group, which waits. So the player settles the
     graph at `T` between the recenter and that arm, and the recenter stays at
     `T`.
@@ -1843,8 +1846,8 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   default, and waits.
 - Two hands late by different times, and an exit on a response of either: the
   state can end at the later movement. `--sim`, 60 Hz, the poll at the onset,
-  a movement of one hand at 0.020 s, 20 ms late, and of the other at 0.030 s,
-  on time or 4 ms late: `rt_s` is 0.020 and the state's end 0.030 s. With
+  a movement of one hand at 0.020 s, 20 or 33 ms late, and of the other at
+  0.030 s, on time or 4 ms late: `rt_s` is 0.020 and the state's end 0.030 s. With
   equal lateness, or the first hand the less late, it ends at 0.020 s. The
   row's response is right in each.
 - The lead rule lands a state's first `recenter` up to half a frame before the
@@ -1875,9 +1878,20 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   `stay_s` 0.1 and a recenter to 80 px outside after 0.05 s, with no report:
   a hit at 0.1 s; with a report each ms: none. In the same way a hand at rest
   that a recenter moves into a region that is armed already gives no hit
-  until it reports: a state whose last step is the recenter, and the region
-  in the next state's exits. With the recenter first in the next state it
-  does.
+  until it reports: a state with the recenter after a `wait_s`, and the
+  region in its own exits. In the next state's exits, or after an `until`,
+  it does.
+- With late input, a recenter that an exit at or before its step's time
+  should have stopped has landed by then, and the hand stays there. The next
+  state's controls arm at the exit, where the hand was, but for an exit at
+  the recenter's own time on a frame's onset: that arm finds the recentered
+  place. `--sim`, 500 Hz, `{"after_s": 0.05}` and a recenter after
+  `{"wait_s": 0.05}`.
+- On time, an exit on the response can end a state late when the state has an
+  `until`: the steps before the `until` end by the lead rule, and the exit is
+  not before that end (F39, docs/experiment.md). `--sim`, 60 Hz, `[{"on": "s"},
+  {"wait_s": 0.0566}, {"until": "u"}]` and a movement at 0.0531 s: `rt_s` is
+  0.0531, and the state ends at 0.0566 s. At 4 ms late it ends at 0.0531 s.
 - A frame that takes much longer than a period can fill the window's logs or
   leave the window, and the session stops on the guard. `--sim` with frames
   left out in a test build, two raw mice 4 ms late: at 8 kHz, 70 ms runs and
@@ -2163,6 +2177,7 @@ open.
 | A movement with no `origin` after a recenter: from the last place before the window opened; or from the recentered place (format D44) | The Linux desktop, `--sim`, 2027-01-02. From the last place, a reach 200 ms after the recenter: reaction times of 0.205, 0.0034, 0.0068 and 0.0001 s. From the recentered place: the samples' times in every session of [Recenters and movements](#recenters-and-movements) with a late role (7,200) | From the recentered place |
 | How the collector gets the place: an event of sig.h's emit at the recenter; or the value of `of` at the recenter's time, from its ring | Not measured. An event changes ysp/sig.h's output for every caller and its reference; the ring is there, and a late report corrects it | The value |
 | The arms of a state that starts with a recenter: at the recenter's frame; or at the later of it and the entry | The Linux desktop, `--sim`, 2027-01-02. At the frame: 44 of 1,800 generated sessions on time stop on the guard, and a region that the hand is in at the entry gives no hit. At the later: 0, and its hit is at the entry | At the later |
+| The arms of a state that starts after another state's recenter: at its entry; or at the later of it and the recenter's landing | The Linux desktop, `--sim`, 2027-01-02. At the entry: a hit for a hand that the recenter took out of the region in 4 to 8 of 14 waits ([Recenters and movements](#recenters-and-movements)). At the later: 0. 8 of 4,000 generated sessions change, each from a wrong to a right result | At the later |
 | With a late role and a movement from a region: a poll's hits, then its events, then the timed exits due; or the timed exits by time with them | The Linux desktop, `--sim`, 60 Hz, 2027-01-02. `{"after_s": 0.047}`, then a state with an exit on a region that the hand is in, a hand at 2 px/ms, `onset` 10 and a `duration_s`. The exits last: the response at 0.0543 s at 4 and 10 ms late and 0.0673 s at 20 ms late, against 0.0513 s on time. By time: 0.0513 s at each. Frame work: p50 within 0.1 us | By time, as for a movement from a state |
 
 ### Decisions: signal roles on a rig
@@ -2804,22 +2819,18 @@ with the recenter rules and on the build before them:
 
 | Late (hand, left), poll | 60 Hz | 120 Hz | 500 Hz | 60 Hz before | 120 Hz before | 500 Hz before |
 |---|---|---|---|---|---|---|
-| On time | 1 | 1 | 1 | 145 | 141 | 133 |
-| 4 and 4 ms | 0 | 0 | 0 | 137 | 130 | 123 |
-| 4 and 1 ms | 0 | 0 | 0 | 137 | 129 | 123 |
-| 33 and 4 ms | 0 | 0 | 0 | 126 | 133 | 127 |
-| 4 and 4 ms, poll 1.5 ms early | 0 | 0 | 0 | 135 | 126 | 126 |
-| On time, poll 1.5 ms early | 19 | 15 | 53 | 152 | 151 | 170 |
+| On time | 1 | 0 | 0 | 155 | 141 | 139 |
+| 4 and 4 ms | 0 | 0 | 0 | 149 | 135 | 135 |
+| 4 and 1 ms | 0 | 0 | 0 | 149 | 134 | 135 |
+| 33 and 4 ms | 0 | 0 | 0 | 143 | 146 | 142 |
+| 4 and 4 ms, poll 1.5 ms early | 0 | 0 | 0 | 147 | 135 | 139 |
+| On time, poll 1.5 ms early | 18 | 18 | 49 | 163 | 155 | 176 |
 
-Of the 2,444 sessions that differed on the build before, 1,927 have a wrong
-reaction time first; 44 of the first row stopped on the guard. The three of
-the first row: a hold that a hand at rest ends (1), and a recenter that the
-lead rule lands before the last state's exact end, where that state's region
-still sees the recentered hand (2). Of the last row's 87, 69 stop on the
-guard: a report between the poll and the onset takes a hit back. Of the other
-18, two are those of the first row, and 16 agree with the samples when the
-poll is at the onset; 13 of them have a movement from a region. They were not
-read one by one ([Late input: open](#late-input-open)).
+Of the 2,618 sessions that differed on the build before, 2,055 have a wrong
+reaction time first; 44 of the first row stopped on the guard. The one of the
+first row has a hold that a hand at rest ends. Of the last row's 85, 70 stop
+on the guard: a report between the poll and the onset takes a hit back. The
+other 15 were not read one by one ([Late input: open](#late-input-open)).
 
 A movement from a region that is hit as a timed exit starts its state, or a
 few ms after, with late input, needs a window that ends (`duration_s`,
@@ -2849,13 +2860,19 @@ with the rules:
 | Two a state | 1 kHz | 3.0 (18.4) | 2.9 (18.6) | 16.8 (32.8) | 16.9 (32.8) |
 | Two a state | 8 kHz | 12.4 (95.6) | 12.3 (97.6) | 382.6 (483.0) | 382.3 (482.9) |
 
-A movement from a state that starts with a recenter (D44): generated sessions
-of two to four states, such a state as the `from`, and the same comparison.
-0 of 3,500 differ from the samples: 500 each at 60 Hz on time, 4 and 4 ms and
-33 and 4 ms late, at 120 and 500 Hz on time, at 120 Hz 4 and 1 ms late, and
-at 500 Hz 4 and 4 ms late, both with the poll 1.5 ms early. With the window
-at the entry, 82 of 500 on time and 209 of 500 at 4 ms late differ at 60 Hz.
-4,172 sessions with no such movement give the same CSV files with either.
+A movement from a state that starts with a recenter (D44): the same runs, 600
+sessions a cell of two to four states with such a state as the `from`. 0 of
+9,000 differ in the first five rows at the three rates, and 44 of 1,800 in the
+last, 40 of them on the guard. 4,172 sessions with no such movement give the
+same CSV files with the window at the state's entry.
+
+A recenter before a state, `{"wait_s": w}` and then the recenter as a state's
+last step, and the region in the next state's exits: 14 waits from 0.0134 to
+0.5 s, 60 and 500 Hz, on time and 4 ms late. With the arms at the state's
+entry, a hand that the recenter takes out of the region gives a hit in 4 to 8
+of 14, and a hand at rest that it puts in gives none in as many; with an
+instant state between the two, in 8 on time and in all 14 late. With the arms
+at the recenter or later: 0 of 14 in each.
 
 ### Arms in the past and the settle
 
