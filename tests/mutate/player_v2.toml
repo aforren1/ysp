@@ -1038,8 +1038,8 @@ name = "the barrier's wait over the template's roles only"
 test = "player"
 env = { YPL_HZ = "500" }
 why = "C2: a barrier drops a report of any device, so the wait is over every signal role, fed by the template or not."
-find = '''    if (v2_horizon_all(p) < (S->real ? v->end_bar : v->g.t_cover) - 1) return 1;'''
-replace = '''    if (v2_horizon(p, v) < (S->real ? v->end_bar : v->g.t_cover) - 1) return 1;'''
+find = '''    if (v2_horizon_all(p) < v->end_bar - 1) return 1;'''
+replace = '''    if (v2_horizon(p, v) < v->end_bar - 1) return 1;'''
 
 [[mutant]]
 id = "v2-120"
@@ -1270,10 +1270,11 @@ replace = '''    int r, b = -1;
 
 [[mutant]]
 id = "v2-146"
-name = "the real run's flush waits for the newest input"
-test = "real"
-why = "With two mice moving, the horizon never reaches the newest input: the next trial waited until the hands stopped."
-find = '''    if (v2_horizon_all(p) < (S->real ? v->end_bar : v->g.t_cover) - 1) return 1;'''
+name = "the flush waits for the newest input"
+test = "player"
+env = { YPL_ONLY = "t_v2_two_hands_late" }
+why = "With two hands late by different times, the horizon never reaches the newest input: the next trial waits until the hands stop, or the logs run full (t_v2_two_hands_late)."
+find = '''    if (v2_horizon_all(p) < v->end_bar - 1) return 1;'''
 replace = '''    if (v2_horizon_all(p) < v->g.t_cover - 1) return 1;'''
 
 [[mutant]]
@@ -1315,7 +1316,7 @@ test = "player"
 expect = "survived"
 note = "No case reaches it. A trial reset does clear an experiment node's ring (a direct check: ysig_value_at() at an earlier time found nothing after ysig_reset_trial()), but t_v2_frame_rows_late's two-template check, with records held 4 frames and 10 ms late input, read a distance and a rotated cursor whose rows came out the same: their values come from rings the reset keeps, or are read before it. Kept as a guard."
 why = "A frame trace's row reads the graph's value at its onset when the flip record comes, after the trial's end; a reset clears the ring."
-find = '''        for (k = 0; k < S->n_fpend && !owed; k++) owed = S->fpend[k].tmpl / 64 == ti;'''
+find = '''        for (k = 0; k < S->n_fpend && !owed; k++) owed = !S->fpend[k].snap && S->fpend[k].tmpl / 64 == ti;'''
 replace = ''''''
 
 [[mutant]]
@@ -2616,3 +2617,21 @@ env = { YPL_ONLY = "t_v2_value_named" }
 why = "t_v2_value_named, the center."
 find = '''(val == &w->items[0] || val == &w->items[1])'''
 replace = '''(val == &w->items[0])'''
+
+[[mutant]]
+id = "hands-01"
+name = "the window's logs without the wait for the flush"
+test = "player"
+env = { YPL_ONLY = "t_v2_window_flush_wait" }
+why = "No frame takes a checkpoint after the trial's end: the logs also hold the input until the flush (t_v2_window_flush_wait, 60 Hz)."
+find = '''(V2_WINDOW_HZ * (span + (b > 0 ? b + 2 * per : 0)) + 999999999)'''
+replace = '''(V2_WINDOW_HZ * span + 999999999)'''
+
+[[mutant]]
+id = "hands-02"
+name = "a frame row that has its values holds its graph's reset back"
+test = "player"
+env = { YPL_ONLY = "t_v2_pen_late_record" }
+why = "The flush's barrier stays at the newest stamp, and a pen's late report before it is dropped (t_v2_pen_late_record)."
+find = '''owed = !S->fpend[k].snap && S->fpend[k].tmpl / 64 == ti;'''
+replace = '''owed = S->fpend[k].tmpl / 64 == ti;'''

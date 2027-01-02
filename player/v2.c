@@ -235,7 +235,8 @@ struct pl_v2 {
     yin_event* der; int n_der; /* a poll's derived events, held while its
                                 * hits are taken (v2_der_upto())            */
     int64_t idle_reset;        /* the last idle barrier (v2_idle_resets()); 0 none */
-    int64_t end_bar;           /* a real run: t_cover at the trial's end      */
+    int64_t end_bar;           /* t_cover at the trial's end: the flush waits
+                                * for the input to it                       */
     int64_t late_bound;        /* the latest time of an arm made at or
                                 * before the graph's input time (in sig.h's
                                 * reference order at its call)              */
@@ -1830,15 +1831,17 @@ static int64_t v2_catchup_ns(const pl_player* p) {
  * after the newest (s, whole frames) and drops the oldest when the next is
  * catchup_ns behind the newest, so the oldest is at most catchup_ns + 2 s
  * old, and at most 8 s with 8 images; one frame more for the calls up to
- * the next. A report writes at most one value to each ring in its role's
- * downstream set (sig.md, Footprint); a frame's calls at most one to each
- * ring. */
+ * the next. After the trial's end no frame takes a checkpoint, and the log
+ * also holds the input until the flush: the largest bound, and two frames
+ * for the poll that reaches it. A report writes at most one value to each
+ * ring in its role's downstream set (sig.md, Footprint); a frame's calls at
+ * most one to each ring. */
 static void v2_window_size(pl_player* p, const pl_v2* v, int* calls, int* writes) {
     int64_t per = p->caps.period_ns > 0 ? p->caps.period_ns : 16666667;
     int64_t ns = v2_catchup_ns(p), sp = (ns / 8 + per - 1) / per * per;
     int64_t span = (ns + 2 * sp < V2_WINDOW_CKS * sp ? ns + 2 * sp : V2_WINDOW_CKS * sp) + per;
-    int64_t frames = (span + per - 1) / per;
-    int64_t reps = (V2_WINDOW_HZ * span + 999999999) / 1000000000, c, w = 0, rings = 0;
+    int64_t frames = (span + per - 1) / per, b = p->v2s ? p->v2s->bnd_max : 0;
+    int64_t reps = (V2_WINDOW_HZ * (span + (b > 0 ? b + 2 * per : 0)) + 999999999) / 1000000000, c, w = 0, rings = 0;
     int r, i, roles = p->def->n_sigroles > 2 ? p->def->n_sigroles : 2;
     unsigned char* in_d = (unsigned char*)calloc((size_t)v->nn + 1, 1);
     for (i = 0; i < v->nn; i++) rings += v->nodes[i].history > 0;
@@ -1873,7 +1876,7 @@ static void v2_window_size(pl_player* p, const pl_v2* v, int* calls, int* writes
          * that far), at V2_WINDOW_HZ. With this size neither queue fills at
          * any bound, 0 too, so hits_lost and derived_lost stop the guard
          * at any bound */
-        int64_t q = 0, b = p->v2s ? p->v2s->bnd_max : 0;
+        int64_t q = 0;
         int64_t each = YSIG_QUEUE_CAP + 1 + (V2_WINDOW_HZ * (b + 2 * per) + 999999999) / 1000000000;
         for (i = 0; i < v->nn; i++) q += (v->nodes[i].op == YSIG_OP_DETECT || v->nodes[i].op == YSIG_OP_EMIT) ? each : 0;
         if (q > c) c = q;
@@ -4860,10 +4863,13 @@ static int v2_feed_part(pl_player* p, pl_v2* v, const yscr_frame* f, int n) {
  * reports a second, 2 and 3 ms late, in --sim as on real mice).
  * After the barrier a late count goes into its integrator (sig.h's
  * H1), exact: with no bounds a sum, and bounds only with one mouse a
- * role (device any with bounds is refused). Not a graph whose trial's flush waits (it reads
- * its signal columns and rows) or whose frame trace rows wait for their
- * records (they read its values at their onsets). Every bound 0: not called, so those
- * runs keep their bytes. */
+ * role (device any with bounds is refused). Not a graph whose trial's flush
+ * waits (it reads its signal columns and rows) or whose frame trace rows
+ * still read its values: until their record, or the next trial's start
+ * (snap). A row that only waits to be written must not hold the reset back:
+ * the flush's barrier then stays at the newest stamp, and a pen's late
+ * report before it is dropped (t_v2_pen_late_record). Every bound 0: not
+ * called, so those runs keep their bytes. */
 static void v2_idle_resets(pl_player* p, const pl_v2* active) {
     pl_v2_session* S = p->v2s;
     int64_t tb;
@@ -4877,7 +4883,7 @@ static void v2_idle_resets(pl_player* p, const pl_v2* active) {
         bool owed = false;
         if (!w || !w->has_graph || w == active || w == S->flush_pend || (p->tmpl && p->tmpl->v2 == w && p->in_trial)) continue;
         if (w->idle_reset != 0 && tb <= w->idle_reset) continue;
-        for (k = 0; k < S->n_fpend && !owed; k++) owed = S->fpend[k].tmpl / 64 == ti;
+        for (k = 0; k < S->n_fpend && !owed; k++) owed = !S->fpend[k].snap && S->fpend[k].tmpl / 64 == ti;
         if (owed) continue;
         ysig_reset_trial(&w->g, tb);
         w->idle_reset = tb;
@@ -6637,9 +6643,9 @@ static int v2_trial_rows_now(pl_player* p, pl_v2* v) {
  * report of any role stamped before it that arrives after it is dropped
  * (late_barrier), and the next trial reads the held value before it (the
  * model's harness, 60 Hz, 10 ms late, seed 102928). So the flush and the
- * trial's rows wait until the input is complete to the barrier
+ * trial's rows wait until the input is complete to the trial's end
  * (pl_v2_barrier_wait()); the next trial starts once they are done. Every
- * bound 0: G is the poll's time, never before the barrier. */
+ * bound 0: G is the poll's time, never before the end. */
 int pl_v2_trial_rows(pl_player* p);
 int pl_v2_trial_rows(pl_player* p) {
     pl_v2* v = p->tmpl ? p->tmpl->v2 : NULL;
@@ -6660,19 +6666,20 @@ int pl_v2_barrier_wait(pl_player* p) {
     pl_v2_session* S = p->v2s;
     pl_v2* v = S ? S->flush_pend : NULL;
     if (!v) return 0;
-    /* a real run: the barrier as it was at the trial's end. The graph
-     * still takes every sample, so its t_cover moves on; with two mice
-     * moving, the horizon (the older of their newest stamps) never reached
-     * the newest, and the flush waited until the hands stopped
-     * (real_test.py signals_examples, visuomotor: 14 s, in which the
-     * waiting graph's logs filled and a late report fell back). What the
-     * trial's rows read is complete once its own input is; a report after
-     * its end and before the flush's barrier that comes after the flush
-     * goes into its raw mouse's integrator (sig.h's H1), exact, and a real
-     * run has only those adapters. --sim keeps the newest (a pen's held
-     * value, the model's harness seed 102928) */
-    if (v2_horizon_all(p) < (S->real ? v->end_bar : v->g.t_cover) - 1) return 1;
+    /* the input time as it was at the trial's end, not as it is now: the
+     * graph still takes every sample, and with two hands that are late by
+     * different times the horizon (the later hand's) never reaches the
+     * newest stamp (the other's). The flush then waited until the hands
+     * stopped, with no frame to take a checkpoint, and the logs ran full
+     * (t_v2_two_hands_late). What the trial's rows read is complete once
+     * the input to its end is */
+    if (v2_horizon_all(p) < v->end_bar - 1) return 1;
     S->flush_pend = NULL;
+    /* the flush's barrier is the newest stamp, which one hand can have
+     * passed while the other has not. The next trial's reset, or this
+     * poll's v2_idle_resets(), brings it down to the horizon before the
+     * next report: a pen's between the two would be dropped, its held value
+     * stale */
     return v2_trial_rows_now(p, v) < 0 ? -1 : 0;
 }
 
