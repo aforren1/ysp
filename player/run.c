@@ -1160,6 +1160,17 @@ int pl_start_trial(pl_player* p, const yscr_frame* f) {
             YRT_ZONE_END(zv);
             if (rc2 < 0) return -1;
         }
+        if (pl_rule_of(p, p->tmpl)) {
+            /* a new window for the device's rule, and the trial its codes
+             * belong to from here on. The collector has just armed with no
+             * onset, so the rule is closed; pl_frame() gives it the bounds on
+             * the frame that plans `from`, before the light */
+            pl_role* ro = &p->roles[p->tmpl->role];
+            pl_rule_arm* a = &p->rule_arms[ro->rule_out][p->n_rule_arms[ro->rule_out]++ % PL_RULE_ARMS];
+            yrsp_rule_arm(ro->rule, p->tmpl->collector);
+            a->trial = p->global_trial - 1;
+            a->from = f->onset;
+        }
         if (p->tmpl->collector && !p->tmpl->def->response->signal_choices) {
             pl_participant_plan(p, p->global_trial - 1);
             if (p->failed) return -1;

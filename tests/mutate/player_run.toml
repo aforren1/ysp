@@ -1096,3 +1096,30 @@ test = "player"
 why = "The reading beside F34 (t_v2_from_free, early)."
 find = '''    if (!p->responding || pl_v2_lost_waits(p) || !(st'''
 replace = '''    if (!p->responding || !(st'''
+
+[[mutant]]
+id = "rr-32"
+name = "the rule's arm names the next trial"
+test = "player"
+env = { YPL_ONLY = "t_nested" }
+why = "The codes of a press go to the trial of their arm (mut_test.c case_rule)."
+find = '''a->trial = p->global_trial - 1;'''
+replace = '''a->trial = p->global_trial;'''
+
+[[mutant]]
+id = "rr-33"
+name = "the rule is not armed in version 2"
+test = "player"
+env = { YPL_ONLY = "t_nested" }
+why = "2.6: the rule gets a window each trial (mut_test.c case_rule)."
+find = '''yrsp_rule_arm(ro->rule, p->tmpl->collector);'''
+replace = ''''''
+
+[[mutant]]
+id = "rr-34"
+name = "the rule keeps the bounds of its arm"
+test = "player"
+env = { YPL_ONLY = "t_nested" }
+why = "The arm has no onset yet: the frame that plans `from` opens the window (mut_test.c case_rule)."
+find = '''yrsp_rule_window(p->roles[p->tmpl->role].rule, p->tmpl->collector);'''
+replace = ''''''
