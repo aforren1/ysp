@@ -6016,6 +6016,9 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
         if (s->point->kind == YEXP_V_ARRAY) {
             if (v2_item(p, &s->point->items[0], -1, &x, P_NUM) < 0 || v2_item(p, &s->point->items[1], -1, &y, P_NUM) < 0) return -1;
         } else if (v2_item(p, s->point, 0, &x, P_NUM) < 0 || v2_item(p, s->point, 1, &y, P_NUM) < 0) return -1;
+        /* a hit or a response can have ended the trial in this frame's input:
+         * then nothing has settled the graph at the onset yet */
+        if (v->has_graph && v->set_t < e->onset && v2_settle(v, e->onset) < 0) return -1;
         v2_recenter(p, v, s->target.index, x, y, e->onset);
         for (ti = 0; ti < S->n_t; ti++)
             if (S->t[ti] && e->onset < S->t[ti]->arm_min) S->t[ti]->arm_min = e->onset;   /* a state call placed */

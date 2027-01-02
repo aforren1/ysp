@@ -5862,6 +5862,25 @@ def t_v2_recenter_timed(ctx):
               "recenter hold, %g s late, lead %g: exit %d %s %s" % (late, lead, r.rc, r.err[-300:], st))
 
 
+def t_v2_recenter_trial_end(ctx):
+    # A recenter that lands in the frame whose input ends the trial: the
+    # reports up to it that come later are before it, as in any other frame,
+    # and the next trial starts from the right place. The left hand's hit at
+    # 110.5 ms ends the trial; the recenter is due at 110 ms and lands at
+    # 116.7 ms; the hand moves 2 px each ms
+    rows = sorted([(round(k / 1000 + 0.0003, 6), "hand", 2) for k in range(400)] + [(0, "left", 0), (0.1105, "left", 9), (0.1118, "left", -9)], key=lambda q: q[0])
+    x = {"controls": {"tr": {"control": "trace", "of": ["hand"]}, "r": {"control": "region", "of": "left", "radius": 5, "outside": True}},
+         "states": [{"name": "a", "steps": [{"on": "t"}, {"wait_s": 0.11}, {"recenter": "hand", "to": [0, 0]}], "exits": [{"on": "r", "to": "end"}, {"after_s": 0.15, "to": "end"}]}]}
+    for late, lead in ((0, 0), (0, 0.0015), (0.004, 0), (0.004, 0.0015)):
+        r, st = recenter_run(ctx, "v2_recenter_end", x, rows, roles=("hand", "left"), late=late, lead=lead, reps=2, hz=60)
+        if not check(r.rc == 0 and len(st) == 2 and abs(st[0][0][2] - 0.1105) < 3e-6, "recenter trial end, %g s late, lead %g: exit %d %s %s" % (late, lead, r.rc, r.err[-300:], st)):
+            continue
+        t0 = min(float(e["planned_s"]) for e in r.events if e["kind"] == "state")
+        q = next(y for y in r.rows(os.path.join("streams", "tr.csv")) if y["trial_index"] == "1")
+        want = 2 * sum(1 for t, h, _ in rows if h == "hand" and 7 / 60 < t <= float(q["t_s"]) - t0 + 1e-7)
+        check(float(q["hand_x"]) == want, "recenter trial end, %g s late, lead %g: the hand at %s in the next trial, want %g" % (late, lead, q["hand_x"], want))
+
+
 def t_v2_move_poll_before_arm(ctx):
     # A poll before the onset with every bound 0, and a timed exit due before
     # the next poll: the window's arm waits for that poll. It was queued again
@@ -5916,7 +5935,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
          t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_value_named, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
-         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_pen_short_trials, t_v2_recenter_late, t_v2_recenter_move, t_v2_recenter_timed, t_v2_move_poll_before_arm, t_v2_move_short_trial, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
+         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_pen_short_trials, t_v2_recenter_late, t_v2_recenter_move, t_v2_recenter_timed, t_v2_recenter_trial_end, t_v2_move_poll_before_arm, t_v2_move_short_trial, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
 
 def main():

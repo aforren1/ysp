@@ -2821,3 +2821,13 @@ why = "With late input the arm waits still as the trial ends: the movement was l
 find = '''            if (v->n_arm_at && v2_onset_arms(p, v, f, v->resp_stop) < 0) return -1;
             v2_der_upto'''
 replace = '''            v2_der_upto'''
+
+[[mutant]]
+id = "recenter-18"
+name = "a recenter in the trial's last frame takes the later reports as motion"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_trial_end" }
+why = "The trial's input ended it, so no timed change settled the graph at the onset: a report from before the recenter that comes later moves the hand."
+find = '''        if (v->has_graph && v->set_t < e->onset && v2_settle(v, e->onset) < 0) return -1;
+'''
+replace = ''''''
