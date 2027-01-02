@@ -1,6 +1,6 @@
 # The experiment definition
 
-Status: design decided (D1 to D43; the details of D42 and D43 are open). Built: ysp/experiment.h reads format
+Status: design decided (D1 to D44; the details of D42 to D44 are open). Built: ysp/experiment.h reads format
 versions 1 and 2, the pack tool builds both, and the player lowers and
 runs both ([player.md](player.md);
 [status.md](status.md#yspexperimenth)). This page designs the file that
@@ -11,8 +11,8 @@ continuous tasks, and D20 were decided on 2026-11-09; format version 2
 holds them (part 3). Part 1 is explanation; part 2 is reference, with
 four worked examples checked against the C examples. Part 3 is the
 reference for format version 2, with two worked examples that are the
-acceptance tests of its loader and player; its decisions are D21 to D43
-(1.5), decided on 2026-11-11, D42 on 2026-12-31 and D43 on 2027-01-02. Where this page and rig_spec 6 or 14.5 to
+acceptance tests of its loader and player; its decisions are D21 to D44
+(1.5), decided on 2026-11-11, D42 on 2026-12-31, D43 and D44 on 2027-01-02. Where this page and rig_spec 6 or 14.5 to
 14.6 disagree about the definition, this page wins.
 
 ## Part 1: Explanation
@@ -1216,6 +1216,38 @@ Needed by the acceptance tasks: item 5 only.
      a stimulus in px load, with one variable in two units.
   6. `"device"` is not compared: the loader does not know the unit.
 
+**D44. A movement after a recenter. DECIDED (2027-01-02, the user): after a recenter, a movement is measured from the recentered place. The details below are NOT DECIDED.**
+- Options: for a movement with no `origin`: (a) the last place before the
+  window opened, also one from before the recenter; (b) the recentered
+  place.
+- Evidence: a recenter places the hand, and the hand does not move (D19).
+  With (a) the jump crosses `onset`. Two states, the second with a
+  `recenter` to [0, 0] and the response's `from`, and a reach 200 ms after
+  it: reaction times of 0.205, 0.0034, 0.0068 and 0.0001 s.
+- Choice: (b). A jump by a recenter is never a movement.
+- NOT DECIDED, as built:
+  1. A recenter on the frame on which the window opens, in any order of the
+     steps, is before it: the origin is `to`.
+  2. A recenter while the window is open, with no movement yet, is the new
+     origin. The motion before it is not counted.
+  3. For a movement `of` a cursor, the origin is the cursor's place after
+     the recenter, through `gain`, `transform` and `about`. With two hands
+     and a recenter of one, it is the place of both at that time, and the
+     other hand's motion before it is not counted either.
+  4. A recenter of a role that `of` does not read changes nothing.
+  5. With an `origin`, the origin stays. If a recenter in the open window
+     takes `of` to `onset` or more from it, that is no movement, and the
+     next one needs a return within `onset`, as after an early crossing
+     (3.13). If it takes `of` within `onset`, the next crossing counts. A
+     recenter at or before the window's time is the place where the hand
+     starts: a first report at `onset` or more from the `origin` is then a
+     movement, as with no recenter.
+  6. The window of a movement `from` a state opens at the state's entry
+     time, also when the state's first step is a `recenter`: a movement
+     between the two counts.
+  7. A report stamped at the recenter's time or before it is before it, also
+     when it comes late.
+
 ## Part 2: Reference
 
 Examples on this page are compact. The canonical form (D2) sorts keys
@@ -2116,14 +2148,22 @@ a diameter of twice the distance).
 | `of` | a name with a value of 2 lanes | required | `emit`: `kind` 7 (`YIN_KIND_USER + 7`), `control` `YIN_AXIS_POSITION` |
 | `onset` | number above 0: the distance from `origin` | required | the collector's choice: `cross` DISTANCE, `level` |
 | `from` | a name with a time: the window opens there | the trial's first frame | `yrsp_arm(c, t)` |
-| `origin` | point | the collector's last position at the arm | `yrsp_set_origin(c, i, x, y)` |
+| `origin` | point | the place of `of` as the window opens, or as a later recenter puts it (D44) | `yrsp_set_origin(c, i, x, y)` |
 
 A movement is a response choice only (3.13). Its hit is the response:
 an exit and a `from` name it as `response`. The loader refuses a
 movement that no response names. Without `origin`, the DISTANCE origin is
-the last derived event fed before the arm (response.h, `yrsp_arm()`):
-with the order of 3.11 that is `of`'s value before the report that armed
-it, as in `trial_visuomotor`.
+the place of `of` before the report that armed it: the last derived event
+fed before the arm (response.h, `yrsp_arm()`), with the order of 3.11, as in
+`trial_visuomotor`.
+
+A `recenter` of a role that `of` reads moves that place, and it is no
+movement (D44). After it, in the open window or before, a movement without
+`origin` is measured from the recentered place. For example, a hand at
+[40, 0], a state with `{"recenter": "hand", "to": [0, 0]}` and `{"on": "s"}`,
+and a movement `from` s with `onset` 10: the response is the first report at
+10 or more from [0, 0]. The collector has no event of the recenter, so the
+player gives it the place.
 
 #### peak
 
@@ -2460,7 +2500,7 @@ Steps that version 2 adds or changes (2.5 holds for the rest):
 | `{"until": C, "timeout_s": t}` | 3.11 rule 9 (D16) |
 | `{"set": S, "props": {P: FORM}}` | 3.10: `YTL_SET_VALUE` on P's selector channels |
 | `{"at_s": t}` in a state | from the state's entry time (3.11 rule 6) |
-| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`, and a state whose first step it is arms its controls at that call's time. `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
+| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`, and a state whose first step it is arms its controls at that call's time. It is no movement (3.7). `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
 | `{"flag": F, "value": B}` | the player sets F when the step lands; `$F` reads it when a later state's table is built |
 | `{"mark": NAME}` | as 2.5; NAME is a label (D41) |
 

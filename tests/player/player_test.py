@@ -99,8 +99,9 @@ def state_invariant(events_path):
 class Run:
     SOURCE_EXTRA = {}
 
-    def __init__(self, ctx, name, definition, tables=None, args=None, pack_files=None, copy_in=None):
+    def __init__(self, ctx, name, definition, tables=None, args=None, pack_files=None, copy_in=None, limit=240):
         self.ctx = ctx
+        self.limit = limit
         self.dir = os.path.join(ctx.out, name)
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir)
@@ -141,13 +142,13 @@ class Run:
         log = os.path.join(self.dir, tag + ".log")
         with open(log, "wb") as f:
             try:
-                rc = subprocess.run(cmd, cwd=self.dir, stdout=f, stderr=subprocess.STDOUT, timeout=240).returncode
+                rc = subprocess.run(cmd, cwd=self.dir, stdout=f, stderr=subprocess.STDOUT, timeout=self.limit).returncode
             except subprocess.TimeoutExpired:
                 rc = -9   # a run that never ends fails its case, not the suite
         with open(log, "rb") as f:
             out = f.read(MAX_OUTPUT).decode("utf-8", "replace")
         if rc == -9:
-            out += "\nthe run did not end in 240 s"
+            out += "\nthe run did not end in %g s" % self.limit
         return rc, out
 
     @property
@@ -5718,6 +5719,106 @@ def t_v2_recenter_late(ctx):
         check(got == [("timed", "7")] * 3, "v2_recenter_late: a report at the recenter's time, and no silence, %s: %s" % ("late" if late else "on time", got))
 
 
+def recenter_run(ctx, name, t, rows, roles=("hand",), late=0, lead=0, reps=1, hz=None, limit=240):
+    """A template with recenters, its samples (t, role, x), each role late s late (or a dict). The run, and per trial its
+    state rows from its start."""
+    late = late if isinstance(late, dict) else {k: late for k in roles}
+    smp = os.path.join(ctx.out, name + ".csv")
+    write_samples(smp, [(q, r, x, 0) for q, r, x in rows])
+    r = Run(ctx, name, v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps %d" % reps]}], roles={k: RELATIVE for k in roles}),
+            args=["--samples", smp, "--max-seconds", "20"] + sum((["--sim-gain", "%s=1" % k] + (["--test-sample-late", "%s=%.9f" % (k, late[k])] if late[k] else []) for k in roles), []) +
+            (["--test-poll-lead", "%.9f" % lead] if lead else []) + (["--sim-hz", str(hz)] if hz else []), limit=limit)
+    st = []
+    for i in range(len(r.trials) if r.rc == 0 else 0):
+        q = [e for e in r.events if e["kind"] == "state" and int(e["trial_index"]) == i]
+        t0 = float(q[0]["planned_s"]) if q else 0
+        st.append([(e["text"], round(float(e["planned_s"]) - t0, 6), round(float(e["end_s"]) - t0, 6)) for e in q])
+    return r, st
+
+
+def move_at(r):
+    """The first trial's movement, in s from the first onset of `t`; None: no response."""
+    if r.rc != 0 or not r.trials or not r.trials[0].get("rt_s"):
+        return None
+    on = {n: min(float(e["t_s"]) for e in r.events if e["kind"] == "onset" and e["stimulus"] == n) for n in "st"}
+    return on["s"] + float(r.trials[0]["rt_s"]) - on["t"]
+
+
+def t_v2_recenter_move(ctx):
+    # A recenter's jump is no movement (3.7, D44): a movement with no origin
+    # is measured from the recentered place, whether the window opens before
+    # the recenter, on its frame or after it. The hand is 40 px away as the
+    # recenter comes, drifts 1 px, and reaches later
+    go = {"control": "movement", "of": "hand", "onset": 10}
+    resp = {"choices": [{"signal": "go"}], "from": "s"}
+    rec, far = {"recenter": "hand", "to": [0, 0]}, {"recenter": "hand", "to": [30, 0]}
+    rows = [(0, "hand", 0), (0.0213, "hand", 40), (0.1463, "hand", 1), (0.2513, "hand", 9), (0.2523, "hand", 9)]
+    a = {"name": "a", "steps": [{"on": "t"}], "exits": [{"after_s": 0.1, "to": "b"}]}
+    b = lambda steps: {"name": "b", "steps": steps, "exits": [{"after_s": 0.3, "to": "end"}]}
+    shapes = [("same frame", {"from": "s"}, {"states": [a, b([rec, {"on": "s"}])]}),
+              ("after the stimulus", {"from": "s"}, {"states": [a, b([{"on": "s"}, {"wait_s": 0.02}, rec])]}),
+              ("to off zero", {"from": "s"}, {"states": [a, b([far, {"on": "s"}])]}),
+              ("state", {"from": "b"}, {"states": [a, b([rec, {"on": "s"}])]}),
+              ("earlier window", {"from": "t"}, {"states": [a, b([rec, {"on": "s"}])]}),
+              ("no from", {}, {"states": [a, b([rec, {"on": "s"}])]}),
+              ("origin", {"from": "s", "origin": [0, 0]}, {"states": [a, b([rec, {"on": "s"}])]}),
+              ("events", {"from": "s"}, {"events": [{"on": "t"}, {"wait_s": 0.1}, rec, {"on": "s"}, {"wait_s": 0.3}]})]
+    for nm, g, body in shapes:
+        for late, lead in ((0, 0), (0.004, 0), (0.004, 0.0015), (0, 0.0015), (0.033, 0)):
+            x = dict(body, controls={"go": dict(go, **g)}, response=resp)
+            r, _ = recenter_run(ctx, "v2_recenter_move", x, rows, late=late, lead=lead)
+            got = move_at(r)
+            check(got is not None and abs(got - 0.2513) < 3e-6, "recenter move, %s, %g s late, lead %g: exit %d %s, the movement at %s, want 0.2513" % (nm, late, lead, r.rc, r.err[-300:] if r.rc else "", got))
+    # the jump itself, in an open window: with no origin and no reach there is
+    # no movement; with an origin that the jump leaves, the hand must come
+    # back first, and a jump to the origin makes it ready again
+    rows = [(0, "hand", 0), (0.1463, "hand", 1), (0.1563, "hand", 1)]
+    for late in (0, 0.004):
+        for nm, g, to, more, want in (("no origin", {}, [50, 0], [], None), ("origin", {"origin": [0, 0]}, [50, 0], [], None),
+                                      ("origin, back", {"origin": [0, 0]}, [50, 0], [(0.2013, "hand", -50), (0.2113, "hand", 30)], 0.2113),
+                                      ("origin, out and recentered", {"origin": [0, 0]}, [0, 0], [(0.2013, "hand", 30)], 0.2013),
+                                      # a recenter at the window's own time is before it: the hand starts outside
+                                      ("origin, at the arm", {"origin": [0, 0], "from": "s"}, [50, 0], [], 0.1463)):
+            x = {"controls": {"go": dict(go, **dict({"from": "t"}, **g))}, "response": resp,
+                 "states": [dict(a, exits=[{"after_s": 0.1, "to": "b"}]),
+                            {"name": "b", "steps": [{"recenter": "hand", "to": to}, {"on": "s"}], "exits": [{"after_s": 0.3, "to": "end"}]}]}
+            pre = [(0.0213, "hand", 40)] if nm == "origin, out and recentered" else []
+            r, _ = recenter_run(ctx, "v2_recenter_jump", x, sorted(rows + pre + more), late=late)
+            got = move_at(r)
+            check(r.rc == 0 and (got is None) == (want is None) and (want is None or abs(got - want) < 3e-6), "recenter jump, %s, %g s late: exit %d %s, the movement at %s, want %s" % (nm, late, r.rc, r.err[-300:], got, want))
+    # a movement of a cursor of two hands, and a recenter of a hand that it
+    # does not read: that one is no change
+    rows = [(0, "hand", 0), (0, "left", 0), (0.0213, "left", 40), (0.1463, "left", 2), (0.1473, "hand", 2), (0.2513, "left", 12), (0.2523, "left", 9), (0.2533, "left", 30)]
+    for of, ctl, who, want in (("cur", {"cur": {"control": "cursor", "mean": ["hand", "left"]}}, "left", 0.2523), ("cur", {"cur": {"control": "cursor", "mean": ["hand", "left"]}}, "hand", 0.2523),
+                               ("cur", {"cur": {"control": "cursor", "role": "left", "gain": 2, "about": [7, 3]}}, "left", 0.2513), ("left", {}, "hand", 0.2513)):
+        for late in (0, 0.004):
+            x = {"controls": dict(ctl, go=dict(go, of=of, **{"from": "t"}), c={"control": "cursor", "role": "hand", "stimulus": "t"}), "response": resp, "states": [a, b([{"recenter": who, "to": [-5, 8]}, {"on": "s"}])]}
+            if (of, who) == ("left", "hand"):   # the window opens at s, after the 40 px: only the order of places can tell
+                x["controls"]["go"]["from"] = "s"
+            r, _ = recenter_run(ctx, "v2_recenter_two", x, rows, roles=("hand", "left"), late=late)
+            got = move_at(r)
+            check(got is not None and abs(got - want) < 3e-6, "recenter of %s, a movement of %s, %g s late: exit %d %s, at %s, want %s" % (who, of, late, r.rc, r.err[-300:], got, want))
+
+
+    # the other hand's recenter keeps the origin: 6 px before it and 6 after
+    # make a movement
+    for late in (0, 0.004):
+        x = {"controls": {"go": dict(go, of="left", **{"from": "t"}), "c": {"control": "cursor", "role": "hand", "stimulus": "t"}}, "response": resp, "states": [a, b([{"recenter": "hand", "to": [-5, 8]}, {"on": "s"}])]}
+        r, _ = recenter_run(ctx, "v2_recenter_other", x, [(0, "hand", 0), (0, "left", 0), (0.0213, "left", 6), (0.2513, "left", 6)], roles=("hand", "left"), late=late)
+        check(move_at(r) is not None and abs(move_at(r) - 0.2513) < 3e-6, "recenter of the other hand, %g s late: exit %d %s, at %s" % (late, r.rc, r.err[-300:], move_at(r)))
+    # two hands late by different times: the recentered place is that of the
+    # recenter's time, without the on-time hand's 16 px after it
+    x = {"controls": {"cur": {"control": "cursor", "mean": ["hand", "left"]}, "go": dict(go, of="cur", **{"from": "s"})}, "response": resp, "states": [a, b([{"recenter": "left", "to": [0, 0]}, {"on": "s"}])]}
+    r, _ = recenter_run(ctx, "v2_recenter_apart", x, [(0, "hand", 0), (0, "left", 0), (0.1413, "hand", 16), (0.2013, "left", 6)], roles=("hand", "left"), late={"hand": 0, "left": 0.033})
+    check(move_at(r) is not None and abs(move_at(r) - 0.2013) < 3e-6, "recenter, hands late apart: exit %d %s, at %s" % (r.rc, r.err[-300:], move_at(r)))
+    # a report stamped at the recenter's own time is before it
+    x = {"controls": {"go": dict(go, **{"from": "s"})}, "response": resp, "states": [a, b([rec, {"on": "s"}])]}
+    for late in (0, 0.004):
+        at = 0.1 if not late else 0.104
+        r, _ = recenter_run(ctx, "v2_recenter_at", x, [(0, "hand", 0), (at, "hand", 40), (0.1413, "hand", 1), (0.1513, "hand", 30)], late=late, hz=500)
+        check(move_at(r) is not None and abs(move_at(r) - 0.1513) < 3e-6, "recenter at a report's time, %g s late: exit %d %s, at %s" % (late, r.rc, r.err[-300:], move_at(r)))
+
+
 def t_v2_window_flush_wait(ctx):
     # After a trial's end no frame takes a checkpoint, and sig.h's logs hold
     # the input until the flush too: both hands at 8 kHz, 0.35 s late, and a
@@ -5743,7 +5844,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
          t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_value_named, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
-         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_pen_short_trials, t_v2_recenter_late, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
+         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_pen_short_trials, t_v2_recenter_late, t_v2_recenter_move, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
 
 def main():

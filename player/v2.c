@@ -239,6 +239,11 @@ struct pl_v2 {
      * before the reports stamped up to it; the latest over the roles; INT64_MIN
      * none (v2_recenter()) */
     int64_t* rc_t; int64_t rc_max;
+    /* the trial's recenters whose place the collector has not taken yet, in
+     * time order (v2_place()); reach: per control and role, whether a movement
+     * reads the role */
+    struct v2_placed { int64_t t; int role; }* rb; int n_rb, cap_rb;
+    bool* reach;
     int64_t end_bar;           /* t_cover at the trial's end: the flush waits
                                 * for the input to it                       */
     int64_t late_bound;        /* the latest time of an arm made at or
@@ -1711,7 +1716,8 @@ static int v2_feeds(pl_player* p, pl_v2* v) {
     int r, i, k, more, n = p->def->n_sigroles;
     unsigned char* in_d = (unsigned char*)calloc((size_t)v->nn + 1, 1);
     v->feeds = (bool*)pl_alloc(p, sizeof(bool) * (size_t)(n + 1));
-    if (!in_d || !v->feeds) { free(in_d); if (v->feeds) pl_fail(p, "out of memory"); return -1; }
+    v->reach = (bool*)pl_alloc(p, sizeof(bool) * ((size_t)v->n_ctl * (size_t)n + 1));
+    if (!in_d || !v->feeds || !v->reach) { free(in_d); if (v->feeds && v->reach) pl_fail(p, "out of memory"); return -1; }
     v->late = false;
     for (r = 0; r < n; r++) {
         memset(in_d, 0, (size_t)v->nn);
@@ -1728,6 +1734,7 @@ static int v2_feeds(pl_player* p, pl_v2* v) {
         for (i = 0; i < v->nn; i++)
             if (in_d[i] && (v->nodes[i].op == YSIG_OP_DETECT || v->nodes[i].op == YSIG_OP_EMIT)) v->feeds[r] = true;
         if (v->feeds[r] && S->bnd[r] > 0) v->late = true;
+        for (i = 0; i < v->n_ctl; i++) v->reach[i * n + r] = v->ctl[i].def->kind == YEXP_MOVEMENT && v->ctl[i].of >= 0 && in_d[v->ctl[i].of];
     }
     free(in_d);
     return 0;
@@ -2602,7 +2609,12 @@ int pl_v2_load(pl_player* p) {
             for (r = 0; r < p->def->n_sigroles; r++) v->rc_t[r] = INT64_MIN;
         }
         v->det_now = (bool*)pl_alloc(p, sizeof(bool) * (size_t)v->nn);
-        if (!v->arm_t || !v->det_now) return -1;
+        /* a recenter waits for the input to its time: the largest bound in
+         * frames, and a poll before the onset; a few of one role can land on
+         * one frame */
+        v->cap_rb = (int)(S->bnd_max / (p->caps.period_ns > 0 ? p->caps.period_ns : 16666667) + 4) * (v->n_recenter + 1);
+        v->rb = (struct v2_placed*)pl_alloc(p, sizeof *v->rb * (size_t)v->cap_rb);
+        if (!v->arm_t || !v->det_now || !v->rb) return -1;
         {
             int k;
             for (k = 0; k < v->nn; k++) {
@@ -3100,6 +3112,50 @@ static bool v2_arms(const v2_rs* r, int i, int to) {
     return true;
 }
 
+/* A recenter at t of a role that a movement reads moved the hand's place,
+ * not the hand (3.7, D44). The collector sees places only, so it takes the
+ * new one here with no crossing. A movement without an `origin` is measured
+ * from it, whether the arm comes before or after this. One with an `origin`
+ * that a jump in the open window took past its `onset` needs a return first,
+ * as after an early crossing; a recenter at the arm's time is before it. */
+static void v2_place(pl_player* p, pl_v2* v, int64_t t, int role) {
+    yrsp_collector* c = p->tmpl->collector;
+    int i, n = p->def->n_sigroles;
+    for (i = 0; i < v->n_ctl; i++) {
+        const v2_ctl* m = &v->ctl[i];
+        yrsp__chan* ch;
+        ysig_value ov;
+        if (!v->reach[i * n + role] || m->choice < 0 || ysig_value_at(&v->g, m->of, t, &ov) < 0) continue;
+        ch = &c->chan[m->choice];
+        ch->x = (float)ov.v[0];
+        ch->y = (float)ov.v[1];
+        ch->has = 1;
+        if (v->move_open && v2_given(m->def, "origin")) {
+            double dx = ch->x - ch->rx, dy = ch->y - ch->ry;
+            if (t > c->t_arm) ch->armed = (float)sqrt(dx * dx + dy * dy) < c->ch[m->choice].level;
+        } else {
+            ch->rx = ch->x;
+            ch->ry = ch->y;
+            ch->has_ref = 1;
+            ch->armed = 1;
+        }
+    }
+}
+
+/* The recenters before t whose place is known, to the collector: a report
+ * stamped up to a recenter is before it, and with a late role, or a poll
+ * before the onset, it comes after the call. */
+static void v2_places(pl_player* p, pl_v2* v, int64_t t, int64_t known) {
+    int k = 0, j;
+    while (k < v->n_rb && v->rb[k].t < t && v->rb[k].t <= known) {
+        v2_place(p, v, v->rb[k].t, v->rb[k].role);
+        k++;
+    }
+    if (!k) return;
+    for (j = k; j < v->n_rb; j++) v->rb[j - k] = v->rb[j];
+    v->n_rb -= k;
+}
+
 /* One of the movements' events to the collector. Before the movements'
  * `from` the window is not open (3.7, movement): the event only moves the
  * place from which the arm measures, so none of them crosses. One that the
@@ -3108,6 +3164,7 @@ static bool v2_arms(const v2_rs* r, int i, int to) {
 static void v2_move_feed(pl_player* p, pl_v2* v, const yin_event* e) {
     yrsp_collector* c = p->tmpl->collector;
     if (!c) return;
+    if (v->n_rb) v2_places(p, v, e->t, INT64_MAX);
     if (e->t > v->resp_stop && p->responding && !v->resp_ended) return;
     if (!v->move_open && p->responding && !v->resp_ended) {
         int64_t rt = e->t - c->onset.t_ns;
@@ -3133,6 +3190,7 @@ static void v2_der_upto(pl_player* p, pl_v2* v, int64_t t) {
      * time is at or before the horizon, so they are final */
     while (v->late && p->tmpl->collector && (n = ysig_derived_to(&v->g, e, 64, t - 1)) > 0)
         for (k = 0; k < n; k++) v2_move_feed(p, v, &e[k]);
+    if (v->n_rb) v2_places(p, v, t, v2_known(p, v));
 }
 
 /* Whether event e would be a response: yrsp_feed()'s DISTANCE test. */
@@ -4596,7 +4654,15 @@ static void v2_recenter(pl_player* p, const pl_v2* placed, int role, double x, d
         pl_v2* w = S->t[ti];
         if (!w || !w->has_graph) continue;
         if (!ysig_recenter(&w->g, role, x, y, t)) { S->recenter_skipped++; continue; }
-        if (w == placed) continue;
+        if (w == placed) {
+            if (!v2_moves(p, w)) continue;
+            /* full only when states with a recenter follow each other
+             * within a frame: the oldest go in early */
+            if (w->n_rb == w->cap_rb) v2_places(p, w, INT64_MAX, INT64_MAX);
+            w->rb[w->n_rb].t = t;
+            w->rb[w->n_rb++].role = role;
+            continue;
+        }
         w->rc_t[role] = t;
         if (t > w->rc_max) w->rc_max = t;
     }
@@ -4658,7 +4724,7 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     v->lost_seen = INT64_MIN;
     v->lost_n = v->lost_early = 0;
     v->n_arm_at = 0;
-    v->n_der = v->n_sh = 0;
+    v->n_der = v->n_sh = v->n_rb = 0;
     v->move_open = false;
     v->n_vis = 0;
     v->known = S->polled ? S->poll : f->onset;

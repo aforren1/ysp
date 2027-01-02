@@ -2669,8 +2669,9 @@ name = "a later state's recenter erases the trial's late reports at once"
 test = "player"
 env = { YPL_ONLY = "t_v2_recenter_late" }
 why = "The trial's graph places them before the recenter: the state that ends there reads their motion."
-find = '''        if (w == placed) continue;'''
-replace = '''        (void)placed;'''
+find = '''        if (w == placed) {
+            if (!v2_moves(p, w)) continue;'''
+replace = '''        if (0) {'''
 
 [[mutant]]
 id = "recenter-04"
@@ -2698,3 +2699,57 @@ env = { YPL_ONLY = "t_v2_recenter_late" }
 why = "A signal_lost counts the silence from it."
 find = '''        S->batch_rc[i].x = S->batch_rc[i].y = 0;'''
 replace = '''        S->batch_rc[i].device = 0;'''
+
+[[mutant]]
+id = "recenter-07"
+name = "a recenter's jump is a movement"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "D44: the collector takes the recentered place with no crossing."
+find = '''w->rb[w->n_rb++].role = role;'''
+replace = '''w->rb[w->n_rb].role = role;'''
+
+[[mutant]]
+id = "recenter-08"
+name = "the recentered place as of the latest report"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "Two hands late apart: the on-time hand's motion after the recenter is not in the place."
+find = '''ysig_value_at(&v->g, m->of, t, &ov) < 0) continue;'''
+replace = '''(ov = *ysig_value_of(&v->g, m->of), 0)) continue;'''
+
+[[mutant]]
+id = "recenter-09"
+name = "a recenter of any hand starts a movement again"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "The other hand's recenter keeps the origin."
+find = '''if (!v->reach[i * n + role] || m->choice < 0'''
+replace = '''if (m->choice < 0'''
+
+[[mutant]]
+id = "recenter-10"
+name = "a jump past the onset from a given origin is a movement"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "D44: with an origin the hand must come back first."
+find = '''if (t > c->t_arm) ch->armed = (float)sqrt(dx * dx + dy * dy) < c->ch[m->choice].level;'''
+replace = ''''''
+
+[[mutant]]
+id = "recenter-11"
+name = "a recenter at the arm's time is a jump in the window"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "A recenter at the window's own time is before it, as at the trial's start."
+find = '''if (t > c->t_arm) ch->armed ='''
+replace = '''ch->armed ='''
+
+[[mutant]]
+id = "recenter-12"
+name = "a late report at the recenter's time is after it"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "A report stamped at the recenter's time is before it."
+find = '''if (v->n_rb) v2_places(p, v, e->t, INT64_MAX);'''
+replace = '''if (v->n_rb) v2_places(p, v, e->t + 1, INT64_MAX);'''
