@@ -2849,3 +2849,12 @@ env = { YPL_ONLY = "t_v2_recenter_timed" }
 why = "3.12: the later of the two; the recenter landed on a frame before the wait's."
 find = '''v->rc_on > t ? v->rc_on : t;'''
 replace = '''v->rc_on > t ? t : t;'''
+
+[[mutant]]
+id = "arm-region-01"
+name = "with late input the events go before a timed state's region"
+test = "player"
+env = { YPL_ONLY = "t_v2_move_from_region_timed" }
+why = "The origin is the place at the region's hit; the events after it went in before the state that arms it."
+find = '''v->resp_from_kind != YEXP_REF_STATE && v->resp_from_kind != YEXP_REF_CONTROL && v2_window_ends(v)'''
+replace = '''v->resp_from_kind != YEXP_REF_STATE && v2_window_ends(v)'''

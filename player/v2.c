@@ -4945,10 +4945,12 @@ static int v2_take_derived(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t 
          * change is left, and a hold can still arm the movements */
         v2_late_in(v, to);
         if ((!(v->late && to <= v->set_t) && v2_settle(v, to) < 0) || v2_hits(p, v, f) < 0) return -1;
-    } else if (v->late && v->resp_from_kind != YEXP_REF_STATE && v2_window_ends(v)) {
+    } else if (v->late && v->resp_from_kind != YEXP_REF_STATE && v->resp_from_kind != YEXP_REF_CONTROL && v2_window_ends(v)) {
         /* with late input a timed change at or before `to` was due in the last
          * frame, but for one that this poll's newest report lets through: it
-         * is taken with the frame's others unless the events follow it */
+         * is taken with the frame's others unless the events follow it. A
+         * state that it starts can arm the region of the movements' `from`,
+         * and the events after that hit must not go in before it: below */
         if (v2_hits(p, v, f) < 0) return -1;
     } else if (v2_timed_to(p, v, f, to + 1) < 0) return -1;
     if (v->n_arm_at && v2_onset_arms(p, v, f, to) < 0) return -1;
