@@ -1,0 +1,33 @@
+{
+  "format": "ysp-experiment", "version": 2, "name": "units",
+  "roles": {
+    "hand": { "type": "position2d", "units": "workspace_cm", "allow_relative": true },
+    "left": { "type": "position2d", "units": "workspace_cm", "allow_relative": true },
+    "pen":  { "type": "position2d", "units": "display_px" }
+  },
+  "stimuli": { "dot": { "kind": "shape", "w": 8, "h": 8 }, "s": { "kind": "shape", "w": 20, "h": 20 } },
+  "trials": {
+    "t": {
+      "controls": {
+        "cursor": { "control": "cursor", "role": "hand", "stimulus": "dot" },
+        "goal":   { "control": "moving_target", "x": { "amplitudes": [90], "freqs_hz": [0.5], "phases": [0] },
+                    "y": { "amplitudes": [40], "freqs_hz": [0.25], "phases": [1] } },
+        "home":   { "control": "region", "of": "hand", "center": [0, 2], "radius": 0.5, "speed_below": 4 },
+        "hands":  { "control": "region", "of": "hand", "center": { "signal": "left" }, "radius": 1 },
+        "caught": { "control": "region", "of": "cursor", "center": { "signal": "goal" }, "radius": 12 },
+        "on_pen": { "control": "region", "of": "pen", "center": { "signal": "cursor" }, "radius": 12 },
+        "moved":  { "control": "movement", "of": "hand", "onset": 0.5 }
+      },
+      "states": [
+        { "name": "go", "steps": [{ "on": ["s", "dot"] },
+                                  { "set": "s", "props": { "x": { "signal": "cursor.x" }, "y": { "signal": "pen.y" },
+                                                           "opacity": { "when": { "signal": "hand.x", "above": 1.5 }, "then": 1, "else": 0.5 } } }],
+          "exits": [{ "on": "home", "to": "end" }, { "on": "hands", "to": "end" }, { "on": "caught", "to": "end" }, { "on": "on_pen", "to": "end" },
+                    { "after_s": 0.5, "to": "end" }] }
+      ],
+      "response": { "choices": [{ "signal": "moved" }], "from": "s" },
+      "columns": { "hand_x": { "signal": "hand.x" }, "cursor_x": { "signal": "cursor.x" } }
+    }
+  },
+  "timeline": [{ "name": "m", "trial": "t" }]
+}
