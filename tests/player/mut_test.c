@@ -394,8 +394,8 @@ static int run_shapes(void) {
 }
 
 /* A device role's response trigger (2.6): its rule gets a window each trial,
- * open from the frame that plans `from`, and the arm names the trial that its
- * codes belong to. --sim opens no device, so a rule on an output that is not
+ * from the onset of `from`, and the arm names the trial that its codes belong
+ * to. Not checked: that the window is set before that onset. --sim opens no device, so a rule on an output that is not
  * running stands in, and the presses go to the rule as a reader thread gives
  * them. */
 static ydev_rule g_rule;
