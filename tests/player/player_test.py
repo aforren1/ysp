@@ -5941,6 +5941,14 @@ def t_v2_recenter_from_state(ctx):
     for lead in (0, 0.0015):
         r, st = recenter_run(ctx, "v2_recenter_from_timed", x, [(0, "hand", 50), (0.0517, "hand", 8), (0.0613, "hand", 3), (0.0713, "hand", 8)], lead=lead, hz=60)
         check(move_at(r) is not None and abs(move_at(r) - 0.0713) < 3e-6, "from a recentered state, a timed entry, lead %g: exit %d %s, at %s, want 0.0713" % (lead, r.rc, r.err[-200:], move_at(r)))
+    # late input with the poll before the onset, and a deadline in the poll
+    # after the recenter's frame: the movement between the two is the response
+    for dur in (0.2031, 0.2071, 0.2105, 0.25):
+        for late, lead in conds:
+            x = {"controls": {"go": dict(go, onset=4)}, "response": dict(resp, duration_s=dur), "states": [dict(a, exits=[{"after_s": 0.18, "to": "b"}]), b]}
+            r, st = recenter_run(ctx, "v2_recenter_from_poll", x, [(0, "hand", 0), (0.2014, "hand", 9), (0.2031, "hand", 1)], late=late, lead=lead, hz=60)
+            if late < 0.01:   # 20 ms late the recenter lands after the movement
+                check(move_at(r) is not None and abs(move_at(r) - 0.2014) < 3e-6 and abs(st[0][1][2] - 0.2014) < 3e-6, "from a recentered state, a deadline at %g, %g s late, lead %g: exit %d %s, at %s, %s" % (dur, late, lead, r.rc, r.err[-200:] if r.rc else "", move_at(r), st))
     # a report stamped at the recenter's time is before it
     for late in (0, 0.004):
         at = 0.102 if not late else 0.106

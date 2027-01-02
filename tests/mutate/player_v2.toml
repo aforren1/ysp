@@ -2178,9 +2178,9 @@ id = "org-07"
 name = "the deadline is judged before the last movements are in"
 test = "player"
 why = "docs/player.md, The response window (t_v2_move_deadline_late)."
-find = '''    if (g >= end && end - 1 > v->g_der && v2_timed_to(p, v, f, end) == 0 && p->responding && !v->resp_ended) v2_der_upto(p, v, end);
+find = '''    if (g >= end && end - 1 > v->g_der && v2_timed_to(p, v, f, end) == 0 && p->responding && !v->resp_ended) {
 '''
-replace = '''    (void)end;
+replace = '''    if (0) {
 '''
 
 [[mutant]]
@@ -2976,3 +2976,13 @@ env = { YPL_ONLY = "t_v2_recenter_before_state" }
 why = "F38: the exit wins at its time."
 find = '''(v->rcl[k].t == t && !v->by_exit)'''
 replace = '''(v->rcl[k].t == t)'''
+
+[[mutant]]
+id = "recenter-33"
+name = "a window that opens and ends within one poll loses its movement"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_from_state" }
+why = "The events before the deadline went in with the window's arm still waiting."
+find = '''        if (v->n_arm_at && v2_onset_arms(p, v, f, end) < 0) return g;
+'''
+replace = ''''''

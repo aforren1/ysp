@@ -7244,7 +7244,11 @@ int64_t pl_v2_collector_now(pl_player* p, const yscr_frame* f) {
     /* the feed took the events to the poll before this horizon: what is due
      * before the deadline comes first */
     end = c->onset.t_ns + v->resp_dur;
-    if (g >= end && end - 1 > v->g_der && v2_timed_to(p, v, f, end) == 0 && p->responding && !v->resp_ended) v2_der_upto(p, v, end);
+    if (g >= end && end - 1 > v->g_der && v2_timed_to(p, v, f, end) == 0 && p->responding && !v->resp_ended) {
+        /* the window can open and end within one poll */
+        if (v->n_arm_at && v2_onset_arms(p, v, f, end) < 0) return g;
+        v2_der_upto(p, v, end);
+    }
     return g;
 }
 
