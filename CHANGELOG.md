@@ -5,6 +5,13 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-02: ysp/experiment.h 0.7.0
+
+- Breaking: a definition that uses a role in centimeters as a stimulus's `x` or `y` on a
+  display in `px` or `deg` is refused; 5 cm was drawn at 5 px. So is a region with one of
+  `of` and a signal `center` in cm and the other in px or deg, and the reverse of both.
+  Use a cursor with that `role`. Other files keep their canonical bytes and IDs.
+
 ## 2027-01-01: player 0.30.0
 
 - A cursor's `gain`, and a cursor from a hand in `workspace_cm` (docs/experiment.md). That
