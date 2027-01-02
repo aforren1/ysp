@@ -72,8 +72,9 @@ calls give the same bytes.
 
 ## How-to: change the gain between the hand and the cursor
 
-Use this for visuomotor gain adaptation, or for a mouse or a tablet whose
-positions are in centimeters.
+Use this for visuomotor gain adaptation, or for a hand whose positions are
+in centimeters. On a rig, the hand is a raw mouse: the rig profile has no map
+for a tablet (format 3.5).
 
 1. Give the role `"units": "workspace_cm"`. The rig profile then gives the
    centimeters per count of each device (its `signals`), and its `view`
