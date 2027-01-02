@@ -2753,3 +2753,49 @@ env = { YPL_ONLY = "t_v2_recenter_move" }
 why = "A report stamped at the recenter's time is before it."
 find = '''if (v->n_rb) v2_places(p, v, e->t, INT64_MAX);'''
 replace = '''if (v->n_rb) v2_places(p, v, e->t + 1, INT64_MAX);'''
+
+[[mutant]]
+id = "recenter-13"
+name = "a state's controls arm at the recenter, before its entry"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "3.12: the later of the two; an arm before the last state's disarm stops the guard, and a hit before the entry is none."
+find = '''int64_t at = e->onset > v->def_entry_t ? e->onset : v->def_entry_t;'''
+replace = '''int64_t at = e->onset;'''
+
+[[mutant]]
+id = "recenter-14"
+name = "an until's control arms at the recenter, before its wait"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "3.12: the later of the two."
+find = '''int64_t at = e->onset > v->entry_t ? e->onset : v->entry_t;'''
+replace = '''int64_t at = e->onset;'''
+
+[[mutant]]
+id = "recenter-15"
+name = "a state's recenter waits with its arm"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "sig.h puts the recenter in the group of an arm ahead of the input: the motion between the two is lost."
+find = '''            if (at > e->onset && v2_settle(v, e->onset) < 0) return -1;
+            v->arm_rs = -1;'''
+replace = '''            v->arm_rs = -1;'''
+
+[[mutant]]
+id = "recenter-16"
+name = "a hit before the recenter ends the state"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "3.12: the state's controls are not armed yet; the hit is of the last state's arm."
+find = '''(x->until ? v->arm_wait == v->cur : v->arm_rs >= 0)'''
+replace = '''(x->until && v->arm_wait == v->cur)'''
+
+[[mutant]]
+id = "recenter-17"
+name = "a hit before the recenter meets the until"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "As recenter-16, for an until right after the recenter."
+find = '''(x->until ? v->arm_wait == v->cur : v->arm_rs >= 0)'''
+replace = '''(!x->until && v->arm_rs >= 0)'''

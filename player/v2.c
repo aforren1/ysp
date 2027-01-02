@@ -3853,8 +3853,9 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
             }
             if (r->def == v->base_state) v->base_onset = f->onset;
             /* rule 3: the state's exits' controls arm at its entry time; a
-             * state whose first step is a recenter arms them at that call's
-             * time (3.12), when its mark lands (pl_v2_on_mark) */
+             * state whose first step is a recenter arms them at the later of
+             * that time and the call's (3.12), when its mark lands
+             * (pl_v2_on_mark()), and takes none of their hits until then */
             v->arm_rs = -1;
             v->visit_ev0 = -1;
             v->visit++;
@@ -4419,7 +4420,10 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
             for (k = 0; k < r->n_exits; k++) {
                 const v2_exit* x = &r->exits[k];
                 int64_t tx = INT64_MAX;
-                if (x->kind == X_HIT) {
+                if (x->kind == X_HIT && (x->until ? v->arm_wait == v->cur : v->arm_rs >= 0)) {
+                    /* the control arms at the recenter (3.12): a hit before
+                     * it is of an earlier state's arm */
+                } else if (x->kind == X_HIT) {
                     /* the state's exits are armed from its entry on, in
                      * every part (F3); an until's from its wait */
                     int64_t since = x->until || r->def < 0 ? v->entry_t : v->def_entry_t;
@@ -6007,20 +6011,29 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
         for (ti = 0; ti < S->n_t; ti++)
             if (S->t[ti] && e->onset < S->t[ti]->arm_min) S->t[ti]->arm_min = e->onset;   /* a state call placed */
         if (v->arm_wait >= 0 && e->id == v->arm_wait_id && v->cur == v->arm_wait) {
-            /* the until after a recenter arms at the call (3.12) */
+            /* the until after a recenter arms at the call (3.12), or at the
+             * wait's entry: the lead rule lands the call up to half a frame
+             * before it. sig.h takes the recenter into an arm's group, and a
+             * group ahead of the input waits: the settle keeps the recenter
+             * at its own time */
             const v2_rs* r = &v->rs[v->arm_wait];
+            int64_t at = e->onset > v->entry_t ? e->onset : v->entry_t;
             int k;
+            if (at > e->onset && v2_settle(v, e->onset) < 0) return -1;
             for (k = 0; k < r->n_exits; k++)
-                if (v2_arms(r, k, v->arm_wait + 1) && v2_arm_exit(p, v, &r->exits[k], e->onset) < 0) return -1;
+                if (v2_arms(r, k, v->arm_wait + 1) && v2_arm_exit(p, v, &r->exits[k], at) < 0) return -1;
             v->arm_wait = -1;
         }
         if (v->arm_rs >= 0 && s == v->arm_after && v->rs[v->arm_rs].def == v->def_cur) {
-            /* 3.12: the visit's exits arm at the recenter's call */
+            /* 3.12: the visit's exits arm at the recenter's call, or at the
+             * visit's entry; the settle as above */
             const v2_rs* r = &v->rs[v->arm_rs];
+            int64_t at = e->onset > v->def_entry_t ? e->onset : v->def_entry_t;
             int k;
+            if (at > e->onset && v2_settle(v, e->onset) < 0) return -1;
             v->arm_rs = -1;
             for (k = 0; k < r->n_exits; k++)
-                if (v2_arms(r, k, -1) && v2_arm_exit(p, v, &r->exits[k], e->onset) < 0) return -1;
+                if (v2_arms(r, k, -1) && v2_arm_exit(p, v, &r->exits[k], at) < 0) return -1;
         }
         return 1;
     }
