@@ -99,7 +99,7 @@ template t
       step on s stagger=dur:0ns
       step set s
         h = signal(size lanes=1)
-        offset = signal(eye.y lanes=1)
+        offset = signal(cursor.y lanes=1)
         opacity = signal(pen.y lanes=1)
         ori = signal(hand.x lanes=1)
         shape_p0 = signal(hand.y lanes=1)

@@ -78,7 +78,7 @@
                   "signal": "pen.x"
                 },
                 "offset": {
-                  "signal": "eye.y"
+                  "signal": "cursor.y"
                 },
                 "ori": {
                   "signal": "hand.x"

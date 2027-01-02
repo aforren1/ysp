@@ -5,6 +5,13 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-02: ysp/experiment.h 0.9.0
+
+- Breaking: `stroke`, `edge_width`, `offset`, `dash`, `gap`, `dash_offset`, `dot_size` and
+  `check` are in px on every display, and now take a role in `display_px` (or `device`)
+  only. A role in the display's own `deg` or `cm` loaded, and 5 deg gave a stroke of 5 px.
+  Cursors and moving targets still load there. Other files keep their bytes and IDs.
+
 ## 2027-01-02: ysp/experiment.h 0.8.0
 
 - Breaking: a definition is refused when a role gives a stimulus a length (`w`, `sigma`,

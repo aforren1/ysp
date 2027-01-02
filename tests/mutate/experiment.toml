@@ -2805,9 +2805,9 @@ id = "mix-03"
 name = "a place in px on a deg display"
 test = "experiment"
 why = "D43: bad/v2_place_px_on_deg."
-find = '''    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == du) return;
+find = '''    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == want) return;
 '''
-replace = '''    if (u == YEXP_UNITS_DEVICE || (yexp__unit_of(u) == YEXP_UNITS_DISPLAY_CM) == (du == YEXP_UNITS_DISPLAY_CM)) return;
+replace = '''    if (u == YEXP_UNITS_DEVICE || (yexp__unit_of(u) == YEXP_UNITS_DISPLAY_CM) == (want == YEXP_UNITS_DISPLAY_CM)) return;
 '''
 
 [[mutant]]
@@ -2815,9 +2815,9 @@ id = "mix-04"
 name = "device units are px"
 test = "experiment"
 why = "D43: the loader knows nothing of them (run_unit_mix)."
-find = '''    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == du) return;
+find = '''    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == want) return;
 '''
-replace = '''    if (yexp__unit_of(u) == du) return;
+replace = '''    if (yexp__unit_of(u) == want) return;
 '''
 
 [[mutant]]
@@ -2898,18 +2898,41 @@ id = "mix-16"
 name = "a stroke is in the display's units"
 test = "experiment"
 why = "D43: a role in display_px is right for a stroke on deg (good/v2_units_size)."
-find = '''    if (!(row->flags & YEXP__R_PX) || du == YEXP_UNITS_DISPLAY_PX)
-'''
-replace = '''    if (1)
-'''
+find = '''(row->flags & YEXP__R_PX) ? YEXP_UNITS_DISPLAY_PX : du;'''
+replace = '''du;'''
 
 [[mutant]]
 id = "mix-17"
 name = "a stroke takes every role on deg"
 test = "experiment"
 why = "D43: bad/v2_stroke_cm_on_deg."
-find = '''    else if (u != YEXP_UNITS_DISPLAY_PX)   /*'''
-replace = '''    else if (0)   /*'''
+find = '''    else yexp__unit_mix(c, &r, elem, row->key, "this key", "px", want);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "mix-26"
+name = "a stroke also takes the display's units"
+test = "experiment"
+why = "D43: 5 deg is a stroke of 5 px (bad/v2_offset_deg_on_deg, v2_stroke_cm_on_cm, v2_dot_size_cm_on_cm)."
+find = '''yexp__unit_of(u) == want) return;'''
+replace = '''yexp__unit_of(u) == want || yexp__unit_of(u) == du) return;'''
+
+[[mutant]]
+id = "mix-27"
+name = "a stroke also takes the hand's centimeters on cm"
+test = "experiment"
+why = "D43: bad/v2_stroke_cm_on_cm."
+find = '''yexp__unit_of(u) == want) return;'''
+replace = '''yexp__unit_of(u) == want || (u == YEXP_UNITS_WORKSPACE_CM && du == YEXP_UNITS_DISPLAY_CM)) return;'''
+
+[[mutant]]
+id = "mix-28"
+name = "a stroke's message names the display"
+test = "experiment"
+why = "D43: the key is in px and the display in deg (bad/v2_offset_deg_on_deg)."
+find = '''    if (want == du) yexp__unit_mix(c, &r, elem, row->key,'''
+replace = '''    if (1) yexp__unit_mix(c, &r, elem, row->key,'''
 
 [[mutant]]
 id = "mix-18"

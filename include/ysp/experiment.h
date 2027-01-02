@@ -1,4 +1,4 @@
-/* ysp/experiment.h - v0.8.0 - public domain single-header loader for experiment definitions
+/* ysp/experiment.h - v0.9.0 - public domain single-header loader for experiment definitions
  *
  *   Reads a ysp experiment definition of format version 1 or 2
  *   (docs/experiment_format.md, the pack's EXPERIMENT entry) into a checked,
@@ -73,9 +73,9 @@
  *   gain a number above 0; its roles are all in the display's units or all
  *   in workspace_cm (3.4: the program scales them by the rig's view). A
  *   signal role that gives a stimulus's place or length has the display's
- *   units, and a region compares one unit (D43: px, deg or cm; a length that
- *   is in px on every display, such as a stroke, also takes display_px); vars
- *   take YEXP_V_UNIFORM and YEXP_V_WALK2D (3.14). The form says what was
+ *   units, or display_px for a length that is in px on every display, such as
+ *   a stroke; a region compares one unit (D43: px, deg or cm). vars take
+ *   YEXP_V_UNIFORM and YEXP_V_WALK2D (3.14). The form says what was
  *   written and checked; it lowers nothing (no ysp/sig.h node exists here).
  *
  *   ---------------------------------------------------------------------
@@ -173,9 +173,9 @@
 #define YSP_EXPERIMENT_H_INCLUDED
 
 #define YEXP_VERSION_MAJOR 0
-#define YEXP_VERSION_MINOR 8
+#define YEXP_VERSION_MINOR 9
 #define YEXP_VERSION_PATCH 0
-#define YEXP_VERSION_STRING "0.8.0"
+#define YEXP_VERSION_STRING "0.9.0"
 #define YEXP_MAX_GAIN 1e12   /* a cursor's gain (format 3.7): ysp/sig.h's affine takes no larger matrix */
 
 /* The newest format version this header reads (D12). */
@@ -3888,17 +3888,16 @@ static bool yexp__prop_is_length(const yexp_row* row, const yexp_stim* st) {
 static void yexp__length_units(yexp__ctx* c, const yexp_value* v, const yexp_row* row, const yexp_stim* st, const char* elem) {
     yexp_ref r;
     int u, du = yexp__display_role_units(c->d);
+    int want = (row->flags & YEXP__R_PX) ? YEXP_UNITS_DISPLAY_PX : du;   /* a stroke is in px on every display */
     if (!yexp__prop_is_length(row, st)) return;
     memset(&r, 0, sizeof r);
     r.name = v->str;
     r.pos_ = v->pos;
     if (!yexp__resolve_name(c, &r) || r.kind != YEXP_REF_ROLE) return;
     u = yexp__ref_units(c, &r);
-    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == du) return;
-    if (!(row->flags & YEXP__R_PX) || du == YEXP_UNITS_DISPLAY_PX)
-        yexp__unit_mix(c, &r, elem, row->key, "the display", yexp__display_unit_name(c->d), du);
-    else if (u != YEXP_UNITS_DISPLAY_PX)   /* a stroke is in px on every display */
-        yexp__unit_mix(c, &r, elem, row->key, "this key", "px", YEXP_UNITS_DISPLAY_PX);
+    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == want) return;
+    if (want == du) yexp__unit_mix(c, &r, elem, row->key, "the display", yexp__display_unit_name(c->d), du);
+    else yexp__unit_mix(c, &r, elem, row->key, "this key", "px", want);
 }
 
 /* A region's `of` against its center {"signal": NAME}. */
