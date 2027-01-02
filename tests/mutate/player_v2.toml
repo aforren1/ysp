@@ -2799,3 +2799,13 @@ env = { YPL_ONLY = "t_v2_recenter_timed" }
 why = "As recenter-16, for an until right after the recenter."
 find = '''(x->until ? v->arm_wait == v->cur : v->arm_rs >= 0)'''
 replace = '''(!x->until && v->arm_rs >= 0)'''
+
+[[mutant]]
+id = "arm-poll-01"
+name = "an arm after the last poll queued for ever"
+test = "player"
+env = { YPL_ONLY = "t_v2_move_poll_before_arm" }
+why = "A timed exit due before the next poll asks for the arms up to its time: the run did not end."
+find = '''    if (g > v2_known(p, v)) g = v2_known(p, v);
+'''
+replace = ''''''

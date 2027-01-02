@@ -5862,6 +5862,21 @@ def t_v2_recenter_timed(ctx):
               "recenter hold, %g s late, lead %g: exit %d %s %s" % (late, lead, r.rc, r.err[-300:], st))
 
 
+def t_v2_move_poll_before_arm(ctx):
+    # A poll before the onset with every bound 0, and a timed exit due before
+    # the next poll: the window's arm waits for that poll. It was queued again
+    # for ever
+    rows = [(0, "hand", 0)] + [(round(0.0203 + k / 1000, 6), "hand", 3) for k in range(5)]
+    for hz, end, lead in ((60, 0.005, 0.0015), (60, 0.001, 0.012), (500, 0.0008, 0.0015)):
+        for g in ({}, {"from": "a"}, {"from": "s"}):
+            x = {"controls": {"go": dict({"control": "movement", "of": "hand", "onset": 9.5}, **g)}, "response": {"choices": [{"signal": "go"}], "from": "s"},
+                 "states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"after_s": end, "to": "b"}]}, {"name": "b", "steps": [{"wait_s": 0.1}]}]}
+            r, st = recenter_run(ctx, "v2_move_poll_before", x, rows, lead=lead, hz=hz, limit=20)
+            if not check(r.rc == 0 and len(r.trials) == 1 and abs(float(r.trials[0]["rt_s"] or 0) - 0.0233) < 3e-6 and [(q[0], q[2]) for q in st[0]] == [("a", end), ("b", round(end + 0.1, 6))],
+                  "move poll before, %d Hz, after %g, lead %g, %s: exit %s %s %s" % (hz, end, lead, g, r.rc, r.err[-200:], [q["rt_s"] for q in r.trials])):
+                return
+
+
 def t_v2_window_flush_wait(ctx):
     # After a trial's end no frame takes a checkpoint, and sig.h's logs hold
     # the input until the flush too: both hands at 8 kHz, 0.35 s late, and a
@@ -5887,7 +5902,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
          t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_value_named, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
-         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_pen_short_trials, t_v2_recenter_late, t_v2_recenter_move, t_v2_recenter_timed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
+         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_pen_short_trials, t_v2_recenter_late, t_v2_recenter_move, t_v2_recenter_timed, t_v2_move_poll_before_arm, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
 
 def main():

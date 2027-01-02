@@ -3308,7 +3308,12 @@ static void v2_onset_arm(pl_player* p, pl_v2* v, int64_t t, bool real) {
     }
     v2_resp_arm(p, v, t, v->late ? t + 1 : t);
 }
+/* The arms due by g. The caller's g can be a timed exit's time, which the lead
+ * rule puts after the last poll: the input is not complete to an arm between
+ * the two, which waits for the next poll (v2_onset_arm() would only queue it
+ * again). */
 static int v2_onset_arms(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t g) {
+    if (g > v2_known(p, v)) g = v2_known(p, v);
     while (v->n_arm_at && v->arm_at[0] <= g) {
         int64_t t = v->arm_at[0], up = v->arm_up[0];
         bool real = v->arm_real[0];
