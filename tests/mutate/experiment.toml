@@ -11,6 +11,13 @@ libs = ["-lm"]
 timeout = 60
 env = { YEXP_CORPUS = "{repo}/tests/experiment" }
 
+[test.tables]
+source = "tests/adapt/experiment_tables_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O1", "-w"]
+libs = ["-lm", "-pthread", "-ldl"]
+timeout = 60
+
 [[mutant]]
 id = "e-01"
 name = "a newer version accepted"
@@ -2781,25 +2788,26 @@ id = "mix-01"
 name = "a hand in cm is a place in px"
 test = "experiment"
 why = "3.4, D43: 5 cm is drawn at 5 px (bad/v2_place_cm_on_px)."
-find = '''if (slot.v->kind == YEXP_V_SIGNAL) yexp__place_units(c, slot.v, elem, m->key);'''
+find = '''        if (slot.v->kind == YEXP_V_SIGNAL) yexp__length_units(c, slot.v, &c->rows[ri], st, elem);
+'''
 replace = ''''''
 
 [[mutant]]
 id = "mix-02"
-name = "only workspace_cm is centimeters"
+name = "display_cm and workspace_cm are two units"
 test = "experiment"
-why = "D43: bad/v2_place_display_cm_on_px."
-find = '''return units == YEXP_UNITS_DISPLAY_CM || units == YEXP_UNITS_WORKSPACE_CM;'''
-replace = '''return units == YEXP_UNITS_WORKSPACE_CM;'''
+why = "D43: the hand's centimeters are the display's (good/v2_units_cm)."
+find = '''{ return units == YEXP_UNITS_WORKSPACE_CM ? YEXP_UNITS_DISPLAY_CM : units; }'''
+replace = '''{ return units; }'''
 
 [[mutant]]
 id = "mix-03"
-name = "a cm display is a px one"
+name = "a place in px on a deg display"
 test = "experiment"
-why = "D43: a hand in cm on a cm display is legal (good/v2_units_cm)."
-find = '''yexp__units_cm(u) != (c->d->units == 2))
+why = "D43: bad/v2_place_px_on_deg."
+find = '''    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == du) return;
 '''
-replace = '''yexp__units_cm(u))
+replace = '''    if (u == YEXP_UNITS_DEVICE || (yexp__unit_of(u) == YEXP_UNITS_DISPLAY_CM) == (du == YEXP_UNITS_DISPLAY_CM)) return;
 '''
 
 [[mutant]]
@@ -2807,8 +2815,10 @@ id = "mix-04"
 name = "device units are px"
 test = "experiment"
 why = "D43: the loader knows nothing of them (run_unit_mix)."
-find = '''if (u != YEXP_UNITS_DEVICE && yexp__units_cm(u)'''
-replace = '''if (yexp__units_cm(u)'''
+find = '''    if (u == YEXP_UNITS_DEVICE || yexp__unit_of(u) == du) return;
+'''
+replace = '''    if (yexp__unit_of(u) == du) return;
+'''
 
 [[mutant]]
 id = "mix-05"
@@ -2824,24 +2834,32 @@ id = "mix-06"
 name = "a region of device units is refused"
 test = "experiment"
 why = "D43: the loader knows nothing of them (run_unit_mix)."
-find = '''if (uo == YEXP_UNITS_DEVICE || uc == YEXP_UNITS_DEVICE || yexp__units_cm(uo)'''
-replace = '''if (yexp__units_cm(uo)'''
+find = '''if (uo == YEXP_UNITS_DEVICE || uc == YEXP_UNITS_DEVICE || yexp__unit_of(uo)'''
+replace = '''if (yexp__unit_of(uo)'''
 
 [[mutant]]
 id = "mix-07"
-name = "any two units of a region differ"
+name = "px and deg of a region are one unit"
 test = "experiment"
-why = "D43: px against deg is not decided, and a hand in cm against a pen in display_cm is legal."
-find = '''yexp__units_cm(uo) == yexp__units_cm(uc)) return;'''
-replace = '''uo == uc) return;'''
+why = "D43: bad/v2_center_px_deg."
+find = '''yexp__unit_of(uo) == yexp__unit_of(uc)) return;'''
+replace = '''(yexp__unit_of(uo) == YEXP_UNITS_DISPLAY_CM) == (yexp__unit_of(uc) == YEXP_UNITS_DISPLAY_CM)) return;'''
 
 [[mutant]]
 id = "mix-08"
-name = "a region's message names the other side"
+name = "a region's message names a side that is as the display"
 test = "experiment"
-why = "D43: the role that is not in the display's kind of units is the one to change (bad/v2_center_px_cursor)."
-find = '''if (yexp__units_cm(uc) != (c->d->units == 2)) yexp__cm_mix('''
-replace = '''if (1) yexp__cm_mix('''
+why = "D43: the role that is not in the display's units is the one to change (bad/v2_center_px_pen)."
+find = '''if (yexp__unit_of(uc) != du) yexp__unit_mix('''
+replace = '''if (x->center.kind == YEXP_REF_ROLE) yexp__unit_mix('''
+
+[[mutant]]
+id = "mix-14"
+name = "a region with no side as the display gets one fix"
+test = "experiment"
+why = "D43: the fix for one side leaves two units (run_unit_mix loads the fixes)."
+find = '''    if (yexp__unit_of(uo) != du) yexp__unit_mix('''
+replace = '''    else if (yexp__unit_of(uo) != du) yexp__unit_mix('''
 
 [[mutant]]
 id = "mix-09"
@@ -2856,18 +2874,110 @@ id = "mix-10"
 name = "the advice of a cursor for every role"
 test = "experiment"
 why = "D43: a cursor takes no display_cm on px (bad/v2_place_display_cm_on_px)."
-find = '''    if (sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2)
-'''
-replace = '''    if (sr->lanes == 2)
-'''
+find = '''    if (sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2 && want'''
+replace = '''    if (sr->lanes == 2 && want'''
 
 [[mutant]]
 id = "mix-13"
 name = "the advice of a cursor for a role of 1 or 3 lanes"
 test = "experiment"
 why = "3.7: a cursor takes roles of 2 lanes, so the advice does not load (run_unit_mix)."
-find = '''sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2)'''
-replace = '''sr->units == YEXP_UNITS_WORKSPACE_CM)'''
+find = '''sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2 && want'''
+replace = '''sr->units == YEXP_UNITS_WORKSPACE_CM && want'''
+
+[[mutant]]
+id = "mix-15"
+name = "the advice of a cursor for a stroke on deg"
+test = "experiment"
+why = "D43: a stroke is in px and a cursor gives deg (bad/v2_stroke_cm_on_deg)."
+find = '''sr->lanes == 2 && want == yexp__display_role_units(c->d))'''
+replace = '''sr->lanes == 2)'''
+
+[[mutant]]
+id = "mix-16"
+name = "a stroke is in the display's units"
+test = "experiment"
+why = "D43: a role in display_px is right for a stroke on deg (good/v2_units_size)."
+find = '''    if (!(row->flags & YEXP__R_PX) || du == YEXP_UNITS_DISPLAY_PX)
+'''
+replace = '''    if (1)
+'''
+
+[[mutant]]
+id = "mix-17"
+name = "a stroke takes every role on deg"
+test = "experiment"
+why = "D43: bad/v2_stroke_cm_on_deg."
+find = '''    else if (u != YEXP_UNITS_DISPLAY_PX)   /*'''
+replace = '''    else if (0)   /*'''
+
+[[mutant]]
+id = "mix-18"
+name = "a stroke takes every role on px"
+test = "experiment"
+why = "D43: run_unit_mix; a stroke is in px, the display's unit there."
+find = '''    if (!(row->flags & (YEXP__R_LEN | YEXP__R_PX))) return false;
+'''
+replace = '''    if (!(row->flags & YEXP__R_LEN)) return false;
+'''
+
+[[mutant]]
+id = "mix-19"
+name = "an arc's sweep is a length"
+test = "experiment"
+why = "D43: shape_p0 is an angle there (good/v2_units_size)."
+find = '''    if (strncmp(row->key, "shape_p", 7) != 0) return true;
+'''
+replace = '''    return true;
+'''
+
+[[mutant]]
+id = "mix-20"
+name = "a shape's parameters are never lengths"
+test = "experiment"
+why = "D43: bad/v2_annulus_px_on_deg."
+find = '''(yexp__shape_lengths[i].lengths >> (row->key[7] - '0') & 1) != 0;'''
+replace = '''false;'''
+
+[[mutant]]
+id = "mix-21"
+name = "an arc's thickness is not a length"
+test = "experiment"
+why = "D43: run_unit_mix."
+find = '''{ "arc", 0x2 }'''
+replace = '''{ "arc", 0 }'''
+
+[[mutant]]
+id = "mix-22"
+name = "a noise's aperture is not read"
+test = "experiment"
+why = "D43: run_unit_mix; a grating and a noise have 'aperture' for 'shape'."
+find = '''st->kind == YEXP_SHAPE ? "shape" : "aperture"'''
+replace = '''"shape"'''
+
+[[mutant]]
+id = "mix-23"
+name = "a width has no unit"
+test = "tables"
+why = "D43: gfx's table has it in u (check_units)."
+find = '''{ YEXP__S_STIM, 0x02ff, YEXP__T_NUM, YEXP__R_LEN, "w", "0", NULL }'''
+replace = '''{ YEXP__S_STIM, 0x02ff, YEXP__T_NUM, 0, "w", "0", NULL }'''
+
+[[mutant]]
+id = "mix-24"
+name = "a stroke in the display's units"
+test = "tables"
+why = "D43: gfx's table has it in px (check_units)."
+find = '''YEXP__T_NUM, YEXP__R_PX, "stroke"'''
+replace = '''YEXP__T_NUM, YEXP__R_LEN, "stroke"'''
+
+[[mutant]]
+id = "mix-25"
+name = "a spatial frequency is a length"
+test = "tables"
+why = "D43: cycles per unit is no length (check_units)."
+find = '''YEXP__T_NUM, 0, "sf"'''
+replace = '''YEXP__T_NUM, YEXP__R_LEN, "sf"'''
 
 [[mutant]]
 id = "mix-11"
