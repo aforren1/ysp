@@ -1,5 +1,5 @@
 {
-  "format": "ysp-experiment", "version": 1, "name": "contrast_2afc",
+  "format": "ysp-experiment", "version": 2, "name": "contrast_2afc",
   "display": { "units": "deg", "background": [0.5, 0.5, 0.5], "calibration": "required", "min_tier": 2 },
   "devices": { "resp": { "direction": "in", "family": ["keyboard"], "required": true } },
   "stimuli": {
