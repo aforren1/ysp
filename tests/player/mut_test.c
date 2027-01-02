@@ -9,7 +9,11 @@
 #include "eval.c"
 #include "host.c"
 #include "lower.c"
+/* case_rule() looks at each window that the frame gives the rule */
+static void rule_seen(ydev_rule* r);
+#define yrsp_rule_window(r, c) do { yrsp_rule_window(r, c); rule_seen(r); } while (0)
 #include "run.c"
+#undef yrsp_rule_window
 #include "v2.c"
 #include "devices.c"
 #define main pl_cli_main
@@ -70,6 +74,7 @@ static const char* cell(const table* t, int row, const char* col) {
 static table T;
 static pl_player P;
 static void (*g_hook)(void);
+static void (*g_loaded)(void);   /* after the load, before the run */
 
 /* Run definition text against the RDK pack's table (conditions.pstb). */
 static int run_def(const char* name, const char* def, const char* part, double rt) {
@@ -97,6 +102,8 @@ static int run_def(const char* name, const char* def, const char* part, double r
     a.fields[0].value = "3";
     a.max_seconds = 600;
     rc = pl_load(&P, &a);
+    if (rc == 0 && g_loaded) g_loaded();
+    g_loaded = NULL;
     if (rc == 0) rc = pl_run(&P);
     if (rc != 0) printf("  run %s: %s\n", name, P.error);
     if (rc == 0 && g_hook) g_hook();
@@ -386,6 +393,97 @@ static int run_shapes(void) {
     return WEXITSTATUS(rc);
 }
 
+/* A device role's response trigger (2.6): its rule gets a window each trial,
+ * open from the frame that plans `from`, and the arm names the trial that its
+ * codes belong to. --sim opens no device, so a rule on an output that is not
+ * running stands in, and the presses go to the rule as a reader thread gives
+ * them. */
+static ydev_rule g_rule;
+static struct { int64_t from, arm; int tried, fired; } g_win[8];
+static void hook_rule(void) {
+    static ydev_device out;
+    static const ydev_rule_choice ch[1] = { { YIN_KIND_BOX, { 0 }, 1, 0, 9 } };
+    ydev_rule_desc rd;
+    out.d.family = YBOX_XID;
+    memset(&rd, 0, sizeof rd);
+    rd.out = &out;
+    rd.choices = ch;
+    rd.n_choices = 1;
+    rd.max_fires = 1;
+    CHECK(ydev_rule_open(&g_rule, &rd), "the rule opens: %s", ydev_rule_error(&g_rule));
+    P.roles[P.tmpls[0].role].rule = &g_rule;
+    P.roles[P.tmpls[0].role].rule_out = 0;
+    memset(g_win, 0, sizeof g_win);
+}
+/* After the rule's window of a frame (pl_frame()): on the first frame that it
+ * is open, a press 1 ns before it, one at its start and a second one. */
+static void rule_seen(ydev_rule* r) {
+    int k = P.global_trial - 1;
+    yin_event e;
+    if (r != &g_rule || k < 0 || k >= 8 || g_win[k].tried || r->from == YDEV_RULE_NEVER) return;
+    g_win[k].tried = 1;
+    g_win[k].from = r->from;
+    g_win[k].arm = P.rule_arms[0][(P.n_rule_arms[0] - 1) % PL_RULE_ARMS].from;
+    memset(&e, 0, sizeof e);
+    e.kind = YIN_KIND_BOX;
+    e.type = YIN_PRESS;
+    e.device = 1;
+    e.t = r->from - 1;
+    (void)ydev_rule_input(r, &e);
+    CHECK(r->info.fired == 0, "trial %d: a press before the window fires", k);
+    e.t = r->from;
+    (void)ydev_rule_input(r, &e);
+    (void)ydev_rule_input(r, &e);
+    g_win[k].fired = r->info.fired;
+}
+static int g_rule_trials;
+static int64_t g_rule_from;
+static void hook_rule_ran(void) {
+    int i;
+    CHECK((int)g_rule.arms == g_rule_trials && P.n_rule_arms[0] == g_rule_trials, "the rule armed %u times in %d trials, %d noted", g_rule.arms, g_rule_trials, P.n_rule_arms[0]);
+    for (i = 0; i < g_rule_trials; i++) {
+        int64_t d = g_win[i].from - g_win[i].arm - g_rule_from;
+        CHECK(P.rule_arms[0][i].trial == i, "arm %d is trial %d's", i, P.rule_arms[0][i].trial);
+        CHECK(g_win[i].tried && g_win[i].fired == 1 && d > -100 && d < 100, "trial %d: the window opens %lld ns after the trial's first onset, want %lld; %d fires", i,
+              (long long)(g_win[i].from - g_win[i].arm), (long long)g_rule_from, g_win[i].fired);
+    }
+    CHECK(!g_rule.info.armed, "the rule is disarmed after the last trial");
+}
+static void case_rule(void) {
+    /* `from` at once, in a later state, and shown again after an `off` at
+     * the time of its first `on` took it (format D35); a trial run again */
+    static const struct { const char* name; const char* body; const char* more; double from_s; } c[] = {
+        { "rule_events", "\"events\":[{\"on\":\"s\"},{\"wait_s\":0.1}]", "\"rules\":[\"reps 3\"]", 0 },
+        { "rule_states", "\"states\":[{\"name\":\"a\",\"steps\":[{\"wait_s\":0.1}]},{\"name\":\"b\",\"steps\":[{\"on\":\"s\"}]}]", "\"rules\":[\"reps 3\"]", 0.1 },
+        { "rule_again", "\"states\":[{\"name\":\"a\",\"steps\":[{\"on\":\"s\"},{\"off\":\"s\"},{\"wait_s\":0.2},{\"on\":\"s\"}],\"exits\":[{\"after_s\":0.6,\"to\":\"end\"}]}]", "\"rules\":[\"reps 3\"]", 0.2 },
+        { "rule_requeue", "\"states\":[{\"name\":\"a\",\"steps\":[{\"on\":\"s\"}]}],\"requeue_outcomes\":[\"timeout\"]", "\"requeue\":\"no_response\",\"rules\":[\"reps 1\"]", 0 },
+    };
+    size_t k;
+    for (k = 0; k < sizeof c / sizeof c[0]; k++) {
+        char d[1600], path[300], part[320];
+        int again = !strcmp(c[k].name, "rule_again");
+        FILE* fp;
+        snprintf(path, sizeof path, "%s/rule.csv", workdir);
+        fp = fopen(path, "w");
+        /* the window with no deadline needs its press on every trial; the
+         * trial run again is silent until the last */
+        fprintf(fp, "trial_index,response,rt_s,hold_s\n%s2,left,0.3,0.05\n", again ? "0,left,0.3,0.05\n1,left,0.3,0.05\n" : "");
+        fclose(fp);
+        snprintf(part, sizeof part, "script:%s", path);
+        snprintf(d, sizeof d, "{\"format\":\"ysp-experiment\",\"version\":2,\"devices\":{\"r\":{\"direction\":\"in\",\"family\":[\"keyboard\"],\"required\":true},"
+                 "\"z\":{\"direction\":\"out\",\"family\":[\"xid\"],\"required\":true,\"pulse_s\":0.002}},"
+                 "\"stimuli\":{\"s\":{\"kind\":\"shape\",\"w\":2,\"h\":2}},\"trials\":{\"t\":{%s,"
+                 "\"response\":{\"role\":\"r\",\"choices\":[\"left\",\"right\"],\"from\":\"s\",\"minimum_valid_rt_s\":0.05%s,\"trigger\":{\"role\":\"z\",\"code\":9}}}},"
+                 "\"timeline\":[{\"name\":\"a\",\"trial\":\"t\",%s}]}", c[k].body, !again ? ",\"duration_s\":0.5" : "", c[k].more);
+        g_rule_trials = 3;
+        g_rule_from = (int64_t)(c[k].from_s * 1e9) + 50000000;
+        g_loaded = hook_rule;
+        g_hook = hook_rule_ran;
+        CHECK(run_def(c[k].name, d, part, 0) == 0, "a response trigger's rule: %s", c[k].name);
+        ydev_rule_close(&g_rule);
+    }
+}
+
 /* A full output queue drops its oldest fire, charged to that fire's trial
  * (the same check as eval_test.c's test_out_queue). */
 static void case_out_queue(void) {
@@ -521,6 +619,7 @@ int main(int argc, char** argv) {
     case_out_queue();
     case_v2();
     case_v2_outcome();
+    case_rule();
     case_parallel();
     if (fails == 0 && run_shapes() != 0) { fails++; printf("FAIL line %d: the system tests\n", __LINE__); }
     snprintf(cmd, sizeof cmd, "rm -r %s", workdir);
