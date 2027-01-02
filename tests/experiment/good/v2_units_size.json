@@ -1,0 +1,121 @@
+{
+  "format": "ysp-experiment",
+  "version": 2,
+  "name": "units_size",
+  "display": {
+    "units": "deg"
+  },
+  "roles": {
+    "eye": {
+      "type": "position2d",
+      "units": "display_deg"
+    },
+    "pen": {
+      "type": "position2d",
+      "units": "display_px"
+    },
+    "hand": {
+      "type": "position2d",
+      "units": "workspace_cm"
+    },
+    "dial": {
+      "type": "position2d",
+      "units": "device"
+    }
+  },
+  "stimuli": {
+    "s": {
+      "kind": "shape",
+      "shape": "arc",
+      "w": 4,
+      "h": 4,
+      "shape_p0": 90,
+      "shape_p1": 0.5
+    }
+  },
+  "trials": {
+    "t": {
+      "controls": {
+        "cursor": {
+          "control": "cursor",
+          "role": "hand"
+        },
+        "size": {
+          "control": "distance",
+          "of": "hand",
+          "scale": 2
+        },
+        "pens": {
+          "control": "region",
+          "of": "pen",
+          "center": [
+            0,
+            0
+          ],
+          "radius": 30
+        }
+      },
+      "states": [
+        {
+          "name": "a",
+          "steps": [
+            {
+              "on": "s"
+            },
+            {
+              "set": "s",
+              "props": {
+                "x": {
+                  "signal": "eye.x"
+                },
+                "w": {
+                  "signal": "eye.x"
+                },
+                "h": {
+                  "signal": "size"
+                },
+                "stroke": {
+                  "signal": "pen.x"
+                },
+                "offset": {
+                  "signal": "eye.y"
+                },
+                "ori": {
+                  "signal": "hand.x"
+                },
+                "opacity": {
+                  "signal": "pen.y"
+                },
+                "shape_p0": {
+                  "signal": "hand.y"
+                },
+                "shape_p1": {
+                  "signal": "cursor.x"
+                },
+                "y": {
+                  "signal": "dial.y"
+                }
+              }
+            }
+          ],
+          "exits": [
+            {
+              "on": "pens",
+              "to": "end"
+            },
+            {
+              "after_s": 0.5,
+              "to": "end"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "timeline": [
+    {
+      "name": "m",
+      "trial": "t"
+    }
+  ]
+}

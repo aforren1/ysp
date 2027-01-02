@@ -1,0 +1,60 @@
+{
+  "format": "ysp-experiment",
+  "version": 2,
+  "name": "units",
+  "display": {
+    "units": "px"
+  },
+  "roles": {
+    "eye": {
+      "type": "position2d",
+      "units": "display_deg"
+    }
+  },
+  "stimuli": {
+    "s": {
+      "kind": "shape",
+      "shape": "polygon",
+      "w": 40,
+      "h": 40,
+      "shape_p0": 3,
+      "p0": -20,
+      "p2": 20,
+      "p5": 20
+    }
+  },
+  "trials": {
+    "t": {
+      "states": [
+        {
+          "name": "a",
+          "steps": [
+            {
+              "on": "s"
+            },
+            {
+              "set": "s",
+              "props": {
+                "p3": {
+                  "signal": "eye.y"
+                }
+              }
+            }
+          ],
+          "exits": [
+            {
+              "after_s": 0.5,
+              "to": "end"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "timeline": [
+    {
+      "name": "m",
+      "trial": "t"
+    }
+  ]
+}
