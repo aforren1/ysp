@@ -2833,6 +2833,38 @@ find = '''        if (v->set_t < e->onset && v2_rc_settle(p, v, e->onset) < 0) r
 replace = ''''''
 
 [[mutant]]
+id = "recenter-19"
+name = "a recenter is no return after an early movement"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "The hand is at the origin again, so the next crossing counts."
+find = '''            ch->has_ref = 1;
+            ch->armed = 1;
+'''
+replace = '''            ch->has_ref = 1;
+'''
+
+[[mutant]]
+id = "recenter-20"
+name = "the recenter's place waits for the next report"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "At one time the list order decides between a movement and a region, before the report goes in: it needs the place."
+find = '''    if (v->n_rb) v2_places(p, v, t, v2_known(p, v));
+'''
+replace = ''''''
+
+[[mutant]]
+id = "recenter-21"
+name = "an until's recenter waits with its arm"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "As recenter-15, for an until right after the recenter."
+find = '''            if (at > e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
+            for (k'''
+replace = '''            for (k'''
+
+[[mutant]]
 id = "recenter-22"
 name = "a recenter in a template with no graph stops the session"
 test = "player"

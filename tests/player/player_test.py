@@ -5786,6 +5786,21 @@ def t_v2_recenter_move(ctx):
             r, _ = recenter_run(ctx, "v2_recenter_jump", x, sorted(rows + pre + more), late=late)
             got = move_at(r)
             check(r.rc == 0 and (got is None) == (want is None) and (want is None or abs(got - want) < 3e-6), "recenter jump, %s, %g s late: exit %d %s, the movement at %s, want %s" % (nm, late, r.rc, r.err[-300:], got, want))
+    # a movement too early for the response, and a reach from the recentered
+    # place with no report in between: the recenter is the return
+    x = {"controls": {"go": dict(go, **{"from": "t"})}, "response": resp, "states": [a, b([rec, {"on": "s"}])]}
+    for late in (0, 0.004):
+        r, _ = recenter_run(ctx, "v2_recenter_early", x, [(0, "hand", 0), (0.0213, "hand", 40), (0.2013, "hand", 12)], late=late)
+        check(move_at(r) is not None and abs(move_at(r) - 0.2013) < 3e-6, "recenter after an early movement, %g s late: exit %d %s, at %s" % (late, r.rc, r.err[-300:], move_at(r)))
+    # the first report after a recenter makes the movement and a region's hit:
+    # the list order decides, and it needs the new place (2 px from the old)
+    x = {"controls": {"go": dict(go, **{"from": "t"}), "r": {"control": "region", "of": "hand", "radius": 11, "outside": True}}, "response": dict(resp, max_responses=1, duration_s=0.5)}
+    for late in (0, 0.004):
+        for first in ("resp", "reg"):
+            ex = [{"on": "response", "to": "end", "outcome": "resp"}, {"on": "r", "to": "end", "outcome": "reg"}]
+            x["states"] = [a, {"name": "b", "steps": [rec, {"on": "s"}], "exits": (ex if first == "resp" else ex[::-1]) + [{"after_s": 0.3, "to": "end"}]}]
+            r, _ = recenter_run(ctx, "v2_recenter_tie", x, [(0, "hand", 10), (0.1513, "hand", 12)], late=late)
+            check(r.rc == 0 and r.trials[0]["outcome"] == first and move_at(r) is not None and abs(move_at(r) - 0.1513) < 3e-6, "recenter tie, %s first, %g s late: exit %d %s, %s at %s" % (first, late, r.rc, r.err[-300:], r.trials[:1] and r.trials[0]["outcome"], move_at(r)))
     # a movement of a cursor of two hands, and a recenter of a hand that it
     # does not read: that one is no change
     rows = [(0, "hand", 0), (0, "left", 0), (0.0213, "left", 40), (0.1463, "left", 2), (0.1473, "hand", 2), (0.2513, "left", 12), (0.2523, "left", 9), (0.2533, "left", 30)]
@@ -5863,6 +5878,9 @@ def t_v2_recenter_timed(ctx):
     x = {"controls": {"r": dict(reg, outside=True)}, "states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"after_s": 0.0534, "to": "b"}]}, b]}
     r, st = recenter_run(ctx, "v2_recenter_between", x, move, hz=60)
     check(r.rc == 0 and abs(st[0][1][2] - 0.0613) < 3e-6, "recenter between: exit %d %s %s, want the hit at 0.0613" % (r.rc, r.err[-300:], st))
+    x = {"controls": x["controls"], "events": [{"on": "s"}, {"wait_s": 0.0534}, {"recenter": "hand", "to": [0, 0]}, {"until": "r", "timeout_s": 0.3}, {"wait_s": 0.02}], "columns": {"r_s": {"time": "r", "from": "s"}}}
+    r, _ = recenter_run(ctx, "v2_recenter_between_until", x, move, hz=60)
+    check(r.rc == 0 and abs(float(r.trials[0]["r_s"] or 0) - 0.0613) < 3e-6, "recenter between, until: exit %d %s %s, want the hit at 0.0613" % (r.rc, r.err[-300:], r.trials[:1] and r.trials[0]["r_s"]))
     # no hit between the entry and the recenter takes an exit: both states
     # name the control, whose first hold ends there
     hold = dict(reg, stay_s=0.0453)
