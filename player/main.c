@@ -131,6 +131,8 @@ static int run_main(pl_args* ap, int argc, char** argv) {
         else if (!strcmp(s, "--test-plan-early") && v) { a.plan_early_ns = (int64_t)llround(atof(v) * 1e9); i++; }
         else if (!strcmp(s, "--test-record-late") && v) { a.record_late_ns = (int64_t)llround(atof(v) * 1e9); i++; }
         else if (!strcmp(s, "--test-record-delay") && v) { a.record_delay = atoi(v); i++; }
+        else if (!strcmp(s, "--test-onset-delay") && v) { a.onset_delay = atoi(v); i++; }
+        else if (!strcmp(s, "--test-poll-lead") && v) { a.poll_lead_ns = (int64_t)llround(atof(v) * 1e9); i++; }
         else if (!strcmp(s, "--test-live-cap") && v) { a.live_cap = atoi(v); i++; }
         else if (!strcmp(s, "--test-eye-mouse-hz") && v) { a.eye_mouse_hz = atoi(v); i++; }
         else if (!strcmp(s, "--test-stall") && v) { a.stall_ns = (int64_t)llround(atof(v) * 1e9); if (a.stall_ns <= 0) a.stall_ns = -1; i++; }
@@ -251,6 +253,14 @@ static int run_main(pl_args* ap, int argc, char** argv) {
     }
     if (a.eye_split_ns && (a.sim || a.eye_split_ns < 0 || a.eye_split_ns > 1000000000LL)) {
         fprintf(stderr, "ysp_player: --test-eye-split is for a real run, more than 0 to 1 s\n");
+        return 2;
+    }
+    if (a.poll_lead_ns < 0 || a.poll_lead_ns > 100000000 || (a.poll_lead_ns && !a.sim)) {
+        fprintf(stderr, "ysp_player: --test-poll-lead is for --sim, 0 to 0.1 s\n");
+        return 2;
+    }
+    if (a.onset_delay < -1 || a.onset_delay > PL_ONSET_DELAY_MAX || (a.onset_delay && !a.sim)) {
+        fprintf(stderr, "ysp_player: --test-onset-delay is for --sim, 0 to %d frames, or -1: no record\n", PL_ONSET_DELAY_MAX);
         return 2;
     }
     if (a.record_delay < 0 || a.record_delay > 8 || a.record_late_ns < 0) {

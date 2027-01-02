@@ -2023,7 +2023,6 @@ static int pl_response_trigger(pl_player* p, const yrsp_result* r) {
 
 /* The MARK fired: the trial is over. */
 static int pl_end_trial_(pl_player* p, const yscr_frame* f);
-static int pl_play_cancel(pl_player* p, bool all);
 static int pl_from_sound(pl_player* p);
 /* the zone outside the body: the body returns at every failure */
 int pl_end_trial(pl_player* p, const yscr_frame* f) {
@@ -2295,7 +2294,7 @@ static bool pl_play_same(const pl_player* p, const pl_stim* s, int64_t due) {
 
 /* A play made ahead whose step will not land (an exit took it, or the trial
  * ended) must not sound. */
-static int pl_play_cancel(pl_player* p, bool all) {
+int pl_play_cancel(pl_player* p, bool all) {
     int i;
     for (i = 0; i < p->n_plays; i++) {
         pl_play* k = &p->plays[i];
@@ -2431,6 +2430,28 @@ int pl_response_end(pl_player* p, const yscr_frame* f) {
     }
     p->responding = false;
     return 0;
+}
+
+/* The response's collector at `now`, on frame f: what its input so far and
+ * its deadline end, and what follows. 1 when the response ended. */
+int pl_response_due(pl_player* p, const yscr_frame* f, int64_t now) {
+    yscr_frame fc = *f;
+    int st;
+    fc.onset = now;
+    if (p->args.onset_delay) {
+        /* tests: a real display's record comes frames after its flip, and a
+         * movement meanwhile is a response once it is in */
+        int i;
+        int64_t k = p->args.onset_delay < 0 ? -1 : f->index - 1 - p->args.onset_delay;
+        for (i = 0; i < f->n_done; i++) p->od_q[f->done[i].index % (PL_ONSET_DELAY_MAX + 1)] = f->done[i];
+        fc.done = &p->od_q[k >= 0 ? k % (PL_ONSET_DELAY_MAX + 1) : 0];
+        fc.n_done = k >= 0 && fc.done->index == k;
+    }
+    st = yrsp_update_frame(p->tmpl->collector, &fc);
+    if (p->responding && pl_v2_lost_press(p, &fc) < 0) return -1;
+    /* the window's own response waits for an earlier press's turn */
+    if (!p->responding || pl_v2_lost_waits(p) || !(st == YRSP_ENDED || pl_v2_lost_due(p, &fc))) return 0;
+    return pl_response_end(p, f) < 0 ? -1 : 1;
 }
 
 int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
@@ -2636,7 +2657,7 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     /* a real run with signal roles: the screen's queue once, here, so the
      * raw mice's counts reach the graphs before a trial's reset at this
      * onset; its keys go to the collectors where they did (below) */
-    if (pl_v2_polls(p)) {
+    if (pl_v2_polls(p) && p->held_poll != f->index) {
         int prc;
         YRT_ZONE(zp, "pl.v2_poll");
         prc = pl_v2_poll_screen(p, f);
@@ -2728,7 +2749,7 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     /* every press due by this onset, each after the release before it, so
      * two presses in one frame's interval both reach this frame's poll in
      * time order (one a frame put the second a frame late) */
-    while (p->in_trial && p->press_pending && p->tmpl->collector && p->press_at <= f->onset) {
+    while (p->in_trial && p->press_pending && p->tmpl->collector && p->press_at <= f->onset - p->args.poll_lead_ns) {
         yrsp_input ev;
         pl_tmpl* t = p->tmpl;
         /* the last press's release first, if it is still due: a key's
@@ -2770,25 +2791,19 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     }
     /* a key held past its trial's end: its collector still hears the release,
      * whatever trial (and template) runs now */
-    if (p->release_due && p->release_ev.t <= f->onset) {
+    if (p->release_due && p->release_ev.t <= f->onset - p->args.poll_lead_ns) {
         yrsp_feed(p->release_to, &p->release_ev);
         p->release_due = false;
     }
     if (p->in_trial && p->tmpl->collector) {
-        int st;
         /* a signal choice's clock is the horizon when its template
          * waits for late input (docs/player.md, "The response window") */
-        yscr_frame fc = *f;
-        {
-            YRT_ZONE(zu, "pl.update_frame");
-            if (p->tmpl->v2) fc.onset = pl_v2_collector_now(p, f);
-            st = yrsp_update_frame(p->tmpl->collector, &fc);
-            YRT_ZONE_END(zu);
-        }
-        if (p->failed) return -1;
-        if (p->responding && pl_v2_lost_press(p, &fc) < 0) return -1;
-        /* the window's own response waits for an earlier press's turn */
-        if (p->responding && !pl_v2_lost_waits(p) && (st == YRSP_ENDED || pl_v2_lost_due(p, &fc)) && pl_response_end(p, f) < 0) return -1;
+        int64_t now = f->onset;
+        YRT_ZONE(zu, "pl.update_frame");
+        if (p->tmpl->v2) now = pl_v2_collector_now(p, f);
+        rc = p->failed ? -1 : pl_response_due(p, f, now);
+        YRT_ZONE_END(zu);
+        if (rc < 0) return -1;
     }
     /* version 2: the timed exits after the response's collector, so a
      * response's end and an after_s exit at one time go by list order */
@@ -2884,6 +2899,20 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
         return -1;
     }
     return 0;
+}
+
+/* A trial that ended on the last frame, up to half a frame before its exact
+ * end, and whose response waited for this frame's input (v2.c, v2_hold()):
+ * first, so its row is there for the frame's flip records. */
+static int pl_held_end(pl_player* p, const yscr_frame* f) {
+    if (!pl_v2_held(p)) return 0;
+#if !defined(YSCR_NO_SDL)
+    if (f && pl_v2_polls(p)) {
+        if (pl_v2_poll_screen(p, f) < 0) return -1;
+        p->held_poll = f->index;
+    }
+#endif
+    return pl_v2_held_end(p, f);
 }
 
 /* The event queue goes out with the row of its trial, between trials. */
@@ -3026,6 +3055,7 @@ int pl_run(pl_player* p) {
     }
     for (i = 0; i < PL_FRAME_RING; i++) p->frame_trial[i] = YTR_MISSING_INT;
     p->abort_trial = -1;
+    p->held_poll = -1;
     if (p->args.measure) {
         /* percentiles of the frame work, not only its largest frame */
         p->work_hist = (uint32_t*)pl_alloc(p, sizeof(uint32_t) * PL_WORK_BINS);
@@ -3045,12 +3075,14 @@ int pl_run(pl_player* p) {
             p->abort_reasons = f.abort;
             p->abort_presses = (int)f.abort_presses;
             p->abort_ns = f.abort_ns;
+            if (pl_held_end(p, NULL) < 0) return -1;
             p->abort_trial = p->in_trial ? p->global_trial - 1 : -1;
             p->in_trial = false;
             (void)pl_play_cancel(p, true);
             break;
         }
         if (rc != YSCR_OK) { pl_fail(p, "the screen: %s", yscr_error(&p->scr)); return -1; }
+        if (pl_held_end(p, &f) < 0) return -1;
         if (p->in_trial == 0) {
             int k;
             for (k = 0; k < p->pool_stats; k++) {

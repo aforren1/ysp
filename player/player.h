@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.28.0"
+#define PL_VERSION_STRING "0.29.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -58,6 +58,7 @@ enum {
     PL_MAX_FIELDS     = 64,
     PL_FRAME_RING     = 256, /* frame number to trial index, until its record */
     PL_REC_DELAY_CAP  = 64,  /* tests: flip records held back             */
+    PL_ONSET_DELAY_MAX = 8,  /* tests: frames that --test-onset-delay takes */
     PL_MAX_DEPTH_STACK = 34,
     PL_MAX_TEXTURES   = 512,
     PL_EVENT_QUEUE    = 4096,
@@ -511,6 +512,8 @@ typedef struct pl_args {
                                 * their min_tier; NULL: none                */
     int64_t record_late_ns;    /* tests (--sim): every flip record's onset this much late */
     int record_delay;          /* tests (--sim): records handed on this many frames late */
+    int onset_delay;           /* tests (--sim): and to the response's collector */
+    int64_t poll_lead_ns;      /* tests (--sim): a frame's input poll comes this long before its onset */
     int live_cap;              /* tests (a real run): raw mouse samples one poll holds; 0 the default */
     int eye_mouse_hz;          /* tests (a real run): the mouse emulation's
                                 * rate, 1 to 2000; 0 its default (1000)    */
@@ -798,6 +801,7 @@ struct pl_player {
     int       frame_trial[PL_FRAME_RING];
     int       last_outcome_val; /* tests: the last trial's ytr_update() value */
     yscr_record rec_q[PL_REC_DELAY_CAP];   /* tests: held records (--test-record-*) */
+    yscr_record od_q[PL_ONSET_DELAY_MAX + 1];  /* tests: the last frames' (--test-onset-delay) */
     int       rec_head, rec_n;
     yds_event* events; int n_events;
     int64_t   t0_session;   /* the first frame's onset, for time_elapsed_s */
@@ -815,6 +819,10 @@ struct pl_player {
     bool      from_landed;
     int64_t   from_frame;
     int64_t   trial_start_onset;
+    yscr_frame held_frame;     /* the end frame of a trial that waits for the
+                                * next poll (v2_hold_start()), and the
+                                * frame whose poll it took */
+    int64_t   held_poll;
     pl_method* track;
     yrsp_result live_res;       /* the result `after` was built from        */
     bool      have_live;
@@ -974,6 +982,8 @@ void pl_v2_landed(pl_player* p, const ytl_event* e, int stim);
 void pl_stim_landed(pl_player* p, const ytl_event* e, const yexp_stim* s);
 int  pl_response_over(pl_player* p, yrsp_result* r);
 int  pl_response_end(pl_player* p, const yscr_frame* f);
+int  pl_response_due(pl_player* p, const yscr_frame* f, int64_t now);
+int  pl_play_cancel(pl_player* p, bool all);
 bool pl_v2_lost_due(pl_player* p, const yscr_frame* f);
 int  pl_v2_lost_press(pl_player* p, const yscr_frame* f);
 int64_t pl_v2_lost_frame(const pl_player* p);
@@ -1003,6 +1013,8 @@ int  pl_v2_arm_counts(pl_player* p, int64_t c[PL_ARM_COUNTS]);
 int  pl_v2_late_frames(pl_player* p, int64_t* n);
 int  pl_v2_exit_lag_max(pl_player* p, int64_t* ns);
 int64_t pl_v2_collector_now(pl_player* p, const yscr_frame* f);
+bool pl_v2_held(const pl_player* p);
+int  pl_v2_held_end(pl_player* p, const yscr_frame* f);
 bool pl_v2_any_graph(pl_player* p);
 int  pl_v2_streams(pl_player* p);
 /* The running template's version 2 runtime, or none (a version 1 template). */

@@ -5,6 +5,14 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-01: player 0.29.0
+
+- Results change for trials scored by a movement (a `signal` choice), on time too: the
+  earliest exit wins, and a movement counts from its `from` (and the place there) to the
+  trial's exact end. A window that has not opened holds no trial.
+- A state takes no response, a movement or a key, from before it started.
+- A control that a state's exits name has no hit after the time the state is left.
+
 ## 2026-12-31: player 0.28.0
 
 - On a rig, a raw mouse is 4 ms late by default. A trial scored by a movement (a

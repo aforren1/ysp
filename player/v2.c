@@ -19,6 +19,7 @@
 #define V2_END (-1)
 #define V2_MAX_FORMS 8           /* distinct forms of one property         */
 #define V2_HITQ 64
+#define V2_VISITS 32            /* state visits that a response looks back over */
 #define V2_WAIT_VISITS 64        /* a state's visits whose staggers wait at once */
 #define V2_TRACE_ROWS 65536      /* a sample trace's rows in one trial      */
 /* a frame trace's rows that wait for records: the rows' bound, the test
@@ -181,6 +182,11 @@ struct pl_v2 {
     int64_t visit_onset;       /* the state visit's entry frame onset: its
                                 * after_s exits count from it in every part (F3) */
     int64_t def_entry_frame, def_entry_t;
+    /* the trial's latest visits: each one's entry time, its entry frame with
+     * the planned onset, and whether it has an exit on the response
+     * (v2_resp_mine()) */
+    struct v2_visit { int64_t t, frame, onset; bool heard; } vis[V2_VISITS];
+    int64_t n_vis;
     bool steps_pending, entry_onset_known;
     int ev0, ev1;              /* the runtime state's events               */
     int* visits;
@@ -204,6 +210,7 @@ struct pl_v2 {
     /* an events template (2.5 kept by part 3): `after` follows the events
      * and the response, as in version 1 */
     bool events_done, resp_done, after_built;
+    int64_t events_frame;      /* the frame of their end                    */
     bool trial_entry;          /* the first state's visit at the trial's start:
                                 * its head recenters ran before the reset (3.6) */
     int arm_rs;                /* a visit whose first step is a recenter: its
@@ -267,14 +274,25 @@ struct pl_v2 {
     /* movements that arm at an onset with a late role: the lost one and the
      * real one, until the input is complete to them (v2_onset_arm())       */
     int64_t arm_at[2];
+    int64_t arm_up[2];         /* the origin takes the events before it     */
     bool arm_real[2];
     int n_arm_at;
+    bool move_open;            /* the movements' `from` has come: a crossing
+                                * before it is no response                  */
+    int64_t known;             /* the input is complete to it, every bound 0 */
+    int64_t resp_stop;         /* the trial's exact end, where a window that
+                                * nothing else ends closes; INT64_MAX       */
     bool resp_taking;          /* a response's end is taken, and an arm      */
     int64_t arm_next;          /* found meanwhile, after it (v2_resp_end())  */
     bool end_wait;             /* F34: the states reached `end`; the trial
                                 * waits for the response's end              */
     int64_t end_wait_t, resp_dur, resp_minrt;
-    /* a key response's end being delivered (pl_v2_response()): the hits of
+    /* hits drained that wait with their exit, because an earlier movement
+     * waits for its onset's flip record (v2_resp_first()) */
+    ysig_hit sh[V2_HITQ]; uint32_t sg[V2_HITQ];
+    bool sd[V2_HITQ];          /* and which of them count already           */
+    int n_sh;
+    /* a response's end being delivered (pl_v2_response()): the hits of
      * the samples up to it compete with its exit by time and list order */
     int64_t resp_tie_t; bool resp_tie_responded, resp_taken;
     int take_cap;              /* state changes at one time: the template's
@@ -295,9 +313,6 @@ struct pl_v2 {
     int64_t g_used;            /* the horizon of the drain before the latest
                                 * take                                     */
     int64_t dr_n, dr_g;        /* hit drains so far; the latest's horizon   */
-    int64_t dr_set;            /* and the time the graph was settled to: a
-                                * still hand's hold that ends after it is
-                                * not a hit yet                            */
     int64_t set_t;             /* the latest settle or frame of the trial   */
     int64_t take_dr;           /* dr_n at the latest take                   */
     /* Every take at one time, not only the latest: a hit at that
@@ -404,6 +419,13 @@ typedef struct pl_v2_session {
     int64_t n_other, n_dev0, n_absolute, n_wheel, n_live_lost, n_keys_lost, n_refused;
     struct v2_bind { int role; uint32_t dev; char name[24]; int64_t t; bool removed; } binds[64];
     int n_binds;               /* clicks and removals, in order (session.json) */
+    bool feeding;              /* in v2_feed(): a response's end found there
+                                * asks for no input                         */
+    pl_v2* held;               /* a trial that ended on a frame before its
+                                * exact end: its response waits for the next
+                                * poll (v2_hold())                       */
+    pl_val* held_v;            /* and its columns that read the graph       */
+    int64_t held_late;         /* and its late_frames                       */
 } pl_v2_session;
 
 typedef struct v2_tcell { int col; int64_t a, b; int sa, sb; bool has_a, has_b; int64_t fa, fb; } v2_tcell;
@@ -1741,6 +1763,11 @@ static int64_t v2_drain_to(const pl_player* p, const pl_v2* v) {
  * player already used: a report came later than its role's bound, and
  * the take may be wrong. Counted in late_beyond_bound; the guard stops. */
 static int64_t v2_anchor(pl_player* p);
+/* The time to which the movements' events can be taken now. */
+static int64_t v2_known(const pl_player* p, const pl_v2* v) { return v->late ? v2_horizon(p, v) : v->known; }
+static bool v2_moves(const pl_player* p, const pl_v2* v) {
+    return v->has_graph && v->def->response && v->def->response->signal_choices && p->tmpl->collector;
+}
 static int v2_beyond(pl_player* p, const pl_v2* v, const char* what, int64_t t, int64_t g) {
     p->v2s->beyond_take++;
     pl_fail(p, "template '%s': internal guard: %s at %.9f s came out after the player used the horizon %.9f s: a report came later than its role's "
@@ -2283,6 +2310,12 @@ int pl_v2_load(pl_player* p) {
     }
     if (!S) return 0;
     S->gain = (double*)pl_alloc(p, sizeof(double) * (size_t)(p->def->n_sigroles + 1));
+    {
+        int k, most = 1;
+        for (k = 0; k < p->def->n_templates; k++) if (p->def->templates[k].n_columns > most) most = p->def->templates[k].n_columns;
+        S->held_v = (pl_val*)pl_alloc(p, sizeof(pl_val) * (size_t)most);
+        if (!S->held_v) return -1;
+    }
     S->reads = (bool*)pl_alloc(p, (size_t)p->def->n_stimuli + 1);
     S->uni = (struct v2_uni*)pl_alloc(p, sizeof(struct v2_uni) * 64);   /* at load: a leaf opens on the frame path */
     S->cap_uni = 64;
@@ -2965,6 +2998,24 @@ static bool v2_arms(const v2_rs* r, int i, int to) {
     return true;
 }
 
+/* One of the movements' events to the collector. Before the movements'
+ * `from` the window is not open (3.7, movement): the event only moves the
+ * place from which the arm measures, so none of them crosses. One that the
+ * collector would log and not count (before the onset, before
+ * minimum_valid_rt_s) goes in as it is: those are counted in the data. */
+static void v2_move_feed(pl_player* p, pl_v2* v, const yin_event* e) {
+    yrsp_collector* c = p->tmpl->collector;
+    if (!c) return;
+    if (e->t > v->resp_stop && p->responding && !v->resp_ended) return;
+    if (!v->move_open && p->responding && !v->resp_ended) {
+        int64_t rt = e->t - c->onset.t_ns;
+        bool counts = c->have_onset ? rt >= v->resp_minrt && (v->resp_dur <= 0 || rt < v->resp_dur) : v->lost && v->resp_dur <= 0;
+        int i;
+        for (i = 0; counts && i < c->d.n_choices; i++) c->chan[i].has_ref = 0;
+    }
+    yrsp_feed(c, e);
+}
+
 /* A poll's derived events earlier than t, to the collector: fed one sample
  * at a time, these came before a hit at t was taken (the hit's sample's
  * own after it). Held events stay in their order. */
@@ -2972,14 +3023,36 @@ static void v2_der_upto(pl_player* p, pl_v2* v, int64_t t) {
     int k, w = 0, n;
     yin_event e[64];
     for (k = 0; k < v->n_der; k++) {
-        if (v->der[k].t < t) { if (p->tmpl->collector) yrsp_feed(p->tmpl->collector, &v->der[k]); }
+        if (v->der[k].t < t) v2_move_feed(p, v, &v->der[k]);
         else v->der[w++] = v->der[k];
     }
     v->n_der = w;
     /* with a late role, those that wait in sig.h for the next feed: an arm's
      * time is at or before the horizon, so they are final */
     while (v->late && p->tmpl->collector && (n = ysig_derived_to(&v->g, e, 64, t - 1)) > 0)
-        for (k = 0; k < n; k++) yrsp_feed(p->tmpl->collector, &e[k]);
+        for (k = 0; k < n; k++) v2_move_feed(p, v, &e[k]);
+}
+
+/* Whether event e would be a response: yrsp_feed()'s DISTANCE test. */
+static bool v2_crosses(const pl_v2* v, const yrsp_collector* c, const yin_event* e) {
+    int i;
+    for (i = 0; v->move_open && i < c->d.n_choices; i++) {
+        const yrsp_choice* h = &c->ch[i];
+        double dx = e->x - c->chan[i].rx, dy = e->y - c->chan[i].ry;
+        if (h->cross != YRSP_CROSS_DISTANCE || h->kind != e->kind || h->control != e->control || (h->device && h->device != e->device)) continue;
+        if (c->chan[i].armed && c->chan[i].has_ref && (float)sqrt(dx * dx + dy * dy) >= h->level) return true;
+    }
+    return false;
+}
+
+/* The events at t itself, when one of them crosses: for an exit on the
+ * response that the list has before an exit at t (rule 4). Else they stay
+ * for after that exit, whose arm at t they follow. */
+static void v2_der_tie(pl_player* p, pl_v2* v, int64_t t) {
+    int k, n;
+    if (v->late && v->n_der < v->der_cap && (n = ysig_derived_to(&v->g, v->der + v->n_der, v->der_cap - v->n_der, t)) > 0) v->n_der += n;
+    for (k = 0; k < v->n_der && v->der[k].t <= t; k++)
+        if (v2_crosses(v, p->tmpl->collector, &v->der[k])) { v2_der_upto(p, v, t + 1); return; }
 }
 
 /* upto: the origin takes the events before it (t, or t + 1 for an arm at an
@@ -2994,8 +3067,17 @@ static void v2_resp_arm(pl_player* p, pl_v2* v, int64_t t, int64_t upto) {
      * the response out of the row */
     if (v->resp_taking) { v->arm_next = t; return; }
     if (v->late && v->resp_ended && v->cur < 0) return;
+    /* a state's entry that waited, before this one */
+    while (v->n_arm_at && v->resp_from_kind == YEXP_REF_STATE && v->arm_at[0] < t) {
+        int64_t at = v->arm_at[0], up = v->arm_up[0];
+        v->arm_at[0] = v->arm_at[1];
+        v->arm_up[0] = v->arm_up[1];
+        v->n_arm_at--;
+        v2_resp_arm(p, v, at, up);
+    }
     /* the window's reference is the last position fed before the arm */
     v2_der_upto(p, v, upto);
+    v->move_open = true;
     /* yrsp_arm() sets the desc's window again: the trial's deadline and
      * minimum rt go back on at every arm. It also clears the onset; but
      * $rt_s and the deadline count from the `from` stimulus's onset
@@ -3028,16 +3110,31 @@ static void v2_resp_arm(pl_player* p, pl_v2* v, int64_t t, int64_t upto) {
     }
 }
 
-/* The arm at an onset at t: now, or with a late role when the input is
- * complete to t (v2_onset_arms()), since the origin is the place at t. No
+/* The arm at a state's entry at t. The entry can be later than the input: a
+ * timed exit goes up to half a frame early (the lead rule), and a late role's
+ * input at the trial's first frame is not in. Then the arm waits as one at an
+ * onset does. */
+static void v2_state_arm(pl_player* p, pl_v2* v, int64_t t, int64_t upto) {
+    if (!p->tmpl->collector || !v->def->response || !v->def->response->signal_choices) return;
+    if (t > v2_known(p, v) && v->n_arm_at < 2) {
+        v->arm_at[v->n_arm_at] = t;
+        v->arm_up[v->n_arm_at] = upto;
+        v->arm_real[v->n_arm_at++] = true;
+        return;
+    }
+    v2_resp_arm(p, v, t, upto);
+}
+
+/* The arm at an onset at t: now, or when the input is complete to t
+ * (v2_onset_arms()), since the origin is the place at t. No
  * event at or after t comes before that arm, so the window waits with it; a
  * negative minimum_valid_rt_s must not take an earlier one meanwhile. */
 static int v2_lost_take(pl_player* p, pl_v2* v, const yscr_frame* f, bool feed);
 static bool v2_lost_counts(const pl_v2* v, const yrsp_entry* e);
 static void v2_onset_arm(pl_player* p, pl_v2* v, int64_t t, bool real) {
     if (!p->tmpl->collector || !v->def->response || !v->def->response->signal_choices) return;
-    if (v->late && t > v2_horizon(p, v)) {
-        if (v->n_arm_at < 2) { v->arm_at[v->n_arm_at] = t; v->arm_real[v->n_arm_at++] = real; }
+    if (t > v2_known(p, v)) {
+        if (v->n_arm_at < 2) { v->arm_at[v->n_arm_at] = t; v->arm_up[v->n_arm_at] = t + 1; v->arm_real[v->n_arm_at++] = real; }
         if (v->resp_minrt < 0) yrsp_set_window(p->tmpl->collector, 0, v->resp_dur);
         return;
     }
@@ -3053,13 +3150,22 @@ static void v2_onset_arm(pl_player* p, pl_v2* v, int64_t t, bool real) {
 }
 static int v2_onset_arms(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t g) {
     while (v->n_arm_at && v->arm_at[0] <= g) {
-        int64_t t = v->arm_at[0];
+        int64_t t = v->arm_at[0], up = v->arm_up[0];
         bool real = v->arm_real[0];
-        v2_der_upto(p, v, t + 1);
+        if (v->resp_from_kind == YEXP_REF_STATE) {
+            if (v->resp_ended || !p->responding) break;
+            v->arm_at[0] = v->arm_at[1];
+            v->arm_up[0] = v->arm_up[1];
+            v->n_arm_at--;
+            v2_resp_arm(p, v, t, up);
+            continue;
+        }
+        v2_der_upto(p, v, up);
         /* a movement before the real onset has its turn first */
         if (real && v2_lost_take(p, v, f, false) < 0) return -1;
         if (v->resp_ended || !p->responding) break;
         v->arm_at[0] = v->arm_at[1];
+        v->arm_up[0] = v->arm_up[1];
         v->arm_real[0] = v->arm_real[1];
         v->n_arm_at--;
         v2_onset_arm(p, v, t, real);
@@ -3072,6 +3178,7 @@ static int v2_onset_arms(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t g)
 static int v2_end_mark(pl_player* p, pl_v2* v, int64_t t) {
     ytl_op o[2];
     int rc;
+    v->resp_stop = t;
     memset(o, 0, sizeof o);
     o[0].op = YTL_OP_AT;
     o[0].t_ns = t - v2_anchor(p);
@@ -3494,6 +3601,27 @@ static int v2_entry_steps(pl_player* p, pl_v2* v, const v2_rs* r, int64_t t) {
     return 0;
 }
 
+/* Whether a response or a deadline ends the response's window; else the
+ * trial's end closes it. */
+static bool v2_window_ends(const pl_v2* v) {
+    return v->def->response->ends_trial || v->resp_dur > 0 || v->def->response->max_responses > 0;
+}
+
+/* Whether the trial waits for the movements' window once the states or the
+ * events are over. One that has not opened and has no deadline holds nothing
+ * (F34 (3), F37), but for a `from` stimulus that a waiting step still shows. */
+static bool v2_move_due(const pl_player* p, const pl_v2* v) {
+    int i, n = 0, stim = v->resp_from_index;
+    const ytl_event* e;
+    if (!v2_moves(p, v) || v->move_open || v->n_arm_at || v->resp_dur > 0) return true;
+    if (v->resp_from_kind != YEXP_REF_STIMULUS) return false;
+    if (stim == v->from_stim || stim == v->from_sound || v->show[stim].on_waits) return true;
+    e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
+    for (i = 0; i < n; i++)
+        if (e[i].kind == YTL_ONSET && e[i].target == p->stims[stim].ch_visible && !(e[i].flags & YTL_EV_SKIPPED)) return true;
+    return false;
+}
+
 /* Enter runtime state rs at time t; f is the frame being made (the entry
  * frame, D35 and rule 2). */
 static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame* f, bool hit) {
@@ -3511,6 +3639,7 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
             v->hit_entry = hit;
             v->events_done = true;
             v->events_end_rel = t - v2_anchor(p);
+            if (v2_moves(p, v) && !(v2_window_ends(v) && v2_move_due(p, v))) { v->resp_stop = t; v->events_frame = f->index; }
             return v2_after(p, v);
         }
         if (rs == V2_END) {
@@ -3522,8 +3651,7 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
             /* a window that can end on its own: a press ends it, or it has a
              * deadline; a persisting one with no deadline is closed by the
              * trial's end, as before (else nothing would end the trial) */
-            if (v->def->response && p->responding && !v->resp_ended && (p->from_landed || v->from_pending) &&
-                (v->def->response->ends_trial || v->resp_dur > 0 || v->def->response->max_responses > 0)) {
+            if (v->def->response && p->responding && !v->resp_ended && (p->from_landed || v->from_pending) && v2_window_ends(v) && v2_move_due(p, v)) {
                 int rc = v2_lost_over(p, v);
                 if (rc < 0) return -1;
                 if (!rc) {
@@ -3555,6 +3683,14 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
             v->visit_onset = f->onset;
             v->state_onset[r->def] = f->onset;
             v->state_frame[r->def] = f->index;
+            {
+                struct v2_visit* q = &v->vis[v->n_vis++ % V2_VISITS];
+                q->t = t;
+                q->frame = f->index;
+                q->onset = f->onset;
+                q->heard = false;
+                for (i = 0; i < r->n_exits; i++) q->heard |= r->exits[i].kind == X_RESPONSE;
+            }
             if (r->def == v->base_state) v->base_onset = f->onset;
             /* rule 3: the state's exits' controls arm at its entry time; a
              * state whose first step is a recenter arms them at that call's
@@ -3570,7 +3706,7 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
             } else
                 for (i = 0; i < r->n_exits; i++)
                     if (v2_arms(r, i, -1) && v2_arm_exit(p, v, &r->exits[i], t) < 0) return -1;
-            if (v->resp_from_kind == YEXP_REF_STATE && v->resp_from_index == r->def) v2_resp_arm(p, v, t, t);
+            if (v->resp_from_kind == YEXP_REF_STATE && v->resp_from_index == r->def) v2_state_arm(p, v, t, v->trial_entry ? t + 1 : t);
             /* an instant exit is taken when the state starts; its `if` reads
              * the flags of earlier states (D20 rule 10), so the test comes
              * before the state's own steps */
@@ -3735,11 +3871,7 @@ static void v2_took(pl_player* p, pl_v2* v, int64_t t, const yscr_frame* f, int 
     S->lag_sum += (double)lag;
     /* the take decided on what the drains so far gave: a hit of an arm
      * they followed, earlier than their horizon, should have been in */
-    if (v->dr_n > 0) {
-        int64_t g = v->dr_g, used = v->dr_set > t ? v->dr_set : t;
-        if (used < g) g = used;
-        if (g > v->g_used) v->g_used = g;
-    }
+    if (v->dr_n > 0 && v->dr_g > v->g_used) v->g_used = v->dr_g;
     v->take_dr = v->dr_n;
 }
 
@@ -3891,30 +4023,176 @@ static int v2_resp_pend_first(pl_player* p, pl_v2* v, const yscr_frame* f, int64
     return v2_resp_end(p, v, f, v->resp_pend_t, v->resp_pend_responded) < 0 ? -1 : 1;
 }
 
+/* The exit on the response in the current state's list, -1 with none. */
+static int v2_resp_exit(const pl_v2* v) {
+    int k;
+    for (k = 0; v->cur >= 0 && k < v->rs[v->cur].n_exits; k++) if (v->rs[v->cur].exits[k].kind == X_RESPONSE) return k;
+    return -1;
+}
+
+/* When a visit started, for a response: at the earlier of its entry time and
+ * its entry frame's onset, since the lead rule can show a state up to half a
+ * frame before its time. The onset is the one that the response is judged
+ * against where its `from` shows on that frame, the record once it is in;
+ * else the planned one. */
+static int64_t v2_visit_start(const pl_player* p, const struct v2_visit* q) {
+    const yrsp_collector* c = p->tmpl->collector;
+    int64_t on = c && c->have_onset && c->onset.frame == q->frame ? c->onset.t_ns : q->onset;
+    return on < q->t ? on : q->t;
+}
+
+/* Whether the current state takes a response's end at t (the decision beside
+ * F34). One from before the state started is of an earlier visit. If that
+ * visit has an exit on the response, it was left before the response was
+ * known (the lead rule took a timed exit before the poll that brings it, or
+ * its onset's flip record was not in), and it goes to the current state, or
+ * no state would hear it. Else no state does. */
+static bool v2_resp_mine(const pl_player* p, const pl_v2* v, int64_t t) {
+    int64_t i, first = v->n_vis > V2_VISITS ? v->n_vis - V2_VISITS : 0;
+    for (i = v->n_vis - 1; i > first && v2_visit_start(p, &v->vis[i % V2_VISITS]) > t; i--) { }
+    return i == v->n_vis - 1 || i < 0 || v->vis[i % V2_VISITS].heard;
+}
+
+/* Whether the movements so far end the response in this state's time but for
+ * its onset's flip record, which is not in (3.11 rule 11). */
+static bool v2_resp_unsettled(const pl_player* p, const pl_v2* v) {
+    const yrsp_collector* c = p->tmpl->collector;
+    int i, n = 0, before = 0, need = c->d.persist ? c->d.max_responses : 1;
+    if (c->status != YRSP_OPEN || c->closing || need <= 0) return false;
+    for (i = 0; i < c->n_log; i++)
+        if (c->log[i].flags & YRSP_E_VALID) { n++; before += !v2_resp_mine(p, v, c->log[i].t); }
+    return n >= need && before < need;
+}
+
+/* Rule 4 for a movement: before a candidate at tn is taken (k, its place in
+ * the state's list; -1 for a steps' end, which goes before a response at its
+ * time), the movements before tn go to the collector, and a response's end or
+ * a deadline that they or the time give goes first. 1 when the response ended
+ * or the state changed (a state need not take the end: v2_resp_mine()), 2
+ * when the candidate must wait: a movement before it is the response once its
+ * onset is final.
+ *
+ * hit: among the hits of a poll (v2_hits()) this is only for a state with an
+ * exit on the response. Without one, no state takes a response's end before
+ * the hit: the next one starts after it (v2_resp_mine()). */
+static int v2_resp_first(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t tn, int k, bool hit) {
+    int heard, cur = v->cur, rc;
+    int64_t ent = v->entry_t, nv = v->n_vis, lim, now = hit ? tn - 1 : tn;
+    if (!v2_moves(p, v) || !p->responding || v->resp_ended || v->cur < 0) return 0;
+    heard = v2_resp_exit(v);
+    if (hit && heard < 0) return 0;
+    if (v->n_arm_at && v->arm_at[0] < tn && v2_onset_arms(p, v, f, tn - 1) < 0) return -1;
+    if (v->late) {
+        /* the events from sig.h's queue, checked as a poll's are */
+        int i, n = v->n_der < v->der_cap ? ysig_derived_to(&v->g, v->der + v->n_der, v->der_cap - v->n_der, tn - 1) : 0;
+        for (i = v->n_der; i < v->n_der + n; i++)
+            if (v->der[i].t < v->g_der && v->der[i].t < v->arm_min) return v2_beyond(p, v, "a derived event", v->der[i].t, v->g_der);
+        if (n > 0) v->n_der += n;
+        if (tn - 1 > v->g_der) v->g_der = tn - 1;
+    }
+    v2_der_upto(p, v, tn);
+    if (heard >= 0 && k > heard) v2_der_tie(p, v, tn);
+    lim = v->late ? v2_horizon(p, v) : f->onset;
+    if (now > lim) now = lim;
+    if (!v->resp_ended) {
+        rc = pl_response_due(p, f, now);
+        if (rc < 0) return -1;
+    }
+    if (v->resp_ended || v->cur != cur || v->entry_t != ent || v->n_vis != nv) return 1;
+    /* the arm at tn must still be in sig.h's window on the next frame, 7/8 of
+     * catchup_ns back (v2_catchup_ns()). A record that the display lost never
+     * comes, and the collector waits PL_WAIT_FINAL_NS for it. So the
+     * candidate goes then, as with no movement before it */
+    if (f->onset + f->period - tn > v2_catchup_ns(p) / 8 * 7) return 0;
+    return heard >= 0 && v2_resp_unsettled(p, v) ? 2 : 0;
+}
+
 static int v2_settle(pl_v2* v, int64_t t) {
+    /* the graph has run to set_t, so every hold that ends by t is out. A
+     * response whose onset's record came late can end before sig.h's window,
+     * where a settle would only count as a late call */
+    if (v->set_t != INT64_MIN && v->set_t - t > v->gd.catchup_ns / 8 * 7) return 0;
     if (t > v->set_t) v->set_t = t;
     return ysig_settle(&v->g, t);
+}
+
+/* The hits up to `to`, after the n held, and what a take after this can say
+ * that it knew (v2_took()). */
+static int v2_drain(pl_player* p, pl_v2* v, ysig_hit* h, int n, int64_t to) {
+    int m = n < V2_HITQ ? ysig_detected_to(&v->g, h + n, V2_HITQ - n, to) : 0;
+    v->dr_n++;
+    v->dr_g = v2_horizon(p, v);
+    return m;
+}
+
+/* A hit counts: its control's time, and the movements' arm, once: a control
+ * that a state and the next one both name can have two hits at the time of
+ * the change, one of each arm. */
+static void v2_hit_count(pl_player* p, pl_v2* v, const ysig_hit* h) {
+    int ci = v2_ctl_of_hit(v, h->node);
+    if (ci < 0 || (v->ctl[ci].has_hit && v->ctl[ci].hit_t == h->t)) return;
+    v->ctl[ci].hit_t = h->t;
+    v->ctl[ci].has_hit = true;
+    if (v->resp_from_kind == YEXP_REF_CONTROL && v->resp_from_ctl == v->ctl[ci].def) v2_resp_arm(p, v, h->t, h->t);
+}
+
+/* The batch's hits before `to` count, in time order. */
+static void v2_hits_count(pl_player* p, pl_v2* v, const ysig_hit* h, bool* done, int n, int64_t to) {
+    for (;;) {
+        int i, best = -1;
+        for (i = 0; i < n; i++)
+            if (!done[i] && h[i].node >= 0 && h[i].t < to && (best < 0 || h[i].t < h[best].t)) best = i;
+        if (best < 0) return;
+        done[best] = true;
+        v2_hit_count(p, v, &h[best]);
+    }
+}
+
+/* After a change: a control that a state's exits armed is armed until the
+ * state is left, so its drained hits after that time are none. One at that
+ * time is a hit: one report can take a hand into two regions. An arm made
+ * since is the next state's. */
+static void v2_hits_drop(const pl_v2* v, const ysig_hit* h, const uint32_t* hg, bool* done, int n) {
+    int i, k;
+    for (i = 0; i < n; i++) {
+        if (done[i] || h[i].node < 0 || v->dis_t[h[i].node] == INT64_MIN || h[i].t <= v->dis_t[h[i].node]) continue;
+        for (k = 0; k < v->n_st_armed && v->st_armed[k] != h[i].node; k++) { }
+        if (k == v->n_st_armed || hg[i] != v->arm_gen[h[i].node]) done[i] = true;
+    }
 }
 
 static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
     ysig_hit h[V2_HITQ];
     uint32_t hg[V2_HITQ];
+    bool done[V2_HITQ];        /* the hit counts already (v2_hits_count())  */
     int n, i, k, guard = 0, from;
     int64_t g_to = v2_drain_to(p, v);
+    /* a hit past the last frame's time can be taken before this frame's
+     * settle: a hold that a hand at rest ends before it must be out too */
+    if (v->late && g_to > v->set_t) {
+        v2_late_in(v, g_to);
+        if (v2_settle(v, g_to) < 0) return -1;
+    }
     for (;;) {
         int64_t tmax = INT64_MIN;
         bool armed = false;
-        n = ysig_detected_to(&v->g, h, V2_HITQ, g_to);
-        v->dr_n++;
-        v->dr_g = v2_horizon(p, v);
-        v->dr_set = v->set_t;
+        from = 0;
+        if (v->n_sh) {
+            from = v->n_sh;
+            v->n_sh = 0;
+            memcpy(h, v->sh, sizeof h[0] * (size_t)from);
+            memcpy(hg, v->sg, sizeof hg[0] * (size_t)from);
+            memcpy(done, v->sd, sizeof done[0] * (size_t)from);
+            for (i = 0; i < from; i++) if (h[i].node >= 0 && h[i].t > tmax) tmax = h[i].t;
+        }
+        n = from + v2_drain(p, v, h, from, g_to);
         if (n <= 0) break;
         if (++guard > 256) { pl_fail(p, "template '%s': hits that never stop", v->def->name); return -1; }
-        from = 0;
     more:
         for (i = from; i < n; i++) {
             int ci = v2_ctl_of_hit(v, h[i].node);
             hg[i] = v->arm_gen[h[i].node];
+            done[i] = false;
             /* an arm's hits are at or after its time, after it for a hold
              * (entry arm): one before is the earlier arm's, also when the
              * re-arm itself found it (sig.h completes the hold met by the
@@ -3953,10 +4231,7 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
                         if (tr->exits[j].kind == X_HIT && tr->exits[j].node == h[i].node) return v2_beyond(p, v, "a hit", h[i].t, v->ch_t);
                 }
             }
-            v->ctl[ci].hit_t = h[i].t;
-            v->ctl[ci].has_hit = true;
             if (h[i].t > tmax) tmax = h[i].t;
-            if (v->resp_from_kind == YEXP_REF_CONTROL && v->resp_from_ctl == v->ctl[ci].def) v2_resp_arm(p, v, h[i].t, h[i].t);
         }
         for (;;) {
             const v2_rs* r;
@@ -3972,12 +4247,9 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
                 int m = 0;
                 armed = false;
                 for (i = 0; i < n; i++)
-                    if (h[i].node >= 0) { h[m] = h[i]; hg[m++] = hg[i]; }
+                    if (h[i].node >= 0) { done[m] = done[i]; h[m] = h[i]; hg[m++] = hg[i]; }
                 n = from = m;
-                m = ysig_detected_to(&v->g, h + n, V2_HITQ - n, g_to);
-                v->dr_n++;
-                v->dr_g = v2_horizon(p, v);
-                v->dr_set = v->set_t;
+                m = v2_drain(p, v, h, n, g_to);
                 if (m > 0) {
                     n += m;
                     goto more;
@@ -3998,24 +4270,52 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
                     if (pl_eval_ns(p, &p->env, x->after, &a) < 0) return -1;
                     int64_t ta = v2_after_t(v, x, a);
                     if (ta <= tmax) tx = ta;
-                } else if (x->kind == X_RESPONSE && v->resp_tie_t != INT64_MIN && !v->resp_taken && v->resp_tie_t <= tmax) {
+                } else if (x->kind == X_RESPONSE && v->resp_tie_t != INT64_MIN && !v->resp_taken && v->resp_tie_t <= tmax && v2_resp_mine(p, v, v->resp_tie_t)) {
                     /* rule 4: a response that ends by this batch's hits */
                     tx = v->resp_tie_t > v->entry_t ? v->resp_tie_t : v->entry_t;
                 }
                 if (tx < bt) { bt = tx; best = x; }
             }
             {
-                int64_t tn = v->steps_pending && v->steps_end <= tmax && v->steps_end < bt ? v->steps_end : bt;
-                int rc = tn == INT64_MAX ? 0 : v2_resp_pend_first(p, v, f, tn, false);
+                bool steps = v->steps_pending && v->steps_end <= tmax && v->steps_end < bt;
+                int64_t tn = steps ? v->steps_end : bt;
+                int cur = v->cur, k_at = steps || !best ? -1 : (int)(best - r->exits), rc = 0;
+                int64_t ent = v->entry_t, nv = v->n_vis;
+                /* a response before tn, then the hits at tn, which can arm
+                 * the movements, then a response at tn itself. At the state's
+                 * entry time one from the frames before it is at tn too: the
+                 * list decides */
+                bool entry = tn == v->entry_t && k_at >= 0 && k_at < v2_resp_exit(v);
+                v2_hits_count(p, v, h, done, n, tn);
+                if (tn != INT64_MAX) {
+                    if ((rc = entry ? 0 : v2_resp_first(p, v, f, tn, -1, true)) == 0) rc = v2_resp_pend_first(p, v, f, tn, false);
+                    if (rc == 0) {
+                        v2_hits_count(p, v, h, done, n, tn + 1);
+                        if (k_at > v2_resp_exit(v)) rc = v2_resp_first(p, v, f, tn, k_at, true);
+                    }
+                }
+                if (rc == 2) {
+                    memcpy(v->sh, h, sizeof h[0] * (size_t)n);
+                    memcpy(v->sg, hg, sizeof hg[0] * (size_t)n);
+                    memcpy(v->sd, done, sizeof done[0] * (size_t)n);
+                    v->n_sh = n;
+                    return 0;
+                }
                 if (rc < 0) return -1;
                 if (rc) {
-                    for (i = 0; i < n; i++) if (h[i].t <= v->entry_t) h[i].node = -1;
+                    /* in the same state the hits up to now are candidates
+                     * still, one at its entry too */
+                    if (v->cur != cur || v->entry_t != ent || v->n_vis != nv) {
+                        v2_hits_drop(v, h, hg, done, n);
+                        for (i = 0; i < n; i++) if (h[i].t <= v->entry_t) h[i].node = -1;
+                    }
                     armed = true;
                     continue;
                 }
             }
             if (v->steps_pending && v->steps_end <= tmax && v->steps_end < bt) {
                 if (v2_steps_end(p, v, f) < 0) return -1;
+                v2_hits_drop(v, h, hg, done, n);
                 armed = true;
                 continue;
             }
@@ -4025,9 +4325,11 @@ static int v2_hits(pl_player* p, pl_v2* v, const yscr_frame* f) {
                 if (v2_take_resp(p, v, best, bt, f, v->resp_tie_responded) < 0) return -1;
             } else if (v2_take(p, v, best, bt, f, true) < 0) return -1;
             /* the new state's hits are from its entry on: consumed ones go */
+            v2_hits_drop(v, h, hg, done, n);
             for (i = 0; i < n; i++) if (h[i].t <= bt) h[i].node = -1;
             armed = true;
         }
+        v2_hits_count(p, v, h, done, n, INT64_MAX);
     }
     return 0;
 }
@@ -4081,7 +4383,9 @@ static int v2_timed_to(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t limi
                 int cur = v->cur;
                 int64_t ent = v->entry_t;
                 v2_late_in(v, fed);
-                if (v2_settle(v, fed) < 0 || v2_hits(p, v, f) < 0) return -1;
+                /* in a feed the graph has run to the last frame: to an earlier
+                 * time it would only run its window again */
+                if ((!(v->late && p->v2s->feeding && fed <= v->set_t) && v2_settle(v, fed) < 0) || v2_hits(p, v, f) < 0) return -1;
                 if (v->cur != cur || v->entry_t != ent) continue;
             }
         }
@@ -4091,7 +4395,9 @@ static int v2_timed_to(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t limi
             int64_t g = v->has_graph && v->late ? v2_horizon(p, v) : INT64_MAX;
             int64_t tn = v->steps_pending && v->steps_end <= wend && v->steps_end <= bt && v->steps_end <= g ? v->steps_end
                        : best && bt <= wend && bt <= g ? bt : INT64_MAX;
-            int rc = tn == INT64_MAX ? 0 : v2_resp_pend_first(p, v, f, tn, true);
+            int rc = tn == INT64_MAX ? 0 : v2_resp_first(p, v, f, tn, v->steps_pending && v->steps_end == tn ? -1 : (int)(best - r->exits), false);
+            if (rc == 2) break;
+            if (rc == 0 && tn != INT64_MAX) rc = v2_resp_pend_first(p, v, f, tn, true);
             if (rc < 0) return -1;
             if (rc) continue;
             if (v->steps_pending && v->steps_end <= wend && v->steps_end <= bt && v->steps_end <= g) {
@@ -4137,6 +4443,24 @@ int64_t pl_v2_steps_limit(pl_player* p, int* first) {
  * response's end and an after_s exit at one time go by rule 4's list order
  * (pl_v2_response()) rather than by which the frame met first. */
 static int v2_resp_end(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t t, bool responded);
+/* The events end a movement's window that nothing else does (F37): once the
+ * input is complete to their end, so that the last movement is in. `after`
+ * follows, on a later frame from that frame. */
+static int v2_events_close(pl_player* p, pl_v2* v, const yscr_frame* f) {
+    yrsp_result r;
+    int64_t bt = 0;
+    if (v->def->states || !v->events_done || v->after_built || !v2_moves(p, v) || v->resp_stop == INT64_MAX) return 0;
+    if (!p->responding || v->resp_ended || v->resp_stop > v2_known(p, v)) return 0;
+    if (v->n_arm_at && v2_onset_arms(p, v, f, v->resp_stop) < 0) return -1;
+    v2_der_upto(p, v, v->resp_stop + 1);
+    v->resp_ended = true;
+    p->responding = false;
+    if (pl_response_over(p, &r) < 0) return -1;
+    if ((r.flags & YRSP_R_RESPONDED) != 0) v->resp_t = r.t_response;
+    if (v->events_frame != f->index) ytl_base_time(&p->tl, PL_BASE_TRIAL, f->onset, &bt);
+    return pl_v2_events_response(p, bt);
+}
+
 int pl_v2_frame_timed(pl_player* p, const yscr_frame* f) {
     pl_v2* v = p->in_trial && p->tmpl ? p->tmpl->v2 : NULL;
     if (!v) return 0;
@@ -4146,6 +4470,7 @@ int pl_v2_frame_timed(pl_player* p, const yscr_frame* f) {
         v->resp_pend = false;
         if (v2_resp_end(p, v, f, v->resp_pend_t, v->resp_pend_responded) < 0) return -1;
     }
+    if (v2_events_close(p, v, f) < 0) return -1;
     /* F38, one rule for every way a state starts (a timed exit, a steps'
      * end, the response's end, a hit): a hit its arm makes at once is
      * taken before this frame's evaluate, so the exit wins at its time
@@ -4191,6 +4516,11 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     v->lost_seen = INT64_MIN;
     v->lost_n = v->lost_early = 0;
     v->n_arm_at = 0;
+    v->n_der = v->n_sh = 0;
+    v->move_open = false;
+    v->n_vis = 0;
+    v->known = S->polled ? S->poll : f->onset;
+    v->resp_stop = INT64_MAX;
     v->resp_taking = false;
     v->resp_tie_t = INT64_MIN;
     v->resp_taken = false;
@@ -4356,37 +4686,64 @@ int pl_v2_frame_input(pl_player* p, const yscr_frame* f) {
  * and its derived events, each one earlier than a hit's arm of the
  * collector before that arm (v2_resp_arm()). Format 3.11 rule 4 feeds each
  * event alone; --test-feed-each does, to check the results match. */
-/* The trial's graph: the derived events that are final, with the hits
- * between them, to the response's collector. */
+/* The trial's graph: what is due by `to`, to which the input is complete, in
+ * time order: the hits, the timed changes, the movements' arms and the
+ * derived events that are final, to the response's collector. The graph runs
+ * to `to` first, so a hold that a hand at rest ends by then is in its place. */
+static int64_t v2_fed_to(const pl_v2_session* S, int64_t now, int64_t limit);
+static int v2_held_events(pl_player* p, const yin_event* e, int n);
 static int v2_take_derived(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t to) {
-    int k;
-    int64_t gd = v2_horizon(p, v), dt = v2_drain_to(p, v);
-    if (to < gd) gd = to;
-    if (to < dt) dt = to;
-    v->n_der = ysig_derived_to(&v->g, v->der, v->der_cap, dt);
-    if (v->n_der < 0) v->n_der = 0;
+    int k, n;
+    if (v->late) {
+        if (v2_horizon(p, v) < to) to = v2_horizon(p, v);
+    } else v->known = to;
+    n = ysig_derived_to(&v->g, v->der + v->n_der, v->der_cap - v->n_der, v->late ? to : v->g.t_cover);
+    if (n < 0) n = 0;
     if (p->tmpl->collector)
-        for (k = 0; k < v->n_der; k++)
+        for (k = v->n_der; k < v->n_der + n; k++)
             if (v->late && v->der[k].t < v->g_der && v->der[k].t < v->arm_min) return v2_beyond(p, v, "a derived event", v->der[k].t, v->g_der);
-    if (gd > v->g_der) v->g_der = gd;
-    v->arm_min = INT64_MAX;
-    if (v2_hits(p, v, f) < 0) return -1;
-    if (v->n_arm_at && v2_onset_arms(p, v, f, gd) < 0) return -1;
-    for (k = 0; k < v->n_der; k++) if (p->tmpl->collector) yrsp_feed(p->tmpl->collector, &v->der[k]);
-    v->n_der = 0;
+    v->n_der += n;
+    if (v->late) {
+        if (to > v->g_der) v->g_der = to;
+        v->arm_min = INT64_MAX;
+    }
+    if (!v2_moves(p, v)) {
+        if (v2_hits(p, v, f) < 0) return -1;
+        for (k = 0; k < v->n_der; k++) if (p->tmpl->collector) yrsp_feed(p->tmpl->collector, &v->der[k]);
+        v->n_der = 0;
+        return 0;
+    }
+    if (to == INT64_MIN) return v2_hits(p, v, f);
+    if (v->cur < 0) {
+        /* the states are over, and the response is waited for: no timed
+         * change is left, and a hold can still arm the movements */
+        v2_late_in(v, to);
+        if ((!(v->late && to <= v->set_t) && v2_settle(v, to) < 0) || v2_hits(p, v, f) < 0) return -1;
+    } else if (v->late && v->resp_from_kind != YEXP_REF_STATE && v2_window_ends(v)) {
+        /* with late input a timed change at or before `to` was due in the last
+         * frame, but for one that this poll's newest report lets through: it
+         * is taken with the frame's others unless the events follow it */
+        if (v2_hits(p, v, f) < 0) return -1;
+    } else if (v2_timed_to(p, v, f, to + 1) < 0) return -1;
+    if (v->n_arm_at && v2_onset_arms(p, v, f, to) < 0) return -1;
+    v2_der_upto(p, v, to + 1);
+    /* events past `to` wait for the rest of the poll; no room for the next
+     * part's: they go as they came */
+    if (v->der_cap - v->n_der < YSIG_QUEUE_CAP) v2_der_upto(p, v, INT64_MAX);
     return 0;
 }
 
 static int v2_feed_part(pl_player* p, pl_v2* v, const yscr_frame* f, int n) {
     pl_v2_session* S = p->v2s;
     int ti;
+    int64_t to = v && !v->late ? v2_fed_to(S, f->onset - p->args.poll_lead_ns, S->batch[n - 1].t) : INT64_MAX;
     for (ti = 0; ti < S->n_t; ti++) {
         pl_v2* w = S->t[ti];
         if (!w || !w->has_graph) continue;
         if (n == 1) (void)ysig_feed(&w->g, S->batch);
         else (void)ysig_feed_n(&w->g, S->batch, n);
         if (w == v) {
-            if (v2_take_derived(p, v, f, INT64_MAX) < 0) return -1;
+            if (v2_take_derived(p, v, f, to) < 0) return -1;
         } else {
             /* not the trial's graph (between trials, or another template's):
              * no one takes its hits and events, but sig.h counts one handed
@@ -4398,9 +4755,11 @@ static int v2_feed_part(pl_player* p, pl_v2* v, const yscr_frame* f, int n) {
              * role. Every bound 0: all */
             ysig_hit h[V2_HITQ];
             yin_event der[64];
+            int n_der;
             int64_t ga = S->bnd_max > 0 ? v2_horizon_all(p) : INT64_MAX;
             while (ysig_detected_to(&w->g, h, V2_HITQ, ga) > 0) { }
-            while (ysig_derived_to(&w->g, der, 64, ga) > 0) { }
+            while ((n_der = ysig_derived_to(&w->g, der, 64, ga)) > 0)
+                if (w == S->held && v2_held_events(p, der, n_der) < 0) return -1;
         }
     }
     return 0;
@@ -4445,11 +4804,11 @@ static void v2_idle_resets(pl_player* p, const pl_v2* active) {
  * sample behind that one (another role, or another mouse of a device
  * "any" role) can be stamped at or before the limit, so the claim ends
  * before the earliest stamp still queued. */
-static int64_t v2_fed_to(const pl_v2_session* S, const yscr_frame* f, int64_t limit) {
+static int64_t v2_fed_to(const pl_v2_session* S, int64_t now, int64_t limit) {
     int64_t c = limit;
     int i;
     if (limit == INT64_MAX) return limit;
-    for (i = S->next_smp; i < S->n_smp && S->t0 + S->smp[i].arr <= f->onset; i++)
+    for (i = S->next_smp; i < S->n_smp && S->t0 + S->smp[i].arr <= now; i++)
         if (S->t0 + S->smp[i].t <= c) c = S->t0 + S->smp[i].t - 1;
     for (i = S->live_next; S->real && i < S->n_live; i++)
         if (S->live[i].t <= c) c = S->live[i].t - 1;
@@ -4464,11 +4823,13 @@ static int v2_feed(pl_player* p, const yscr_frame* f, int64_t limit) {
     int ti, cap;
     if (!S || !S->t0_set) return 0;
     if (v && !v->has_graph) v = NULL;
+    if (v && S->feeding && v2_moves(p, v)) return 0;
     cap = p->args.feed_each ? 1 : S->batch_cap;
     {
     int fed = 0, rc = 0, nb = 0;
     YRT_ZONE(zs, "sig.samples");
-    while (rc == 0 && S->next_smp < S->n_smp && S->t0 + S->smp[S->next_smp].arr <= f->onset && S->t0 + S->smp[S->next_smp].t <= limit) {
+    S->feeding = true;
+    while (rc == 0 && S->next_smp < S->n_smp && S->t0 + S->smp[S->next_smp].arr <= f->onset - p->args.poll_lead_ns && S->t0 + S->smp[S->next_smp].t <= limit) {
         const struct v2_sample* sm = &S->smp[S->next_smp++];
         yin_event* e = &S->batch[nb++];
         memset(e, 0, sizeof *e);
@@ -4521,6 +4882,9 @@ static int v2_feed(pl_player* p, const yscr_frame* f, int64_t limit) {
      * horizon passes it, not when it moves again, and an arm after that must
      * not find it in the queue. To the horizon of a poll with samples */
     if (rc == 0 && !fed && v && v->late && v->def->response && v->def->response->signal_choices && S->poll_frame != f->index) rc = v2_take_derived(p, v, f, INT64_MAX);
+    /* every bound 0: the whole poll is in */
+    if (rc == 0 && v && !v->late && limit == INT64_MAX && v2_moves(p, v)) rc = v2_take_derived(p, v, f, S->real ? S->live_poll : f->onset - p->args.poll_lead_ns);
+    S->feeding = false;
     YRT_ZONE_VALUE(zs, fed);
     YRT_ZONE_END(zs);
     if (rc < 0) return -1;
@@ -4530,10 +4894,10 @@ static int v2_feed(pl_player* p, const yscr_frame* f, int64_t limit) {
      * poll's whole feed adds nothing and must not lower the claim: it
      * held a timed exit after the response's time to the next frame
      * (the model's harness, 60 Hz, 10 ms late, seed 102486) */
-    if (!(S->polled && S->poll_frame == f->index && S->plim > limit)) S->plim = v2_fed_to(S, f, limit);
+    if (!(S->polled && S->poll_frame == f->index && S->plim > limit)) S->plim = v2_fed_to(S, f->onset - p->args.poll_lead_ns, limit);
     /* P: --sim polls at the onset; a real run when its poll started, as a
      * report stamped after that may not be in it */
-    S->poll = S->real ? S->live_poll : f->onset;
+    S->poll = S->real ? S->live_poll : f->onset - p->args.poll_lead_ns;
     S->poll_frame = f->index;
     S->polled = true;
     v2_idle_resets(p, v);
@@ -5272,6 +5636,69 @@ int pl_v2_lost_press(pl_player* p, const yscr_frame* f) {
     return 0;
 }
 
+/* The lead rule ends a trial up to half a frame before its last state's exact
+ * end, and a movement in that time is still a response (3.13: the states' end
+ * closes a window with no deadline). Such a trial ends on its frame, and what
+ * reads the graph is read there; what depends on the response waits for the
+ * next poll, which comes before the next trial (pl_v2_held_end()). Only a
+ * window that no response has used, that nothing else ends, and that is open
+ * or opens in that time. Not in a session with a late role: a flush waits for
+ * that role there. */
+static bool v2_hold(const pl_player* p, const pl_v2* v) {
+    const yrsp_collector* c = p->tmpl->collector;
+    int i;
+    if (p->v2s->bnd_max > 0 || !v2_moves(p, v) || v->resp_stop == INT64_MAX || v->resp_stop <= v->known) return false;
+    if (!p->responding || v->resp_ended || !c->have_onset || v2_window_ends(v) || !(v->move_open || v->n_arm_at)) return false;
+    for (i = 0; i < c->n_log; i++) if (c->log[i].flags & YRSP_E_VALID) return false;
+    return true;
+}
+
+static bool v2_col_graph(const pl_v2* v, const yexp_value* x) {
+    return v->has_graph && x && (v2_is_form(x) || x->kind == YEXP_V_HIT || x->kind == YEXP_V_SIGNAL);
+}
+static int v2_value_form(pl_player* p, pl_v2* v, const yexp_value* f, pl_val* out);
+static int v2_trial_rows_now(pl_player* p, pl_v2* v);
+static int v2_hold_start(pl_player* p, pl_v2* v, const yscr_frame* f) {
+    pl_v2_session* S = p->v2s;
+    int i;
+    if (pl_play_cancel(p, true) < 0) return -1;
+    v2_srow_close(p, v, -1, v->end_onset);
+    v->end_bar = v->g.t_cover;
+    (void)pl_v2_late_frames(p, &S->held_late);
+    for (i = 0; i < v->def->n_columns; i++)
+        if (v2_col_graph(v, v->def->columns[i].value) && v2_value_form(p, v, v->def->columns[i].value, &S->held_v[i]) < 0) return -1;
+    if (v2_trial_rows_now(p, v) < 0) return -1;
+    S->held = v;
+    p->held_frame = *f;
+    p->in_trial = false;
+    return 0;
+}
+
+static int v2_held_events(pl_player* p, const yin_event* e, int n) {
+    pl_v2* v = p->v2s->held;
+    int k;
+    for (k = 0; k < n; k++) {
+        if (v->n_arm_at && v->arm_at[0] < e[k].t) {
+            v->known = e[k].t;
+            if (v2_onset_arms(p, v, &p->held_frame, e[k].t - 1) < 0) return -1;
+        }
+        v2_move_feed(p, v, &e[k]);
+    }
+    return 0;
+}
+
+bool pl_v2_held(const pl_player* p) { return p->v2s && p->v2s->held; }
+
+/* The rest of that trial's end, once the next frame's poll (f; NULL at the
+ * session's end) is in. */
+int pl_v2_held_end(pl_player* p, const yscr_frame* f) {
+    if (f && pl_v2_frame_input(p, f) < 0) return -1;
+    p->in_trial = true;
+    if (pl_end_trial(p, &p->held_frame) < 0) return -1;
+    p->v2s->held = NULL;
+    return 0;
+}
+
 /* After ytl_evaluate(): the graph's frame (3.6), the hits it found (rule 5),
  * the frame rows, and the trial's end after its ysig_frame (3.10). */
 int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
@@ -5292,7 +5719,7 @@ int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
          * between the two comes next frame. Known to the onset, sig.h took
          * each such report for late input and ran the window again
          * (real_test.py signals_examples, bimanual: the logs ran full) */
-        fi.poll_ns = p->v2s->real && p->v2s->live_poll < f->onset ? p->v2s->live_poll : f->onset;
+        fi.poll_ns = p->v2s->real && p->v2s->live_poll < f->onset ? p->v2s->live_poll : f->onset - p->args.poll_lead_ns;
         fi.has_poll = true;
         pl_v2_values(p, ytl_values(&p->tl));
         {
@@ -5334,6 +5761,9 @@ int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
     if (v->end_pending) {
         v->end_pending = false;
         v->ended = true;
+        if (v2_hold(p, v)) return v2_hold_start(p, v, f);
+        /* the movements before the trial's exact end, with late input */
+        if (v->late && v2_moves(p, v) && v->resp_stop != INT64_MAX && p->responding && !v->resp_ended) v2_der_upto(p, v, v->resp_stop + 1);
         if (pl_end_trial(p, f) < 0) return -1;
     }
     return 0;
@@ -5419,7 +5849,7 @@ static int64_t v2_resp_end_time(pl_player* p, pl_v2* v, const yrsp_result* r, co
 static int v2_resp_states(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t t, bool responded) {
     int k, guard = 0;
     if (v->resp_tie_t != INT64_MIN) {
-        int rc = v2_feed(p, f, t);
+        int rc = v2_moves(p, v) ? 0 : v2_feed(p, f, t);
         /* input up to t is fed: a hold the hand met by then is a hit
          * before the response's end at t (rule 4, the model's
          * future-arm-hold) */
@@ -5462,7 +5892,7 @@ static int v2_resp_states(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t t
                     if (v2_take(p, v, e, t, f, false) < 0) return -1;
                     moved = true;
                 }
-            } else if (e->kind == X_RESPONSE) {
+            } else if (e->kind == X_RESPONSE && v2_resp_mine(p, v, t)) {
                 v->resp_taken = true;
                 return v2_take_resp(p, v, e, t > v->entry_t ? t : v->entry_t, f, responded);
             }
@@ -5526,11 +5956,15 @@ static int v2_resp_end(pl_player* p, pl_v2* v, const yscr_frame* f, int64_t t, b
         return rc;
     }
     {
+        /* a movement's too */
         int rc;
+        v->resp_tie_t = t;
+        v->resp_tie_responded = responded;
         v->resp_taken = false;
         v->resp_taking = v->late;
         v->arm_next = INT64_MIN;
         rc = v2_resp_states(p, v, f, t, responded);
+        v->resp_tie_t = INT64_MIN;
         v->resp_taking = false;
         if (rc == 0 && v->arm_next != INT64_MIN) v2_resp_arm(p, v, v->arm_next, v->arm_next);
         return rc;
@@ -5848,6 +6282,10 @@ int pl_v2_column(pl_player* p, pl_row* r, int col, const yexp_value* f, pl_val* 
     pl_v2* v = p->tmpl->v2;
     *deferred = false;
     if (!v) return pl_eval(p, &p->env, f, out);
+    if (p->v2s->held == v && v2_col_graph(v, f)) {
+        int k;
+        for (k = 0; k < v->def->n_columns; k++) if (v->def->columns[k].value == f) { *out = p->v2s->held_v[k]; return 0; }
+    }
     if (f->kind == YEXP_V_TIME) {
         yexp_ref a, b;
         bool ka, kb;
@@ -6121,6 +6559,7 @@ int pl_v2_trial_rows(pl_player* p);
 int pl_v2_trial_rows(pl_player* p) {
     pl_v2* v = p->tmpl ? p->tmpl->v2 : NULL;
     if (!v) return 0;
+    if (p->v2s->held == v) return v2_srow_flush(p, false);
     v->end_bar = v->g.t_cover;
     if (p->v2s->bnd_max > 0 && v->has_graph && v->rows_open && v2_horizon_all(p) < v->g.t_cover - 1) {
         p->v2s->flush_pend = v;
@@ -6456,6 +6895,7 @@ int pl_v2_late_frames(pl_player* p, int64_t* n) {
     pl_v2* v = p->tmpl ? p->tmpl->v2 : NULL;
     ysig_stats st;
     if (!v || !v->has_graph) return 0;
+    if (p->v2s->held == v) { *n = p->v2s->held_late; return 1; }
     ysig_get_stats(&v->g, &st);
     *n = st.late_frames - v->late_frames0;
     return 1;
@@ -6470,35 +6910,20 @@ int pl_v2_exit_lag_max(pl_player* p, int64_t* ns) {
     return 1;
 }
 
-/* The time the current state ends with no hit: its steps' end or its first
- * timed exit. INT64_MAX with neither. */
-static int64_t v2_state_end(pl_player* p, const pl_v2* v) {
-    int64_t end = INT64_MAX, a = 0;
-    int k;
-    if (v->cur < 0) return end;
-    if (v->steps_pending) end = v->steps_end;
-    for (k = 0; v->entry_onset_known && k < v->rs[v->cur].n_exits; k++) {
-        const v2_exit* x = &v->rs[v->cur].exits[k];
-        if (x->kind == X_AFTER && pl_eval_ns(p, &p->env, x->after, &a) >= 0 && v2_after_t(v, x, a) < end) end = v2_after_t(v, x, a);
-    }
-    return end;
-}
-
 /* A signal choice collector's time: the horizon when the template waits,
  * so a deadline is not judged on input that is not in */
 int64_t pl_v2_collector_now(pl_player* p, const yscr_frame* f) {
     pl_v2* v = p->in_trial && p->tmpl ? p->tmpl->v2 : NULL;
     const yrsp_collector* c = p->tmpl->collector;
     int64_t g, end;
-    if (!v || !v->has_graph || !v->late || !v->def->response || !v->def->response->signal_choices) return f->onset;
+    if (!v || !v->late || !v2_moves(p, v)) return f->onset;
     g = v2_horizon(p, v);
     if (g > f->onset) g = f->onset;
-    if (!p->responding || !c->have_onset) return g;
-    /* the feed took the events to the poll before this horizon: those up to
-     * the deadline, and up to the time the state ends, come first */
-    end = v2_state_end(p, v);
-    if (v->resp_dur > 0 && c->onset.t_ns + v->resp_dur < end) end = c->onset.t_ns + v->resp_dur;
-    if (g >= end && end - 1 > v->g_der) (void)v2_take_derived(p, v, f, end - 1);
+    if (!p->responding || !c->have_onset || v->resp_dur <= 0) return g;
+    /* the feed took the events to the poll before this horizon: what is due
+     * before the deadline comes first */
+    end = c->onset.t_ns + v->resp_dur;
+    if (g >= end && end - 1 > v->g_der && v2_timed_to(p, v, f, end) == 0 && p->responding && !v->resp_ended) v2_der_upto(p, v, end);
     return g;
 }
 

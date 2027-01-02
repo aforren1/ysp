@@ -755,8 +755,8 @@ id = "r-v2-15"
 name = "one scripted press a frame"
 test = "player"
 why = "Two presses in one frame's interval reach its poll (vm_presses_one_frame; the model's s6683)."
-find = '''    while (p->in_trial && p->press_pending && p->tmpl->collector && p->press_at <= f->onset) {'''
-replace = '''    if (p->in_trial && p->press_pending && p->tmpl->collector && p->press_at <= f->onset) {'''
+find = '''    while (p->in_trial && p->press_pending && p->tmpl->collector && p->press_at <= f->onset - p->args.poll_lead_ns) {'''
+replace = '''    if (p->in_trial && p->press_pending && p->tmpl->collector && p->press_at <= f->onset - p->args.poll_lead_ns) {'''
 
 [[mutant]]
 id = "r-v2-16"
@@ -1094,5 +1094,5 @@ id = "fre-17"
 name = "the window's response does not wait for an earlier press"
 test = "player"
 why = "The reading beside F34 (t_v2_from_free, early)."
-find = '''        if (p->responding && !pl_v2_lost_waits(p) && (st'''
-replace = '''        if (p->responding && (st'''
+find = '''    if (!p->responding || pl_v2_lost_waits(p) || !(st'''
+replace = '''    if (!p->responding || !(st'''

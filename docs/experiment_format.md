@@ -623,6 +623,30 @@ that structure; it does not invent a new one.
     trial's end and `after` do not wait for it. A state whose only exit is
     on the response waits for a press, as it does with no lost `on`.
 
+  DECIDED (2027-01-01, the user): a state never takes a response, a movement
+  or a key, made before that state started.
+
+  NOT DECIDED by the user, the player's readings of that rule:
+  - It is rule 3 above for the response.
+  - The trial's row keeps the response and its reaction time.
+  - A state has started at the earlier of its entry time (3.11 rule 1) and
+    its entry frame's onset, since the lead rule can show a state up to half
+    a frame before its entry time. A response at that time counts.
+  - A response can be made while a state with an exit on the response was the
+    current one, and be known only after the state was left: the lead rule
+    took a timed exit before the poll that brings the response, or its
+    onset's flip record was not in yet. The exit that was taken stands (3.11
+    rule 4), and the state that is current then takes the response. Else no
+    state would, and a trial with `response_ends_trial` could wait for ever.
+  - The same rules hold for the deadline that ends the window.
+
+  NOT DECIDED by the user, the player's reading of rule 3's other end: a
+  control that a state's exits name has hits until the time the state is
+  left, that time included. So one report that meets two exits of a state is
+  a hit of both controls, for a column and for a movement's `from`, and rule
+  4's list order decides which exit is taken. A later hit is none, unless the
+  next state names the control too.
+
   NOT DECIDED by the user, the player's readings of the rest:
   - The deadline of such a response counts from the onset of the frame
     where that `on` landed. A second lost `on` does not start it again.
