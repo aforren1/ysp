@@ -4282,6 +4282,14 @@ static int v2_settle(pl_v2* v, int64_t t) {
     return ysig_settle(&v->g, t);
 }
 
+/* The graph up to a recenter's time t, with what is late for it in its place.
+ * A template with no controls has no graph: its recenter is for the others'. */
+static int v2_rc_settle(pl_player* p, pl_v2* v, int64_t t) {
+    if (!v->has_graph || v2_settle(v, t) == 0) return 0;
+    pl_fail(p, "template '%s': cannot run the graph to a recenter: %s", v->def->name, ysig_error(&v->g));
+    return -1;
+}
+
 /* The hits up to `to`, after the n held, and what a take after this can say
  * that it knew (v2_took()). */
 static int v2_drain(pl_player* p, pl_v2* v, ysig_hit* h, int n, int64_t to) {
@@ -6018,7 +6026,7 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
         } else if (v2_item(p, s->point, 0, &x, P_NUM) < 0 || v2_item(p, s->point, 1, &y, P_NUM) < 0) return -1;
         /* a hit or a response can have ended the trial in this frame's input:
          * then nothing has settled the graph at the onset yet */
-        if (v->has_graph && v->set_t < e->onset && v2_settle(v, e->onset) < 0) return -1;
+        if (v->set_t < e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
         v2_recenter(p, v, s->target.index, x, y, e->onset);
         for (ti = 0; ti < S->n_t; ti++)
             if (S->t[ti] && e->onset < S->t[ti]->arm_min) S->t[ti]->arm_min = e->onset;   /* a state call placed */
@@ -6031,7 +6039,7 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
             const v2_rs* r = &v->rs[v->arm_wait];
             int64_t at = e->onset > v->entry_t ? e->onset : v->entry_t;
             int k;
-            if (at > e->onset && v2_settle(v, e->onset) < 0) return -1;
+            if (at > e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
             for (k = 0; k < r->n_exits; k++)
                 if (v2_arms(r, k, v->arm_wait + 1) && v2_arm_exit(p, v, &r->exits[k], at) < 0) return -1;
             v->arm_wait = -1;
@@ -6042,7 +6050,7 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
             const v2_rs* r = &v->rs[v->arm_rs];
             int64_t at = e->onset > v->def_entry_t ? e->onset : v->def_entry_t;
             int k;
-            if (at > e->onset && v2_settle(v, e->onset) < 0) return -1;
+            if (at > e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
             v->arm_rs = -1;
             for (k = 0; k < r->n_exits; k++)
                 if (v2_arms(r, k, -1) && v2_arm_exit(p, v, &r->exits[k], at) < 0) return -1;

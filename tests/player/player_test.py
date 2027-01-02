@@ -5840,6 +5840,12 @@ def t_v2_recenter_timed(ctx):
         x = {"controls": {"r": reg}, "events": [{"on": "s"}, {"wait_s": 0.0534}, {"recenter": "hand", "to": [0, 0]}, {"until": "r", "timeout_s": 0.3}, {"flag": "met", "value": True}, {"wait_s": 0.05}], "flags": ["met"], "columns": {"r_s": {"time": "r", "from": "s"}}}
         r, _ = recenter_run(ctx, "v2_recenter_until", x, rows, late=late, lead=lead, hz=60)
         check(r.rc == 0 and r.trials[0]["met"] in ("true", "1") and abs(float(r.trials[0]["r_s"]) - 0.0534) < 3e-6, "recenter until, %g s late, lead %g: exit %d %s %s, want 0.0534" % (late, lead, r.rc, r.err[-300:] if r.rc else "", r.trials[0]["r_s"] if r.trials else None))
+    # a template with no controls has no graph: a recenter there is for the
+    # next template's
+    for hz, end in ((60, 0.0534), (120, 0.1), (120, 0.5)):
+        x = {"states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"after_s": end, "to": "b"}]}, {"name": "b", "steps": [{"recenter": "hand", "to": [0, 0]}], "exits": [{"after_s": 0.2, "to": "end"}]}]}
+        r, st = recenter_run(ctx, "v2_recenter_no_graph", x, [(0, "hand", 0)], hz=hz)
+        check(r.rc == 0 and [q[0] for q in st[0]] == ["a", "b"], "recenter with no controls, %d Hz, after %g: exit %d %s %s" % (hz, end, r.rc, r.err[-300:], st))
     # the recenter stays at its own time: the 15 px between it and the later
     # arm count after it
     move = [(0, "hand", 100), (0.0513, "hand", 15), (0.0613, "hand", 6), (0.0713, "hand", -30)]

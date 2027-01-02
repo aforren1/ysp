@@ -2780,7 +2780,7 @@ name = "a state's recenter waits with its arm"
 test = "player"
 env = { YPL_ONLY = "t_v2_recenter_timed" }
 why = "sig.h puts the recenter in the group of an arm ahead of the input: the motion between the two is lost."
-find = '''            if (at > e->onset && v2_settle(v, e->onset) < 0) return -1;
+find = '''            if (at > e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
             v->arm_rs = -1;'''
 replace = '''            v->arm_rs = -1;'''
 
@@ -2828,6 +2828,15 @@ name = "a recenter in the trial's last frame takes the later reports as motion"
 test = "player"
 env = { YPL_ONLY = "t_v2_recenter_trial_end" }
 why = "The trial's input ended it, so no timed change settled the graph at the onset: a report from before the recenter that comes later moves the hand."
-find = '''        if (v->has_graph && v->set_t < e->onset && v2_settle(v, e->onset) < 0) return -1;
+find = '''        if (v->set_t < e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
 '''
 replace = ''''''
+
+[[mutant]]
+id = "recenter-22"
+name = "a recenter in a template with no graph stops the session"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "A template with no controls has no graph to run."
+find = '''if (!v->has_graph || v2_settle(v, t) == 0) return 0;'''
+replace = '''if (v2_settle(v, t) == 0) return 0;'''
