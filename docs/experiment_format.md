@@ -1559,9 +1559,9 @@ Each example names the C program it was checked against. "Same" means
 the field maps one to one to the call or field in the program; gaps are
 named.
 
-The examples are version 1. The files that the player's tests run
-(`tests/player/`) and the pack sources in `examples/pack/` are in version 2,
-which differs only in the `version` key (3.2).
+The examples are version 1. `tests/player/` has the same four definitions in
+version 2: only the `version` key differs (3.2). `examples/pack/stroop/` is
+also version 2, without the rule `reps 3`.
 
 #### A 2AFC staircase (`examples/response/trial_2afc_adaptive.c`)
 
