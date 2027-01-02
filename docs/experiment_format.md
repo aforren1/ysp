@@ -1232,7 +1232,7 @@ Needed by the acceptance tasks: item 5 only.
      a stimulus in px load, with one variable in two units.
   6. `"device"` is not compared: the loader does not know the unit.
 
-**D44. A movement after a recenter. DECIDED (2027-01-02, the user): after a recenter, a movement is measured from the recentered place. The details below are NOT DECIDED.**
+**D44. A movement after a recenter. DECIDED (2027-01-02, the user): after a recenter, a movement is measured from the recentered place, and the window of a movement `from` a state that starts with a `recenter` opens when the recenter lands. The points under "NOT DECIDED" are open.**
 - Options: for a movement with no `origin`: (a) the last place before the
   window opened, also one from before the recenter; (b) the recentered
   place.
@@ -1241,6 +1241,18 @@ Needed by the acceptance tasks: item 5 only.
   `recenter` to [0, 0] and the response's `from`, and a reach 200 ms after
   it: reaction times of 0.205, 0.0034, 0.0068 and 0.0001 s.
 - Choice: (b). The jump of a recenter in the open window is no movement.
+- For a movement `from` a state whose first step is a `recenter`: (c) the
+  window opens at the state's entry; (d) it opens when the recenter lands,
+  as the state's controls arm (3.12). Evidence: a state that a hit at
+  0.1013 s enters shows at 0.1167 s, and with (c) the hand's 20 px in
+  between are the response, before the recenter erases them. Choice: (d).
+  - The time is the later of the recenter's and the state's entry (the lead
+    rule can land the recenter up to half a frame before the entry). With
+    several recenters first in the state, the last one counts.
+  - A movement between the entry and the recenter is none, also in a window
+    that an earlier visit of the state opened.
+  - The trial's first state has its recenters at the trial's start (3.6), so
+    its window opens there.
 - NOT DECIDED, as built:
   1. A recenter on the frame on which the window opens, in any order of the
      steps, is before it: the origin is `to`.
@@ -1261,10 +1273,15 @@ Needed by the acceptance tasks: item 5 only.
      `recenter` to [40, 0] on the frame of `from`, and an `onset` of 10: the
      hand's first report is the response, with a reaction time near 0. Give
      the `origin` and `to` one point, or leave out the `origin`.
-  6. The window of a movement `from` a state opens at the state's entry
-     time, also when the state's first step is a `recenter`: a movement
-     between the two counts.
-  7. A report stamped at the recenter's time or before it is before it, also
+  6. The window opens also when the state was left at its entry, by an
+     instant exit or its steps' end: the recenter still lands.
+  7. `duration_s`, `minimum_valid_rt_s` and `$rt_s` do not count from that
+     window: they count from the onset of the response's `from` stimulus
+     (3.13). A stimulus that the same state shows has its onset on the
+     recenter's frame. In a column, `"from": STATE` is the state's entry
+     frame's onset (3.9), the frame of the recenter.
+  8. In a second visit, a response that the first visit's window gave stays.
+  9. A report stamped at the recenter's time or before it is before it, also
      when it comes late.
 
 ## Part 2: Reference
@@ -2172,7 +2189,7 @@ a diameter of twice the distance).
 |---|---|---|---|
 | `of` | a name with a value of 2 lanes | required | `emit`: `kind` 7 (`YIN_KIND_USER + 7`), `control` `YIN_AXIS_POSITION` |
 | `onset` | number above 0: the distance from `origin` | required | the collector's choice: `cross` DISTANCE, `level` |
-| `from` | a name with a time: the window opens there | the trial's first frame | `yrsp_arm(c, t)` |
+| `from` | a name with a time: the window opens there; a state: at its entry time, or when the recenter lands that is its first step (3.12) | the trial's first frame | `yrsp_arm(c, t)` |
 | `origin` | point | the place of `of` as the window opens, or as a later recenter puts it (D44) | `yrsp_set_origin(c, i, x, y)` |
 
 A movement is a response choice only (3.13). Its hit is the response:
@@ -2526,7 +2543,7 @@ Steps that version 2 adds or changes (2.5 holds for the rest):
 | `{"until": C, "timeout_s": t}` | 3.11 rule 9 (D16) |
 | `{"set": S, "props": {P: FORM}}` | 3.10: `YTL_SET_VALUE` on P's selector channels |
 | `{"at_s": t}` in a state | from the state's entry time (3.11 rule 6) |
-| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`. A state whose first step it is arms the controls that its exits name at the later of that call's time and the state's entry time, and takes no exit on them before (the lead rule can land the call up to half a frame before the entry: 3.11 rule 2). An `until` after it arms in the same way, at the later of the call and the end of the steps before it. Not in `after`. Its jump and a movement: 3.7. `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
+| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`. A state whose first step it is arms the controls that its exits name at the later of that call's time and the state's entry time, and takes no exit on them before (the lead rule can land the call up to half a frame before the entry: 3.11 rule 2). A movement `from` that state opens its window at the same time (D44). An `until` after a `recenter` arms in the same way, at the later of the call and the end of the steps before it. Not in `after`. Its jump and a movement: 3.7. `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
 | `{"flag": F, "value": B}` | the player sets F when the step lands; `$F` reads it when a later state's table is built |
 | `{"mark": NAME}` | as 2.5; NAME is a label (D41) |
 

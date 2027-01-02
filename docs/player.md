@@ -1559,6 +1559,12 @@ at rest ends before that hit is then out, and in its place.
     calls before an arm in its group, which waits. So the player settles the
     graph at `T` between the recenter and that arm, and the recenter stays at
     `T`.
+  - **The window of a movement from such a state** opens at the same time
+    (`pl_v2_on_mark()`), also when the state was left at its entry. From the
+    entry to there no movement counts, in an earlier visit's window too
+    (`v2_move_feed()`). The trial's end waits for a window that its recenter
+    has still to open (`v2_move_due()`). A response that ended in an earlier
+    visit stays in the row: that arm is not made.
   - **Movements** (format 3.7, D44). sig.h gives no derived event for a
     recenter, and the collector knows places only. So the player gives it the
     place of the movement's `of` at `T`, after the events up to `T` and
@@ -2842,6 +2848,14 @@ with the rules:
 | None | 8 kHz | 12.3 (46.6) | 12.2 (48.5) | 234.1 (430.2) | 233.3 (431.8) |
 | Two a state | 1 kHz | 3.0 (18.4) | 2.9 (18.6) | 16.8 (32.8) | 16.9 (32.8) |
 | Two a state | 8 kHz | 12.4 (95.6) | 12.3 (97.6) | 382.6 (483.0) | 382.3 (482.9) |
+
+A movement from a state that starts with a recenter (D44): generated sessions
+of two to four states, such a state as the `from`, and the same comparison.
+0 of 3,500 differ from the samples: 500 each at 60 Hz on time, 4 and 4 ms and
+33 and 4 ms late, at 120 and 500 Hz on time, at 120 Hz 4 and 1 ms late, and
+at 500 Hz 4 and 4 ms late, both with the poll 1.5 ms early. With the window
+at the entry, 82 of 500 on time and 209 of 500 at 4 ms late differ at 60 Hz.
+4,172 sessions with no such movement give the same CSV files with either.
 
 ### Arms in the past and the settle
 

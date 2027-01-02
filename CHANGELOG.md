@@ -7,11 +7,11 @@ version, and what changed for a caller. Newest first. Entries before
 
 ## 2027-01-02: player 0.31.0
 
-- Wrong `rt_s`, near 0 or from the wrong place: a movement with no `origin` after a `recenter`
-  in a later state or in `events` (now from `to`). Late input: a movement from a region hit as
-  a timed state starts, up to 16 ms too long; one in a trial of a few ms, lost.
-- A state or an `until` after a `recenter` arms at it or later: no guard stop, no lost hit. No
-  endless run at a timed exit in the first half frame. The next trial's hand is not off.
+- Wrong `rt_s`: a movement with no `origin` after a `recenter` in a later state or in `events`
+  (near 0; now from `to`); with late input, one from a region as a timed state starts (to 16 ms).
+- After a `recenter`, a state, an `until` and a movement `from` that state start as it lands or
+  later: no guard stop, no lost hit. Fixed: an endless run at a timed exit in the first half
+  frame; a movement lost in a trial of a few ms; the next trial's hand off by the lateness.
 
 ## 2027-01-02: ysp/experiment.h 0.10.0
 

@@ -296,6 +296,12 @@ struct pl_v2 {
     int n_arm_at;
     bool move_open;            /* the movements' `from` has come: a crossing
                                 * before it is no response                  */
+    /* the movements' `from` is a state that starts with a recenter, and its
+     * window opens when the last of them lands (3.12): that step, NULL with
+     * none to come; the visit's entry time; and the time from which no
+     * movement counts until then, INT64_MAX none */
+    const yexp_step* move_rc;
+    int64_t move_rc_t, move_shut;
     int64_t known;             /* the input is complete to it, every bound 0 */
     int64_t resp_stop;         /* the trial's exact end, where a window that
                                 * nothing else ends closes; INT64_MAX       */
@@ -3168,7 +3174,7 @@ static void v2_move_feed(pl_player* p, pl_v2* v, const yin_event* e) {
     if (!c) return;
     if (v->n_rb) v2_places(p, v, e->t, INT64_MAX);
     if (e->t > v->resp_stop && p->responding && !v->resp_ended) return;
-    if (!v->move_open && p->responding && !v->resp_ended) {
+    if ((!v->move_open || e->t >= v->move_shut) && p->responding && !v->resp_ended) {
         int64_t rt = e->t - c->onset.t_ns;
         bool counts = c->have_onset ? rt >= v->resp_minrt && (v->resp_dur <= 0 || rt < v->resp_dur) : v->lost && v->resp_dur <= 0;
         int i;
@@ -3240,6 +3246,7 @@ static void v2_resp_arm(pl_player* p, pl_v2* v, int64_t t, int64_t upto) {
     /* the window's reference is the last position fed before the arm */
     v2_der_upto(p, v, upto);
     v->move_open = true;
+    if (t >= v->move_shut) v->move_shut = INT64_MAX;
     /* yrsp_arm() sets the desc's window again: the trial's deadline and
      * minimum rt go back on at every arm. It also clears the onset; but
      * $rt_s and the deadline count from the `from` stimulus's onset
@@ -3780,7 +3787,7 @@ static bool v2_window_ends(const pl_v2* v) {
 static bool v2_move_due(const pl_player* p, const pl_v2* v) {
     int i, n = 0, stim = v->resp_from_index;
     const ytl_event* e;
-    if (!v2_moves(p, v) || v->move_open || v->n_arm_at || v->resp_dur > 0) return true;
+    if (!v2_moves(p, v) || v->move_open || v->move_rc || v->n_arm_at || v->resp_dur > 0) return true;
     if (v->resp_from_kind != YEXP_REF_STIMULUS) return false;
     if (stim == v->from_stim || stim == v->from_sound || v->show[stim].on_waits) return true;
     e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
@@ -3874,7 +3881,15 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
             } else
                 for (i = 0; i < r->n_exits; i++)
                     if (v2_arms(r, i, -1) && v2_arm_exit(p, v, &r->exits[i], t) < 0) return -1;
-            if (v->resp_from_kind == YEXP_REF_STATE && v->resp_from_index == r->def) v2_state_arm(p, v, t, v->trial_entry ? t + 1 : t);
+            if (v->resp_from_kind == YEXP_REF_STATE && v->resp_from_index == r->def) {
+                if (v->arm_rs >= 0) {
+                    /* 3.12: the window opens with the recenter. It lands in
+                     * this frame also when the state is left at once */
+                    v->move_rc = v->arm_after;
+                    v->move_rc_t = t;
+                    if (t < v->move_shut) v->move_shut = t;
+                } else v2_state_arm(p, v, t, v->trial_entry ? t + 1 : t);
+            }
             /* an instant exit is taken when the state starts; its `if` reads
              * the flags of earlier states (D20 rule 10), so the test comes
              * before the state's own steps */
@@ -4748,6 +4763,8 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     v->n_arm_at = 0;
     v->n_der = v->n_sh = v->n_rb = 0;
     v->move_open = false;
+    v->move_rc = NULL;
+    v->move_shut = INT64_MAX;
     v->n_vis = 0;
     v->known = S->polled ? S->poll : f->onset;
     v->resp_stop = INT64_MAX;
@@ -6063,6 +6080,14 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
             v->arm_rs = -1;
             for (k = 0; k < r->n_exits; k++)
                 if (v2_arms(r, k, -1) && v2_arm_exit(p, v, &r->exits[k], at) < 0) return -1;
+        }
+        if (s == v->move_rc) {
+            /* and the movements' window, at the same time. A report stamped at
+             * the recenter's time is before it. A response that an earlier
+             * visit's window gave stays, as with late input, whose arm waits */
+            int64_t at = e->onset > v->move_rc_t ? e->onset : v->move_rc_t;
+            v->move_rc = NULL;
+            if (!v->resp_ended) v2_state_arm(p, v, at, at == e->onset ? at + 1 : at);
         }
         return 1;
     }
