@@ -150,6 +150,11 @@ bool dsg_locate_need(const char* text, size_t n, int need, const char* name, dsg
     case PL_NEED_FIELD: return dsg_locate_object(text, n, PL_OBJ_FIELD, name, out);
     case PL_NEED_SIGNAL:
     case PL_NEED_SIM_GAIN: return dsg_locate_object(text, n, PL_OBJ_SIGNAL_ROLE, name, out);
+    case PL_NEED_VIEW:
+        /* display.units px is the default, so that key can be absent: the
+         * need names the role that asks for the view */
+        if (name) return dsg_locate_object(text, n, PL_OBJ_SIGNAL_ROLE, name, out);
+        break;
     default: break;
     }
     root = parse(&a, text, n);

@@ -90,6 +90,17 @@ static char* read_all(const char* path, size_t* n) {
     return d;
 }
 
+/* dsg_project_create() refuses a folder that an earlier run filled. */
+static void project_clear(const char* dir) {
+    static const char* const files[] = { "pack.json", "experiment.json", DSG_CHECK_PACK };
+    char f[DSG_PATH_MAX];
+    size_t i;
+    for (i = 0; i < sizeof files / sizeof files[0]; i++) {
+        path2(f, sizeof f, dir, files[i]);
+        remove(f);
+    }
+}
+
 /* text with the first `from` replaced by `to`; malloc'd. */
 static char* replaced(const char* text, const char* from, const char* to, size_t* n) {
     const char* at = strstr(text, from);
@@ -184,6 +195,7 @@ static void test_places(void) {
 
     CHECK(dsg_locate_need(t, n, PL_NEED_CALIBRATION, NULL, &p) && at_text(t, &p, "\"calibration\""), "calibration need");
     CHECK(dsg_locate_need(t, n, PL_NEED_VIEW, NULL, &p) && at_text(t, &p, "\"units\""), "view need");
+    CHECK(dsg_locate_need(t, n, PL_NEED_VIEW, "hand", &p) && at_text(t, &p, "\"hand\""), "view need of a signal role");
     CHECK(dsg_locate_need(t, n, PL_NEED_DISPLAY_TIER, NULL, &p) && at_text(t, &p, "\"display\""), "tier need falls back to display");
     CHECK(dsg_locate_need(t, n, PL_NEED_DEVICE, "box", &p) && at_text(t, &p, "\"box\""), "device need");
     CHECK(dsg_locate_need(t, n, PL_NEED_SIM_GAIN, "hand", &p) && at_text(t, &p, "\"hand\""), "sim gain need");
@@ -321,16 +333,11 @@ static void test_view(void) {
 /* --- 6, 7. create and check -------------------------------------------- */
 
 static void test_create(dsg_checker* c) {
-    char dir[DSG_PATH_MAX], f[DSG_PATH_MAX], err[1024];
+    char dir[DSG_PATH_MAX], err[1024];
     dsg_project p;
     dsg_report r;
     path2(dir, sizeof dir, work, "new_project");
-    path2(f, sizeof f, dir, "pack.json");
-    remove(f);
-    path2(f, sizeof f, dir, "experiment.json");
-    remove(f);
-    path2(f, sizeof f, dir, DSG_CHECK_PACK);
-    remove(f);
+    project_clear(dir);
     CHECK(dsg_project_create(dir, err, sizeof err) == 0, "create: %s", err);
     CHECK(dsg_project_create(dir, err, sizeof err) != 0 && strstr(err, "already"), "a second create refuses: %s", err);
     CHECK(dsg_project_open(&p, dir, err, sizeof err) == 0 && p.version == 2 && !dsg_project_dirty(&p, p.text, p.text_len),
@@ -340,6 +347,16 @@ static void test_create(dsg_checker* c) {
     if (r.n_errors) dump(&r);
     dsg_project_close(&p);
 }
+
+static const char k_cm_hand[] =
+    "{ \"format\": \"ysp-experiment\", \"version\": 2, \"name\": \"cm\",\n"
+    "  \"roles\": {\n"
+    "    \"hand\": { \"type\": \"position2d\", \"units\": \"workspace_cm\", \"allow_relative\": true } },\n"
+    "  \"stimuli\": { \"dot\": { \"kind\": \"shape\", \"w\": 8, \"h\": 8 } },\n"
+    "  \"trials\": { \"t\": {\n"
+    "    \"controls\": { \"cursor\": { \"control\": \"cursor\", \"role\": \"hand\", \"stimulus\": \"dot\" } },\n"
+    "    \"states\": [{ \"name\": \"go\", \"steps\": [{ \"on\": \"dot\" }], \"exits\": [{ \"after_s\": 0.5, \"to\": \"end\" }] }] } },\n"
+    "  \"timeline\": [{ \"name\": \"main\", \"trial\": \"t\", \"rules\": [\"reps 2\"] }] }\n";
 
 static void test_check(dsg_checker* c) {
     char dir[DSG_PATH_MAX], err[1024];
@@ -410,6 +427,25 @@ static void test_check(dsg_checker* c) {
     if (r.status != PL_CHECK_OK) dump(&r);
     is = find_need(&r, PL_NEED_CALIBRATION);
     CHECK(is && at_text(p.text, &is->place, "\"calibration\""), "the calibration need is at its key");
+    dsg_project_close(&p);
+
+    /* tier 3: a view, for a hand in centimeters on a display in pixels (the
+     * role asks for it) and for a display in degrees (its units do) */
+    path2(dir, sizeof dir, work, "view_need");
+    project_clear(dir);
+    if (dsg_project_create(dir, err, sizeof err) || dsg_project_open(&p, dir, err, sizeof err)) { CHECK(0, "view_need: %s", err); return; }
+    CHECK(dsg_check(c, &p, k_cm_hand, sizeof k_cm_hand - 1, NULL, &r) == 0 && r.status == PL_CHECK_OK, "a cm hand checks: status %d", r.status);
+    if (r.status != PL_CHECK_OK) dump(&r);
+    is = find_need(&r, PL_NEED_VIEW);
+    CHECK(is && is->name && strcmp(is->name, "hand") == 0 && at_text(k_cm_hand, &is->place, "\"hand\"") && is->place.line == 3,
+          "the view need of a cm hand is at its role");
+    CHECK(is && strstr(is->message, "'hand'") && strstr(is->message, "workspace_cm") && !strstr(is->message, "deg"), "and names it: %s", is ? is->message : "");
+    t = replaced(k_cm_hand, "\"version\": 2,", "\"version\": 2, \"display\": { \"units\": \"deg\" },", &m);
+    CHECK(t && dsg_check(c, &p, t, m, NULL, &r) == 0 && r.status == PL_CHECK_OK, "on a display in deg: status %d", r.status);
+    is = find_need(&r, PL_NEED_VIEW);
+    CHECK(is && t && at_text(t, &is->place, "\"units\": \"deg\"") && strstr(is->message, "display.units is \"deg\""),
+          "the view need of a display in deg is at its units: %s", is ? is->message : "");
+    free(t);
     dsg_project_close(&p);
 }
 
