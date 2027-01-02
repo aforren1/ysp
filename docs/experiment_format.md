@@ -1224,7 +1224,7 @@ Needed by the acceptance tasks: item 5 only.
   With (a) the jump crosses `onset`. Two states, the second with a
   `recenter` to [0, 0] and the response's `from`, and a reach 200 ms after
   it: reaction times of 0.205, 0.0034, 0.0068 and 0.0001 s.
-- Choice: (b). A jump by a recenter is never a movement.
+- Choice: (b). The jump of a recenter in the open window is no movement.
 - NOT DECIDED, as built:
   1. A recenter on the frame on which the window opens, in any order of the
      steps, is before it: the origin is `to`.
@@ -1241,7 +1241,10 @@ Needed by the acceptance tasks: item 5 only.
      (3.13). If it takes `of` within `onset`, the next crossing counts. A
      recenter at or before the window's time is the place where the hand
      starts: a first report at `onset` or more from the `origin` is then a
-     movement, as with no recenter.
+     movement, as with no recenter. For example, `"origin": [0, 0]`, a
+     `recenter` to [40, 0] on the frame of `from`, and an `onset` of 10: the
+     hand's first report is the response, with a reaction time near 0. Give
+     the `origin` and `to` one point, or leave out the `origin`.
   6. The window of a movement `from` a state opens at the state's entry
      time, also when the state's first step is a `recenter`: a movement
      between the two counts.
@@ -2157,9 +2160,10 @@ the place of `of` before the report that armed it: the last derived event
 fed before the arm (response.h, `yrsp_arm()`), with the order of 3.11, as in
 `trial_visuomotor`.
 
-A `recenter` of a role that `of` reads moves that place, and it is no
-movement (D44). After it, in the open window or before, a movement without
-`origin` is measured from the recentered place. For example, a hand at
+A `recenter` of a role that `of` reads moves that place. Without `origin`, it
+is no movement: after it, in the open window or before, the movement is
+measured from the recentered place (D44; point 5 there has the rule with an
+`origin`). For example, a hand at
 [40, 0], a state with `{"recenter": "hand", "to": [0, 0]}` and `{"on": "s"}`,
 and a movement `from` s with `onset` 10: the response is the first report at
 10 or more from [0, 0]. The collector has no event of the recenter, so the
@@ -2500,7 +2504,7 @@ Steps that version 2 adds or changes (2.5 holds for the rest):
 | `{"until": C, "timeout_s": t}` | 3.11 rule 9 (D16) |
 | `{"set": S, "props": {P: FORM}}` | 3.10: `YTL_SET_VALUE` on P's selector channels |
 | `{"at_s": t}` in a state | from the state's entry time (3.11 rule 6) |
-| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`. A state whose first step it is arms the controls that its exits name at the later of that call's time and the state's entry time, and takes no exit on them before (the lead rule can land the call up to half a frame before the entry: 3.11 rule 2). An `until` right after it arms in the same way. Not in `after`. It is no movement (3.7). `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
+| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`. A state whose first step it is arms the controls that its exits name at the later of that call's time and the state's entry time, and takes no exit on them before (the lead rule can land the call up to half a frame before the entry: 3.11 rule 2). An `until` after it arms in the same way, at the later of the call and the end of the steps before it. Not in `after`. Its jump and a movement: 3.7. `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
 | `{"flag": F, "value": B}` | the player sets F when the step lands; `$F` reads it when a later state's table is built |
 | `{"mark": NAME}` | as 2.5; NAME is a label (D41) |
 
