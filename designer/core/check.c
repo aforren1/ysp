@@ -200,8 +200,12 @@ static void add_need(dsg_checker* c, const pl_need* nd, const char* text, size_t
                   "a real run needs a display calibration (display.calibration is \"required\"): a rig profile with one, or --cal FILE");
         break;
     case PL_NEED_VIEW:
-        add_issue(c, DSG_SEV_NEED, DSG_FROM_RUN, &at, nd->kind, NULL, "a real run needs a rig profile with a view (display.units is \"%s\")",
-                  nd->value == 2 ? "cm" : "deg");
+        if (nd->value == 3)
+            add_issue(c, DSG_SEV_NEED, DSG_FROM_RUN, &at, nd->kind, nd->name,
+                      "a real run needs a rig profile with a view (the signal role '%s' is in workspace_cm and drives a cursor in px)", nm);
+        else
+            add_issue(c, DSG_SEV_NEED, DSG_FROM_RUN, &at, nd->kind, NULL, "a real run needs a rig profile with a view (display.units is \"%s\")",
+                      nd->value == 2 ? "cm" : "deg");
         break;
     case PL_NEED_DISPLAY_TIER:
         add_issue(c, DSG_SEV_NEED, DSG_FROM_RUN, &at, nd->kind, NULL, "a real run needs a display of tier %d (display.min_tier)", nd->value);
