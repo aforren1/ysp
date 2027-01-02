@@ -111,6 +111,22 @@ static bool project(const char* work, const char* name, char* out, size_t cap) {
     return true;
 }
 
+// The copy's definition as a version 1 file.
+static bool as_version1(const char* folder) {
+    char err[512], f[DSG_PATH_MAX];
+    char* d;
+    size_t n;
+    if (dsg_join(f, sizeof f, folder, "experiment.json") || dsg_read_file(f, &d, &n, err, sizeof err)) return false;
+    char* at = strstr(d, "\"version\": 2");
+    bool ok = at != nullptr;
+    if (ok) {
+        at[strlen("\"version\": ")] = '1';
+        ok = dsg_write_file(f, d, n, err, sizeof err) == 0;
+    }
+    free(d);
+    return ok;
+}
+
 static const char* editor_text(size_t* n) {
     static ImVector<char> buf;
     *n = (size_t)skf_text(ui_editor(), &buf);
@@ -124,7 +140,8 @@ int main(int argc, char** argv) {
     }
     const char* work = argv[1];
     char err[512], dir[DSG_PATH_MAX], dir2[DSG_PATH_MAX];
-    if (dsg_make_dir(work, err, sizeof err) || !project(work, "rdk", dir, sizeof dir) || !project(work, "rdk2", dir2, sizeof dir2)) {
+    if (dsg_make_dir(work, err, sizeof err) || !project(work, "rdk", dir, sizeof dir) || !as_version1(dir) ||
+        !project(work, "rdk2", dir2, sizeof dir2)) {
         printf("FAIL: the work folder: %s\n", err);
         return 1;
     }

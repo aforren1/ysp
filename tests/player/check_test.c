@@ -520,7 +520,7 @@ static void case_run_only(void) {
         }
         strcat(more, "\"dots\": {");
         e = def ? edit(def, "\"dots\": {", more, NULL) : NULL;
-        CHECK(e && run_check(pkk, e, &r) == PL_CHECK_REFUSED && strstr(r.message, "yds_stream: 16 streams already (YDS_MAX_STREAMS)"),
+        CHECK(e && run_check(pkk, e, &r) == PL_CHECK_REFUSED && strstr(r.message, "17 streams (trace names and rdk stimuli); the data set holds 16"),
               "17 rdk streams: status %d: %s", r.status, r.message ? r.message : "");
         printf("  17 rdk streams (%d): %s\n", r.status, r.message ? r.message : "");
         if (e) pl_close(&P);
