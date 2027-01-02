@@ -1,0 +1,65 @@
+{
+  "format": "ysp-experiment",
+  "version": 2,
+  "name": "units",
+  "display": {
+    "units": "px"
+  },
+  "roles": {
+    "eye": {
+      "type": "position2d",
+      "units": "display_deg"
+    },
+    "pen": {
+      "type": "position2d",
+      "units": "display_px"
+    }
+  },
+  "stimuli": {
+    "s": {
+      "kind": "shape",
+      "w": 1,
+      "h": 1
+    }
+  },
+  "trials": {
+    "t": {
+      "controls": {
+        "near": {
+          "control": "region",
+          "of": "eye",
+          "center": {
+            "signal": "pen"
+          },
+          "radius": 1
+        }
+      },
+      "states": [
+        {
+          "name": "a",
+          "steps": [
+            {
+              "on": "s"
+            }
+          ],
+          "exits": [
+            {
+              "on": "near",
+              "to": "end"
+            },
+            {
+              "after_s": 0.5,
+              "to": "end"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "timeline": [
+    {
+      "name": "m",
+      "trial": "t"
+    }
+  ]
+}

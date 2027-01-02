@@ -1,0 +1,57 @@
+{
+  "format": "ysp-experiment",
+  "version": 2,
+  "name": "units",
+  "display": {
+    "units": "deg"
+  },
+  "roles": {
+    "pen": {
+      "type": "position2d",
+      "units": "display_px"
+    }
+  },
+  "stimuli": {
+    "s": {
+      "kind": "shape",
+      "shape": "annulus",
+      "w": 4,
+      "h": 4,
+      "shape_p0": 1
+    }
+  },
+  "trials": {
+    "t": {
+      "states": [
+        {
+          "name": "a",
+          "steps": [
+            {
+              "on": "s"
+            },
+            {
+              "set": "s",
+              "props": {
+                "shape_p0": {
+                  "signal": "pen.x"
+                }
+              }
+            }
+          ],
+          "exits": [
+            {
+              "after_s": 0.5,
+              "to": "end"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "timeline": [
+    {
+      "name": "m",
+      "trial": "t"
+    }
+  ]
+}

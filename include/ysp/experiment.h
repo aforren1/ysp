@@ -3850,9 +3850,9 @@ static int yexp__ref_units(const yexp__ctx* c, const yexp_ref* r) {
 static void yexp__unit_mix(yexp__ctx* c, const yexp_ref* r, const char* elem, const char* key, const char* with, const char* with_units, int want) {
     const yexp_sigrole* sr = &c->d->sigroles[r->index];
     /* the names take most of a message: the advice has no second copy of one.
-     * A cursor takes roles of 2 lanes only (3.7), and gives the display's
-     * units: with a gain of 1 and no rotation, the hand's own lanes, so it
-     * serves a size as well as a place */
+     * A cursor takes roles of 2 lanes only (3.7). With a gain of 1 and no
+     * rotation its lanes are the hand's in the display's units, so it serves
+     * a size as well as a place */
     if (sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2 && want == yexp__display_role_units(c->d))
         yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in workspace_cm and %s in %s; use a cursor with this 'role' (3.4)", elem, key, sr->name, with, with_units);
     else
