@@ -10,8 +10,8 @@ version, and what changed for a caller. Newest first. Entries before
 - Breaking: a definition is refused when a role gives a stimulus a length (`w`, `sigma`,
   `stroke`, a vertex) in units that are not the display's, or a place in px on a `deg`
   display or the reverse; 5 cm gave a width of 5 px. So is a region with one side in px
-  and the other in deg. Use a cursor with a `workspace_cm` role, or give the role the units
-  that the message names. Other files keep their canonical bytes and IDs.
+  and the other in deg. The message names the fix. Other files keep their canonical bytes
+  and IDs.
 
 ## 2027-01-02: ysp/experiment.h 0.7.0
 

@@ -1160,7 +1160,7 @@ Needed by the acceptance tasks: item 5 only.
   9. D43 has the other places where the hand's centimeters can meet the
      display's units.
 
-**D43. A place or a length takes a role in its own units. DECIDED (2027-01-02, the user): the loader refuses a role as a stimulus's place or length when its units are not the display's, and a region whose two sides are in two units. The points under "NOT DECIDED" are open.**
+**D43. A place or a length takes a role in its own units. DECIDED (2027-01-02, the user): the loader refuses a role as a stimulus's place or length when its units are not the display's, and a region whose two sides are in two units. Point 1 under "NOT DECIDED" has the lengths that are always in px. The points under "NOT DECIDED" are open.**
 - Options: (a) refuse at load; (b) convert through the rig's `view`, as a
   cursor does; (c) use the number as it is.
 - Evidence: with (c), a hand at 5 cm puts a stimulus at 5 px, and a region
@@ -1200,10 +1200,11 @@ Needed by the acceptance tasks: item 5 only.
      the display's units, a cursor and a moving target, and the number is
      used as it is: a role in `display_deg` at 5 gives a stroke of 5 px. The
      loader could refuse those.
-  2. `shape_p0` to `shape_p3` are compared only where the stimulus's shape
-     reads a length from them. In an arc's sweep, a polygon's count of
-     vertices or a star's ratio a role in any units loads, as in `ori` and
-     `opacity`.
+  2. `shape_p0` to `shape_p3` are compared only where the stimulus's shape has
+     a length there, also where the drawing does not read it: `shape_p1` of a
+     polygon aperture, or of an rdk's `rect`. In an arc's sweep, a polygon's
+     count of vertices or a star's ratio a role in any units loads, as in
+     `ori` and `opacity`.
   3. Units that hold a length but are not one are not compared: `sf` is in
      cycles per `display.units`, an rdk's `speed` in `display.units` per
      second, and `src_x` to `src_h` are in texels.
@@ -1864,14 +1865,16 @@ both (D21).
   (`display_px` for `px`, `display_cm` for `cm`, `display_deg` for
   `deg`) and not `workspace_cm`. A moving target has no role: its
   amplitudes are in `display.units`. In a `set` step, the loader refuses a
-  place or a length from a role in other units than the display's (D43).
-  To give a stimulus the place of a hand in `workspace_cm`, or a size from
-  it, give a cursor the role (`"role": "hand"`) and use the cursor:
-  `{"signal": "cursor.x"}`, or its `stimulus`. No cursor takes a
-  `display_px`, `display_deg` or `display_cm` role that is not in the
-  display's units, or a role of 1 or 3 lanes: give that role the display's
-  units. Then also change each number that is in the role's units, such as
-  a region's `radius` and a movement's `onset`: the loader cannot find them.
+  place or a length from a role in other units than the display's (D43); a
+  length that is in px on every display also takes `display_px`. To give a
+  stimulus the place of a hand in `workspace_cm`, or a size from it, give a
+  cursor the role (`"role": "hand"`) and use the cursor: `{"signal":
+  "cursor.x"}`, or its `stimulus`. A size needs a cursor with no `gain` and no
+  `transform`. No cursor takes a `display_px`, `display_deg` or `display_cm`
+  role that is not in the display's units, or a role of 1 or 3 lanes: give
+  that role the display's units. Then also change each number that is in the
+  role's units, such as a region's `radius` and a movement's `onset`: the
+  loader cannot find them.
 - **The properties that are places or lengths.** A property's unit is that
   of ysp/gfx.h's parameter table (2.7), and the loader's table has it too:
 

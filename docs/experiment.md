@@ -84,10 +84,12 @@ for a tablet (format 3.5).
 3. Put the numbers of a control in the units of what it tests: `of` the
    hand in cm, `of` the cursor in `display.units`. Do not mix the two: on
    a display in `px` or `deg` the loader refuses the hand as a stimulus's
-   place or length (`x`, `w`, `stroke`), and a region with one of `of` and
-   `center` from the hand and the other from the cursor. Use the cursor for
-   both (`{"signal": "cursor.x"}`). The same rule holds for each role whose
-   units are not the display's (format 3.4).
+   place or size (`x`, `w`), and a region with one of `of` and `center`
+   from the hand and the other from the cursor. Use the cursor for both
+   (`{"signal": "cursor.x"}`). For a size, use a second cursor with no
+   `gain` and no `transform`: a size from a cursor with a gain or a
+   rotation changes with them. A few lengths, such as `stroke`, are in px
+   on every display and take a role in `display_px` (format 3.4).
 4. Put the start position where a change of gain does not move the cursor.
    The cursor is at `about` when the hand is at `about` / k (format 3.4),
    at every gain. At any other hand place, a change of gain moves the
@@ -320,7 +322,7 @@ reading was taken and can move; the section number is the reference.
 | F4 | 3.11 rule 9, l.1958; 3.12 l.1993 | `until` in an `if` or `unless` body, or in `after` | Refused: rule 9 places it in `events` or a state's steps |
 | F5 | D20 rule 6, l.443 | Whether a no-exit state's end of steps and `over` are edges of a cycle | Every edge that is not an `on` or `after_s` exit counts ("every cycle must contain an exit that waits"); a no-exit state whose steps hold an `until` waits there |
 | F6 | 3.11 l.1902; D20 rule 2, l.426; rule 9, l.1958 | An exit's `outcome` is "as 2.5's", but 2.5 refuses text and D20 and rule 9 use text (`"timeout"`, `"too_many_breaks"`) | Text, an integer or a boolean, literal, variable or lookup: the `outcome` column's value |
-| F7 | 3.4 l.1534; 3.16 l.2117 | 3.4: every value that drives x, y, w or h is in `display.units`; 3.16 refuses only a cursor | A cursor's roles (`role`, `x`, `y`, `mean`) have the display's units or are all in `workspace_cm` (D42), with or without `stimulus`. In a `set` step, a place or a length from a role whose units are not the display's is also refused, and so is a region whose `of` and signal `center` are in two units (D43). Nothing else is checked: D43 lists what loads |
+| F7 | 3.4 l.1534; 3.16 l.2117 | 3.4: every value that drives x, y, w or h is in `display.units`; 3.16 refuses only a cursor | A cursor's roles (`role`, `x`, `y`, `mean`) have the display's units or are all in `workspace_cm` (D42), with or without `stimulus`. In a `set` step, a place or a length from a role whose units are not the display's is also refused (the lengths that are always in px also take `display_px`), and so is a region whose `of` and signal `center` are in two units (D43). Nothing else is checked: D43 lists what loads |
 | F8 | 3.7 l.1619 | A point's length, also for a 3-lane `of` | `[x, y]`, two elements |
 | F9 | 3.16 l.2117 | No refusal for controls that read each other in a loop (`of`, `center`, `freeze_at`, `from`), which no graph opens | Refused |
 | F10 | 3.10 l.1858 | `{"signal": N}` in `color` (three fields) | N gives as many lanes as the place: 3 in `color`, 1 elsewhere |
