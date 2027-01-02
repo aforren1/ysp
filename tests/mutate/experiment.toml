@@ -2996,3 +2996,13 @@ test = "experiment"
 why = "One mistake is one error (run_unit_mix)."
 find = '''return c->d->sigroles[r->index].failed_ ? YEXP_UNITS_DEVICE : c->d->sigroles[r->index].units;'''
 replace = '''return c->d->sigroles[r->index].units;'''
+
+[[mutant]]
+id = "w-recenter-after"
+name = "recenter in 'after' accepted"
+test = "experiment"
+why = "It has no effect there, and nothing would say so (v2_recenter_in_after)."
+find = '''        if (c->step_place == 1)
+            yexp__err(c, src->pos, "%s: 'recenter' goes'''
+replace = '''        if (0)
+            yexp__err(c, src->pos, "%s: 'recenter' goes'''

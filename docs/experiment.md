@@ -440,6 +440,7 @@ marked "Not measured" is a choice made from the format and the headers.
 | Linear work on large charts | Not measured | A template's top-level closure walks only what it names, a list kept as names resolve; its cycle walk only its own controls; state membership in shared exits is marked once; `requeue_outcomes` meets a sorted set of the exits' outcomes; a state listed twice in one `in` is refused. Each counts in the work limit |
 | The `outcome` default with states | Not measured | `1` when the template has no `key_answer` (3.11), from the template's second `outcome` row; `"correct"` with one; written at its default it is left out |
 | A written `[]` for `events` or `after` beside `states` | Not measured | The default, as D2 has it, so not "with events" |
+| A `recenter` in `after`: accepted, run, or refused | The player gives it no effect and no message. No file of the repository has one | Refused, by name, as an `until` there (format 3.12). Reason: `after` follows the response, so a recenter first in the next trial does the same, and `states` can recenter at any time |
 | The sigrole bit | Not measured | Set only when the file has signal roles, so the reports of version 1 files and of hosts without `sigrole()` do not change |
 
 ### Decisions: portability

@@ -5,6 +5,11 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-02: ysp/experiment.h 0.10.0
+
+- Breaking: a `recenter` in `after` is refused; the player ignored it. Put it first in
+  `events`, or write the template with `states`. Other files keep their bytes and IDs.
+
 ## 2027-01-02: ysp/experiment.h 0.8.0
 
 - Breaking: a definition is refused when a role gives a stimulus a length (`w`, `sigma`,
