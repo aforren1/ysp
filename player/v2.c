@@ -275,6 +275,8 @@ struct pl_v2 {
     uint32_t tw_table, visit;  /* the latest table's and visit's numbers    */
     int arm_wait;              /* an until whose arm waits for a recenter's mark, -1 */
     int arm_wait_id;           /* that mark's event id                       */
+    int rc_id; int64_t rc_on;  /* the latest recenter that landed: its mark's
+                                * event id, its frame's onset                */
     int from_ch;               /* the response's from: its visible channel, -1 */
     int from_stim, from_sound; /* its stimulus, one of the two; else -1     */
     bool from_pending;         /* a table of this trial shows `from`         */
@@ -3891,8 +3893,9 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
         }
         if (r->wait) {
             /* the until's control arms when the steps before it end (D35
-             * (h)); after a recenter among them, at that call (3.12), when
-             * its mark lands later in this frame */
+             * (h)); after a recenter among them, at that call (3.12). Its mark
+             * lands later in this frame, or with late input it landed before
+             * this entry was known: then its frame can still be later than t */
             int k, n = 0, rid = -1;
             const ytl_event* e = ytl_events(&p->tl, PL_BASE_TRIAL, &n);
             for (k = 0; k < n; k++, e++)
@@ -3900,9 +3903,11 @@ static int v2_enter(pl_player* p, pl_v2* v, int rs, int64_t t, const yscr_frame*
                     e->code >= PL_MARK_RECENTER && e->code < PL_MARK_RECENTER + 4096 && v2_anchor(p) + e->time_ns <= t && e->id > rid) rid = e->id;
             v->arm_wait = -1;
             if (rid >= 0) { v->arm_wait = rs; v->arm_wait_id = rid; }
-            else
+            else {
+                int64_t at = v->rc_id >= v->ev0 && v->rc_id < v->ev1 && v->rc_on > t ? v->rc_on : t;
                 for (i = 0; i < r->n_exits; i++)
-                    if (v2_arms(r, i, rs + 1) && v2_arm_exit(p, v, &r->exits[i], t) < 0) return -1;
+                    if (v2_arms(r, i, rs + 1) && v2_arm_exit(p, v, &r->exits[i], at) < 0) return -1;
+            }
         }
         break;
     }
@@ -4729,7 +4734,7 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
     v->resp_t = YRSP_NO_TIME;
     v->events_done = v->resp_done = v->after_built = false;
     v->arm_rs = -1;
-    v->arm_wait = -1;
+    v->arm_wait = v->rc_id = -1;
     v->visit_ev0 = -1;
     v->n_tw = 0;
     v->tw_free = -1;
@@ -6028,6 +6033,8 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
          * then nothing has settled the graph at the onset yet */
         if (v->set_t < e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
         v2_recenter(p, v, s->target.index, x, y, e->onset);
+        v->rc_id = e->id;
+        v->rc_on = e->onset;
         for (ti = 0; ti < S->n_t; ti++)
             if (S->t[ti] && e->onset < S->t[ti]->arm_min) S->t[ti]->arm_min = e->onset;   /* a state call placed */
         if (v->arm_wait >= 0 && e->id == v->arm_wait_id && v->cur == v->arm_wait) {

@@ -2840,3 +2840,12 @@ env = { YPL_ONLY = "t_v2_recenter_timed" }
 why = "A template with no controls has no graph to run."
 find = '''if (!v->has_graph || v2_settle(v, t) == 0) return 0;'''
 replace = '''if (v2_settle(v, t) == 0) return 0;'''
+
+[[mutant]]
+id = "recenter-23"
+name = "with late input an until arms before the recenter that landed"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "3.12: the later of the two; the recenter landed on a frame before the wait's."
+find = '''v->rc_on > t ? v->rc_on : t;'''
+replace = '''v->rc_on > t ? t : t;'''

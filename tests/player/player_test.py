@@ -5840,6 +5840,17 @@ def t_v2_recenter_timed(ctx):
         x = {"controls": {"r": reg}, "events": [{"on": "s"}, {"wait_s": 0.0534}, {"recenter": "hand", "to": [0, 0]}, {"until": "r", "timeout_s": 0.3}, {"flag": "met", "value": True}, {"wait_s": 0.05}], "flags": ["met"], "columns": {"r_s": {"time": "r", "from": "s"}}}
         r, _ = recenter_run(ctx, "v2_recenter_until", x, rows, late=late, lead=lead, hz=60)
         check(r.rc == 0 and r.trials[0]["met"] in ("true", "1") and abs(float(r.trials[0]["r_s"]) - 0.0534) < 3e-6, "recenter until, %g s late, lead %g: exit %d %s %s, want 0.0534" % (late, lead, r.rc, r.err[-300:] if r.rc else "", r.trials[0]["r_s"] if r.trials else None))
+    # the until arms at the recenter's landing or later, on any frame and at
+    # any lateness: a hand at rest that the recenter puts in the region meets
+    # it, and one that it takes out does not
+    for hz in (60, 120, 500):
+        for end in (0.0534, 0.1, 0.5):
+            for late, lead in ((0, 0), (0.004, 0), (0.004, 0.0015), (0.02, 0)):
+                for x0, to, met in ((100, 0, True), (0, 100, False)):
+                    x = {"controls": {"r": reg}, "events": [{"on": "s"}, {"wait_s": end}, {"recenter": "hand", "to": [to, 0]}, {"until": "r", "timeout_s": 0.05}, {"wait_s": 0.02}], "columns": {"r_s": {"time": "r", "from": "s"}}}
+                    r, _ = recenter_run(ctx, "v2_recenter_until_rest", x, [(0, "hand", x0)], late=late, lead=lead, hz=hz)
+                    got = r.trials[0]["r_s"] if r.rc == 0 and r.trials else None
+                    check(got is not None and (got != "") == met and (not met or end - 1e-9 <= float(got) < end + 0.5 / hz + 1e-6), "recenter until, a hand at rest, %d Hz, after %g, %g s late, lead %g: exit %d %s %s, %s" % (hz, end, late, lead, r.rc, r.err[-300:] if r.rc else "", got, "met" if met else "not met"))
     # a template with no controls has no graph: a recenter there is for the
     # next template's
     for hz, end in ((60, 0.0534), (120, 0.1), (120, 0.5)):
