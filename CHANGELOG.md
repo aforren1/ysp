@@ -18,6 +18,13 @@ version, and what changed for a caller. Newest first. Entries before
 - Breaking: a `recenter` in `after` is refused; the player ignored it. Put it first in
   `events`, or write the template with `states`. Other files keep their bytes and IDs.
 
+## 2027-01-02: player 0.30.2
+
+- A real run of a version 2 definition: a response trigger on a device role (a box or a LINE
+  board) sends its code at the press. None went out, so a recording has no response codes.
+  --sim, keyboard roles and version 1 definitions were not affected. Not yet run with a
+  board.
+
 ## 2027-01-02: ysp/experiment.h 0.9.0
 
 - Breaking: `stroke`, `edge_width`, `offset`, `dash`, `gap`, `dash_offset`, `dot_size` and
