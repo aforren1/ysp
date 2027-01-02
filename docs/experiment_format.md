@@ -1166,8 +1166,8 @@ Needed by the acceptance tasks: item 5 only.
 - Evidence: with (c), a hand at 5 cm puts a stimulus at 5 px, and a region
   of radius 10 px around the hand does not contain the hand's own cursor:
   at 32 px per cm the cursor is at 160 px and the region's center at 5 px.
-  Nothing reports it. (b) gives a second
-  way to do what a cursor does, without its gain and `about`.
+  Nothing reports it. (b) gives a second way to do what a cursor does,
+  without its gain and `about`.
 - Choice: (a). A cursor is the way from a hand in centimeters to the
   display (3.4). The two places:
   1. `x` or `y` of a stimulus from `{"signal": "ROLE.x"}` in a `set` step,
@@ -1925,8 +1925,8 @@ Lanes: `position2d`, `position2d_relative` and `gaze` have x and y;
   unless its adapter has one.
 - **Checks without a rig** (the loader alone): the names, types and
   units; the lanes of each control's `of`; the units of a cursor, of a
-  stimulus's place and of a region's center (3.4); `recenter` only on a `position2d_relative`
-  role or a `position2d` role with `allow_relative`.
+  stimulus's place and of a region's center (3.4); `recenter` only on a
+  `position2d_relative` role or a `position2d` role with `allow_relative`.
 - **Checks with a rig** (the host's `role()`, at the player's start):
   each signal role has an adapter; `ysig_open()` accepts its type and
   units (it refuses another type or units, and a relative adapter under
