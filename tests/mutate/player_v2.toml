@@ -2293,9 +2293,11 @@ id = "mov-12"
 name = "with late input the trial's last movements are not taken"
 test = "player"
 why = "docs/player.md, The response window (t_v2_move_trial_end)."
-find = '''        if (v->late && v2_moves(p, v) && v->resp_stop != INT64_MAX && p->responding && !v->resp_ended) v2_der_upto(p, v, v->resp_stop + 1);
+find = '''            v2_der_upto(p, v, v->resp_stop + 1);
+        }
 '''
-replace = ''''''
+replace = '''        }
+'''
 
 [[mutant]]
 id = "mov-14"
@@ -2809,3 +2811,13 @@ why = "A timed exit due before the next poll asks for the arms up to its time: t
 find = '''    if (g > v2_known(p, v)) g = v2_known(p, v);
 '''
 replace = ''''''
+
+[[mutant]]
+id = "arm-poll-02"
+name = "a short trial's end leaves its window's arm"
+test = "player"
+env = { YPL_ONLY = "t_v2_move_short_trial" }
+why = "With late input the arm waits still as the trial ends: the movement was lost."
+find = '''            if (v->n_arm_at && v2_onset_arms(p, v, f, v->resp_stop) < 0) return -1;
+            v2_der_upto'''
+replace = '''            v2_der_upto'''

@@ -5981,8 +5981,12 @@ int pl_v2_frame_eval(pl_player* p, const yscr_frame* f) {
         v->end_pending = false;
         v->ended = true;
         if (v2_hold(p, v)) return v2_hold_start(p, v, f);
-        /* the movements before the trial's exact end, with late input */
-        if (v->late && v2_moves(p, v) && v->resp_stop != INT64_MAX && p->responding && !v->resp_ended) v2_der_upto(p, v, v->resp_stop + 1);
+        /* the movements before the trial's exact end, with late input; their
+         * window can open in the trial's last frame */
+        if (v->late && v2_moves(p, v) && v->resp_stop != INT64_MAX && p->responding && !v->resp_ended) {
+            if (v->n_arm_at && v2_onset_arms(p, v, f, v->resp_stop) < 0) return -1;
+            v2_der_upto(p, v, v->resp_stop + 1);
+        }
         if (pl_end_trial(p, f) < 0) return -1;
     }
     return 0;
