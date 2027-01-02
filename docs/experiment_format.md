@@ -1160,7 +1160,7 @@ Needed by the acceptance tasks: item 5 only.
   9. D43 has the other places where the hand's centimeters can meet the
      display's units.
 
-**D43. Centimeters are not a place in px or deg. DECIDED (2027-01-02, the user): the loader refuses a role in centimeters as a stimulus's place, or in a region's center test, where the other side is in px or deg. The readings below are NOT DECIDED.**
+**D43. Centimeters are not a place in px or deg. DECIDED (2027-01-02, the user): the loader refuses a role in centimeters as a stimulus's place, or in a region's center test, where the other side is in px or deg. The points under "NOT DECIDED" are open.**
 - Options: (a) refuse at load; (b) convert through the rig's `view`, as a
   cursor does; (c) use the number as it is.
 - Evidence: with (c), a hand at 5 cm puts a stimulus at 5 px, and a region
@@ -1174,27 +1174,27 @@ Needed by the acceptance tasks: item 5 only.
      against `display.units`.
   2. A region's `of` against its `center` `{"signal": NAME}`. A cursor and
      a moving target are in `display.units`.
+- DECIDED too (2027-01-02, the user): the same rule holds for `display_cm`
+  on a display in `px` or `deg`, and in reverse: a role in `display_px` or
+  `display_deg` against a display, or a region's other side, in cm.
+  `display_cm` and `workspace_cm` are both cm and can meet. At a viewing
+  distance near 57 cm, 1 cm is about 1 deg, so cm against deg is a small
+  error there (0.5% at 57 cm), and it is refused too.
 - NOT DECIDED, as built:
-  1. The same rule holds for `display_cm` on a display in `px` or `deg`,
-     and in reverse: a role in `display_px` or `display_deg` against a
-     display, or a region's other side, in cm. `display_cm` and
-     `workspace_cm` are both cm and can meet. At a viewing distance near
-     57 cm, 1 cm is about 1 deg, so cm against deg is a small error there
-     (0.5% at 57 cm), and it is refused too.
-  2. px against deg loads, and the number is used as it is: a role in
+  1. px against deg loads, and the number is used as it is: a role in
      `display_deg` at 5 puts a stimulus at 5 px on a display in `px`. The
      loader could know it.
-  3. A size loads, and the number is used as it is: `"w": {"signal":
+  2. A size loads, and the number is used as it is: `"w": {"signal":
      "hand.x"}` with the hand at 5 cm gives a width of 5 px. So do the
      other lengths of a stimulus, such as `stroke`, and the coordinates of
      its vertices (`p0` to `p31`). The loader could know it.
-  4. A `distance` or a `peak` loads in every property. The value of a
+  3. A `distance` or a `peak` loads in every property. The value of a
      `distance` is in the units of its `of` times `scale`, and a `scale`
      of 32 can be the author's own px per cm.
-  5. A number has no unit: a region's radius, or its center as a point or a
+  4. A number has no unit: a region's radius, or its center as a point or a
      variable. `"center": ["$aim", 0]` of a hand in cm and `"x": "$aim"` of
      a stimulus in px load, with one variable in two units.
-  6. `"device"` is not compared: the loader does not know the unit.
+  5. `"device"` is not compared: the loader does not know the unit.
 
 ## Part 2: Reference
 
