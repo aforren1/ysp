@@ -1324,8 +1324,10 @@ checkpoint each `catchup_ns / 8`, and the newest input can be up to
 `catchup_ns / 8` plus a period past the newest checkpoint.
 
 The window's logs (`v2_window_size()`) hold the calls since its oldest
-checkpoint. A full log can stop the session on the guard, so the player sizes them at
-load for the most that can be in them. With s the checkpoints' distance
+checkpoint. A full log can stop the session on the guard, so the player sizes
+them at load for the most that can be in them while frames come on time. A long
+frame can still fill them ([Late input: open](#late-input-open)). With s the
+checkpoints' distance
 (`catchup_ns / 8`, rounded up to whole periods):
 
 - The oldest checkpoint is at most `catchup_ns` plus 2 s old, and at most
@@ -1821,9 +1823,24 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
     second state ends at 0.0453 s, before its recenter at 0.05 s. The state
     after it then arms before the recenter, which moves back to that time.
 - A `recenter` in `after` has no effect, and the player does not say so.
-- With late input, a movement can be lost in a trial that ends within about
-  a 60 Hz frame of its start (`--sim`, generated sessions: 17 of 62,696
-  trials). The cause is not known.
+- With late input, a movement is lost when the other hand's hit ends the trial
+  within about one frame, less the bound, of the movement's `from` onset:
+  12.7 ms at 60 Hz and 4 ms late. The onset's arm is still pending at the
+  trial's end, and `pl_v2_frame_eval()` derives the last values without it.
+  `--sim`, generated sessions: 17 of 62,696 trials.
+- On time and late: after a `recenter` in a later state, or as the first step
+  of `events`, a movement with no `origin` can keep the place from before the
+  recenter. The recenter's jump is then the movement, and the reaction time is
+  near 0. `--sim`: a state with `{"after_s": 0.1}`, then one with a `recenter`
+  and the `from` stimulus, and a reach 200 ms after it: reaction times of
+  0.205, 0.0034, 0.0068 and 0.0001 s. With an `origin` at the recenter's
+  place they are right, and so are they with the `recenter` first in the
+  trial.
+- A frame that takes much longer than a period can fill the window's logs or
+  leave the window, and the session stops on the guard. `--sim` with frames
+  left out in a test build, two raw mice 4 ms late: at 8 kHz, 70 ms runs and
+  100 ms stops at 60 Hz, and 20 ms runs and 50 ms stops at 500 Hz. At 1 kHz,
+  900 ms and 500 ms run.
 - A sample trace has a row for a report stamped at the trial's first onset,
   to the ns, with a late role. On time it has none.
 - On time with two hands and a key response, a hand at rest in a region as a

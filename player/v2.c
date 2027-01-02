@@ -6685,6 +6685,11 @@ static int v2_trial_rows_now(pl_player* p, pl_v2* v) {
         return -1;
     }
     v->rows_open = false;
+    /* the flush's barrier is past the last idle reset, and a trial's start can
+     * take the horizon back behind that reset: the next one must come all the
+     * same, or a pen's report before the barrier is dropped
+     * (t_v2_pen_short_trials) */
+    v->idle_reset = 0;
     /* the inputs since the trial's last frame, before the flush's barrier */
     if (v2_guard(p, v, "the trial's end", NULL, 0) < 0) return -1;
     if (v2_traces_end(p, v) < 0) return -1;

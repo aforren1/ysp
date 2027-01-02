@@ -2636,6 +2636,16 @@ find = '''owed = !S->fpend[k].snap && S->fpend[k].tmpl / 64 == ti;'''
 replace = '''owed = S->fpend[k].tmpl / 64 == ti;'''
 
 [[mutant]]
+id = "hands-03"
+name = "the flush's barrier keeps an idle reset from before it"
+test = "player"
+env = { YPL_ONLY = "t_v2_pen_short_trials" }
+why = "With a bound longer than a trial, the graph's next reset is skipped, and a pen's late report is dropped for good (t_v2_pen_short_trials)."
+find = '''    v->idle_reset = 0;
+'''
+replace = ''''''
+
+[[mutant]]
 id = "recenter-01"
 name = "a late report from before a recenter moves the hand"
 test = "player"

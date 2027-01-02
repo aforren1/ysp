@@ -5608,6 +5608,24 @@ def t_v2_pen_late_record(ctx):
             check(got == ["0", "100", "100"], "v2_pen_late_record: the step %g s before the flush's poll, records %d frames late: %s" % (back, delay, got))
 
 
+def t_v2_pen_short_trials(ctx):
+    # Two pens, the hand 4 ms late with a bound above that, and trials shorter
+    # than the bound. The flush's barrier goes at the newest stamp, and a
+    # trial's start takes the horizon back behind the graph's last idle
+    # reset. That reset must still come: else the hand's last report, a step
+    # stamped between the two, is dropped, and its template reads the place
+    # before it to the session's end
+    t = {"states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"after_s": 0.005, "to": "end"}]}], "columns": {"hx": {"signal": "hand.x"}}}
+    smp = os.path.join(ctx.out, "v2_pen_short_trials.csv")
+    for step in (0.0265, 0.0645, 0.0965, 0.0975):
+        write_samples(smp, sorted([(k / 1000.0 + 0.0001, "left", k % 7, 0) for k in range(900)] + [(k / 1000.0 + 0.0002, "hand", 0, 0) for k in range(int(step * 1000) - 1)] + [(step, "hand", 100, 0)]))
+        r = Run(ctx, "v2_pen_short_trials", v2base({"t": t, "u": t}, [{"name": "n%d" % k, "trial": "ut"[k % 2]} for k in range(40)],
+                                                   roles={h: {"type": "position2d", "units": "display_px"} for h in ("hand", "left")}),
+                args=["--sim-gain", "hand=1", "--sim-gain", "left=1", "--samples", smp] + ["--test-sample-late", "hand=0.004", "--test-sample-bound", "hand=0.05"])
+        got = [x["hx"] for x in r.trials] if r.rc == 0 else r.err[-300:]
+        check(got[-2:] == ["100", "100"], "v2_pen_short_trials: the step at %g s: %s" % (step, got))
+
+
 def t_v2_recenter_late(ctx):
     # A recenter with a hand that moves and reports that come late. Those
     # stamped before the recenter have no effect after it, at the trial's
@@ -5725,7 +5743,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
          t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_value_named, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
-         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_recenter_late, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
+         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_pen_short_trials, t_v2_recenter_late, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
 
 def main():
