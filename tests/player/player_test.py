@@ -5524,6 +5524,217 @@ def t_v2_limited_feed(ctx):
               (nm, r.rc, r.err[-300:] if r.rc else "", [x["outcome"] for x in r.trials] if r.rc == 0 else ""))
 
 
+RELATIVE = {"type": "position2d_relative", "units": "display_px"}
+
+
+def hands_report(n_ms, **speed):
+    """Each named hand reports every ms, off the frame grid: px a report."""
+    rows = [(k / 1000.0 + 0.00013 * (i + 1), r, v[0], v[1]) for i, (r, v) in enumerate(sorted(speed.items())) for k in range(n_ms)]
+    return sorted(rows)
+
+
+def hands_at(rows, role, t, placed=()):
+    """A hand at t (s) from its reports alone. placed: (time, x, y) of each
+    recenter: the reports up to it have no effect after it."""
+    t0, x, y = max([q for q in placed if q[0] <= t + 1e-9], default=(-1, 0, 0), key=lambda q: q[0])
+    for q in rows:
+        if q[1] == role and t0 + 1e-9 < q[0] <= t + 1e-9:
+            x, y = x + q[2], y + q[3]
+    return x, y
+
+
+def t_v2_two_hands_late(ctx):
+    # Two hands late by different times: the later one's input is never
+    # complete to the other's newest report. If a trial's end waited for that,
+    # the next trial would start when the hands stop, and the waiting graph,
+    # with no frame to take a checkpoint, would fill sig.h's logs (the guard).
+    # The wait is for the input to the trial's end, so the next trial starts
+    # within the largest lateness and a frame. Each place of the cursor is
+    # computed from the reports. The control is the pair with equal times
+    P = period_ns(ctx) / 1e9
+    rows = hands_report(900, hand=(2, -1), left=(-1, 3))
+    smp = os.path.join(ctx.out, "v2_two_hands_late.csv")
+    write_samples(smp, rows)
+    for shape, cur in (("mean", {"cur": {"control": "cursor", "stimulus": "t", "mean": ["hand", "left"]}}),
+                       ("xy", {"cur": {"control": "cursor", "stimulus": "t", "x": "hand.x", "y": "left.y"}}),
+                       ("two", {"cur": {"control": "cursor", "stimulus": "t", "role": "hand"}, "cur2": {"control": "cursor", "stimulus": "s", "role": "left"}})):
+        of = ["cur", "cur2"] if shape == "two" else ["cur"]
+        t = {"controls": dict(cur, tr={"control": "trace", "of": of}), "states": [{"name": "a", "steps": [{"on": "t"}], "exits": [{"after_s": 0.1, "to": "end"}]}]}
+        for hand, left in ((0.004, 0.004), (0.004, 0), (0, 0.004), (0.0009, 0), (0.0021, 0.0004), (0.004, 0.0139)):
+            nm = "v2_two_hands_late_%s_%g_%g" % (shape, hand, left)
+            r = Run(ctx, nm, v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps 3"]}], roles={"hand": RELATIVE, "left": RELATIVE}),
+                    args=["--sim-gain", "hand=1", "--sim-gain", "left=1", "--samples", smp] +
+                         sum((["--test-sample-late", "%s=%g" % q] for q in (("hand", hand), ("left", left)) if q[1]), []))
+            if not check(r.rc == 0 and len(r.trials) == 3, "%s: exit %d %s" % (nm, r.rc, r.err[-400:])):
+                continue
+            st = [e for e in r.events if e["kind"] == "state"]
+            t0 = float(st[0]["t_s"])
+            gap = [float(b["t_s"]) - float(a["end_s"]) for a, b in zip(st, st[1:])]
+            check(max(gap) < max(hand, left) + 2 * P, "%s: the next trial starts %s s after the end" % (nm, gap))
+            bad, n = [], 0
+            for x in r.rows(os.path.join("streams", "tr.csv")):
+                n += 1
+                q = float(x["t_s"]) - t0
+                h, l = hands_at(rows, "hand", q), hands_at(rows, "left", q)
+                want = h + l if shape == "two" else (h[0], l[1]) if shape == "xy" else ((h[0] + l[0]) / 2, (h[1] + l[1]) / 2)
+                got = tuple(float(x[c]) for c in (("cur_x", "cur_y", "cur2_x", "cur2_y") if shape == "two" else ("cur_x", "cur_y")))
+                if any(abs(a - b) > 1e-9 for a, b in zip(got, want)):
+                    bad.append((q, got, want))
+            check(not bad and n >= 3 * 2 * 95, "%s: %d of %d places differ: %s" % (nm, len(bad), n, bad[:1]))
+
+
+def t_v2_pen_late_record(ctx):
+    # Two pens, the left on time and the hand 4 ms late, and two templates.
+    # The hand's last report, a step, is stamped between what its input is
+    # complete to and the left's newest report as trial 0's flush comes: it
+    # must reach trial 0's graph, which trial 2 reads. A frame trace whose
+    # flip records come frames late must not keep that graph from its reset
+    P = period_ns(ctx) / 1e9
+    end = at_frame(ctx, 0.05)
+    flush = math.ceil((end + 0.004) / P - 1e-6) * P   # the first poll with the hand's input to the end
+    t = {"controls": {"cur": {"control": "cursor", "stimulus": "t", "mean": ["hand", "left"]}, "fr": {"control": "trace", "of": ["hand"], "rate": "frame"}},
+         "states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"after_s": 0.05, "to": "end"}]}], "columns": {"hx": {"signal": "hand.x"}}}
+    u = json.loads(json.dumps(t))
+    u["controls"]["fr2"] = u["controls"].pop("fr")
+    smp = os.path.join(ctx.out, "v2_pen_late_record.csv")
+    for back in (0.0015, 0.0025, 0.0035):
+        step = round(flush - back, 6)
+        write_samples(smp, sorted([(k / 1000.0 + 0.0001, "left", k % 7, 0) for k in range(400)] + [(k / 1000.0 + 0.0002, "hand", 0, 0) for k in range(int(step * 1000) - 1)] + [(step, "hand", 100, 0)]))
+        for delay in (0, 3):
+            r = Run(ctx, "v2_pen_late_record", v2base({"t": t, "u": u}, [{"name": n, "trial": x} for n, x in (("a", "t"), ("b", "u"), ("c", "t"))],
+                                                      roles={h: {"type": "position2d", "units": "display_px"} for h in ("hand", "left")}),
+                    args=["--sim-gain", "hand=1", "--sim-gain", "left=1", "--samples", smp, "--test-sample-late", "hand=0.004", "--test-record-delay", str(delay)])
+            got = [x["hx"] for x in r.trials] if r.rc == 0 else r.err[-300:]
+            check(got == ["0", "100", "100"], "v2_pen_late_record: the step %g s before the flush's poll, records %d frames late: %s" % (back, delay, got))
+
+
+def t_v2_pen_short_trials(ctx):
+    # Two pens, the hand 4 ms late with a bound above that, and trials shorter
+    # than the bound. The flush's barrier goes at the newest stamp, and a
+    # trial's start takes the horizon back behind the graph's last idle
+    # reset. That reset must still come: else the hand's last report, a step
+    # stamped between the two, is dropped, and its template reads the place
+    # before it to the session's end
+    t = {"states": [{"name": "a", "steps": [{"on": "s"}], "exits": [{"after_s": 0.005, "to": "end"}]}], "columns": {"hx": {"signal": "hand.x"}}}
+    smp = os.path.join(ctx.out, "v2_pen_short_trials.csv")
+    for step in (0.0265, 0.0645, 0.0965, 0.0975):
+        write_samples(smp, sorted([(k / 1000.0 + 0.0001, "left", k % 7, 0) for k in range(900)] + [(k / 1000.0 + 0.0002, "hand", 0, 0) for k in range(int(step * 1000) - 1)] + [(step, "hand", 100, 0)]))
+        r = Run(ctx, "v2_pen_short_trials", v2base({"t": t, "u": t}, [{"name": "n%d" % k, "trial": "ut"[k % 2]} for k in range(40)],
+                                                   roles={h: {"type": "position2d", "units": "display_px"} for h in ("hand", "left")}),
+                args=["--sim-gain", "hand=1", "--sim-gain", "left=1", "--samples", smp] + ["--test-sample-late", "hand=0.004", "--test-sample-bound", "hand=0.05"])
+        got = [x["hx"] for x in r.trials] if r.rc == 0 else r.err[-300:]
+        check(got[-2:] == ["100", "100"], "v2_pen_short_trials: the step at %g s: %s" % (step, got))
+
+
+def t_v2_recenter_late(ctx):
+    # A recenter with a hand that moves and reports that come late. Those
+    # stamped before the recenter have no effect after it, at the trial's
+    # start and in a later state, in the trial's own template and in the next
+    # one (each has its own graph). Every place, a region's hit and a movement
+    # are computed from the reports. The controls: on time; and the left hand,
+    # which the start does not place, keeps its motion
+    px = 32.0   # v2_rig: 1024 px over 320 mm
+    rows = hands_report(1500, hand=(2, 0), left=(0, 1))
+    smp = os.path.join(ctx.out, "v2_recenter_late.csv")
+    write_samples(smp, rows)
+    for shape in ("start", "start_cm", "later", "both"):
+        k = px if shape == "start_cm" else 1.0
+        to = [-30.5 / k, 12.25 / k]
+        rec = {"recenter": "hand", "to": to}
+        cur = {"control": "cursor", "stimulus": "t", "role": "hand"}
+        if shape == "start_cm":
+            cur.update(gain=1.5, about=[10, -4])
+        if shape == "both":
+            cur = {"control": "cursor", "stimulus": "t", "mean": ["hand", "left"]}
+        ctl = {"cur": cur, "out": {"control": "region", "of": "cur", "radius": 40.00001, "outside": True, "center": [-30, 10]},
+               "mv": {"control": "movement", "of": "hand", "onset": 9.00001 / k}, "smp": {"control": "trace", "of": ["cur", "hand"]},
+               "fr": {"control": "trace", "of": ["cur", "hand", "left"], "rate": "frame"}}
+        first = {"name": "a", "steps": ([rec] if shape != "later" else []) + ([{"recenter": "left", "to": [3, 4]}] if shape == "both" else []) + [{"on": "s"}],
+                 "exits": [{"after_s": 0.06, "to": "b"}]}
+        last = {"name": "b", "steps": ([rec] if shape == "later" else []) + [{"on": "t"}], "exits": [{"after_s": 0.05, "to": "end"}]}
+        t = {"controls": ctl, "states": [first, last], "response": {"choices": [{"signal": "mv"}], "from": "s", "response_ends_trial": False},
+             "columns": {"out_s": {"time": "out", "from": "s"}, "cx": {"signal": "cur.x"}}}
+        # the second template reads the hand alone and has no recenter: the
+        # other's must stand in it
+        u = {"controls": {"c2": {"control": "cursor", "stimulus": "t", "role": "hand"}, "sm2": {"control": "trace", "of": ["hand"]}},
+             "states": [{"name": "z", "steps": [{"on": "t"}], "exits": [{"after_s": 0.05, "to": "end"}]}]}
+        ru = dict(RELATIVE, units="workspace_cm") if shape == "start_cm" else RELATIVE
+        d = v2base({"t": t, "u": u}, [{"name": "l1", "trial": "t", "rules": ["reps 2"]}, {"name": "l2", "trial": "u"}, {"name": "l3", "trial": "t"}], roles={"hand": ru, "left": ru})
+        skipped = set()
+        for late, lead in (((0, 0), None), ((0.004, 0.004), None), ((0.004, 0.0009), None), ((0.0503, 0.004), None), ((0.004, 0.004), "0.0015")):
+            nm = "v2_recenter_late_%s_%g_%g%s" % (shape, late[0], late[1], "_lead" if lead else "")
+            r = Run(ctx, nm, d, args=["--rig", v2_rig(ctx, None), "--samples", smp, "--max-seconds", "20"] + (["--test-poll-lead", lead] if lead else []) +
+                                     sum((["--sim-gain", "%s=%.17g" % (h, 1 / k)] + (["--test-sample-late", "%s=%g" % (h, q)] if q else []) for h, q in zip(("hand", "left"), late)), []))
+            if not check(r.rc == 0 and len(r.trials) == 4, "%s: exit %d %s" % (nm, r.rc, r.err[-400:])):
+                continue
+            with open(os.path.join(r.data, "session.json")) as f:
+                skipped.add(json.load(f).get("recenter_skipped"))
+            st = [e for e in r.events if e["kind"] == "state"]
+            t0 = float(st[0]["t_s"])
+            at = [float(e["t_s"]) - t0 for e in st if e["text"] == ("b" if shape == "later" else "a")]
+            placed = [(q, to[0] * k, to[1] * k) for q in at]
+            placed_l = [(q, 3, 4) for q in at] if shape == "both" else []
+
+            def places(q):
+                h, l = hands_at(rows, "hand", q, placed), hands_at(rows, "left", q, placed_l)
+                c = (10 + 1.5 * (h[0] - 10), -4 + 1.5 * (h[1] + 4)) if shape == "start_cm" else ((h[0] + l[0]) / 2, (h[1] + l[1]) / 2) if shape == "both" else h
+                return c, (h[0] / k, h[1] / k), (l[0] / k, l[1] / k)
+            bad, n = [], []
+            for stream, items in (("smp", ("cur", "hand")), ("fr", ("cur", "hand", "left")), ("sm2", ("hand",))):
+                n.append(0)
+                for x in r.rows(os.path.join("streams", stream + ".csv")):
+                    n[-1] += 1
+                    w = dict(zip(("cur", "hand", "left"), places(float(x["t_s"]) - t0)))
+                    for c in items:
+                        if abs(float(x[c + "_x"]) - w[c][0]) > 1e-9 or abs(float(x[c + "_y"]) - w[c][1]) > 1e-9:
+                            bad.append((stream, c, x["trial_index"], float(x["t_s"]) - t0, x[c + "_x"], x[c + "_y"], w[c]))
+            check(not bad and n[0] >= 300 and n[1] >= 3 * 0.1 * rate(ctx) and n[2] >= 48, "%s: %d of %s places differ: %s" % (nm, len(bad), n, bad[:1]))
+            for i, x in enumerate(r.trials):
+                if "l2" in x["node"] or i == 0:   # the first trial starts with the hands' first report
+                    continue
+                a = next(float(e["t_s"]) for e in st if int(e["trial_index"]) == i) - t0
+                e = next(float(e["end_s"]) for e in reversed(st) if int(e["trial_index"]) == i) - t0
+                tt = [q[0] for q in rows if a < q[0] <= e]
+                far = lambda q: math.hypot(places(q)[0][0] + 30, places(q)[0][1] - 10) >= 40.00001
+                hit = a if far(a) else next((q for q in tt if far(q)), None)
+                check((x["out_s"] == "") == (hit is None) and (hit is None or abs(float(x["out_s"]) - (hit - a)) < 3e-9),
+                      "%s: trial %d, the region's hit %s, want %s" % (nm, i, x["out_s"], None if hit is None else hit - a))
+                o = places(a)[1]
+                go = next((q for q in tt if math.hypot(places(q)[1][0] - o[0], places(q)[1][1] - o[1]) >= 9.00001 / k), None)
+                check((x["rt_s"] == "") == (go is None) and (go is None or abs(float(x["rt_s"]) - (go - a)) < 3e-9),
+                      "%s: trial %d, the movement %s, want %s" % (nm, i, x["rt_s"], None if go is None else go - a))
+        check(len(skipped) == 1, "v2_recenter_late_%s: recenter_skipped on time and late: %s" % (shape, skipped))
+    # A report stamped at the recenter's own time is before it, as on time.
+    # And a late report that the recenter erases still counts for a
+    # signal_lost: the hand reports each ms, and no silence is 2.5 ms
+    t = {"controls": {"lost": {"control": "signal_lost", "of": "hand", "after_s": 0.0025}},
+         "states": [{"name": "a", "steps": [{"recenter": "hand", "to": [7, 0]}, {"on": "s"}], "exits": [{"on": "lost", "to": "end", "outcome": "lost"}, {"after_s": 0.05, "to": "end", "outcome": "timed"}]}],
+         "columns": {"hx": {"signal": "hand.x"}}}
+    smp = os.path.join(ctx.out, "v2_recenter_late_at.csv")
+    write_samples(smp, [(0.0, "hand", 100, 0)] + [(k / 1000.0 + 0.0001, "hand", 0, 0) for k in range(400)])
+    for late in ([], ["--test-sample-late", "hand=0.004"]):
+        r = Run(ctx, "v2_recenter_late_at", v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps 3"]}], roles={"hand": RELATIVE}), args=["--sim-gain", "hand=1", "--samples", smp] + late)
+        got = [(x["outcome"], x["hx"]) for x in r.trials] if r.rc == 0 else r.err[-300:]
+        check(got == [("timed", "7")] * 3, "v2_recenter_late: a report at the recenter's time, and no silence, %s: %s" % ("late" if late else "on time", got))
+
+
+def t_v2_window_flush_wait(ctx):
+    # After a trial's end no frame takes a checkpoint, and sig.h's logs hold
+    # the input until the flush too: both hands at 8 kHz, 0.35 s late, and a
+    # 0.1 s trial. At 60 Hz logs of the window alone run full (83,970 ring
+    # writes), and the next late report falls back: a guard stop
+    roles = {"hand": RELATIVE, "left": RELATIVE}
+    ctl = {"cur": {"control": "cursor", "stimulus": "t", "mean": ["hand", "left"]}, "tr": {"control": "trace", "of": ["cur", "hand"]}}
+    for i in range(3):
+        ctl["r%d" % i] = {"control": "region", "of": "cur", "radius": 500 + i, "outside": True}
+    t = {"controls": ctl, "states": [{"name": "a", "steps": [{"on": "t"}], "exits": [{"after_s": 0.1, "to": "end"}]}]}
+    smp = os.path.join(ctx.out, "v2_window_flush_wait.csv")
+    write_samples(smp, [(k / 8000.0 + q, r, x * (1 - k % 3), y * (1 - k % 3)) for k in range(9600) for q, r, x, y in ((0.000013, "hand", 1, 0), (0.000027, "left", 0, 1))])
+    r = Run(ctx, "v2_window_flush_wait", v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps 2"]}], roles=roles),
+            args=["--sim-gain", "hand=1", "--sim-gain", "left=1", "--samples", smp, "--test-sample-late", "hand=0.35", "--test-sample-late", "left=0.35"])
+    check(r.rc == 0 and len(r.trials) == 2, "two hands 0.35 s late at 8 kHz: the logs hold the wait for the flush: exit %d %s" % (r.rc, r.err[-300:]))
+
+
 TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_ends, t_lookup_keys, t_triggers, t_after_timing, t_outcomes,
          t_method_update, t_seeds, t_refused, t_unused_stim, t_record_data, t_fix_density, t_fix_key_reapply, t_fix_stale_rdk,
          t_fix_timeout_values, t_fix_any_key, t_fix_from_in_if, t_fix_shown_twice, t_fix_vars_data, t_fix_sound_twice, t_fix_rdk_limit,
@@ -5532,7 +5743,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
          t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_value_named, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
-         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
+         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_v2_two_hands_late, t_v2_window_flush_wait, t_v2_pen_late_record, t_v2_pen_short_trials, t_v2_recenter_late, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
 
 def main():

@@ -1323,6 +1323,22 @@ The window keeps only about 7/8 of `catchup_ns`, because sig.h takes a
 checkpoint each `catchup_ns / 8`, and the newest input can be up to
 `catchup_ns / 8` plus a period past the newest checkpoint.
 
+The window's logs (`v2_window_size()`) hold the calls since its oldest
+checkpoint. A full log can stop the session on the guard, so the player sizes
+them at load for the most that can be in them while frames come on time. A long
+frame can still fill them ([Late input: open](#late-input-open)). With s the
+checkpoints' distance
+(`catchup_ns / 8`, rounded up to whole periods):
+
+- The oldest checkpoint is at most `catchup_ns` plus 2 s old, and at most
+  8 s with 8 checkpoints; and a period for the calls up to the next one.
+- From a trial's end to its flush, no frame takes a checkpoint. That wait is
+  at most `max B` plus two periods. With every bound 0 there is no wait.
+- Every role, and at least two, sends 8,000 reports a second
+  (`V2_WINDOW_HZ`) for that time. A frame makes 16 calls of its own.
+- A report writes at most one value to each ring downstream of its role. A
+  run again writes its part of the logs again in place, so it adds nothing.
+
 ### Which hits wait
 
 Every hit, by one rule: a hit at t is final when `t <= G`. In a template
@@ -1493,15 +1509,22 @@ at rest ends before that hit is then out, and in its place.
   report stamped before a barrier that arrives after it (`late_barrier`;
   R drops it too), and the held values (an adapter's state) carry over
   the reset, so the next trial would read the value before that report.
-  So the player waits for complete input up to each barrier:
-  - The flush's barrier is the graph's newest input or frame (the end
-    frame's onset, or later). The flush and the trial's held rows wait
-    until `G` over every signal role (fed by the template or not: a
-    barrier drops a report of any device) reaches the barrier minus
-    1 ns. The next trial does not start before the flush: frames between
-    draw no trial. In `--sim` with one role whose bound is its lateness
-    `L`, the next trial starts on the first frame after the end frame
-    whose onset is at or after the end frame's onset plus `L` minus 1 ns.
+  So the player waits for complete input:
+  - The flush and the trial's held rows wait until `G` over every signal
+    role (fed by the template or not: a barrier drops a report of any
+    device) reaches the graph's input time at the trial's end (the end
+    frame's onset) minus 1 ns. The next trial does not start before the
+    flush: frames between draw no trial. In `--sim` it starts on the first
+    frame after the end frame whose onset is at or after the end frame's
+    onset plus `max B` minus 1 ns, or earlier when each late role sent a
+    report after that onset.
+  - The wait is not for the newest input. With two hands late by different
+    times, `G` is the later hand's and the newest input the other's, so `G`
+    does not reach it while both move.
+  - The flush's barrier is the graph's newest input, which can be later than
+    `G`. In the same frame a trial reset at `G + 1 ns` brings it down: the
+    next trial's, or that of a graph with no trial (`v2_idle_resets()`). So
+    no report is dropped between the two.
   - The reset cannot wait: at the trial's first onset `T` the input is
     complete only to `G`, which is before `T` while a bound is above 0.
     So the reset's barrier goes at `G + 1 ns` (`G` over every role, as
@@ -1511,6 +1534,23 @@ at rest ends before that hit is then out, and in its place.
     detects are not armed before `T`, so a control's hits do not change.
   - With every bound 0, `G` is the poll's time: nothing waits, and the
     reset goes at `T`.
+- **A recenter** (3.12) at a frame's onset `T` erases the hand's motion up to
+  `T`, also that of a report stamped at or before `T` that comes later. Each
+  template has a graph of its own, and the recenter runs in each
+  (`v2_recenter()`):
+  - The trial's graph, for a recenter after the trial's start: the player
+    settles the graph at `T` first. So sig.h places the late report before
+    the recenter and runs the window again. What ends at or before `T` (a
+    hit, a movement) reads the report's motion.
+  - Every graph, for a recenter at the trial's start, and the other
+    templates' graphs for each recenter: a reset after the recenter is a
+    barrier, and sig.h places no report before one. So the graph takes the
+    report with no motion, per role (`v2_batch_of()`). It does not leave the
+    report out, because a `signal_lost` counts the silence from it.
+  - NOT DECIDED: the time is the frame's onset, in a real run too. 3.6 says
+    the poll's time, which in `--sim` is the onset. In a real run the poll is
+    up to a frame earlier, and the motion between the two would move the hand
+    from the place that the first frame shows.
 
 ### The response window
 
@@ -1767,14 +1807,42 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   early (`--test-poll-lead 0.012`): 12 of 400 stop, and 17 take another
   exit. 60 and 500 Hz and 1.5 ms: 3 and 4 of 800. A raw mouse has 4 ms by
   default, and waits.
-- A `recenter` at a trial's start, a moving hand and late reports: the
-  reports from before the start that come after it still move the hand. The
-  sample traces and the drawn place have that motion, for the whole trial.
-  The frame traces' rows before the first report from after the start do
-  not have it, and a region that is met at the start gives a hit with the
-  value of those rows. `--sim`, 2 px each ms, 4 ms late: 8 px, and a first
-  row of 0 px. The error is the hand's speed times the lateness: 0 for a hand
-  at rest, with input on time, or for a `recenter` in a later state.
+- A `recenter` as the first step of a later state, on time too, has two
+  faults:
+  - The lead rule starts the state up to half a frame before its entry time,
+    and the state's exits arm at that frame. A control that the state before
+    also names stops the session on the guard (docs/sig.md, W2). Another
+    control's hit at the entry is lost, and it gives no other. `--sim`,
+    60 Hz: a state with `{"after_s": 0.0534}` and an exit on a region, then
+    a state with a `recenter` and an exit on the same region stops. With the
+    region in the second state only, a hand at rest in it does not end that
+    state. With `after_s` 0.045 it does.
+  - A hit between the state's entry time and the recenter ends the state,
+    when the state before armed that control. `--sim`, 60 Hz: a region with
+    `stay_s` 0.0453 in both states and `{"after_s": 0.0419}` first: the
+    second state ends at 0.0453 s, before its recenter at 0.05 s. The state
+    after it then arms before the recenter, which moves back to that time.
+- A `recenter` in `after` has no effect, and the player does not say so.
+- With late input, a movement is lost when the other hand's hit ends the trial
+  within about one frame, less the bound, of the movement's `from` onset:
+  12.7 ms at 60 Hz and 4 ms late. The onset's arm is still pending at the
+  trial's end, and `pl_v2_frame_eval()` derives the last values without it.
+  `--sim`, generated sessions: 17 of 62,696 trials.
+- On time and late: after a `recenter` in a later state, or as the first step
+  of `events`, a movement with no `origin` can keep the place from before the
+  recenter. The recenter's jump is then the movement, and the reaction time is
+  near 0. `--sim`: a state with `{"after_s": 0.1}`, then one with a `recenter`
+  and the `from` stimulus, and a reach 200 ms after it: reaction times of
+  0.205, 0.0034, 0.0068 and 0.0001 s. With an `origin` at the recenter's
+  place they are right, and so are they with the `recenter` first in the
+  trial.
+- A frame that takes much longer than a period can fill the window's logs or
+  leave the window, and the session stops on the guard. `--sim` with frames
+  left out in a test build, two raw mice 4 ms late: at 8 kHz, 70 ms runs and
+  100 ms stops at 60 Hz, and 20 ms runs and 50 ms stops at 500 Hz. At 1 kHz,
+  900 ms and 500 ms run.
+- A sample trace has a row for a report stamped at the trial's first onset,
+  to the ns, with a late role. On time it has none.
 - On time with two hands and a key response, a hand at rest in a region as a
   state starts gives its hit at the entry time after the other hand's next
   report is taken, so a later hit of that hand can win. `--sim`, generated
@@ -2049,6 +2117,7 @@ open.
 | The settle at the frame's onset and at a response's end (`ysig_settle()`) | The model's harness, the Linux desktop, 2026-11-13, seeds 0 to 19,999: the player with the settle against a model that finds a hold that ended by the onset only after the evaluate, 131 mismatches (30 at a GAP); against the model with the settle's reading, 5, all at a GAP; `GEN_MULTI=1`, 5,000 cases: 0. The visuomotor example's `landing_residual_s`: 10 ns in 159 of 160 trials with the settle, 0 without (the target is due at the hold's hit, 10 ns before the onset that shows it) | Used: a hold met by the onset is a hit in rule 4's time order with the timed exits and the steps' ends |
 | Feed a frame's samples before the trial start's reset and arms | A count of late input in a scratch ysp/sig.h, `--sim`, the Linux desktop, 2026-11-14. Samples fed after the arms: 16 late inputs in the bimanual example (both hands' samples 16.5 to 16.7 ms before a trial's first onset), 17 in the `--sim` tests, 0 in visuomotor. Samples first: 0 of 64,776, 300,144 and 3,241,997 input calls | Used: fed after the arms, the samples are input later than the arms they precede |
 | Stop on sig.h's `unverified` count (with condition 2 (b)'s exception for a group of an arm and its disarms, and condition 3 for groups that wait only) | The model's harness, the Linux desktop, 2026-11-14, seeds 72001 to 82000 and `GEN_MULTI=1` 29001 to 34000. Without the exception: `unverified` above 0 in 4 of 4,878 sessions and 3 of 2,394, one shape (condition 2 (b): a waiting arm and a later waiting group at the same time that its disarm meets, let in by one input). With it: 0 in all 7,272 sessions, no guard stop, the same 57 and 22 mismatches, all at a GAP | Used: an unverified arm stops the session |
+| A recenter and the reports from before it that come later, where sig.h cannot place them: count their motion; take them with no motion; or settle each graph at the recenter and keep every reset after it | The Linux desktop, `--sim`, 2027-01-02, 2 px each ms. Counted: 8 px off at 4 ms late for the whole trial at the trial's start, and for each other template's next trial after a later recenter. No motion: 0 ([Two hands and a recenter with late reports](#two-hands-and-a-recenter-with-late-reports)). The settle: not measured; a graph with no trial takes no checkpoint, so its logs fill when recenters come closer together than the lateness | No motion |
 
 ### Decisions: signal roles on a rig
 
@@ -2061,7 +2130,7 @@ open.
 | A click | Not measured: a correctness rule | Binds the first role that waits (definition order), refused for device 0 or a bound mouse, at any frame. A trial that waits on a role whose mouse was removed ends only on that role's input: binding only between trials hangs |
 | `device` `any` | Not measured: a correctness rule | The role is complete to `P - B`; no newest stamp raises it. A mouse not heard from yet can send a report stamped before another mouse's newest, within its bound. The least of each seen mouse's `max(S(d) - 1, P - B)`, with a mouse not seen yet counted as still, lets a timed exit after such a report go first, silently |
 | `device` `any` with `bounds` | The Linux desktop, `--sim`, 2026-11-18: with a bound's clip, the order changed `end_y` (2 for 1.21875) | Refused at load. Every mouse feeds one integrator. A report late within its bound reaches it after another mouse's later counts; a sum does not depend on that order, a bound's clip does (`end_y` 2 for 1.21875 in `t_v2_rig_signals`) |
-| The trial's flush (a real run) | Not measured: follows from sig.h's H1 rule; the model's harness, seed 102928, shows the stale held value that a flush before the late reports gives | Waits for the input to the barrier as it was at the trial's end, not to the graph's newest input. The graph still takes every sample, so its newest input moves on. A report after the trial's end that comes after the flush goes into its integrator (sig.h's H1): exact, as an integrator with no bounds sums in any order and a bounded one has one mouse `--sim` keeps the newest, which a pen's held value needs (seed 102928) |
+| The trial's flush (a real run) | `real_test.py signals_examples`, visuomotor, two mice moving, the Linux desktop, 2026-11-18: a flush that waits for the newest input waited 14 s, until they stopped. The rest follows from sig.h's H1 rule; the model's harness, seed 102928, shows the stale held value that a flush before the late reports gives | Waits for the input to the barrier as it was at the trial's end, not to the graph's newest input. The graph still takes every sample, so its newest input moves on. A report after the trial's end that comes after the flush goes into its integrator (sig.h's H1): exact, as an integrator with no bounds sums in any order and a bounded one has one mouse. `--sim` waits the same way, and the reset at `G + 1 ns` in that frame keeps a pen's held value (seed 102928) |
 | A graph with no trial (any bound above 0) | The Linux desktop, 2026-11-18: without the reset, its logs filled and the guard stopped bimanual, in `--sim` too (both hands 2 and 3 ms late, 500 reports a second). `real_test.py signals_examples` (15 s, two uinput mice at 500 reports a second each): 1 failure in 3 to 4 runs without this reset and the flush's wait, 12 of 12 runs passed with them | Reset (`ysig_reset_trial()`) at the horizon over every role after each poll, unless its trial's flush waits or its frame trace rows wait for their records. It takes every sample (its adapters) but no frame, so it takes no checkpoint: its logs filled, a late report fell back, and the guard stopped bimanual (in `--sim` too, with 2 and 3 ms late hands at 500 reports a second). A trial reset clears an experiment node's ring, which a waiting frame row reads |
 | `late_frames` in a real run | The Linux desktop, a real run, 2026-11-18: bimanual 901 of 971 frames, visuomotor 847 of 956 | Counts nearly every frame with motion (bimanual 901 of 971, visuomotor 847 of 956). A frame shows the input to its poll; the reports between the poll and the onset arrive at the next poll and change what it would have shown. In a real run it measures motion, not lateness |
 | A key response's end | The Linux desktop, `--sim`: without it, a guard stop for a report within its bound (`t_v2_limited_feed`) | The feed up to the end claims input complete only to before the earliest stamp still queued (`v2_fed_to()`); the response waits for the whole feed. A feed that stops at its first sample past the end and claims the end leaves a sample queued behind it, stamped before the end, to come out under a horizon the player already used: a guard stop for a report within its bound (`t_v2_limited_feed`) |
@@ -2093,6 +2162,7 @@ open.
 |---|---|---|
 | Count a past group with no `L` in R at once (docs/sig.md, "When the header tests") | The Linux desktop, `--sim`, Release, 2026-11-14 ([Two hands](#two-hands)): `repro_unv`, the guard stops the first trial at 60 and 500 Hz. The two-hand sample, seeds 108001 to 110500: 2 guard stops at each rate | Not used |
 | Make a past group with no `L` in R pending: made at its place, decided by the second hand's next sample or the next frame | The same machine and runs: `repro_unv`, 2 trials, `unverified` 0. The two-hand sample: 1 guard stop at each rate (seed 108318 runs). `compare.py`'s six examples: 70 of 70 CSV files byte-identical to the files with the group counted at once, at 60 and at 500 Hz | Used, then replaced: a past group by its footprint has its `L` in R, so no group is pending, and `farr`'s group is ahead and waits (docs/sig.md, "Late input"). Classes by the input time of every node made the group past on the other hand's input, which it does not read. No measurement of this shape with the footprint classes |
+| The trial's flush, with two hands late by different times: wait for the input to the graph's newest report; or to the trial's end | The Linux desktop, `--sim`, 2027-01-02, 432 sessions: a cursor from `mean`, from `x` and `y`, or one a hand, with regions on the cursor and the hands, 1 and 8 kHz, 60 and 500 Hz, the hands 0.1 to 10 ms apart in either order. The newest report: 229 stop on the guard (`logs full`), and in 138 more a trial starts only when the hands stop. The trial's end: 0 and 0 | The trial's end, in `--sim` and in a real run. The graph still takes every sample, so its newest input moves on. A report after the trial's end that comes after the flush is not dropped ([Frames, times and steps](#frames-times-and-steps)) |
 
 ### Decisions: limits counted in frames
 
@@ -2109,7 +2179,7 @@ harness runs with the limits in frames and with them as times are in
 | The session's last flips (8 frames; 32 while a code is owed), counted in frames | Counted in frames, the limits are 133 ms and 533 ms at 60 Hz, 16 ms and 64 ms at 500 Hz (arithmetic). When it runs short, owed codes counted failed; later device records lost | `PL_END_DRAIN_NS` 133 ms and `PL_OUT_WAIT_NS` plus `PL_RECORD_LAG_NS` (33 ms): 8 and 32 frames at 60 Hz, 67 and 267 at 500 Hz |
 | A real run's lead-in (`PL_LEAD_IN`, 30 frames), counted in frames | Counted in frames, the limit is 500 ms at 60 Hz and 60 ms at 500 Hz (arithmetic). When it runs short, less settle time before the first trial; `display.min_tier` judged on fewer records | `PL_LEAD_IN_NS`, 0.5 s |
 | sig.h's catch-up window (4 frames), counted in frames | Counted in frames, the limit is 67 ms at 60 Hz and 8 ms at 500 Hz (arithmetic). When it runs short, an arm before the oldest checkpoint falls back (`arm_past_far`) and the guard stops. The model's harness at 500 Hz with a window of 4 frames, the Linux desktop, 2026-11-14: `past_far` and `past_full` 0 in every session. On that build, which placed no late report at its time, the same 20 ms late run with a window of 8 frames (16 ms) and of 34 frames (68 ms; a scratch build with sig.h's limit of 8 raised) stopped on the same 58 cases with the same counts: those stops were pinned arms and late reports after a waiting group, which a longer window does not change | A time: `catchup_ns`, the larger of 50 ms and (the largest bound plus three periods) times 8/7 ("Where each bound comes from"). With the wait for complete input, an exit arms the next state up to the largest bound plus two periods back |
-| The window's logs (1,024 calls, 16,384 ring writes), counted in frames | The Linux desktop, `--sim`, 2026-11-14, `t_v2_window_8k` (60 Hz, two raw mice at 8 kHz, the hold's end at 0.199 s): the two mice put 1,067 calls in four 60 Hz frames, so a log of 1,024 calls runs full, the window is cleared, and the past arm right after falls back (`arm_past_full`): the guard stops (`logs full`). With the logs sized from 8 kHz (on that build over five frames: 1,414 calls at 60 Hz), the 20 trials run with 19 arms run again and no fallback | Sized from the template at load (`v2_window_size()`): every role, and at least two, at 8 kHz (`V2_WINDOW_HZ`) over the span the log holds (`catchup_ns` plus two checkpoint spacings, at most eight, plus a frame), plus 16 calls a frame; each report's ring writes in its role's downstream set. At least 1,024 calls and 16,384 ring writes, and at least what sig.h's hit and event queues need |
+| The window's logs (1,024 calls, 16,384 ring writes), counted in frames | The Linux desktop, `--sim`, 2026-11-14, `t_v2_window_8k` (60 Hz, two raw mice at 8 kHz, the hold's end at 0.199 s): the two mice put 1,067 calls in four 60 Hz frames, so a log of 1,024 calls runs full, the window is cleared, and the past arm right after falls back (`arm_past_full`): the guard stops (`logs full`). With the logs sized from 8 kHz (on that build over five frames: 1,414 calls at 60 Hz), the 20 trials run with 19 arms run again and no fallback | Sized from the template at load (`v2_window_size()`): every role, and at least two, at 8 kHz (`V2_WINDOW_HZ`) over the span the log holds (`catchup_ns` plus two checkpoint spacings, at most eight, plus a frame), plus 16 calls a frame; each report's ring writes in its role's downstream set. At least 1,024 calls and 16,384 ring writes, and at least what sig.h's hit and event queues need. With a bound above 0, also the input from the trial's end to its flush: both hands 0.35 s late at 8 kHz, a 0.1 s trial, 60 Hz, 2027-01-02, filled 83,970 ring writes without it (a guard stop) and takes 96,168 of 139,158 with it |
 
 ### Decisions: profiling and measuring
 
@@ -2632,6 +2702,46 @@ the group counted at once too: at 60 Hz condition 1 (a group let in
 inside another's block, seed 109772), at 500 Hz 2 (c) (a cancelled
 group's disarm, seed 109726).
 
+### Two hands and a recenter with late reports
+
+The Linux desktop, `--sim`, 2027-01-02. Generated sessions: one or two hands
+(0.5 to 8 kHz, rests with no report, `display_px` or `workspace_cm`), a
+cursor from one hand, `mean` or `x` and `y`, with and without `gain` and
+`about`, one to four regions on the cursor or a hand, a movement, one to four
+states, recenters at a state's start and after a wait, one or two templates
+in turn, each role 0 to 33 ms late. Every cursor place in a sample and a
+frame trace, every exit, hit, movement and signal column is compared with a
+calculation from the samples alone.
+
+| Sessions | Rate | Trials | Sessions that differ |
+|---|---|---|---|
+| 6,000, relative hands | 60 Hz | 17,966 | 150 |
+| The same | 500 Hz | 17,950 | 54 |
+| 3,000, two pens, no recenter | 60 Hz | 8,921 | 6 |
+| The same | 500 Hz | 8,921 | 1 |
+| 1,500, 4 ms late, the poll 12 ms before the onset | 60 Hz | 4,469 | 10 |
+| The same, 1.5 ms | 500 Hz | 4,469 | 5 |
+
+None has full logs or a trial that waits for the hands to stop. The sessions
+that differ have a fault of [Late input: open](#late-input-open): a later
+state's recenter (189 with relative hands, 15 with the early poll), the lead
+rule's timed exit with the template's roles on time (5), or a lost movement
+in a trial that ends within its first frames (17).
+
+Frame work at 500 Hz, `--measure`, CPU 2, load 1.5 to 2.4, five runs each, the
+median: three cursors, three regions, a peak and two traces, 20 trials in two
+templates, with two recenters a state. p50 (p99) in us:
+
+| Reports | Both on time | Both 4 ms late | 4 and 2 ms late |
+|---|---|---|---|
+| 1 kHz | 4.0 (7.2) | 16.5 (19.3) | 18.4 (21.7) |
+| 8 kHz | 19.7 (28.7) | 319.6 (342.5) | 343.5 (366.6) |
+
+On time and both 4 ms late, a build without the two rules is within 2%. The
+logs' part for the wait adds to a template's graph 0.2 to 0.8 MB of 6.9 to
+7.7 MB for that definition at 4 ms late, 0.3 to 1.6 MB of 11.5 to 16.9 MB for
+the bimanual example's two, and nothing with every bound 0.
+
 ### Arms in the past and the settle
 
 `--sim`, Release, the model's harness. The rows give the build of each
@@ -2956,5 +3066,8 @@ readers, are not counted): 0 in each run.
   profile's `monitor` or `audio.device` on Windows or macOS.
 - `real_test.py signals_examples` stopped on an internal guard on the
   Linux desktop on 2026-12-17 (`late: ... logs full`); the cause is not
-  known.
+  known. It is not a flush that waits for the newest report, which gives the
+  same message in `--sim`: a real run waited for the input to the trial's end
+  then too. 4,400 generated `--sim` sessions with the poll 1.5 or 12 ms
+  early and the hands 4 ms late do not show it. The test did not run again.
 - Format version 2 on Windows, macOS and emcc.
