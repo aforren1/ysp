@@ -235,6 +235,10 @@ struct pl_v2 {
     yin_event* der; int n_der; /* a poll's derived events, held while its
                                 * hits are taken (v2_der_upto())            */
     int64_t idle_reset;        /* the last idle barrier (v2_idle_resets()); 0 none */
+    /* per signal role, the time of the latest recenter that this graph took
+     * before the reports stamped up to it; the latest over the roles; INT64_MIN
+     * none (v2_recenter()) */
+    int64_t* rc_t; int64_t rc_max;
     int64_t end_bar;           /* t_cover at the trial's end: the flush waits
                                 * for the input to it                       */
     int64_t late_bound;        /* the latest time of an arm made at or
@@ -369,6 +373,8 @@ typedef struct pl_v2_session {
     long recenter_skipped;
     int64_t bad_seen;          /* sig.h's counts the guard stops on, summed */
     yin_event* batch; int batch_cap;   /* a poll's samples, one ysig_feed_n() */
+    yin_event* batch_rc;       /* the same, for a graph that a recenter put
+                                * ahead of some of them (v2_batch_of())     */
     int n_sample_rows;
     bool* reads;               /* pl_v2_reads()'s scratch, one per stimulus */
     /* Per signal role, its lateness bound B (ns), the newest stamp
@@ -2588,6 +2594,13 @@ int pl_v2_load(pl_player* p) {
         v->arm_min = INT64_MAX;
         v->lag_max = YTR_MISSING_NS;
         if (!v->st_armed || !v->dis_t || !v->der) return -1;
+        v->rc_max = INT64_MIN;
+        v->rc_t = (int64_t*)pl_alloc(p, sizeof(int64_t) * (size_t)(p->def->n_sigroles + 1));
+        if (!v->rc_t) return -1;
+        {
+            int r;
+            for (r = 0; r < p->def->n_sigroles; r++) v->rc_t[r] = INT64_MIN;
+        }
         v->det_now = (bool*)pl_alloc(p, sizeof(bool) * (size_t)v->nn);
         if (!v->arm_t || !v->det_now) return -1;
         {
@@ -2616,7 +2629,8 @@ int pl_v2_load(pl_player* p) {
         }
         S->batch_cap = YSIG_QUEUE_CAP / e > 0 ? YSIG_QUEUE_CAP / e : 1;
         S->batch = (yin_event*)pl_alloc(p, sizeof(yin_event) * (size_t)S->batch_cap);
-        if (!S->batch) return -1;
+        S->batch_rc = (yin_event*)pl_alloc(p, sizeof(yin_event) * (size_t)S->batch_cap);
+        if (!S->batch || !S->batch_rc) return -1;
     }
     S->cur_t = -1;
     return v2_samples_load(p);
@@ -4566,6 +4580,46 @@ int pl_v2_frame_timed(pl_player* p, const yscr_frame* f) {
     return v->has_graph ? v2_hits(p, v, f) : 0;
 }
 
+/* A recenter at t, the frame's onset, in every graph: each has its own
+ * integrator of the hand. The reports stamped up to t that are still on
+ * their way belong before it, and it erases their motion. The graph that
+ * runs the trial (placed) gets them there by itself: it has a settle at t,
+ * so sig.h places them before the recenter and runs the window again. No
+ * other graph can: at the trial's start the reset, and between trials each
+ * poll's reset (v2_idle_resets()), is a barrier, and a report after it
+ * counts after the recenter. Those take such a report with no motion
+ * (v2_batch_of()). */
+static void v2_recenter(pl_player* p, const pl_v2* placed, int role, double x, double y, int64_t t) {
+    pl_v2_session* S = p->v2s;
+    int ti;
+    for (ti = 0; ti < S->n_t; ti++) {
+        pl_v2* w = S->t[ti];
+        if (!w || !w->has_graph) continue;
+        if (!ysig_recenter(&w->g, role, x, y, t)) { S->recenter_skipped++; continue; }
+        if (w == placed) continue;
+        w->rc_t[role] = t;
+        if (t > w->rc_max) w->rc_max = t;
+    }
+}
+
+/* The batch as graph w takes it (v2_recenter()). With no motion, not left
+ * out: a signal_lost counts the silence from it, and the horizon and a
+ * waiting arm see the input's time. */
+static const yin_event* v2_batch_of(pl_v2_session* S, const pl_v2* w, int n) {
+    const yin_event* b = S->batch;
+    int i;
+    if (w->rc_max == INT64_MIN) return b;
+    for (i = 0; i < n; i++) {
+        if (S->batch[i].t > w->rc_t[S->batch[i].device - 1]) continue;
+        if (b == S->batch) {
+            memcpy(S->batch_rc, S->batch, sizeof(yin_event) * (size_t)n);
+            b = S->batch_rc;
+        }
+        S->batch_rc[i].x = S->batch_rc[i].y = 0;
+    }
+    return b;
+}
+
 /* --- the trial: start, frames ------------------------------------------- */
 
 static int v2_frame_rows_flush(pl_player* p, bool all);
@@ -4645,11 +4699,7 @@ int pl_v2_trial_start(pl_player* p, const yscr_frame* f) {
                 if (s->point->kind == YEXP_V_ARRAY) {
                     if (v2_item(p, &s->point->items[0], -1, &x, P_NUM) < 0 || v2_item(p, &s->point->items[1], -1, &y, P_NUM) < 0) return -1;
                 } else if (v2_item(p, s->point, 0, &x, P_NUM) < 0 || v2_item(p, s->point, 1, &y, P_NUM) < 0) return -1;
-                {
-                    int ti;
-                    for (ti = 0; ti < S->n_t; ti++)
-                        if (S->t[ti] && S->t[ti]->has_graph && !ysig_recenter(&S->t[ti]->g, s->target.index, x, y, f->onset)) S->recenter_skipped++;
-                }
+                v2_recenter(p, NULL, s->target.index, x, y, f->onset);
             }
         }
         {
@@ -4828,8 +4878,11 @@ static int v2_feed_part(pl_player* p, pl_v2* v, const yscr_frame* f, int n) {
     for (ti = 0; ti < S->n_t; ti++) {
         pl_v2* w = S->t[ti];
         if (!w || !w->has_graph) continue;
-        if (n == 1) (void)ysig_feed(&w->g, S->batch);
-        else (void)ysig_feed_n(&w->g, S->batch, n);
+        {
+            const yin_event* b = v2_batch_of(S, w, n);
+            if (n == 1) (void)ysig_feed(&w->g, b);
+            else (void)ysig_feed_n(&w->g, b, n);
+        }
         if (w == v) {
             if (v2_take_derived(p, v, f, to) < 0) return -1;
         } else {
@@ -5884,10 +5937,9 @@ int pl_v2_on_mark(pl_player* p, const ytl_event* e) {
         if (s->point->kind == YEXP_V_ARRAY) {
             if (v2_item(p, &s->point->items[0], -1, &x, P_NUM) < 0 || v2_item(p, &s->point->items[1], -1, &y, P_NUM) < 0) return -1;
         } else if (v2_item(p, s->point, 0, &x, P_NUM) < 0 || v2_item(p, s->point, 1, &y, P_NUM) < 0) return -1;
-        for (ti = 0; ti < S->n_t; ti++) {
-            if (S->t[ti] && S->t[ti]->has_graph && !ysig_recenter(&S->t[ti]->g, s->target.index, x, y, e->onset)) S->recenter_skipped++;
+        v2_recenter(p, v, s->target.index, x, y, e->onset);
+        for (ti = 0; ti < S->n_t; ti++)
             if (S->t[ti] && e->onset < S->t[ti]->arm_min) S->t[ti]->arm_min = e->onset;   /* a state call placed */
-        }
         if (v->arm_wait >= 0 && e->id == v->arm_wait_id && v->cur == v->arm_wait) {
             /* the until after a recenter arms at the call (3.12) */
             const v2_rs* r = &v->rs[v->arm_wait];
