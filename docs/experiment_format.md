@@ -1253,6 +1253,12 @@ Needed by the acceptance tasks: item 5 only.
     that an earlier visit of the state opened.
   - The trial's first state has its recenters at the trial's start (3.6), so
     its window opens there.
+  - Late input lands the recenter on a later frame. A hand that already moves
+    as the state starts is then measured from a later moment, so `$rt_s` and
+    the place differ from those on time. One 40 ms reach through the boundary
+    (`--sim`, 60 Hz) gives 0.1213 s on time, 0.1383 s at 4 ms late, and no
+    response at 20 ms late. Start such a state with the hand at rest, not by
+    a hit in a reach.
 - NOT DECIDED, as built:
   1. A recenter on the frame on which the window opens, in any order of the
      steps, is before it: the origin is `to`.
@@ -1287,7 +1293,8 @@ Needed by the acceptance tasks: item 5 only.
      and the window of a movement `from` it. So a hand that the recenter takes
      out of a region gives no hit there. A `recenter` whose time is at or
      after the exit that led to the state did not run (3.11 rule 8), and
-     delays nothing.
+     delays nothing, unless it had landed: the lead rule can land it up to
+     half a frame before its time.
   10. A report stamped at the recenter's time or before it is before it, also
      when it comes late.
 
