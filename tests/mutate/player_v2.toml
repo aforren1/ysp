@@ -798,9 +798,8 @@ replace = '''    c = 0;'''
 id = "v2-96"
 name = "the window's ring writes at the 16,384 floor"
 test = "player"
-expect = "survived"
-note = "A guard: the measured writes stay under 16,384 on every case here (t_v2_window_8k: 5,088 at the full 1,024-call log; the bimanual example at 8 kHz: 10,776). The bound is for a graph with more rings downstream of a role."
-why = "Each report writes up to one value to each ring in its role's downstream set."
+env = { YPL_ONLY = "t_v2_window_flush_wait" }
+why = "Each report writes up to one value to each ring in its role's downstream set (t_v2_window_flush_wait: 96,168 writes)."
 find = '''    c = reps * roles * (w > 0 ? w : 1) + frames * V2_WINDOW_FRAME_CALLS * (rings > 0 ? rings : 1);'''
 replace = '''    c = 0;'''
 

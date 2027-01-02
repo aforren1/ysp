@@ -5,6 +5,14 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-02: player 0.30.1
+
+- `--sim` with two hands late by different times: no "logs full" stop, and the next trial
+  no longer waits until the hands stop. It starts when the input to the trial's end is in.
+- A `recenter` at a trial's start with late reports (a raw mouse on a rig, by default): the
+  hand is at `to`, not off by its speed times the lateness. The same in the next trial of
+  another template after any `recenter`. Hits and movements of such trials change.
+
 ## 2027-01-01: player 0.30.0
 
 - A cursor's `gain`, and a cursor from a hand in `workspace_cm` (docs/experiment.md). That
