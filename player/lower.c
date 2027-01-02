@@ -2458,6 +2458,8 @@ static void pl_frame_counts(pl_player* p) {
  * refusing a start on a display that cannot give it (--sim only flags its
  * frames, BELOW_TIER: the simulated display has no tier to give). */
 static int pl_screen_open(pl_player* p) {
+    const char* cm_role = NULL;
+    const char* cm_cursor = pl_v2_cm_cursor(p, &cm_role);
     yscr_desc sd;
     pl_open_ctx c;
     yscr_trigger_desc* trig = NULL;
@@ -2496,13 +2498,16 @@ static int pl_screen_open(pl_player* p) {
     c.gd.background[0] = (float)p->def->background[0];
     c.gd.background[1] = (float)p->def->background[1];
     c.gd.background[2] = (float)p->def->background[2];
-    if ((p->def->units_deg || p->def->units == 2) && (!p->have_rig || !p->rig->view.set)) {
+    if ((p->def->units_deg || p->def->units == 2 || cm_cursor) && (!p->have_rig || !p->rig->view.set)) {
+        const bool px = !p->def->units_deg && p->def->units != 2;
         if (!p->checking) {
-            pl_fail(p, "display.units is %s: the rig profile needs a view (rigfile_profile --view); give --rig", p->def->units == 2 ? "cm" : "deg");
+            if (px) pl_fail(p, "control '%s': the signal role '%s' is in workspace_cm and display.units is px: the rig profile needs a view (rigfile_profile --view); give --rig", cm_cursor, cm_role);
+            else pl_fail(p, "display.units is %s: the rig profile needs a view (rigfile_profile --view); give --rig", p->def->units == 2 ? "cm" : "deg");
             return -1;
         }
         /* pl_check(): player_make_rig's nominal view stands in */
-        pl_need_add(p, PL_NEED_VIEW, NULL, p->def->units == 2 ? 2 : 1);
+        if (px) pl_need_add(p, PL_NEED_VIEW, cm_role, 3);
+        else pl_need_add(p, PL_NEED_VIEW, NULL, p->def->units == 2 ? 2 : 1);
         p->rig->view.set = true;
         p->rig->view.distance_mm = 570.0;
         p->rig->view.width_mm = 0.27 * 1920.0;

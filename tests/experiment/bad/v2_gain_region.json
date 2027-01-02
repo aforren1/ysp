@@ -1,0 +1,49 @@
+{
+  "format": "ysp-experiment",
+  "version": 2,
+  "roles": {
+    "hand": {
+      "type": "position2d",
+      "units": "display_px"
+    }
+  },
+  "stimuli": {
+    "s": {
+      "kind": "shape"
+    }
+  },
+  "trials": {
+    "t": {
+      "controls": {
+        "near": {
+          "control": "region",
+          "of": "hand",
+          "radius": 5,
+          "gain": 2
+        }
+      },
+      "states": [
+        {
+          "name": "a",
+          "steps": [
+            {
+              "on": "s"
+            }
+          ],
+          "exits": [
+            {
+              "after_s": 1,
+              "to": "end"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "timeline": [
+    {
+      "name": "m",
+      "trial": "t"
+    }
+  ]
+}

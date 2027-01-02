@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.29.0"
+#define PL_VERSION_STRING "0.30.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -579,7 +579,9 @@ enum { PL_OBJ_NONE = 0, PL_OBJ_NODE, PL_OBJ_STIMULUS, PL_OBJ_TEMPLATE, PL_OBJ_ME
 enum {
     PL_NEED_FIELD = 1,      /* a required session field: --field NAME=VALUE  */
     PL_NEED_CALIBRATION,    /* display.calibration "required"                */
-    PL_NEED_VIEW,           /* display.units deg (value 1) or cm (2): a view */
+    PL_NEED_VIEW,           /* display.units deg (value 1) or cm (2): a view;
+                             * 3: px, and the signal role (name), in
+                             * workspace_cm, drives a cursor                 */
     PL_NEED_DISPLAY_TIER,   /* display.min_tier (value)                      */
     PL_NEED_DEVICE,         /* a required role that the keyboard cannot take:
                              * a device in the rig profile (value: direction) */
@@ -592,7 +594,7 @@ enum {
 
 typedef struct pl_need {
     int         kind;       /* PL_NEED_*                                     */
-    const char* name;       /* the field or role; NULL for the display       */
+    const char* name;       /* the field or role; NULL for the display's own */
     int         value;      /* by kind, above; FIELD: 1 text, 0 integer       */
 } pl_need;
 
@@ -971,6 +973,9 @@ int  pl_v2_poll_screen(pl_player* p, const yscr_frame* f);
 void pl_v2_feed_keys(pl_player* p);
 int  pl_v2_bind_wait(pl_player* p);
 int  pl_v2_sigrole_check(pl_player* p, const yexp_sigrole* r, char* msg, size_t cap);
+/* A cursor that a role in workspace_cm drives, and that role (format 3.4):
+ * it needs the rig's view; NULL for none */
+const char* pl_v2_cm_cursor(const pl_player* p, const char** role);
 /* The rig's eye signals against the definition's device roles,
  * before a device or the screen opens; whether an eye signal reads the
  * device role (its tracker sends gaze events, devices.c) */

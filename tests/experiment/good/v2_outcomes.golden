@@ -145,6 +145,7 @@ template exits_only
   column score = lookup($outcome){"hit": int:1, "miss": int:0, "slow": int:-1}
   control c kind=cursor shared=0 lanes=2 test=0 hits=0 of=hand(role 0 lanes=2) stimulus=dot(stimulus 0)
     about = $pivot
+    gain (default) = int:1
     role = "hand"
     stimulus = "dot"
     transform (default) = "identity"

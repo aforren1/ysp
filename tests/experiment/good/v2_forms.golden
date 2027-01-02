@@ -6,6 +6,7 @@ signal role grip type=3 units=4 lanes=1 allow_relative=0 required=0
 signal role pen type=1 units=0 lanes=2 allow_relative=0 required=1
 control pointer kind=cursor shared=1 lanes=2 test=0 hits=0 of=pen(role 1 lanes=2) stimulus=dot(stimulus 1)
   about = [int:10, $cy]
+  gain (default) = int:1
   role = "pen"
   stimulus = "dot"
   transform = lookup($map){"flipped": mirror_deg(int:45), "plain": "identity", "turned": rotation_deg($angle)}

@@ -156,7 +156,12 @@ struct pl_v2 {
     bool has_graph;
     v2_ctl* ctl; int n_ctl;
     v2_param* params; int n_params, cap_params;
-    struct { int node; const yexp_value* v; const yexp_value* about; } xform[8]; int n_xform;
+    struct v2_xform {          /* a cursor's affine, set per trial (3.7)     */
+        int node;
+        const yexp_value* v; const yexp_value* about; const yexp_value* gain;
+        double k;              /* display units per role unit (3.4)         */
+        const char* name;
+    }* xform; int n_xform;     /* one a cursor: at most n_ctl               */
     /* forms */
     v2_prop* props; int n_props, cap_props;
     v2_vch* vch; int n_vch, cap_vch;
@@ -348,6 +353,8 @@ typedef struct pl_v2_session {
     struct v2_sample { int64_t t, arr; float x, y; int role; }* smp;   /* arr: when it reaches the player */
     int n_smp, next_smp;
     double* gain;              /* per signal role                           */
+    double per_cm;             /* display units per cm of a workspace_cm
+                                * role that drives a cursor; 0: none does   */
     /* the graphs' channels after the timeline's */
     float* vals; int n_vals;
     float dummy;
@@ -1057,6 +1064,27 @@ static int v2_gate_node(pl_player* p, pl_v2* v, const yexp_ref* from) {
     return -1;
 }
 
+/* The role in workspace_cm that drives the cursor d, or NULL: the roles of
+ * one cursor are in one unit (the loader), so its first says it. */
+static const yexp_sigrole* v2_cursor_cm_role(const pl_player* p, const yexp_control* d) {
+    const yexp_ref* r = d->of.kind == YEXP_REF_ROLE ? &d->of : d->n_items > 0 ? &d->items[0] : &d->x;
+    const yexp_sigrole* sr = r->kind == YEXP_REF_ROLE ? &p->def->sigroles[r->index] : NULL;
+    return sr && sr->units == YEXP_UNITS_WORKSPACE_CM ? sr : NULL;
+}
+
+const char* pl_v2_cm_cursor(const pl_player* p, const char** role) {
+    int t, i;
+    for (t = -1; t < p->def->n_templates; t++) {
+        const yexp_control* c = t < 0 ? p->def->controls : p->def->templates[t].controls;
+        int n = t < 0 ? p->def->n_controls : p->def->templates[t].n_controls;
+        for (i = 0; i < n; i++) {
+            const yexp_sigrole* r = c[i].kind == YEXP_CURSOR ? v2_cursor_cm_role(p, &c[i]) : NULL;
+            if (r) { *role = r->name; return c[i].name; }
+        }
+    }
+    return NULL;
+}
+
 static int v2_ctl_build(pl_player* p, pl_v2* v, int ci) {
     v2_ctl* c = &v->ctl[ci];
     const yexp_control* d = c->def;
@@ -1085,12 +1113,13 @@ static int v2_ctl_build(pl_player* p, pl_v2* v, int ci) {
         k = v2_node(p, v, YSIG_OP_AFFINE, in, -1);
         if (k < 0) return -1;
         v->nodes[k].history = V2_HISTORY;
-        if (v->n_xform < 8) {
-            v->xform[v->n_xform].node = k;
-            v->xform[v->n_xform].v = v2_key(d, "transform");
-            v->xform[v->n_xform].about = v2_key(d, "about");
-            v->n_xform++;
-        }
+        v->xform[v->n_xform].node = k;
+        v->xform[v->n_xform].v = v2_key(d, "transform");
+        v->xform[v->n_xform].about = v2_key(d, "about");
+        v->xform[v->n_xform].gain = v2_key(d, "gain");
+        v->xform[v->n_xform].k = v2_cursor_cm_role(p, d) ? p->v2s->per_cm : 1;
+        v->xform[v->n_xform].name = d->name;
+        v->n_xform++;
         c->val = k;
         if (d->freeze_at.kind == YEXP_REF_CONTROL) {
             int fi = v2_ctl_index_of(v, d->freeze_at.control), l;
@@ -2354,6 +2383,15 @@ int pl_v2_load(pl_player* p) {
             return -1;
         }
     if (v2_rig_signals(p) < 0) return -1;
+    {
+        /* 3.4: cm of the hand to display units; the view is there, or the
+         * screen's open refused the start (lower.c) */
+        const char* role = NULL;
+        const char* cur = pl_v2_cm_cursor(p, &role);
+        S->per_cm = cur ? yrig_units_factor(p->rig, YRIG_UNITS_DISPLAY_CM, p->def->units == 2 ? YRIG_UNITS_DISPLAY_CM :
+                                            p->def->units_deg ? YRIG_UNITS_DISPLAY_DEG : YRIG_UNITS_DISPLAY_PX) : 0;
+        if (cur && !(S->per_cm > 0)) { pl_fail(p, "control '%s': the rig profile's view gives no scale for the signal role '%s'", cur, role); return -1; }
+    }
     if (p->def->n_sigroles > 0 && p->args.sim) {
         for (i = 0; i < p->def->n_sigroles; i++)
             if (!(S->gain[i] > 0) && !S->sig[i].sg && v2_relative(&p->def->sigroles[i])) {
@@ -2375,6 +2413,8 @@ int pl_v2_load(pl_player* p) {
         n_ctl = t->n_controls;
         for (k = 0; k < p->def->n_controls; k++) if (t->uses_top && t->uses_top[k]) n_ctl++;
         v->ctl = (v2_ctl*)pl_alloc(p, sizeof(v2_ctl) * (size_t)(n_ctl + 1));
+        v->xform = (struct v2_xform*)pl_alloc(p, sizeof(struct v2_xform) * (size_t)(n_ctl + 1));
+        if (!v->xform) return -1;
         v->role_node = (int*)pl_alloc(p, sizeof(int) * (size_t)(p->def->n_sigroles + 1));
         v->visits = (int*)pl_alloc(p, sizeof(int) * (size_t)(v->n_states + 1));
         v->state_onset = (int64_t*)pl_alloc(p, sizeof(int64_t) * (size_t)(v->n_states + 1));
@@ -2763,7 +2803,8 @@ static int v2_params_apply(pl_player* p, pl_v2* v) {
     }
     for (i = 0; i < v->n_xform; i++) {
         int node = v->xform[i].node, k;
-        double m[4] = { 0, 0, 0, 0 }, angle = 0, ax = 0, ay = 0;
+        double m[4] = { 0, 0, 0, 0 }, angle = 0, ax = 0, ay = 0, gain = 1, scale;
+        const double per = v->xform[i].k;
         pl_val x;
         if (v->xform[i].v) {
             if (pl_eval(p, &p->env, v->xform[i].v, &x) < 0) return -1;
@@ -2782,11 +2823,29 @@ static int v2_params_apply(pl_player* p, pl_v2* v) {
                 if (v2_item(p, &v->xform[i].about->items[0], -1, &ax, P_NUM) < 0 || v2_item(p, &v->xform[i].about->items[1], -1, &ay, P_NUM) < 0) return -1;
             } else if (v2_item(p, v->xform[i].about, 0, &ax, P_NUM) < 0 || v2_item(p, v->xform[i].about, 1, &ay, P_NUM) < 0) return -1;
         }
-        for (k = 0; k < 4; k++) if (!ysig_set(&v->g, node, YSIG_AFFINE_M_XX + k, m[k])) return -1;
-        if (!ysig_set(&v->g, node, YSIG_AFFINE_ANGLE, angle) || !ysig_set(&v->g, node, YSIG_AFFINE_PRE_X, ax) ||
-            !ysig_set(&v->g, node, YSIG_AFFINE_PRE_Y, ay) || !ysig_set(&v->g, node, YSIG_AFFINE_POST_X, ax) ||
+        if (v->xform[i].gain && v2_item(p, v->xform[i].gain, -1, &gain, P_NUM) < 0) return -1;
+        if (!(gain > 0)) {
+            pl_fail(p, "template '%s': control '%s': 'gain' is %g in this trial; a gain is above 0 (3.7)", v->def->name, v->xform[i].name, gain);
+            return -1;
+        }
+        scale = gain * per;
+        if (!(scale > 0 && scale <= 1e12)) {
+            /* past the affine's range, or a product that rounds to 0, which
+             * the affine reads as the identity */
+            pl_fail(p, "template '%s': control '%s': 'gain' %g times %g display units per role unit is out of range (above 0, to 1e12)",
+                    v->def->name, v->xform[i].name, gain, per);
+            return -1;
+        }
+        if (scale != 1) {
+            /* at 1 the matrix stays as it was, all zeros for no mirror */
+            if (m[0] == 0 && m[1] == 0) m[0] = m[3] = scale;
+            else for (k = 0; k < 4; k++) m[k] *= scale;
+        }
+        for (k = 0; k < 4 && ysig_set(&v->g, node, YSIG_AFFINE_M_XX + k, m[k]); k++) { }
+        if (k < 4 || !ysig_set(&v->g, node, YSIG_AFFINE_ANGLE, angle) || !ysig_set(&v->g, node, YSIG_AFFINE_PRE_X, ax / per) ||
+            !ysig_set(&v->g, node, YSIG_AFFINE_PRE_Y, ay / per) || !ysig_set(&v->g, node, YSIG_AFFINE_POST_X, ax) ||
             !ysig_set(&v->g, node, YSIG_AFFINE_POST_Y, ay)) {
-            pl_fail(p, "template '%s': the graph refused a transform", v->def->name);
+            pl_fail(p, "template '%s': control '%s': the graph refused its transform or 'about'", v->def->name, v->xform[i].name);
             return -1;
         }
     }
@@ -6847,6 +6906,9 @@ int pl_v2_session_json(pl_player* p, yjs_arena* a, yjs_value* s) {
     pl_v2_session* S = p->v2s;
     if (!S || p->def->n_sigroles == 0) return 0;
     yjs_set(a, s, "signal_roles", v2_sigroles_json(p, a));
+    /* a replay's scale from such a role to the cursor: the profile is not
+     * in the data set, only its hash */
+    if (S->per_cm > 0) yjs_set(a, s, "display_units_per_cm", yjs_new_double(a, S->per_cm));
     yjs_set(a, s, "recenter_skipped", yjs_new_int(a, S->recenter_skipped));
     return 0;
 }
