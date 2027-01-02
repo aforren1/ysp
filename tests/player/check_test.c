@@ -381,6 +381,18 @@ static void case_cm_hand(void) {
             free(e);
             e = e2;
         }
+        if (e && i == 0) {   /* the dot is at the hand: in cm it goes to the cursor */
+            char* e2, *e3;
+            CHECK(run_check(k, e, &r) == PL_CHECK_DEFINITION && strstr(r.message, "'x': the role 'hand' is in workspace_cm and the display in px"),
+                  "a stimulus at a hand in cm on a px display: status %d: %s", r.status, r.message);
+            pl_close(&P);
+            memset(&r, 0, sizeof r);
+            e2 = edit(e, "\"signal\": \"hand.x\"", "\"signal\": \"cursor.x\"", NULL);
+            e3 = e2 ? edit(e2, "\"signal\": \"hand.y\"", "\"signal\": \"cursor.y\"", NULL) : NULL;
+            free(e);
+            free(e2);
+            e = e3;
+        }
         if (!e) { CHECK(0, "a hand in cm, %s: the edit", want[i].pack); free(def); continue; }
         CHECK(run_check(k, e, &r) == PL_CHECK_OK, "a hand in cm, %s: status %d: %s", want[i].pack, r.status, r.message);
         needs_text(&r, got, sizeof got);
