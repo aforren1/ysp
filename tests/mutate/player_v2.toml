@@ -2430,6 +2430,7 @@ replace = '''                bool entry = false;'''
 id = "gain-01"
 name = "about not taken to the hand's units"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''YSIG_AFFINE_PRE_X, ax / per)'''
 replace = '''YSIG_AFFINE_PRE_X, ax)'''
@@ -2438,6 +2439,7 @@ replace = '''YSIG_AFFINE_PRE_X, ax)'''
 id = "gain-02"
 name = "about's y not taken to the hand's units"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''YSIG_AFFINE_PRE_Y, ay / per)'''
 replace = '''YSIG_AFFINE_PRE_Y, ay)'''
@@ -2446,6 +2448,7 @@ replace = '''YSIG_AFFINE_PRE_Y, ay)'''
 id = "gain-03"
 name = "about divided by the gain too"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''YSIG_AFFINE_PRE_X, ax / per)'''
 replace = '''YSIG_AFFINE_PRE_X, ax / scale)'''
@@ -2454,6 +2457,7 @@ replace = '''YSIG_AFFINE_PRE_X, ax / scale)'''
 id = "gain-04"
 name = "the rig's scale left out"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''scale = gain * per;'''
 replace = '''scale = gain;'''
@@ -2462,6 +2466,7 @@ replace = '''scale = gain;'''
 id = "gain-05"
 name = "the gain left out"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''scale = gain * per;'''
 replace = '''scale = per;'''
@@ -2470,6 +2475,7 @@ replace = '''scale = per;'''
 id = "gain-06"
 name = "no gain with a mirror"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''            else for (k = 0; k < 4; k++) m[k] *= scale;
 '''
@@ -2479,6 +2485,7 @@ replace = ''''''
 id = "gain-07"
 name = "no gain without a mirror"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''if (m[0] == 0 && m[1] == 0) m[0] = m[3] = scale;'''
 replace = '''if (m[0] == 0 && m[1] == 0) { }'''
@@ -2487,6 +2494,7 @@ replace = '''if (m[0] == 0 && m[1] == 0) { }'''
 id = "gain-08"
 name = "a mirror at 45 degrees read as none"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''if (m[0] == 0 && m[1] == 0) m[0] = m[3] = scale;'''
 replace = '''if (m[0] == 0) m[0] = m[3] = scale;'''
@@ -2495,6 +2503,7 @@ replace = '''if (m[0] == 0) m[0] = m[3] = scale;'''
 id = "gain-09"
 name = "a mirror at 0 or 90 degrees read as none"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "Its off-diagonal is 0 (t_v2_gain)."
 find = '''if (m[0] == 0 && m[1] == 0) m[0] = m[3] = scale;'''
 replace = '''if (m[1] == 0) m[0] = m[3] = scale;'''
@@ -2503,6 +2512,7 @@ replace = '''if (m[1] == 0) m[0] = m[3] = scale;'''
 id = "gain-10"
 name = "a run-time gain of 0 runs"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "D42: a session field's 0 (t_v2_gain_refused)."
 find = '''if (!(gain > 0)) {'''
 replace = '''if (!(gain >= 0)) {'''
@@ -2511,6 +2521,7 @@ replace = '''if (!(gain >= 0)) {'''
 id = "gain-11"
 name = "a product that rounds to 0 is the identity"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "The affine reads four zeros as no matrix (t_v2_gain_refused)."
 find = '''if (!(scale > 0 && scale <= 1e12)) {'''
 replace = '''if (!(scale <= 1e12)) {'''
@@ -2519,6 +2530,7 @@ replace = '''if (!(scale <= 1e12)) {'''
 id = "gain-12"
 name = "a gain past the affine's range has no named error"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "t_v2_gain_refused."
 find = '''if (!(scale > 0 && scale <= 1e12)) {'''
 replace = '''if (!(scale > 0)) {'''
@@ -2527,6 +2539,7 @@ replace = '''if (!(scale > 0)) {'''
 id = "gain-13"
 name = "a deg display takes the px scale"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = '''p->def->units_deg ? YRIG_UNITS_DISPLAY_DEG : YRIG_UNITS_DISPLAY_PX) : 0;'''
 replace = '''YRIG_UNITS_DISPLAY_PX) : 0;'''
@@ -2535,6 +2548,7 @@ replace = '''YRIG_UNITS_DISPLAY_PX) : 0;'''
 id = "gain-14"
 name = "the scale not in session.json"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "A replay needs it: the data set has the profile's hash only (t_v2_gain)."
 find = '''    if (S->per_cm > 0) yjs_set(a, s, "display_units_per_cm", yjs_new_double(a, S->per_cm));
 '''
@@ -2544,6 +2558,7 @@ replace = ''''''
 id = "gain-15"
 name = "a cursor from x and y has no scale"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = ''': d->n_items > 0 ? &d->items[0] : &d->x;'''
 replace = ''': d->n_items > 0 ? &d->items[0] : &d->of;'''
@@ -2552,6 +2567,7 @@ replace = ''': d->n_items > 0 ? &d->items[0] : &d->of;'''
 id = "gain-16"
 name = "a cursor from a mean has no scale"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "docs/experiment_format.md 3.4, D42 (t_v2_gain)."
 find = ''': d->n_items > 0 ? &d->items[0] : &d->x;'''
 replace = ''': &d->x;'''
@@ -2560,6 +2576,16 @@ replace = ''': &d->x;'''
 id = "gain-17"
 name = "a top-level cursor's hand in cm not seen"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "D25: a shared cursor (t_v2_gain)."
 find = '''for (t = -1; t < p->def->n_templates; t++) {'''
 replace = '''for (t = 0; t < p->def->n_templates; t++) {'''
+
+[[mutant]]
+id = "gain-18"
+name = "a template's ninth cursor keeps no map"
+test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
+why = "Twelve cursors, each with its gain (t_v2_gain_one)."
+find = '''for (i = 0; i < v->n_xform; i++) {'''
+replace = '''for (i = 0; i < v->n_xform && i < 8; i++) {'''

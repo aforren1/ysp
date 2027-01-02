@@ -1936,6 +1936,23 @@ def t_v2_gain_one(ctx):
           "12 cursors, each with its gain: exit %d %s %s" % (r.rc, r.err[-200:], r.trials[:1]))
 
 
+def t_v2_gain_rig(ctx):
+    """A hand in cm from the rig profile's signal (cm a count, its y
+    mirrored), as a real run has it: the cursor's places are the counts times
+    the scale, 32 px a cm and the gain. With no signal and no --sim-gain the
+    message asks for cm a count."""
+    t = {"controls": {"cur": {"control": "cursor", "role": "hand", "gain": 0.5, "stimulus": "s"}},
+         "states": [{"name": "go", "steps": [{"on": "s"}], "exits": [{"after_s": 0.2, "to": "end"}]}], "columns": {"x": {"signal": "cur.x"}, "y": {"signal": "cur.y"}}}
+    d = v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d", "units": "workspace_cm", "allow_relative": True}})
+    sp = os.path.join(ctx.out, "v2_gain_rig.csv")
+    write_samples(sp, [(0.0503, "hand", 1000, 400)])
+    r = Run(ctx, "v2_gain_rig", d, args=["--rig", v2_sig_rig(ctx, "gaincm", {"hand": {"adapter": "raw_mouse", "units": "workspace_cm", "per_count": [0.0025, -0.0025]}}), "--samples", sp])
+    x = r.trials[0] if r.trials else {}
+    check(r.rc == 0 and x and abs(float(x["x"]) - 40) < 1e-9 and abs(float(x["y"]) + 16) < 1e-9, "a hand in cm from the profile: exit %d %s %s %s" % (r.rc, x.get("x"), x.get("y"), r.err[-300:]))
+    r = Run(ctx, "v2_gain_rig_none", d, args=["--rig", v2_rig(ctx, None), "--samples", sp])
+    check(r.rc == 2 and "--sim-gain hand=UNITS (its --sim adapter's cm per count)" in r.err, "no scale for the hand: exit %d %s" % (r.rc, r.err[-300:]))
+
+
 def t_v2_gain_refused(ctx):
     """What stops a start or a trial: no view for a hand in cm on a px
     display, a gain known only at run time that is not above 0, a gain out
@@ -5487,7 +5504,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_refused, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

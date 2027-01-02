@@ -859,6 +859,7 @@ replace = '''                if (p->v2s && s->op == YEXP_TO && (c = pl_v2_clear_
 id = "gain-01"
 name = "a hand in cm on a px display starts with no view"
 test = "player"
+env = { YPL_ONLY = "t_v2_gain,t_v2_gain_one,t_v2_gain_refused" }
 why = "D42 (t_v2_gain_refused)."
 find = '''|| p->def->units == 2 || cm_cursor) &&'''
 replace = '''|| p->def->units == 2) &&'''

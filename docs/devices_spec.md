@@ -746,7 +746,8 @@ pixels per mm, and `yrig_ppd()` pixels per degree, at the center, the
 scale that ysp/gfx.h's `YGFX_DEG` uses. The player multiplies
 `per_count` and `bounds` by that factor. A conversion needs `view`; with
 none, the start is refused. `workspace_cm` and `device` convert to
-nothing: the role's units must be the adapter's.
+nothing: the role's units must be the adapter's. A cursor converts a
+`workspace_cm` role to the display (experiment_format.md 3.4).
 
 **Lowering.** `raw_mouse` lowers to the two nodes of the `--sim`
 adapter (player/v2.c, `v2_adapters()`): a source of `YIN_KIND_MOUSE`

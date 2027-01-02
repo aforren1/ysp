@@ -394,7 +394,9 @@ first adapter is a raw mouse.
    `rigfile_profile --signal left display_cm 0.0078125 click` (docs/
    device.md, "How-to: set a signal role's adapter"). Display units need
    the profile's `view`, and so does a cursor that a role in `workspace_cm`
-   drives.
+   drives. For a mouse that gives `workspace_cm`, the number is its cm per
+   count, 2.54 / its counts per inch: `--signal hand workspace_cm 0.00254
+   any` at 1,000 counts per inch.
 2. Run the player with that profile: `ysp_player PACK --out DIR --rig
    NAME ...`. At load it checks each signal role against its signal: a
    role with no signal (unless `required` is false), a `position2d` role
@@ -2326,6 +2328,20 @@ too. In four more definitions, 4 ms late, the p50 and the p99 are within
 3 us.
 Of the 14,400 sessions, 57 ran into the session's budget: a movement before
 the stimulus's onset, no later one, and a definition with no deadline.
+
+### The cost of a cursor's gain
+
+Three cursors (two hands and their mean), three regions, a peak and two
+movements at 500 Hz, 20 trials of 1 s, each with its own gain. Linux
+desktop, `--sim --measure`, Release, CPU 2, load 1, 2027-01-01, five runs
+each. Median (p99) of the frame work in us, the median of the five runs:
+
+| Reports | Late | No gain | A gain per trial | A gain per trial, hands in cm |
+|---|---|---|---|---|
+| 1 kHz | 0 | 2.4 (2.9) | 2.5 (2.9) | 2.5 (2.9) |
+| 1 kHz | 4 ms | 15.5 (17.6) | 15.5 (17.5) | 15.5 (17.6) |
+| 8 kHz | 0 | 9.8 (11.1) | 9.8 (11.1) | 9.8 (11.1) |
+| 8 kHz | 4 ms | 376.7 (398.1) | 376.6 (397.8) | 376.6 (397.9) |
 
 ### Frame work of the version 2 examples
 

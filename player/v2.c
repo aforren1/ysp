@@ -2393,10 +2393,11 @@ int pl_v2_load(pl_player* p) {
         if (cur && !(S->per_cm > 0)) { pl_fail(p, "control '%s': the rig profile's view gives no scale for the signal role '%s'", cur, role); return -1; }
     }
     if (p->def->n_sigroles > 0 && p->args.sim) {
+        static const char* const per[] = { "px", "cm", "deg", "cm", "device units" };   /* yexp_sig_units */
         for (i = 0; i < p->def->n_sigroles; i++)
             if (!(S->gain[i] > 0) && !S->sig[i].sg && v2_relative(&p->def->sigroles[i])) {
                 pl_fail(p, "signal role '%s': --sim needs --sim-gain %s=UNITS (its --sim adapter's %s per count), or a rig profile with its signal", p->def->sigroles[i].name,
-                        p->def->sigroles[i].name, p->def->units == 2 ? "cm" : p->def->units == 1 ? "deg" : "px");
+                        p->def->sigroles[i].name, per[p->def->sigroles[i].units]);
                 p->bad_arg = true;
                 return -1;
             }
