@@ -1773,7 +1773,8 @@ diagnostic count ([Fed one event at a time](#fed-one-event-at-a-time)).
   The frame traces' rows before the first report from after the start do
   not have it, and a region that is met at the start gives a hit with the
   value of those rows. `--sim`, 2 px each ms, 4 ms late: 8 px, and a first
-  row of 0 px.
+  row of 0 px. The error is the hand's speed times the lateness: 0 for a hand
+  at rest, with input on time, or for a `recenter` in a later state.
 - On time with two hands and a key response, a hand at rest in a region as a
   state starts gives its hit at the entry time after the other hand's next
   report is taken, so a later hit of that hand can win. `--sim`, generated
