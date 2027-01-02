@@ -2178,9 +2178,9 @@ id = "org-07"
 name = "the deadline is judged before the last movements are in"
 test = "player"
 why = "docs/player.md, The response window (t_v2_move_deadline_late)."
-find = '''    if (g >= end && end - 1 > v->g_der && v2_timed_to(p, v, f, end) == 0 && p->responding && !v->resp_ended) v2_der_upto(p, v, end);
+find = '''    if (g >= end && end - 1 > v->g_der && v2_timed_to(p, v, f, end) == 0 && p->responding && !v->resp_ended) {
 '''
-replace = '''    (void)end;
+replace = '''    if (0) {
 '''
 
 [[mutant]]
@@ -2248,7 +2248,7 @@ id = "mov-07"
 name = "the trial waits for a window that cannot open"
 test = "player"
 why = "docs/player.md, The response window (t_v2_move_before_from)."
-find = '''    if (!v2_moves(p, v) || v->move_open || v->n_arm_at || v->resp_dur > 0) return true;
+find = '''    if (!v2_moves(p, v) || v->move_open || v->move_rc || v->n_arm_at || v->resp_dur > 0) return true;
 '''
 replace = '''    if (1 || v->move_open) return true;
 '''
@@ -2293,9 +2293,11 @@ id = "mov-12"
 name = "with late input the trial's last movements are not taken"
 test = "player"
 why = "docs/player.md, The response window (t_v2_move_trial_end)."
-find = '''        if (v->late && v2_moves(p, v) && v->resp_stop != INT64_MAX && p->responding && !v->resp_ended) v2_der_upto(p, v, v->resp_stop + 1);
+find = '''            v2_der_upto(p, v, v->resp_stop + 1);
+        }
 '''
-replace = ''''''
+replace = '''        }
+'''
 
 [[mutant]]
 id = "mov-14"
@@ -2352,12 +2354,12 @@ find = '''        if (e[i].kind == YTL_ONSET && e[i].target == p->stims[stim].ch
     return false;
 }
 
-/* Enter'''
+/* A recenter that'''
 replace = '''        (void)e;
     return false;
 }
 
-/* Enter'''
+/* A recenter that'''
 
 [[mutant]]
 id = "mov-20"
@@ -2669,8 +2671,9 @@ name = "a later state's recenter erases the trial's late reports at once"
 test = "player"
 env = { YPL_ONLY = "t_v2_recenter_late" }
 why = "The trial's graph places them before the recenter: the state that ends there reads their motion."
-find = '''        if (w == placed) continue;'''
-replace = '''        (void)placed;'''
+find = '''        if (w == placed) {
+            if (!v2_moves(p, w)) continue;'''
+replace = '''        if (0) {'''
 
 [[mutant]]
 id = "recenter-04"
@@ -2698,3 +2701,288 @@ env = { YPL_ONLY = "t_v2_recenter_late" }
 why = "A signal_lost counts the silence from it."
 find = '''        S->batch_rc[i].x = S->batch_rc[i].y = 0;'''
 replace = '''        S->batch_rc[i].device = 0;'''
+
+[[mutant]]
+id = "recenter-07"
+name = "a recenter's jump is a movement"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "D44: the collector takes the recentered place with no crossing."
+find = '''w->rb[w->n_rb++].role = role;'''
+replace = '''w->rb[w->n_rb].role = role;'''
+
+[[mutant]]
+id = "recenter-08"
+name = "the recentered place as of the latest report"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "Two hands late apart: the on-time hand's motion after the recenter is not in the place."
+find = '''ysig_value_at(&v->g, m->of, t, &ov) < 0) continue;'''
+replace = '''(ov = *ysig_value_of(&v->g, m->of), 0)) continue;'''
+
+[[mutant]]
+id = "recenter-09"
+name = "a recenter of any hand starts a movement again"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "The other hand's recenter keeps the origin."
+find = '''if (!v->reach[i * n + role] || m->choice < 0'''
+replace = '''if (m->choice < 0'''
+
+[[mutant]]
+id = "recenter-10"
+name = "a jump past the onset from a given origin is a movement"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "D44: with an origin the hand must come back first."
+find = '''if (t > c->t_arm) ch->armed = (float)sqrt(dx * dx + dy * dy) < c->ch[m->choice].level;'''
+replace = ''''''
+
+[[mutant]]
+id = "recenter-11"
+name = "a recenter at the arm's time is a jump in the window"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "A recenter at the window's own time is before it, as at the trial's start."
+find = '''if (t > c->t_arm) ch->armed ='''
+replace = '''ch->armed ='''
+
+[[mutant]]
+id = "recenter-12"
+name = "a late report at the recenter's time is after it"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "A report stamped at the recenter's time is before it."
+find = '''if (v->n_rb) v2_places(p, v, e->t, INT64_MAX);'''
+replace = '''if (v->n_rb) v2_places(p, v, e->t + 1, INT64_MAX);'''
+
+[[mutant]]
+id = "recenter-13"
+name = "a state's controls arm at the recenter, before its entry"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "3.12: the later of the two; an arm before the last state's disarm stops the guard, and a hit before the entry is none."
+find = '''int64_t at = e->onset > v->def_entry_t ? e->onset : v->def_entry_t;'''
+replace = '''int64_t at = e->onset;'''
+
+[[mutant]]
+id = "recenter-14"
+name = "an until's control arms at the recenter, before its wait"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "3.12: the later of the two."
+find = '''int64_t at = e->onset > v->entry_t ? e->onset : v->entry_t;'''
+replace = '''int64_t at = e->onset;'''
+
+[[mutant]]
+id = "recenter-15"
+name = "a state's recenter waits with its arm"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "sig.h puts the recenter in the group of an arm ahead of the input: the motion between the two is lost."
+find = '''            if (at > e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
+            v->arm_rs = -1;'''
+replace = '''            v->arm_rs = -1;'''
+
+[[mutant]]
+id = "recenter-16"
+name = "a hit before the recenter ends the state"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "3.12: the state's controls are not armed yet; the hit is of the last state's arm."
+find = '''(x->until ? v->arm_wait == v->cur : v->arm_rs >= 0)'''
+replace = '''(x->until && v->arm_wait == v->cur)'''
+
+[[mutant]]
+id = "recenter-17"
+name = "a hit before the recenter meets the until"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "As recenter-16, for an until right after the recenter."
+find = '''(x->until ? v->arm_wait == v->cur : v->arm_rs >= 0)'''
+replace = '''(!x->until && v->arm_rs >= 0)'''
+
+[[mutant]]
+id = "arm-poll-01"
+name = "an arm after the last poll queued for ever"
+test = "player"
+env = { YPL_ONLY = "t_v2_move_poll_before_arm" }
+why = "A timed exit due before the next poll asks for the arms up to its time: the run did not end."
+find = '''    if (g > v2_known(p, v)) g = v2_known(p, v);
+'''
+replace = ''''''
+
+[[mutant]]
+id = "arm-poll-02"
+name = "a short trial's end leaves its window's arm"
+test = "player"
+env = { YPL_ONLY = "t_v2_move_short_trial" }
+why = "With late input the arm waits still as the trial ends: the movement was lost."
+find = '''            if (v->n_arm_at && v2_onset_arms(p, v, f, v->resp_stop) < 0) return -1;
+            v2_der_upto'''
+replace = '''            v2_der_upto'''
+
+[[mutant]]
+id = "recenter-18"
+name = "a recenter in the trial's last frame takes the later reports as motion"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_trial_end" }
+why = "The trial's input ended it, so no timed change settled the graph at the onset: a report from before the recenter that comes later moves the hand."
+find = '''        if (v->set_t < e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "recenter-19"
+name = "a recenter is no return after an early movement"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "The hand is at the origin again, so the next crossing counts."
+find = '''            ch->has_ref = 1;
+            ch->armed = 1;
+'''
+replace = '''            ch->has_ref = 1;
+'''
+
+[[mutant]]
+id = "recenter-20"
+name = "the recenter's place waits for the next report"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_move" }
+why = "At one time the list order decides between a movement and a region, before the report goes in: it needs the place."
+find = '''    if (v->n_rb) v2_places(p, v, t, v2_known(p, v));
+'''
+replace = ''''''
+
+[[mutant]]
+id = "recenter-21"
+name = "an until's recenter waits with its arm"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "As recenter-15, for an until right after the recenter."
+find = '''            if (at > e->onset && v2_rc_settle(p, v, e->onset) < 0) return -1;
+            for (k'''
+replace = '''            for (k'''
+
+[[mutant]]
+id = "recenter-22"
+name = "a recenter in a template with no graph stops the session"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "A template with no controls has no graph to run."
+find = '''if (!v->has_graph || v2_settle(v, t) == 0) return 0;'''
+replace = '''if (v2_settle(v, t) == 0) return 0;'''
+
+[[mutant]]
+id = "recenter-23"
+name = "with late input an until arms before the recenter that landed"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_timed" }
+why = "3.12: the later of the two; the recenter landed on a frame before the wait's."
+find = '''(v->rcl[k].t < t || (v->rcl[k].t == t && !v->by_exit))) *at = v->rcl[k].on;'''
+replace = '''(v->rcl[k].t < t || (v->rcl[k].t == t && !v->by_exit))) *at = t;'''
+
+[[mutant]]
+id = "arm-region-01"
+name = "with late input the events go before a timed state's region"
+test = "player"
+env = { YPL_ONLY = "t_v2_move_from_region_timed" }
+why = "The origin is the place at the region's hit; the events after it went in before the state that arms it."
+find = '''v->resp_from_kind != YEXP_REF_STATE && v->resp_from_kind != YEXP_REF_CONTROL && v2_window_ends(v)'''
+replace = '''v->resp_from_kind != YEXP_REF_STATE && v2_window_ends(v)'''
+
+[[mutant]]
+id = "recenter-24"
+name = "the window from a state opens at its entry, before its recenter"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_from_state" }
+why = "3.12, D44: it opens when the state's last head recenter lands."
+find = '''                    v->move_rc = rc;
+'''
+replace = '''                    rc = NULL; at = t;
+                    v->move_rc = rc;
+'''
+
+[[mutant]]
+id = "recenter-25"
+name = "the window opens at the recenter, before the state's entry"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_from_state" }
+why = "The lead rule lands the recenter up to half a frame early: the later of the two."
+find = '''int64_t at = e->onset > v->move_rc_t ? e->onset : v->move_rc_t;'''
+replace = '''int64_t at = e->onset;'''
+
+[[mutant]]
+id = "recenter-26"
+name = "the last visit's window takes a movement before this visit's recenter"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_from_state" }
+why = "A movement between the entry and the recenter is none, in an open window too."
+find = '''if ((!v->move_open || e->t >= v->move_shut) && p->responding'''
+replace = '''if (!v->move_open && p->responding'''
+
+[[mutant]]
+id = "recenter-27"
+name = "the trial's end does not wait for a window that its recenter opens"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_from_state" }
+why = "A last state that starts with the recenter, and a response with no deadline."
+find = '''v->move_open || v->move_rc || v->n_arm_at'''
+replace = '''v->move_open || v->n_arm_at'''
+
+[[mutant]]
+id = "recenter-28"
+name = "a report at the recenter's time is after the window's opening"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_from_state" }
+why = "It is before the recenter, as for any other."
+find = '''v2_state_arm(p, v, at, at == e->onset ? at + 1 : at);'''
+replace = '''v2_state_arm(p, v, at, at);'''
+
+[[mutant]]
+id = "recenter-29"
+name = "a second visit's window takes the response out of the row"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_from_state" }
+why = "The first visit's window gave it and the response ended; the arm empties the log."
+find = '''if (!v->resp_ended) v2_state_arm(p, v, at,'''
+replace = '''v2_state_arm(p, v, at,'''
+
+[[mutant]]
+id = "recenter-30"
+name = "a state after a recenter arms before it lands"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_before_state" }
+why = "The hand that the recenter takes out of a region was still in it: a false hit."
+find = '''                } else if (!v->trial_entry) (void)v2_rc_before(p, v, t, &at, &rc);
+'''
+replace = '''                }
+'''
+
+[[mutant]]
+id = "recenter-31"
+name = "a recenter that an earlier exit canceled delays the next state's arms"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_before_state" }
+why = "Its step had not run at the exit's time; late input finds the exit after the frame."
+find = '''(v->rcl[k].t < t || (v->rcl[k].t == t && !v->by_exit))'''
+replace = '''true'''
+
+[[mutant]]
+id = "recenter-32"
+name = "a recenter at the exit's own time delays the next state's arms"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_before_state" }
+why = "F38: the exit wins at its time."
+find = '''(v->rcl[k].t == t && !v->by_exit)'''
+replace = '''(v->rcl[k].t == t)'''
+
+[[mutant]]
+id = "recenter-33"
+name = "a window that opens and ends within one poll loses its movement"
+test = "player"
+env = { YPL_ONLY = "t_v2_recenter_from_state" }
+why = "The events before the deadline went in with the window's arm still waiting."
+find = '''        if (v->n_arm_at && v2_onset_arms(p, v, f, end) < 0) return g;
+'''
+replace = ''''''

@@ -1,6 +1,6 @@
 # The experiment definition
 
-Status: design decided (D1 to D43; the details of D42 and D43 are open). Built: ysp/experiment.h reads format
+Status: design decided (D1 to D44; the details of D42 to D44 are open). Built: ysp/experiment.h reads format
 versions 1 and 2, the pack tool builds both, and the player lowers and
 runs both ([player.md](player.md);
 [status.md](status.md#yspexperimenth)). This page designs the file that
@@ -11,8 +11,8 @@ continuous tasks, and D20 were decided on 2026-11-09; format version 2
 holds them (part 3). Part 1 is explanation; part 2 is reference, with
 four worked examples checked against the C examples. Part 3 is the
 reference for format version 2, with two worked examples that are the
-acceptance tests of its loader and player; its decisions are D21 to D43
-(1.5), decided on 2026-11-11, D42 on 2026-12-31 and D43 on 2027-01-02. Where this page and rig_spec 6 or 14.5 to
+acceptance tests of its loader and player; its decisions are D21 to D44
+(1.5), decided on 2026-11-11, D42 on 2026-12-31, D43 and D44 on 2027-01-02. Where this page and rig_spec 6 or 14.5 to
 14.6 disagree about the definition, this page wins.
 
 ## Part 1: Explanation
@@ -1232,6 +1232,72 @@ Needed by the acceptance tasks: item 5 only.
      a stimulus in px load, with one variable in two units.
   6. `"device"` is not compared: the loader does not know the unit.
 
+**D44. A movement after a recenter. DECIDED (2027-01-02, the user): after a recenter, a movement is measured from the recentered place, and the window of a movement `from` a state that starts with a `recenter` opens when the recenter lands. The points under "NOT DECIDED" are open.**
+- Options: for a movement with no `origin`: (a) the last place before the
+  window opened, also one from before the recenter; (b) the recentered
+  place.
+- Evidence: a recenter places the hand, and the hand does not move (D19).
+  With (a) the jump crosses `onset`. Two states, the second with a
+  `recenter` to [0, 0] and the response's `from`, and a reach 200 ms after
+  it: reaction times of 0.205, 0.0034, 0.0068 and 0.0001 s.
+- Choice: (b). The jump of a recenter in the open window is no movement.
+- For a movement `from` a state whose first step is a `recenter`: (c) the
+  window opens at the state's entry; (d) it opens when the recenter lands,
+  as the state's controls arm (3.12). Evidence: a state that a hit at
+  0.1013 s enters shows at 0.1167 s, and with (c) the hand's 20 px in
+  between are the response, before the recenter erases them. Choice: (d).
+  - The time is the later of the recenter's and the state's entry (the lead
+    rule can land the recenter up to half a frame before the entry). With
+    several recenters first in the state, the last one counts.
+  - A movement between the entry and the recenter is none, also in a window
+    that an earlier visit of the state opened.
+  - The trial's first state has its recenters at the trial's start (3.6), so
+    its window opens there.
+  - Late input lands the recenter on a later frame. A hand that already moves
+    as the state starts is then measured from a later moment, so `$rt_s` and
+    the place differ from those on time. One 40 ms reach through the boundary
+    (`--sim`, 60 Hz) gives 0.1213 s on time, 0.1383 s at 4 ms late, and no
+    response at 20 ms late. Start such a state with the hand at rest, not by
+    a hit in a reach.
+- NOT DECIDED, as built:
+  1. A recenter on the frame on which the window opens, in any order of the
+     steps, is before it: the origin is `to`.
+  2. A recenter while the window is open, with no movement yet, is the new
+     origin. The motion before it is not counted.
+  3. For a movement `of` a cursor, the origin is the cursor's place after
+     the recenter, through `gain`, `transform` and `about`. With two hands
+     and a recenter of one, it is the place of both at that time, and the
+     other hand's motion before it is not counted either.
+  4. A recenter of a role that `of` does not read changes nothing.
+  5. With an `origin`, the origin stays. If a recenter in the open window
+     takes `of` to `onset` or more from it, that is no movement, and the
+     next one needs a return within `onset`, as after an early crossing
+     (3.13). If it takes `of` within `onset`, the next crossing counts. A
+     recenter at or before the window's time is the place where the hand
+     starts: a first report at `onset` or more from the `origin` is then a
+     movement, as with no recenter. For example, `"origin": [0, 0]`, a
+     `recenter` to [40, 0] on the frame of `from`, and an `onset` of 10: the
+     hand's first report is the response, with a reaction time near 0. Give
+     the `origin` and `to` one point, or leave out the `origin`.
+  6. The window opens also when the state was left at its entry, by an
+     instant exit or its steps' end: the recenter still lands.
+  7. `duration_s`, `minimum_valid_rt_s` and `$rt_s` do not count from that
+     window: they count from the onset of the response's `from` stimulus
+     (3.13). A stimulus that the same state shows has its onset on the
+     recenter's frame. In a column, `"from": STATE` is the state's entry
+     frame's onset (3.9), the frame of the recenter.
+  8. In a second visit, a response that the first visit's window gave stays.
+  9. A state that starts right after a `recenter` of another state, for
+     example the last step of the state before it or the step of an instant
+     state, arms as if the `recenter` were its own first step: its controls,
+     and the window of a movement `from` it. So a hand that the recenter takes
+     out of a region gives no hit there. A `recenter` whose time is at or
+     after the exit that led to the state did not run (3.11 rule 8), and
+     delays nothing, unless it had landed: the lead rule can land it up to
+     half a frame before its time.
+  10. A report stamped at the recenter's time or before it is before it, also
+     when it comes late.
+
 ## Part 2: Reference
 
 Examples on this page are compact. The canonical form (D2) sorts keys
@@ -2002,7 +2068,7 @@ Lanes: `position2d`, `position2d_relative` and `gaze` have x and y;
 | Key | Value | Default | Lowers to |
 |---|---|---|---|
 | `events` | array of steps, with `until` (D16) | `[]` | 2.5; `until` splits it into states (3.11) |
-| `after` | array of steps; only with `events` | `[]` | 2.5 |
+| `after` | array of steps, with no `until` and no `recenter` (3.12); only with `events` | `[]` | 2.5 |
 | `states` | array of states (3.11); not with `events` or `after` | none | one op table per entered state |
 | `exits` | array of shared exits (D20 rule 11); only with `states` | `[]` | each listed state's exits |
 | `flags` | array of names | `[]` | the player's booleans; columns (3.15) |
@@ -2137,15 +2203,24 @@ a diameter of twice the distance).
 |---|---|---|---|
 | `of` | a name with a value of 2 lanes | required | `emit`: `kind` 7 (`YIN_KIND_USER + 7`), `control` `YIN_AXIS_POSITION` |
 | `onset` | number above 0: the distance from `origin` | required | the collector's choice: `cross` DISTANCE, `level` |
-| `from` | a name with a time: the window opens there | the trial's first frame | `yrsp_arm(c, t)` |
-| `origin` | point | the collector's last position at the arm | `yrsp_set_origin(c, i, x, y)` |
+| `from` | a name with a time: the window opens there; a state: at its entry time, or when the recenter lands that is its first step (3.12) | the trial's first frame | `yrsp_arm(c, t)` |
+| `origin` | point | the place of `of` as the window opens, or as a later recenter puts it (D44) | `yrsp_set_origin(c, i, x, y)` |
 
 A movement is a response choice only (3.13). Its hit is the response:
 an exit and a `from` name it as `response`. The loader refuses a
 movement that no response names. Without `origin`, the DISTANCE origin is
-the last derived event fed before the arm (response.h, `yrsp_arm()`):
-with the order of 3.11 that is `of`'s value before the report that armed
-it, as in `trial_visuomotor`.
+the place of `of` before the report that armed it: the last derived event
+fed before the arm (response.h, `yrsp_arm()`), with the order of 3.11, as in
+`trial_visuomotor`.
+
+A `recenter` of a role that `of` reads moves that place. Without `origin`, it
+is no movement: after it, in the open window or before, the movement is
+measured from the recentered place (D44; point 5 there has the rule with an
+`origin`). For example, a hand at
+[40, 0], a state with `{"recenter": "hand", "to": [0, 0]}` and `{"on": "s"}`,
+and a movement `from` s with `onset` 10: the response is the first report at
+10 or more from [0, 0]. The collector has no event of the recenter, so the
+player gives it the place.
 
 #### peak
 
@@ -2482,7 +2557,7 @@ Steps that version 2 adds or changes (2.5 holds for the rest):
 | `{"until": C, "timeout_s": t}` | 3.11 rule 9 (D16) |
 | `{"set": S, "props": {P: FORM}}` | 3.10: `YTL_SET_VALUE` on P's selector channels |
 | `{"at_s": t}` in a state | from the state's entry time (3.11 rule 6) |
-| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`, and a state whose first step it is arms its controls at that call's time. `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
+| `{"recenter": R, "to": [x, y]}` | `ysig_recenter(g, role, x, y, poll)` with the poll's time (D19). At the head of the first state's steps it runs at the trial's start, before `ysig_reset_trial()` (3.6). Elsewhere it runs at its landing frame before `ysig_frame()`. A state whose first step it is arms the controls that its exits name at the later of that call's time and the state's entry time, and takes no exit on them before (the lead rule can land the call up to half a frame before the entry: 3.11 rule 2). A movement `from` that state opens its window at the same time (D44). A state that starts after a `recenter` of an earlier state, and an `until` after one, arm in the same way: at the later of the call and their own start. Not in `after`. Its jump and a movement: 3.7. `to` is in the role's units (cm for `workspace_cm`), not in a cursor's |
 | `{"flag": F, "value": B}` | the player sets F when the step lands; `$F` reads it when a later state's table is built |
 | `{"mark": NAME}` | as 2.5; NAME is a label (D41) |
 
@@ -2621,7 +2696,7 @@ Each refusal names the key and its line and column, as in version 1.
 | Controls | an unknown kind; a key that the kind does not have; a missing required key; `of` naming a trace, a movement or nothing; `role` with `x`, `y` or `mean`, or none of them; a `transform` other than the three forms; `freeze_at` naming a control with no hits; a cursor whose role's units are not the display's or `workspace_cm`; a cursor with roles in two units; a region whose `of` and signal `center` are in two of px, deg and cm (D43); `radius`, `onset`, `speed_below`, `lag_s`, `after_s` or `gain` not above 0; a `gain` above 1e12, or from a variable that a rule draws (`gain` also in a lookup's entry and in a level known at load); `stay_s` or `ramp_s` below 0; a moving target's lanes of different lengths, or more than 64 components; two moving targets with a different `from` in one template (D39); a sample trace of more than 4 lanes; a movement that no response names |
 | Value forms | a form outside the places of 3.10; a test naming a name with no test; `above` on a value of more than one lane; a `set` of `x` or `y` of a control's `stimulus`; a place or a length from a role whose units are not the display's; a length in px from a role whose units are not `display_px` (3.4, D43) |
 | States and exits | a duplicate state; `to` naming no state; an exit with both `on` and `after_s`; `if` on an `on` or `after_s` exit; `after_s` not above 0; a state whose exits are all instant and whose last exit has an `if`; a shared exit with no `in`, an `in` naming no state, or an instant shared exit; `max_visits` below 1, or one of `max_visits` and `over` without the other; a cycle of instant exits only (D20 rule 6); a `requeue_outcomes` value that no exit, `over` or response can give (a warning) |
-| Steps | `until` naming a name with no hits; `timeout_s` not above 0; `at_s` after an `until` in `events`; `flag` naming no flag, or a `value` that is not a bool; a step that names a control; `recenter` on a role that cannot be relative, or a `to` that is not a point |
+| Steps | `until` naming a name with no hits; `timeout_s` not above 0; `at_s` after an `until` in `events`; `flag` naming no flag, or a `value` that is not a bool; a step that names a control; `recenter` in `after`, on a role that cannot be relative, or a `to` that is not a point |
 | Responses | signal choices with `role`, `key_answer`, `trigger`, `allow_held_key` or `wait_for_key_release`; signal and key choices in one response; a signal choice naming no movement; movements with different `from` |
 | Columns | a `time` column whose name does not end in `_s`; a `hit`, `signal` or `when` column whose name ends in `_s`; `hit` of a name with no hits |
 | Variables | `uniform` with `lo` not below `hi`, `n` outside 1 to 64, or `per` other than `"node"`; `walk2d` whose box does not hold `start`, or whose `step` is not above 0 or not below half the box's diagonal |

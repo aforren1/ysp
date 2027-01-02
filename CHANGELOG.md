@@ -5,6 +5,19 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-02: player 0.31.0
+
+- Wrong `rt_s`: a movement with no `origin` after a `recenter` in a later state or in `events`
+  (near 0; now from `to`); with late input, one from a region as a timed state starts (to 16 ms).
+- After a `recenter`, a state, an `until` and a movement `from` that state start as it lands or
+  later: no guard stop, no lost or false hit. Fixed: an endless run at a timed exit in the first
+  half frame; a movement lost in a trial of a few ms; the next trial's hand off by the lateness.
+
+## 2027-01-02: ysp/experiment.h 0.10.0
+
+- Breaking: a `recenter` in `after` is refused; the player ignored it. Put it first in
+  `events`, or write the template with `states`. Other files keep their bytes and IDs.
+
 ## 2027-01-02: player 0.30.2
 
 - A real run of a version 2 definition: a response trigger on a device role (a box or a LINE

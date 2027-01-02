@@ -1,4 +1,4 @@
-/* ysp/experiment.h - v0.9.0 - public domain single-header loader for experiment definitions
+/* ysp/experiment.h - v0.10.0 - public domain single-header loader for experiment definitions
  *
  *   Reads a ysp experiment definition of format version 1 or 2
  *   (docs/experiment_format.md, the pack's EXPERIMENT entry) into a checked,
@@ -173,9 +173,9 @@
 #define YSP_EXPERIMENT_H_INCLUDED
 
 #define YEXP_VERSION_MAJOR 0
-#define YEXP_VERSION_MINOR 9
+#define YEXP_VERSION_MINOR 10
 #define YEXP_VERSION_PATCH 0
-#define YEXP_VERSION_STRING "0.9.0"
+#define YEXP_VERSION_STRING "0.10.0"
 #define YEXP_MAX_GAIN 1e12   /* a cursor's gain (format 3.7): ysp/sig.h's affine takes no larger matrix */
 
 /* The newest format version this header reads (D12). */
@@ -4590,6 +4590,8 @@ static void yexp__parse_step(yexp__ctx* c, const yjs_value* src, const char* ele
         const yexp__slot* rs = yexp__slot_at_m(c, s, YEXP__S_STEP, mask, "recenter");
         const char* nm = yexp__v_str(rs ? rs->v : NULL);
         out->point = yexp__slotv_m(c, s, YEXP__S_STEP, mask, "to");
+        if (c->step_place == 1)
+            yexp__err(c, src->pos, "%s: 'recenter' goes in 'events' or in a state's steps, not in 'after' (3.12); put it first in 'events', or write the template with 'states'", elem);
         if (nm && yexp__ref_text(c, nm, rs->pos, false, &out->target, elem, "recenter") &&
             yexp__name_use(c, &out->target, YEXP__N_ROLE, elem, "recenter")) {
             const yexp_sigrole* sr = &c->d->sigroles[out->target.index];
