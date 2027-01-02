@@ -3839,8 +3839,9 @@ static int yexp__ref_units(const yexp__ctx* c, const yexp_ref* r) {
  * its units are what it meets. */
 static void yexp__cm_mix(yexp__ctx* c, const yexp_ref* r, const char* elem, const char* key, const char* with, const char* with_units) {
     const yexp_sigrole* sr = &c->d->sigroles[r->index];
-    /* the names take most of a message: the advice has no second copy of one */
-    if (sr->units == YEXP_UNITS_WORKSPACE_CM)
+    /* the names take most of a message: the advice has no second copy of one.
+     * A cursor takes roles of 2 lanes only (3.7) */
+    if (sr->units == YEXP_UNITS_WORKSPACE_CM && sr->lanes == 2)
         yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in workspace_cm and %s in %s; use a cursor with this 'role' (3.4)", elem, key, sr->name, with, with_units);
     else
         yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in %s and %s in %s; give it the units %s (3.4)", elem, key, sr->name, yexp__units_names[sr->units], with, with_units,

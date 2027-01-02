@@ -10,7 +10,8 @@ version, and what changed for a caller. Newest first. Entries before
 - Breaking: a definition that uses a role in centimeters as a stimulus's `x` or `y` on a
   display in `px` or `deg` is refused; 5 cm was drawn at 5 px. So is a region with one of
   `of` and a signal `center` in cm and the other in px or deg, and the reverse of both.
-  Use a cursor with that `role`. Other files keep their canonical bytes and IDs.
+  Use a cursor with a `workspace_cm` role, or give the role the display's units. Other
+  files keep their canonical bytes and IDs.
 
 ## 2027-01-01: player 0.30.0
 

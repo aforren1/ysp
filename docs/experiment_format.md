@@ -1178,14 +1178,16 @@ Needed by the acceptance tasks: item 5 only.
   1. The same rule holds for `display_cm` on a display in `px` or `deg`,
      and in reverse: a role in `display_px` or `display_deg` against a
      display, or a region's other side, in cm. `display_cm` and
-     `workspace_cm` are both cm and can meet.
+     `workspace_cm` are both cm and can meet. At a viewing distance near
+     57 cm, 1 cm is about 1 deg, so cm against deg is a small error there
+     (0.5% at 57 cm), and it is refused too.
   2. px against deg loads, and the number is used as it is: a role in
      `display_deg` at 5 puts a stimulus at 5 px on a display in `px`. The
      loader could know it.
   3. A size loads, and the number is used as it is: `"w": {"signal":
      "hand.x"}` with the hand at 5 cm gives a width of 5 px. So do the
-     other lengths of a stimulus, such as `stroke`. The loader could know
-     it.
+     other lengths of a stimulus, such as `stroke`, and the coordinates of
+     its vertices (`p0` to `p31`). The loader could know it.
   4. A `distance` or a `peak` loads in every property. The value of a
      `distance` is in the units of its `of` times `scale`, and a `scale`
      of 32 can be the author's own px per cm.
@@ -1845,8 +1847,12 @@ both (D21).
   amplitudes are in `display.units`. In a `set` step, the loader refuses
   `x` or `y` from a role in centimeters on a display in `px` or `deg`, and
   from a role in px or deg on a display in `cm` (D43). To put a stimulus at
-  a hand in centimeters, give a cursor the role (`"role": "hand"`) and use
-  the cursor: `{"signal": "cursor.x"}`, or its `stimulus`.
+  a hand in `workspace_cm`, give a cursor the role (`"role": "hand"`) and
+  use the cursor: `{"signal": "cursor.x"}`, or its `stimulus`. No cursor
+  takes a `display_cm` role on a display in `px` or `deg`, or a role of 1
+  or 3 lanes: give that role the display's units. Then also change each
+  number that is in the role's units, such as a region's `radius` and a
+  movement's `onset`: the loader cannot find them.
 - **From the hand to the cursor** (D42). A cursor's value is in
   `display.units`:
 

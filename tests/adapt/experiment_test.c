@@ -1945,7 +1945,9 @@ static void run_unit_mix(void) {
     CHECK2(UM_LOAD("cm", "mm", "device", ",\"r\":{\"control\":\"region\",\"radius\":1,\"of\":\"a\",\"center\":{\"signal\":\"cur\"}}", ",{\"set\":\"s\",\"props\":{\"x\":{\"signal\":\"a.x\"}}}", "") == YEXP_ERR_REFUSED &&
            r.n_errors == 1, "a role in unknown units", r.n_diags ? r.diags[r.n_diags - 1].msg : doc);
     {
-        /* every name at its longest: the advice is whole */
+        /* the longest names of a template, a control and the roles: the
+         * advice is whole. A long state name too would cut the place before
+         * the role, not the advice */
         static const char* const ru[3] = { "workspace_cm", "display_cm", "display_deg" };
         char nt[64], nc[64], nr[64], no[64];
         memset(nt, 't', 63); memset(nc, 'c', 63); memset(nr, 'r', 63); memset(no, 'o', 63);
@@ -1966,6 +1968,22 @@ static void run_unit_mix(void) {
     }
 #undef UM_LOAD
 #undef UM_HEAD
+    {
+        /* a role that no cursor takes gets the advice that loads */
+        static const char* const type[2] = { "scalar", "position3d" };
+        static const char* const sig[2] = { "h", "h.z" };
+        for (k = 0; k < 4; k++) {
+            const char* units = k & 1 ? "display_px" : "workspace_cm";
+            int rc;
+            snprintf(doc, sizeof doc, V2H "\"roles\":{\"h\":{\"type\":\"%s\",\"units\":\"%s\"}},\"stimuli\":{\"s\":{\"kind\":\"shape\"}},"
+                     "\"trials\":{\"t\":{\"states\":[{\"name\":\"st\",\"steps\":[{\"on\":\"s\"},{\"set\":\"s\",\"props\":{\"x\":{\"signal\":\"%s\"}}}]}]}},"
+                     "\"timeline\":[{\"name\":\"m\",\"trial\":\"t\"}]}", type[k / 2], units, sig[k / 2]);
+            rc = load_rc(doc, NULL, &r);
+            if (k & 1) CHECK2(rc == YEXP_OK, "the advice for a role that no cursor takes", r.n_diags ? r.diags[0].msg : doc);
+            else CHECK2(rc == YEXP_ERR_REFUSED && r.n_errors == 1 && strstr(r.diags[0].msg, "'h' is in workspace_cm and the display in px; give it the units display_px (3.4)"),
+                        "no advice of a cursor for 1 or 3 lanes", r.n_diags ? r.diags[0].msg : doc);
+        }
+    }
 }
 
 int main(void) {
