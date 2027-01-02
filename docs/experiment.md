@@ -70,6 +70,76 @@ calls give the same bytes.
 6. A node's `vars` can hold `YEXP_V_UNIFORM` and `YEXP_V_WALK2D`.
 7. Use `yexp_sigrole_get()` and `yexp_control_get()` to find one by name.
 
+## How-to: change the gain between the hand and the cursor
+
+Use this for visuomotor gain adaptation, or for a hand whose positions are
+in centimeters. On a rig, the hand is a raw mouse: the rig profile has no map
+for a tablet (format 3.5).
+
+1. Give the role `"units": "workspace_cm"`. The rig profile then gives the
+   centimeters per count of each device (its `signals`), and its `view`
+   gives the size of the display.
+2. Give the cursor a `gain`: a number above 0, a variable or a lookup. 1
+   moves the cursor as far as the hand moves, in all `display.units`.
+3. Put the numbers of a control in the units of what it tests: `of` the
+   hand in cm, `of` the cursor in `display.units`.
+4. Put the start position where a change of gain does not move the cursor.
+   The cursor is at `about` when the hand is at `about` / k (format 3.4),
+   at every gain. At any other hand place, a change of gain moves the
+   cursor at the trial's start.
+   - A start at the center of the display: leave `about` at its default,
+     [0, 0], and give `recenter` the point [0, 0].
+   - A start off the center: use `display.units` `cm`, and give `about` and
+     `recenter` the same point, for example [0, 6]. The cursor is then at
+     [0, 6] cm at every gain.
+   - Do not give `about` another value than [0, 0] on a display in `px` or
+     `deg` if a `recenter` places the hand. `recenter` is in cm of the hand,
+     and `about` / k depends on the rig. With `about` [0, 200] px,
+     `recenter` to [0, 0] and 32 px per cm, the gains 1, 2 and 0.5 start
+     the cursor at y = 0, -200 and 100 px.
+5. To draw the gain at random for each trial, use a node's `vars`:
+   `{"gain": {"choice": [0.5, 2]}}`. A variable that a rule draws
+   (`var gain choice 0.5 2`) is text, and the loader refuses it here.
+
+Example: a block at gain 1, then one at gain 0.6. A movement of the hand of
+1 cm is the response. The trial ends when the cursor is 250 px from the
+center, which is a longer movement of the hand at gain 0.6.
+
+```json
+{
+  "format": "ysp-experiment", "version": 2, "name": "gain_adaptation",
+  "roles": { "hand": { "type": "position2d", "units": "workspace_cm", "allow_relative": true } },
+  "stimuli": {
+    "target": { "kind": "shape", "shape": "circle", "w": 24, "h": 24, "x": 250 },
+    "dot":    { "kind": "shape", "shape": "circle", "w": 8, "h": 8, "layer": 1 }
+  },
+  "trials": {
+    "reach": {
+      "controls": {
+        "cursor": { "control": "cursor", "role": "hand", "gain": "$gain", "stimulus": "dot" },
+        "home":   { "control": "region", "of": "hand", "radius": 0.5, "stay_s": 0.3 },
+        "moved":  { "control": "movement", "of": "hand", "onset": 1, "from": "home" },
+        "past":   { "control": "region", "of": "cursor", "radius": 250, "outside": true },
+        "path":   { "control": "trace", "of": ["hand", "cursor"], "from": "home" }
+      },
+      "states": [
+        { "name": "wait", "steps": [{ "on": "dot" }], "exits": [{ "on": "home", "to": "go" }] },
+        { "name": "go", "steps": [{ "on": "target" }], "exits": [{ "on": "past", "to": "end" }] }
+      ],
+      "response": { "choices": [{ "signal": "moved" }], "from": "target" },
+      "columns": { "hand_x_cm": { "signal": "hand.x" }, "cursor_x_px": { "signal": "cursor.x" } }
+    }
+  },
+  "timeline": [
+    { "name": "baseline", "trial": "reach", "rules": ["reps 20"], "vars": { "gain": 1 } },
+    { "name": "adapt", "trial": "reach", "rules": ["reps 60"], "vars": { "gain": 0.6 } }
+  ]
+}
+```
+
+To find the gain and the scale again from the data: `gain` is a column of
+`trials.csv`, and `session.json` has `display_units_per_cm` (format 3.15).
+
 ## How-to: supply a host
 
 Fill only the functions that you have. A NULL function skips its check, and
@@ -245,7 +315,7 @@ reading was taken and can move; the section number is the reference.
 | F4 | 3.11 rule 9, l.1958; 3.12 l.1993 | `until` in an `if` or `unless` body, or in `after` | Refused: rule 9 places it in `events` or a state's steps |
 | F5 | D20 rule 6, l.443 | Whether a no-exit state's end of steps and `over` are edges of a cycle | Every edge that is not an `on` or `after_s` exit counts ("every cycle must contain an exit that waits"); a no-exit state whose steps hold an `until` waits there |
 | F6 | 3.11 l.1902; D20 rule 2, l.426; rule 9, l.1958 | An exit's `outcome` is "as 2.5's", but 2.5 refuses text and D20 and rule 9 use text (`"timeout"`, `"too_many_breaks"`) | Text, an integer or a boolean, literal, variable or lookup: the `outcome` column's value |
-| F7 | 3.4 l.1534; 3.16 l.2117 | 3.4: every value that drives x, y, w or h is in `display.units`; 3.16 refuses only a cursor | A cursor's roles (`role`, `x`, `y`, `mean`) have the display's units, with or without `stimulus`; nothing else is checked |
+| F7 | 3.4 l.1534; 3.16 l.2117 | 3.4: every value that drives x, y, w or h is in `display.units`; 3.16 refuses only a cursor | A cursor's roles (`role`, `x`, `y`, `mean`) have the display's units or are all in `workspace_cm` (D42), with or without `stimulus`; nothing else is checked: a value form can give cm to a px property, and a region can test a px cursor against a center in cm |
 | F8 | 3.7 l.1619 | A point's length, also for a 3-lane `of` | `[x, y]`, two elements |
 | F9 | 3.16 l.2117 | No refusal for controls that read each other in a loop (`of`, `center`, `freeze_at`, `from`), which no graph opens | Refused |
 | F10 | 3.10 l.1858 | `{"signal": N}` in `color` (three fields) | N gives as many lanes as the place: 3 in `color`, 1 elsewhere |

@@ -356,6 +356,42 @@ static void case_refusals(void) {
     free(def);
 }
 
+/* A hand in cm that drives a cursor asks for a view, also on a px display,
+ * and names the role; a cm display asks once; a hand in cm with no cursor
+ * asks for none. */
+static void case_cm_hand(void) {
+    static const struct { const char* pack; const char* from; const char* to; const char* needs; } want[] = {
+        { "visuomotor", "\"units\": \"display_px\"", "\"units\": \"workspace_cm\"", "field:participant:0 signal:hand:1 sim_gain:hand:0 view:hand:3" },
+        { "bimanual", "\"units\": \"display_cm\"", "\"units\": \"workspace_cm\"", "field:participant:0 signal:left:1 signal:right:1 sim_gain:left:0 sim_gain:right:0 view::2" },
+        { "visuomotor", "\"roles\": {", "\"roles\": { \"other\": { \"type\": \"scalar\", \"units\": \"workspace_cm\" },",
+          "field:participant:0 signal:hand:1 signal:other:1 sim_gain:hand:0" },
+    };
+    size_t i;
+    for (i = 0; i < sizeof want / sizeof want[0]; i++) {
+        pk* k = pack_of(want[i].pack);
+        size_t n;
+        char* def, *e;
+        char got[2048];
+        pl_check_result r;
+        memset(&r, 0, sizeof r);
+        if (!k || !(def = def_of(k, &n))) { CHECK(0, "the %s pack", want[i].pack); continue; }
+        e = edit(def, want[i].from, want[i].to, NULL);
+        if (e && i == 1) {   /* both hands: one cursor's roles are in one unit */
+            char* e2 = edit(e, want[i].from, want[i].to, NULL);
+            free(e);
+            e = e2;
+        }
+        if (!e) { CHECK(0, "a hand in cm, %s: the edit", want[i].pack); free(def); continue; }
+        CHECK(run_check(k, e, &r) == PL_CHECK_OK, "a hand in cm, %s: status %d: %s", want[i].pack, r.status, r.message);
+        needs_text(&r, got, sizeof got);
+        CHECK(strcmp(got, want[i].needs) == 0, "a hand in cm, %s: needs '%s', want '%s'", want[i].pack, got, want[i].needs);
+        printf("  a hand in cm, %s: needs %s\n", want[i].pack, got);
+        pl_close(&P);
+        free(e);
+        free(def);
+    }
+}
+
 /* One case of case_run_only(): the edits on a pack's definition, and the
  * refusal a real run gives (NULL: none). */
 typedef struct ro_case {
@@ -747,6 +783,7 @@ int main(int argc, char** argv) {
         case_reader("oddball");
         case_definition();
         case_refusals();
+        case_cm_hand();
         case_run_only();
         case_entries();
         case_repeat_and_clock();

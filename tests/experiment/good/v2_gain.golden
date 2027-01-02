@@ -1,0 +1,200 @@
+definition version=2 name="gain"
+units_deg=0 background=0.5,0.5,0.5 calibration_required=0 min_tier=0 web_allowed=0 web_exclusion=0
+units=0
+field participant integer required=1
+signal role hand type=0 units=3 lanes=2 allow_relative=1 required=1
+signal role left type=0 units=3 lanes=2 allow_relative=1 required=1
+signal role pen type=0 units=0 lanes=2 allow_relative=0 required=1
+stimulus dot kind=0 layer=0
+  anchor (default) = "center"
+  ax (default) = real:0.5
+  ay (default) = real:0.5
+  blend (default) = "over"
+  cap (default) = "butt"
+  color (default) = [int:0, int:0, int:0]
+  dash (default) = int:0
+  dash_offset (default) = int:0
+  dash_snap (default) = int:0
+  edge (default) = "hard"
+  edge_width (default) = int:0
+  gap (default) = int:0
+  gate (default) = int:1
+  h = int:8
+  join (default) = "round"
+  miter_limit (default) = int:4
+  offset (default) = int:0
+  opacity (default) = int:1
+  ori (default) = int:0
+  p0 (default) = int:0
+  p1 (default) = int:0
+  p10 (default) = int:0
+  p11 (default) = int:0
+  p12 (default) = int:0
+  p13 (default) = int:0
+  p14 (default) = int:0
+  p15 (default) = int:0
+  p16 (default) = int:0
+  p17 (default) = int:0
+  p18 (default) = int:0
+  p19 (default) = int:0
+  p2 (default) = int:0
+  p20 (default) = int:0
+  p21 (default) = int:0
+  p22 (default) = int:0
+  p23 (default) = int:0
+  p24 (default) = int:0
+  p25 (default) = int:0
+  p26 (default) = int:0
+  p27 (default) = int:0
+  p28 (default) = int:0
+  p29 (default) = int:0
+  p3 (default) = int:0
+  p30 (default) = int:0
+  p31 (default) = int:0
+  p4 (default) = int:0
+  p5 (default) = int:0
+  p6 (default) = int:0
+  p7 (default) = int:0
+  p8 (default) = int:0
+  p9 (default) = int:0
+  place (default) = "center"
+  shape (default) = "rect"
+  shape_p0 (default) = int:0
+  shape_p1 (default) = int:0
+  shape_p2 (default) = int:0
+  shape_p3 (default) = int:0
+  stroke (default) = int:0
+  stroke_align (default) = "center"
+  trim_end (default) = int:0
+  trim_set (default) = int:0
+  trim_start (default) = int:0
+  w = int:8
+  x (default) = int:0
+  y (default) = int:0
+stimulus s kind=0 layer=0
+  anchor (default) = "center"
+  ax (default) = real:0.5
+  ay (default) = real:0.5
+  blend (default) = "over"
+  cap (default) = "butt"
+  color (default) = [int:0, int:0, int:0]
+  dash (default) = int:0
+  dash_offset (default) = int:0
+  dash_snap (default) = int:0
+  edge (default) = "hard"
+  edge_width (default) = int:0
+  gap (default) = int:0
+  gate (default) = int:1
+  h = int:20
+  join (default) = "round"
+  miter_limit (default) = int:4
+  offset (default) = int:0
+  opacity (default) = int:1
+  ori (default) = int:0
+  p0 (default) = int:0
+  p1 (default) = int:0
+  p10 (default) = int:0
+  p11 (default) = int:0
+  p12 (default) = int:0
+  p13 (default) = int:0
+  p14 (default) = int:0
+  p15 (default) = int:0
+  p16 (default) = int:0
+  p17 (default) = int:0
+  p18 (default) = int:0
+  p19 (default) = int:0
+  p2 (default) = int:0
+  p20 (default) = int:0
+  p21 (default) = int:0
+  p22 (default) = int:0
+  p23 (default) = int:0
+  p24 (default) = int:0
+  p25 (default) = int:0
+  p26 (default) = int:0
+  p27 (default) = int:0
+  p28 (default) = int:0
+  p29 (default) = int:0
+  p3 (default) = int:0
+  p30 (default) = int:0
+  p31 (default) = int:0
+  p4 (default) = int:0
+  p5 (default) = int:0
+  p6 (default) = int:0
+  p7 (default) = int:0
+  p8 (default) = int:0
+  p9 (default) = int:0
+  place (default) = "center"
+  shape (default) = "rect"
+  shape_p0 (default) = int:0
+  shape_p1 (default) = int:0
+  shape_p2 (default) = int:0
+  shape_p3 (default) = int:0
+  stroke (default) = int:0
+  stroke_align (default) = "center"
+  trim_end (default) = int:0
+  trim_set (default) = int:0
+  trim_start (default) = int:0
+  w = int:20
+  x (default) = int:0
+  y (default) = int:0
+template t
+  events
+  after
+  response role=- from=s ends=0 max=0 held=0 release=0 choices=moved:moved(movement)
+    duration=dur:0ns min_rt=dur:0ns key_answer=(null) trigger=- 
+  record_given=0 record=[s]
+  outcome=int:1 method_value=(null)
+  column both_x = signal(both.x lanes=1)
+  column plain_x = signal(plain.x lanes=1)
+  column split_x = signal(split.x lanes=1)
+  column x = signal(cursor.x lanes=1)
+  control both kind=cursor shared=0 lanes=2 test=0 hits=0 item=hand(role 0 lanes=2) item=left(role 1 lanes=2)
+    about (default) = [int:0, int:0]
+    gain = lookup($phase){"adapt": real:0.5, "base": int:1}
+    mean = ["hand", "left"]
+    transform (default) = "identity"
+  control cursor kind=cursor shared=0 lanes=2 test=0 hits=0 of=hand(role 0 lanes=2) stimulus=dot(stimulus 0)
+    about = [int:40, int:-25]
+    gain = $gain
+    role = "hand"
+    stimulus = "dot"
+    transform = rotation_deg(int:30)
+  control moved kind=movement shared=0 lanes=0 test=0 hits=0 of=hand(role 0 lanes=2)
+    of = "hand"
+    onset = real:0.5
+  control out kind=region shared=0 lanes=1 test=1 hits=1 of=cursor(control lanes=2)
+    center (default) = [int:0, int:0]
+    of = "cursor"
+    outside = true
+    radius = int:150
+    rate (default) = "sample"
+    speed_lag_s (default) = dur:10000000ns
+    stay_s (default) = dur:0ns
+  control plain kind=cursor shared=0 lanes=2 test=0 hits=0 of=pen(role 2 lanes=2)
+    about (default) = [int:0, int:0]
+    gain = $pen_gain
+    role = "pen"
+    transform (default) = "identity"
+  control split kind=cursor shared=0 lanes=2 test=0 hits=0 x=left.x(role 1 lanes=1) y=hand.y(role 0 lanes=1)
+    about (default) = [int:0, int:0]
+    gain = real:2.5
+    transform (default) = "identity"
+    x = "left.x"
+    y = "hand.y"
+  states 1
+    state go max_visits=0
+      step on s dot stagger=dur:0ns
+      exit on=out(control) to=end(end)
+      exit after=dur:500000000ns to=end(end)
+node baseline path=baseline trial=t table=- reps=1 interleave=0 track_rate=0 if=- unless=- loop=0 requeue=0 record_data=1
+  rules="reps 2"
+  jitters=[] rule_vars=[] tracks=[]
+  var gain = int:1
+  var pen_gain = uniform[real:0.5, int:2) n=1 per=node
+  var phase = "base"
+node adapt path=adapt trial=t table=- reps=1 interleave=0 track_rate=0 if=- unless=- loop=0 requeue=0 record_data=1
+  rules="reps 2"
+  jitters=[] rule_vars=[] tracks=[]
+  var gain = lookup($rep){"0": real:0.6, "1": real:1.5}
+  var pen_gain = choice[real:0.5, int:2]
+  var phase = "adapt"

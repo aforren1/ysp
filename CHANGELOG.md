@@ -5,6 +5,19 @@ version, and what changed for a caller. Newest first. Entries before
 2026-12-21 are in the git history of each header
 (`git log -- include/ysp/<name>.h`).
 
+## 2027-01-01: player 0.30.0
+
+- A cursor's `gain`, and a cursor from a hand in `workspace_cm` (docs/experiment.md). That
+  needs the rig's `view`, also in px (value 3 of `pl_check()`'s `PL_NEED_VIEW`), and
+  `session.json` gets `display_units_per_cm`.
+- A template's ninth and later cursors take their `transform`; they had none.
+- Messages name a control whose value is no number, and a role's own unit in `--sim`.
+
+## 2027-01-01: ysp/experiment.h 0.6.0
+
+- A cursor takes `gain`, above 0 to 1e12, a number, variable or lookup, default 1. Its roles
+  can be in `workspace_cm`, and then all are. Canonical bytes and IDs do not change.
+
 ## 2027-01-01: player 0.29.0
 
 - Results change for trials scored by a movement (a `signal` choice), on time too: the

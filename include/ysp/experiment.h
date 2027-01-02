@@ -1,4 +1,4 @@
-/* ysp/experiment.h - v0.5.3 - public domain single-header loader for experiment definitions
+/* ysp/experiment.h - v0.6.0 - public domain single-header loader for experiment definitions
  *
  *   Reads a ysp experiment definition of format version 1 or 2
  *   (docs/experiment_format.md, the pack's EXPERIMENT entry) into a checked,
@@ -69,7 +69,9 @@
  *   t->requeue_outcomes (3.11). Steps gain `until`, `recenter` and `flag`
  *   (3.12). The value forms of 3.10 and 3.15 are values of kind
  *   YEXP_V_SIGNAL, YEXP_V_TEST, YEXP_V_WHEN, YEXP_V_HIT and YEXP_V_TIME; a
- *   cursor's transform is YEXP_V_TRANSFORM or the string "identity"; vars
+ *   cursor's transform is YEXP_V_TRANSFORM or the string "identity", and its
+ *   gain a number above 0; its roles are all in the display's units or all
+ *   in workspace_cm (3.4: the program scales them by the rig's view); vars
  *   take YEXP_V_UNIFORM and YEXP_V_WALK2D (3.14). The form says what was
  *   written and checked; it lowers nothing (no ysp/sig.h node exists here).
  *
@@ -168,9 +170,10 @@
 #define YSP_EXPERIMENT_H_INCLUDED
 
 #define YEXP_VERSION_MAJOR 0
-#define YEXP_VERSION_MINOR 5
-#define YEXP_VERSION_PATCH 3
-#define YEXP_VERSION_STRING "0.5.3"
+#define YEXP_VERSION_MINOR 6
+#define YEXP_VERSION_PATCH 0
+#define YEXP_VERSION_STRING "0.6.0"
+#define YEXP_MAX_GAIN 1e12   /* a cursor's gain (format 3.7): ysp/sig.h's affine takes no larger matrix */
 
 /* The newest format version this header reads (D12). */
 #define YEXP_FORMAT_VERSION 2
@@ -1228,6 +1231,7 @@ static const yexp_row yexp__rows2[] = {
     { YEXP__S_CONTROL, 0x00ff, YEXP__T_ENUM, YEXP__R_REQ, "control", NULL, "cursor=0,region=1,distance=2,movement=3,peak=4,moving_target=5,trace=6,signal_lost=7" },
     { YEXP__S_CONTROL, 0x0011, YEXP__T_NAME, YEXP__R_NONE, "freeze_at", NULL, NULL },
     { YEXP__S_CONTROL, 0x0078, YEXP__T_NAME, YEXP__R_NONE, "from", NULL, NULL },
+    { YEXP__S_CONTROL, 0x0001, YEXP__T_NUM, 0, "gain", "1", NULL },
     { YEXP__S_CONTROL, 0x0010, YEXP__T_DUR, 0, "lag_s", "0.01", NULL },
     { YEXP__S_CONTROL, 0x0001, YEXP__T_NAMES, YEXP__R_NONE, "mean", NULL, NULL },
     { YEXP__S_CONTROL, 0x0010, YEXP__T_ENUM, 0, "measure", "\"speed\"", "speed=0" },
@@ -3617,6 +3621,17 @@ static void yexp__above0(yexp__ctx* c, const yexp_value* v, const char* elem, co
         yexp__err(c, v->pos, "%s: '%s' is above 0", elem, key);
 }
 
+/* A gain's literals, a lookup's entries too: an entry out of range would
+ * stop the session at the trial that reaches it. */
+static void yexp__gain_ok(yexp__ctx* c, const yexp_value* v, const char* elem) {
+    uint32_t k;
+    if (!v) return;
+    if (v->kind == YEXP_V_NUMBER && !(v->num > 0 && v->num <= YEXP_MAX_GAIN))
+        yexp__err(c, v->pos, v->num > 0 ? "%s: 'gain' is at most 1e12 (3.7)" : "%s: 'gain' is above 0", elem);
+    if (v->kind == YEXP_V_LOOKUP)
+        for (k = 0; k < v->n; k++) yexp__gain_ok(c, v->map[k].value, elem);
+}
+
 /* A ref key's text into r, unresolved. */
 static void yexp__ref_slot(yexp__ctx* c, yexp__slot* s, unsigned mask, const char* key, bool lane_ok, yexp_ref* r, const char* elem) {
     yexp__slot* x = yexp__slot_at_m(c, s, YEXP__S_CONTROL, mask, key);
@@ -3743,6 +3758,7 @@ static void yexp__parse_control(yexp__ctx* c, const yjs_member* m, yexp_control*
         yexp__above0(c, yexp__slotv_m(c, s, YEXP__S_CONTROL, mask, "lag_s"), elem, "lag_s");
         yexp__above0(c, yexp__slotv_m(c, s, YEXP__S_CONTROL, mask, "speed_lag_s"), elem, "speed_lag_s");
         yexp__above0(c, yexp__slotv_m(c, s, YEXP__S_CONTROL, mask, "after_s"), elem, "after_s");
+        yexp__gain_ok(c, yexp__slotv_m(c, s, YEXP__S_CONTROL, mask, "gain"), elem);
         yexp__release(c, YEXP__S_CONTROL);
         yexp__put(c, cset, m->key, cs);
         out->failed_ = c->r->n_errors != before;
@@ -3778,14 +3794,29 @@ static int yexp__display_role_units(const yexp_def* d) {
 
 static const char* const yexp__units_names[] = { "display_px", "display_cm", "display_deg", "workspace_cm", "device" };
 
-/* A cursor's role against the display's units (3.4, 3.16; finding F7). */
+/* A cursor's role against the display's units (3.4, 3.16; finding F7). One
+ * in workspace_cm goes to the display through the rig's view, which the
+ * program has. */
 static void yexp__cursor_units(yexp__ctx* c, const yexp_ref* r, const char* elem, const char* key) {
     const yexp_sigrole* sr;
     if (r->kind != YEXP_REF_ROLE) return;
     sr = &c->d->sigroles[r->index];
-    if (!sr->failed_ && sr->units != yexp__display_role_units(c->d))
-        yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in %s and the display in %s; a cursor gives display positions, so its roles are in %s (3.4)",
+    if (!sr->failed_ && sr->units != yexp__display_role_units(c->d) && sr->units != YEXP_UNITS_WORKSPACE_CM)
+        yexp__err(c, r->pos_, "%s: '%s': the role '%s' is in %s and the display in %s; a cursor gives display positions, so its roles are in %s or workspace_cm (3.4)",
                   elem, key, sr->name, yexp__units_names[sr->units], c->d->units == 2 ? "cm" : c->d->units == 1 ? "deg" : "px", yexp__units_names[yexp__display_role_units(c->d)]);
+}
+
+/* One scale and one 'about' serve the whole cursor, so its roles share
+ * units. */
+static void yexp__cursor_same_units(yexp__ctx* c, const yexp_ref* a, const yexp_ref* b, const char* elem, const char* key) {
+    const yexp_sigrole* ra;
+    const yexp_sigrole* rb;
+    if (a->kind != YEXP_REF_ROLE || b->kind != YEXP_REF_ROLE) return;
+    ra = &c->d->sigroles[a->index];
+    rb = &c->d->sigroles[b->index];
+    if (!ra->failed_ && !rb->failed_ && ra->units != rb->units)
+        yexp__err(c, b->pos_, "%s: '%s': the role '%s' is in %s and '%s' in %s; the roles of one cursor are in one unit (3.4)",
+                  elem, key, rb->name, yexp__units_names[rb->units], ra->name, yexp__units_names[ra->units]);
 }
 
 /* Every name of one scope's controls, now that the names are known (3.9). */
@@ -3808,12 +3839,15 @@ static void yexp__resolve_controls(yexp__ctx* c, const yexp_control* ctls, int n
                 const char* key = q ? "y" : "x";
                 if (!r->name) continue;
                 if (r->lane < 0) { yexp__err(c, r->pos_, "%s: '%s' is one lane of a role: \"ROLE.x\" or \"ROLE.y\" (3.7)", elem, key); continue; }
-                if (yexp__name_use(c, r, YEXP__N_ROLE, elem, key)) yexp__cursor_units(c, r, elem, key);
+                if (!yexp__name_use(c, r, YEXP__N_ROLE, elem, key)) continue;
+                yexp__cursor_units(c, r, elem, key);
+                if (q && c->r->n_errors == before) yexp__cursor_same_units(c, &x->x, r, elem, key);
             }
             for (q = 0; q < x->n_items; q++) {
                 yexp_ref* r = (yexp_ref*)(void*)&x->items[q];
                 if (!r->name || !yexp__name_use(c, r, YEXP__N_ROLE, elem, "mean")) continue;
                 yexp__cursor_units(c, r, elem, "mean");
+                if (q > 0 && c->r->n_errors == before) yexp__cursor_same_units(c, &x->items[0], r, elem, "mean");
                 if (q > 0 && x->items[0].kind == YEXP_REF_ROLE && c->d->sigroles[r->index].type != c->d->sigroles[x->items[0].index].type)
                     yexp__err(c, r->pos_, "%s: 'mean': '%s' and '%s' are roles of two types; a mean takes roles of one type (3.7)", elem, x->items[0].name, r->name);
                 else if (r->lanes != 2)
@@ -6269,10 +6303,10 @@ static bool yexp__resolve(yexp__ctx* c, const yexp__scope* s, const char* name, 
 }
 
 /* What a use expects of a variable's value, where its type is known. */
-enum { YEXP__W_ANY, YEXP__W_NUM, YEXP__W_NONNEG, YEXP__W_BOOL, YEXP__W_TEXT, YEXP__W_VEC3, YEXP__W_NUMS, YEXP__W_POS, YEXP__W_POINT };
+enum { YEXP__W_ANY, YEXP__W_NUM, YEXP__W_NONNEG, YEXP__W_BOOL, YEXP__W_TEXT, YEXP__W_VEC3, YEXP__W_NUMS, YEXP__W_POS, YEXP__W_POINT, YEXP__W_GAIN };
 static const char* const yexp__want_names[] = { "any value", "a number", "a number of at least 0", "a boolean (true or false)", "text", "[r, g, b]",
-                                                "an array of numbers", "a number above 0", "a point [x, y]" };
-#define YEXP__W_IS_NUM(w) ((w) == YEXP__W_NUM || (w) == YEXP__W_NONNEG || (w) == YEXP__W_POS)
+                                                "an array of numbers", "a number above 0", "a point [x, y]", "a number above 0, at most 1e12" };
+#define YEXP__W_IS_NUM(w) ((w) == YEXP__W_NUM || (w) == YEXP__W_NONNEG || (w) == YEXP__W_POS || (w) == YEXP__W_GAIN)
 
 static void yexp__check_value(yexp__ctx* c, const yexp__scope* s, const yexp_value* v, int need, int want, const char* elem, const char* key);
 
@@ -6313,7 +6347,8 @@ static void yexp__type_value(yexp__ctx* c, const yexp__scope* s, const yexp_valu
         break;
     case YEXP_V_NUMBER:
         if (want == YEXP__W_NONNEG && v->num < 0) yexp__type_err(c, pos, elem, key, name, "a negative number", want);
-        else if (want == YEXP__W_POS && !(v->num > 0)) yexp__type_err(c, pos, elem, key, name, "a number not above 0", want);
+        else if ((want == YEXP__W_POS || want == YEXP__W_GAIN) && !(v->num > 0)) yexp__type_err(c, pos, elem, key, name, "a number not above 0", want);
+        else if (want == YEXP__W_GAIN && !(v->num <= YEXP_MAX_GAIN)) yexp__type_err(c, pos, elem, key, name, "a number above 1e12", want);
         else if (!YEXP__W_IS_NUM(want)) yexp__type_err(c, pos, elem, key, name, "a number", want);
         break;
     case YEXP_V_STRING:
@@ -6360,7 +6395,8 @@ static void yexp__type_value(yexp__ctx* c, const yexp__scope* s, const yexp_valu
         /* one value: a number; n values: an array of them (3.14) */
         if (v->i > 1) { if (want != YEXP__W_NUMS) yexp__type_err(c, pos, elem, key, name, "an array of numbers", want); }
         else if (want == YEXP__W_NONNEG && v->items[0].num < 0) yexp__type_err(c, pos, elem, key, name, "a number that can be negative", want);
-        else if (want == YEXP__W_POS && !(v->items[0].num > 0)) yexp__type_err(c, pos, elem, key, name, "a number that can be 0 or less", want);
+        else if ((want == YEXP__W_POS || want == YEXP__W_GAIN) && !(v->items[0].num > 0)) yexp__type_err(c, pos, elem, key, name, "a number that can be 0 or less", want);
+        else if (want == YEXP__W_GAIN && !(v->items[1].num <= YEXP_MAX_GAIN)) yexp__type_err(c, pos, elem, key, name, "a number that can be above 1e12", want);
         else if (!YEXP__W_IS_NUM(want)) yexp__type_err(c, pos, elem, key, name, "a number", want);
         break;
     default: break;
@@ -6426,6 +6462,12 @@ static void yexp__type_var(yexp__ctx* c, const yexp__scope* s, const char* name,
         for (i = 0; i < r.rv->n_values; i++) {
             all_num = all_num && yexp__text_is_number(r.rv->values[i]);
             all_bool = all_bool && yexp__text_is_bool(r.rv->values[i]);
+        }
+        if (want == YEXP__W_GAIN) {
+            /* a rule's draw is text to the program, also one that reads as a
+             * number: it would stop the session at the trial */
+            yexp__err(c, pos, "%s: '%s': '$%s' is drawn by a rule, which gives text; for a number use \"vars\": {\"%s\": {\"choice\": [0.5, 2]}} (2.4)", elem, key, name, name);
+            break;
         }
         if (!r.rv->n_values) break;
         if (YEXP__W_IS_NUM(want) && !all_num) yexp__type_err(c, pos, elem, key, name, "text", want);
@@ -7003,6 +7045,22 @@ static void yexp__check_outcome(yexp__ctx* c, const yexp__scope* s, const yexp_v
     }
 }
 
+/* A gain's levels known at load (a table's column): one out of range would
+ * stop the session at its trial. */
+static void yexp__check_gain_levels(yexp__ctx* c, const yexp__scope* s, const yexp_value* v, const char* elem) {
+    int i;
+    c->n_lv = 0;
+    c->lv_over = false;
+    if (yexp__levels(c, s, v, 0) < 0) return;
+    yexp__lv_unique(c);
+    for (i = 0; i < c->n_lv; i++) {
+        double x;
+        if (yjs_parse_double(c->lv[i], strlen(c->lv[i]), &x) != YJS_OK || (x > 0 && x <= YEXP_MAX_GAIN)) continue;
+        yexp__err(c, v->pos, "%s: 'gain': it takes the value %s in node '%s'; a gain is above 0, at most 1e12 (3.7)", elem, c->lv[i], s->leaf ? s->leaf->path : "");
+        return;
+    }
+}
+
 /* A control's variables in one leaf (3.7: set at the trial's start). */
 static void yexp__check_control_vars(yexp__ctx* c, yexp__scope* s, const yexp_control* x, const char* elem) {
     int k, q;
@@ -7016,9 +7074,14 @@ static void yexp__check_control_vars(yexp__ctx* c, yexp__scope* s, const yexp_co
             want = ty == YEXP__T_DUR ? YEXP__W_NONNEG : ty == YEXP__T_NUM ? YEXP__W_NUM : (ty == YEXP__T_POINT || ty == YEXP__T_CENTER) ? YEXP__W_POINT : YEXP__W_ANY;
             /* the literal's rule, also through a variable (3.16: above 0) */
             if (yexp__key_above0(x->props[k].key)) want = YEXP__W_POS;
+            if (yexp__streq(x->props[k].key, "gain")) want = YEXP__W_GAIN;
         }
         if (v->kind == YEXP_V_SIGNAL && !v->by) continue;
-        yexp__check_value(c, s, v, YEXP__PH_TRIAL, want, elem, x->props[k].key);
+        {
+            int before = c->r->n_errors;
+            yexp__check_value(c, s, v, YEXP__PH_TRIAL, want, elem, x->props[k].key);
+            if (c->r->n_errors == before && v->kind != YEXP_V_NUMBER && yexp__streq(x->props[k].key, "gain")) yexp__check_gain_levels(c, s, v, elem);
+        }
     }
     for (q = 0; q < 2 && x->kind == YEXP_MOVING_TARGET; q++) {
         const yexp_sines* sn = q ? &x->sy : &x->sx;

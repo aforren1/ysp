@@ -5,6 +5,7 @@ through ysp_player --sim. Usage: player_test.py --bin BUILD_DIR [--out DIR]
 Every case builds a pack with ypak and asserts on trials.csv and events.csv.
 """
 import argparse
+import bisect
 import csv
 import itertools
 import json
@@ -127,7 +128,7 @@ class Run:
             self.err = out
             return
         cmd = [ctx.player, self.pack, "--out", self.data, "--sim", "--seed", "99", "--field", "participant=3"] + (args or [])
-        if ctx.hz is not None:
+        if ctx.hz is not None and "--sim-hz" not in cmd:   # a case's own rate wins
             cmd += ["--sim-hz", ctx.hz]
         self.rc, self.err = self._run("player", cmd)
         if definition.get("version") == 2:
@@ -1329,6 +1330,12 @@ def rate(ctx):
     return float(ctx.hz) if getattr(ctx, "hz", None) is not None else 60.0
 
 
+def at_500(ctx):
+    """The option that runs a 60 Hz suite's case at 500 Hz (what it checks
+    shows only there); none at another rate."""
+    return ["--sim-hz", "500"] if rate(ctx) == 60 else []
+
+
 def fr(ctx, sec):
     """The frame whose onset is sec seconds after the first's, at this rate
     (sec a whole number of frames at 60 Hz and at the rates tested)."""
@@ -1795,6 +1802,251 @@ def t_v2_hand(ctx):
     reach = [e for e in r.events if e["kind"] == "state" and e["text"] == "reach" and e["trial_index"] == "0"]
     check(reach and p0 and max(p0) >= float(reach[0]["end_s"]) - 0.0011,
           "v2 hand: the trace runs to out's hit: last %s, out %s" % (max(p0) if p0 else None, reach[0]["end_s"] if reach else None))
+
+
+def gain_hand(sums, per, t):
+    """The hand at t (s): the counts reported by then, times the scale.
+    sums: (the reports' times, the running sums of x and of y)."""
+    j = bisect.bisect_right(sums[0], t + 1e-9) - 1
+    return (sums[1][j] * per, sums[2][j] * per) if j >= 0 else (0.0, 0.0)
+
+
+def gain_cursor(h, gain, k, about, turn):
+    """experiment_format.md 3.4, in this test's own arithmetic: about +
+    T(gain k (h - about / k)). turn: ("rot", degrees counterclockwise on the
+    screen) or ("mir", the line's degrees), y down."""
+    a = math.radians(turn[1] if turn[0] == "rot" else 2 * turn[1])
+    m = (math.cos(a), math.sin(a), -math.sin(a), math.cos(a)) if turn[0] == "rot" else (math.cos(a), -math.sin(a), -math.sin(a), -math.cos(a))
+    x, y = h[0] - about[0] / k, h[1] - about[1] / k
+    return about[0] + gain * k * (m[0] * x + m[1] * y), about[1] + gain * k * (m[2] * x + m[3] * y)
+
+
+def t_v2_gain(ctx):
+    """A cursor's gain and a cursor from a hand in cm (3.4, D42): every place
+    of the cursor in a sample and a frame trace, the hit of a region around
+    it, and a movement of it or of the hand, against the samples. Two blocks
+    of two trials; each trial has its own gain. On time and 4 ms late."""
+    ppd = 3.2 * 570 * math.tan(math.pi / 180)   # v2_rig's view: 1024 px over 320 mm, 570 mm away
+    cases = [
+        # units, the hand's units, k, about, transform, its turn per trial, gains, how the gain is given, source, the movement's of
+        ("px", "workspace_cm", 32.0, None, None, ("rot", 0), (1, 1, 0.5, 0.5), "block", "role", "cur"),
+        ("px", "workspace_cm", 32.0, [40, -25], {"rotation_deg": 30}, ("rot", 30), (0.5, 1.7, 1, 2), "trial", "role", "hand"),
+        ("deg", "workspace_cm", 32.0 / ppd, [1.5, 0.7], {"mirror_deg": 45}, ("mir", 45), (0.8, 1.25, 3, 1), "map", "xy", "cur"),
+        ("cm", "workspace_cm", 1.0, [-2, 1], {"rotation_deg": -90}, ("rot", -90), (1, 1, 2, 2), "block", "mean", "hand"),
+        ("px", "display_px", 1.0, [-60, 15], {"mirror_deg": 20}, ("mir", 20), (0.25, 4, 1, 0.5), "trial", "mean", "cur"),
+        ("deg", "display_deg", 1.0, [2, 2], {"rotation_deg": 180}, ("rot", 180), (1.5, 1.5, 1.5, 1.5), "literal", "xy", "hand"),
+        ("cm", "display_cm", 1.0, None, None, ("rot", 0), (0.7, 1.3, 1, 2), "map", "role", "cur"),
+        ("px", "workspace_cm", 32.0, [10, 5], {"mirror_deg": 90}, ("mir", 90), (0.5, 2, 1, 0.8), "map", "mean", "cur"),
+    ]
+    for ci, (units, ru, k, about, tr, turn, gains, how, src, mof) in enumerate(cases):
+        scale = {"px": 100.0, "deg": 3.0, "cm": 3.0}[units]   # a length in display units
+        per = scale / k / 1000                                 # the hand: role units a count
+        cur = dict({"control": "cursor", "stimulus": "t"}, **({"role": "hand"} if src == "role" else {"mean": ["hand", "left"]} if src == "mean" else {"x": "hand.x", "y": "left.y"}))
+        if tr:
+            cur["transform"] = tr
+        if about:
+            cur["about"] = about
+        cur["gain"] = {"literal": gains[0], "block": "$g", "trial": "$gt", "map": {"by": "$lv", "map": {"L%d" % i: g for i, g in enumerate(gains)}}}[how]
+        onset = (0.2 * scale + 1e-4) if mof == "cur" else (0.2 * scale / k + 1e-4)
+        rad = 0.9 * scale + 1e-4
+        t = {"controls": {"cur": cur, "mv": {"control": "movement", "of": mof, "onset": onset},
+                          "out": {"control": "region", "of": "cur", "radius": rad, "outside": True, "center": about or [0, 0]},
+                          "smp": {"control": "trace", "of": ["cur", "hand"]}, "fr": {"control": "trace", "of": ["cur"], "rate": "frame"}},
+             "states": [{"name": "go", "steps": [{"on": ["s", "t"]}], "exits": [{"after_s": 0.25, "to": "end"}]}],
+             "response": {"choices": [{"signal": "mv"}], "from": "s"},
+             "columns": {"hx": {"hit": "out.x"}, "hy": {"hit": "out.y"}, "h_s": {"time": "out", "from": "s"}}}
+        top = {"controls": {"cur": t["controls"].pop("cur")}} if ci == 7 else {}   # a shared control (D25)
+        tab = ["gt,lv\n%s,L%d\n%s,L%d\n" % (gains[b], b, gains[b + 1], b + 1) for b in (0, 2)]
+        d = v2base({"t": t}, [{"name": "b%d" % b, "timeline_variables": "t%d.pstb" % b, "rules": ["order sequential"], "trial": "t", "vars": {"g": gains[2 * b]}} for b in (0, 1)],
+                   roles={r: {"type": "position2d_relative", "units": ru} for r in ("hand", "left")}, extra=dict({"display": {"units": units}}, **top))
+        # each hand goes out and back over the trials, at odd times so that
+        # no report is at a frame's onset; still for the first 5 ms, as a
+        # role has no place for a movement's origin before its first report
+        rows = {"hand": [], "left": []}
+        for m in range(1100):
+            for r, off, f in (("hand", 0.0003, 1.0), ("left", 0.0006, 1.7)):
+                rows[r].append((m / 1000.0 + off, r, int(round(12 * math.cos(2 * math.pi * f * m / 1000 + 0.3))) if m > 5 else 0,
+                                int(round(9 * math.sin(2 * math.pi * f * m / 800))) if m > 5 else 0))
+        sp = os.path.join(ctx.out, "v2_gain%d.csv" % ci)
+        write_samples(sp, sorted(rows["hand"] + rows["left"]))
+        sums = {r: ([q[0] for q in v], list(itertools.accumulate(q[2] for q in v)), list(itertools.accumulate(q[3] for q in v))) for r, v in rows.items()}
+
+        def at(i, tm):
+            a, b = gain_hand(sums["hand"], per, tm), gain_hand(sums["left"], per, tm)
+            h = a if src == "role" else ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) if src == "mean" else (a[0], b[1])
+            return gain_cursor(h, gains[i], k, about or (0, 0), turn)
+
+        for late in (0, 0.004):
+            nm = "v2_gain%d_%s" % (ci, "late" if late else "on")
+            r = Run(ctx, nm, d, tables={"t0": tab[0], "t1": tab[1]},
+                    args=["--rig", v2_rig(ctx, None), "--samples", sp] + sum((["--sim-gain", "%s=%.17g" % (x, per)] + (["--test-sample-late", "%s=%g" % (x, late)] if late else [])
+                                                                                for x in ("hand", "left")), []))
+            if not check(r.rc == 0 and len(r.trials) == 4, "%s: exit %d %s" % (nm, r.rc, r.err[-300:])):
+                continue
+            with open(os.path.join(r.data, "session.json")) as f:
+                got = json.load(f).get("display_units_per_cm")
+            check((got is None) if ru != "workspace_cm" else (got is not None and abs(got - k) < 1e-12 * k), "%s: session.json's scale %s, want %s" % (nm, got, k))
+            t00 = float(next(r.rows("frames.csv"))["onset_s"])
+            st = [e for e in r.events if e["kind"] == "state"]
+            start = [float(e["t_s"]) - t00 for e in st]
+            tol = 1e-9 * scale
+            bad, n = [], [0, 0]
+            for which, name in enumerate(("smp", "fr")):
+                for x in r.rows(os.path.join("streams", name + ".csv")):
+                    w = at(int(x["trial_index"]), float(x["t_s"]) - t00)
+                    n[which] += 1
+                    if abs(float(x["cur_x"]) - w[0]) > tol or abs(float(x["cur_y"]) - w[1]) > tol:
+                        bad.append((name, x, w))
+            check(not bad and n[0] > 800 and n[1] >= 4 * int(0.25 * rate(ctx)), "%s: the cursor's places: %d of %s rows differ: %s" % (nm, len(bad), n, bad[:1]))
+            for i, x in enumerate(r.trials):
+                tt = [q[0] for q in sorted(rows["hand"] + rows["left"]) if start[i] < q[0] < start[i] + 0.25]
+                c0 = about or (0, 0)
+                hit = next((q for q in tt if math.hypot(at(i, q)[0] - c0[0], at(i, q)[1] - c0[1]) >= rad), None)
+                if hit is not None and math.hypot(at(i, start[i])[0] - c0[0], at(i, start[i])[1] - c0[1]) >= rad and i:
+                    hit = start[i]
+                w = at(i, hit) if hit is not None else None
+                check((x["h_s"] == "") == (hit is None) and (hit is None or (abs(float(x["h_s"]) - (hit - start[i])) < 3e-9 and abs(float(x["hx"]) - w[0]) <= tol and abs(float(x["hy"]) - w[1]) <= tol)),
+                      "%s: trial %d, the region's hit: %s %s %s, want %s %s" % (nm, i, x["h_s"], x["hx"], x["hy"], None if hit is None else hit - start[i], w))
+                place = (lambda q: at(i, q)) if mof == "cur" else (lambda q: gain_hand(sums["hand"], per, q))
+                o = place(start[i])
+                go = next((q for q in tt if math.hypot(place(q)[0] - o[0], place(q)[1] - o[1]) >= onset), None)
+                check((x["rt_s"] == "") == (go is None) and (go is None or abs(float(x["rt_s"]) - (go - start[i])) < 3e-9),
+                      "%s: trial %d, the movement of %s: %s, want %s" % (nm, i, mof, x["rt_s"], None if go is None else go - start[i]))
+
+
+def t_v2_gain_one(ctx):
+    """A gain of 1 on a role in display units is no gain: the same bytes.
+    A template's ninth cursor and later ones take their map too."""
+    roles = {"hand": {"type": "position2d_relative", "units": "display_px"}}
+    sp = os.path.join(ctx.out, "v2_gain_one.csv")
+    write_samples(sp, [(0.0003 + 0.001 * m, "hand", (m * 7) % 5 - 2, (m * 3) % 4 - 1) for m in range(600)])
+    out = []
+    for g in (None, 1, "$one"):
+        cur = {"control": "cursor", "role": "hand", "transform": {"mirror_deg": 90}, "about": [3, 0]}
+        if g is not None:
+            cur["gain"] = g
+        t = {"controls": {"cur": cur, "p": {"control": "trace", "of": ["cur"]}}, "states": [{"name": "go", "steps": [{"on": "s"}], "exits": [{"after_s": 0.2, "to": "end"}]}],
+             "columns": {"x": {"signal": "cur.x"}, "y": {"signal": "cur.y"}}}
+        r = Run(ctx, "v2_gain_one", v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps 2"], "vars": {"one": 1}}], roles=roles), args=["--sim-gain", "hand=1", "--samples", sp])
+        try:
+            with open(os.path.join(r.data, "streams", "p.csv"), "rb") as f:
+                out.append((r.rc, f.read(), [(x["x"], x["y"]) for x in r.trials]))
+        except OSError as e:
+            out.append((r.rc, str(e), r.err[-200:]))
+    check(out[0][0] == 0 and len(out[0][1]) > 1000 and out[0] == out[1] == out[2], "a gain of 1 gives the bytes of no gain: %s" % [(x[0], x[2]) for x in out])
+    ctl = {"c%02d" % i: {"control": "cursor", "role": "hand", "gain": i + 1} for i in range(12)}
+    t = {"controls": ctl, "states": [{"name": "go", "steps": [{"on": "s"}], "exits": [{"after_s": 0.2, "to": "end"}]}], "columns": {"x%02d" % i: {"signal": "c%02d.x" % i} for i in range(12)}}
+    write_samples(sp, [(0.0503, "hand", 10, 0)])
+    r = Run(ctx, "v2_gain_twelve", v2base({"t": t}, [{"name": "l", "trial": "t"}], roles=roles), args=["--sim-gain", "hand=1", "--samples", sp])
+    check(r.rc == 0 and r.trials and [float(r.trials[0]["x%02d" % i]) for i in range(12)] == [10 * (i + 1) for i in range(12)],
+          "12 cursors, each with its gain: exit %d %s %s" % (r.rc, r.err[-200:], r.trials[:1]))
+
+
+def t_v2_gain_rig(ctx):
+    """A hand in cm from the rig profile's signal (cm a count, its y
+    mirrored), as a real run has it: the cursor's places are the counts times
+    the scale, 32 px a cm and the gain. With no signal and no --sim-gain the
+    message asks for cm a count."""
+    t = {"controls": {"cur": {"control": "cursor", "role": "hand", "gain": 0.5, "stimulus": "s"}},
+         "states": [{"name": "go", "steps": [{"on": "s"}], "exits": [{"after_s": 0.2, "to": "end"}]}], "columns": {"x": {"signal": "cur.x"}, "y": {"signal": "cur.y"}}}
+    d = v2base({"t": t}, [{"name": "l", "trial": "t"}], roles={"hand": {"type": "position2d", "units": "workspace_cm", "allow_relative": True}})
+    sp = os.path.join(ctx.out, "v2_gain_rig.csv")
+    write_samples(sp, [(0.0503, "hand", 1000, 400)])
+    r = Run(ctx, "v2_gain_rig", d, args=["--rig", v2_sig_rig(ctx, "gaincm", {"hand": {"adapter": "raw_mouse", "units": "workspace_cm", "per_count": [0.0025, -0.0025]}}), "--samples", sp])
+    x = r.trials[0] if r.trials else {}
+    check(r.rc == 0 and x and abs(float(x["x"]) - 40) < 1e-9 and abs(float(x["y"]) + 16) < 1e-9, "a hand in cm from the profile: exit %d %s %s %s" % (r.rc, x.get("x"), x.get("y"), r.err[-300:]))
+    r = Run(ctx, "v2_gain_rig_none", d, args=["--rig", v2_rig(ctx, None), "--samples", sp])
+    check(r.rc == 2 and "--sim-gain hand=UNITS (its --sim adapter's cm per count)" in r.err, "no scale for the hand: exit %d %s" % (r.rc, r.err[-300:]))
+
+
+def t_v2_gain_refused(ctx):
+    """What stops a start or a trial: no view for a hand in cm on a px
+    display, a gain known only at run time that is not above 0, a gain out
+    of the map's range."""
+    def one(name, units, ru, gain, args=(), vars=None, extra=None, transform=None):
+        cur = {"control": "cursor", "role": "hand", "gain": gain, "about": [10, 0]}
+        if transform:
+            cur["transform"] = transform
+        t = {"controls": {"cur": cur}, "states": [{"name": "go", "steps": [{"on": "s"}], "exits": [{"after_s": 0.1, "to": "end"}]}], "columns": {"x": {"signal": "cur.x"}}}
+        node = {"name": "l", "trial": "t", "rules": ["reps 3"]}
+        if vars:
+            node["vars"] = vars
+        return Run(ctx, "v2_gain_" + name, v2base({"t": t}, [node], roles={"hand": {"type": "position2d_relative", "units": ru}}, extra=dict({"display": {"units": units}}, **(extra or {}))),
+                   args=["--sim-gain", "hand=1"] + list(args))
+    noview = v2_sig_rig(ctx, "gain_noview", {}, view=False)
+    for name, args in (("norig", []), ("noview", ["--rig", noview])):
+        r = one(name, "px", "workspace_cm", 1, args)
+        check(r.rc != 0 and not r.trials and "control 'cur': the signal role 'hand' is in workspace_cm and display.units is px: the rig profile needs a view" in r.err,
+              "a hand in cm with no view (%s): exit %d %s" % (name, r.rc, r.err[-300:]))
+    r = one("px_norig", "px", "display_px", 2)
+    check(r.rc == 0 and len(r.trials) == 3, "a gain on a px hand needs no view: exit %d %s" % (r.rc, r.err[-300:]))
+    f = {"session": {"fields": {"participant": {"type": "integer", "required": True}, "g": {"type": "integer", "required": True}}}}
+    for g, n in ((0, 0), (-2, 0), (2 * 10 ** 12, 0), (2, 3)):
+        r = one("field%d" % g, "px", "display_px", "$g", ["--field", "g=%d" % g], extra=f)
+        check(len(r.trials) == n and (r.rc == 0 if n else r.rc != 0 and "control 'cur': 'gain' is %d in this trial; a gain is above 0, at most 1e12" % g in r.err.replace("2e+12", "2000000000000")),
+              "a session field's gain %d: exit %d, %d rows %s" % (g, r.rc, len(r.trials), r.err[-300:]))
+    # the trials before the one it stops are kept
+    r = one("rep", "px", "display_px", {"by": "$rep", "map": {"0": 1, "1": 1, "2": "$trial_index"}})
+    check(r.rc == 0 and [float(x["x"]) for x in r.trials] == [0.0, 0.0, -10.0], "a built-in's gain: exit %d %s %s" % (r.rc, [x["x"] for x in r.trials], r.err[-200:]))
+    r = one("rep0", "px", "display_px", {"by": "$rep", "map": {"0": 1, "1": "$first_zero", "2": 1}}, ["--field", "first_zero=0"],
+            extra={"session": {"fields": {"participant": {"type": "integer", "required": True}, "first_zero": {"type": "integer", "required": True}}}})
+    check(r.rc != 0 and [x["trial_index"] for x in r.trials] == ["0"] and "'gain' is 0 in this trial" in r.err, "a gain of 0 at the second trial: exit %d %s %s" % (r.rc, len(r.trials), r.err[-200:]))
+    r = one("big", "px", "workspace_cm", 1e12, ["--rig", v2_rig(ctx, None)])
+    check(r.rc != 0 and not r.trials and "control 'cur': 'gain' 1e+12 times 32 display units per role unit is out of range" in r.err, "a gain past the map's range: exit %d %s" % (r.rc, r.err[-300:]))
+    # 3 m away 1 cm is 0.19 deg: the smallest double times it is 0, which
+    # the map would read as no matrix, a gain of 1
+    far = v2_sig_rig(ctx, "gain_far", {})
+    with open(far) as q:
+        prof = json.load(q)
+    prof["view"]["distance_mm"] = 3000
+    with open(far, "w", newline="\n") as q:
+        json.dump(prof, q)
+    r = one("small", "deg", "workspace_cm", 5e-324, ["--rig", far])
+    check(r.rc != 0 and not r.trials and "display units per role unit is out of range" in r.err, "a product that rounds to 0: exit %d %s" % (r.rc, r.err[-300:]))
+
+
+def t_v2_value_named(ctx):
+    """A number that is text at run time: a variable that a rule draws loads
+    (a lookup may never reach it) and stops the session at the trial, with
+    the control and the key in the message."""
+    roles = {"hand": {"type": "position2d", "units": "display_px"}}
+    for key, want, ctl in (("radius", "control 'c': 'radius'", {"control": "region", "of": "hand", "radius": "$g"}),
+                           ("speed_below", "control 'c': 'speed_below'", {"control": "region", "of": "hand", "radius": 5, "speed_below": "$g"}),
+                           ("center", "control 'c': 'center'", {"control": "region", "of": "hand", "radius": 5, "center": [1, "$g"]}),
+                           ("scale", "control 'c': 'scale'", {"control": "distance", "of": "hand", "scale": {"by": "$q", "map": {"a": 1, "b": "$g"}}}),
+                           ("about", "control 'c': 'about'", {"control": "cursor", "role": "hand", "about": ["$g", 0]}),
+                           ("transform", "control 'c': 'transform'", {"control": "cursor", "role": "hand", "transform": {"rotation_deg": "$g"}})):
+        t = {"controls": {"a": {"control": "region", "of": "hand", "radius": 5}, "c": ctl}, "states": [{"name": "go", "steps": [{"on": "s"}], "exits": [{"after_s": 0.1, "to": "end"}]}]}
+        for q in ("a", "b"):
+            r = Run(ctx, "v2_value_named", v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["var g choice 0.5 2"], "vars": {"q": q}}], roles=roles))
+            if key == "scale" and q == "a":
+                check(r.rc == 0 and len(r.trials) == 1, "a rule's draw that no trial reads: exit %d %s" % (r.rc, r.err[-300:]))
+            else:
+                check(r.rc != 0 and "template 't': %s: the text '" % want in r.err and "where a number goes" in r.err, "a rule's draw in %s: exit %d %s" % (key, r.rc, r.err[-300:]))
+
+
+def t_v2_gain_doc(ctx):
+    """docs/experiment.md's example: it runs, and the adapted block's trials
+    need a longer movement of the hand."""
+    with open(os.path.join(HERE, "..", "..", "docs", "experiment.md"), encoding="utf-8") as f:
+        text = f.read()
+    d = json.loads(text.split("How-to: change the gain between the hand and the cursor")[1].split("```json")[1].split("```")[0])
+    check([n["rules"] for n in d["timeline"]] == [["reps 20"], ["reps 60"]], "the example's blocks")
+    for n in d["timeline"]:
+        n["rules"] = ["reps 2"]
+    sp = os.path.join(ctx.out, "v2_gain_doc.csv")
+    rows, x = [], 0
+    for m in range(9000):   # still 0.5 s, out at 50 cm/s for 0.3 s (15 cm), back in 0.3 s, still
+        ph = m % 1500
+        v = 5 if 500 <= ph < 800 else -5 if 800 <= ph < 1100 else 0
+        rows.append((0.0003 + 0.001 * m, "hand", v, 0))
+    write_samples(sp, rows)
+    r = Run(ctx, "v2_gain_doc", d, args=["--rig", v2_rig(ctx, None), "--sim-gain", "hand=0.01", "--samples", sp, "--max-seconds", "30"])
+    got = [(x["gain"], x["hand_x_cm"], x["cursor_x_px"]) for x in r.trials]
+    want = [(g, math.ceil(250 / 32 / g / 0.05) * 0.05) for g in (1, 1, 0.6, 0.6)]
+    # the columns are read at the end frame, up to a frame after the crossing
+    ok = r.rc == 0 and len(got) == 4 and all(float(a) == g and h - 1e-9 <= float(b) <= h + 50 / rate(ctx) + 0.051 and abs(float(c) - 32 * g * float(b)) < 1e-9 for (a, b, c), (g, h) in zip(got, want))
+    check(ok and all(x["response"] == "moved" for x in r.trials), "the how-to's example: exit %d %s, want %s %s" % (r.rc, got, want, r.err[-300:]))
 
 
 def t_v2_rule5(ctx):
@@ -3158,7 +3410,7 @@ def t_v2_state_sounds(ctx):
     # the landing's residual all the same
     for off_ms in (0.2, 0.9, 1.5):
         r, rows, _ = one("from_early_%g" % off_ms, {"states": [{"name": "a", "steps": [{"on": "s"}, {"wait_s": 0.2 + off_ms / 1000}, {"on": "beep"}, {"wait_s": 2}]}],
-                                                    "response": dict(resp, **{"from": "beep"})}, args=["--rt", "0.3"] + ([] if ctx.hz else ["--sim-hz", "500"]), extra=key)
+                                                    "response": dict(resp, **{"from": "beep"})}, args=["--rt", "0.3"] + at_500(ctx), extra=key)
         check([x["landing_residual_s"] for x in r.trials] == ["0.000000000"] and near(float(r.trials[0]["rt_s"]), 0.3), "sounds from_early %g ms: %s" % (off_ms, [(x["landing_residual_s"], x["rt_s"]) for x in r.trials]))
     # `from` queued ahead by a state that ended, then shown by the next
     r, rows, _ = one("from_replaced", {"states": [a(0.2, steps=ahead), {"name": "b", "steps": [{"on": "beep"}, {"wait_s": 2}]}], "response": dict(resp, **{"from": "beep"})}, args=["--rt", "0.3"], extra=key)
@@ -3195,14 +3447,14 @@ def t_v2_state_sounds(ctx):
     # (at 500 Hz: at 60 Hz a cancel always comes before the sound's time)
     for d_ms in (0, 1, 3, 6, 15):
         r, rows, _ = one("just_after_%d" % d_ms, {"states": [a(0.2, steps=[{"wait_s": 0.2 + d_ms / 1000}, {"on": "beep"}]), {"name": "b", "exits": end}]},
-                         args=[] if ctx.hz else ["--sim-hz", "500"])
+                         args=at_500(ctx))
         check(rows == [], "sounds just_after %d ms: %s" % (d_ms, rows))
     # a stagger's sound after its state's steps have ended plays on time, also
     # when the state that runs then ends by a timed exit just before it
     late_on = [{"on": ["s", "beep"], "stagger_s": 0.23}, {"wait_s": 0.1}]
     for nm, more in (("stagger", [{"name": "b", "exits": end}]), ("stagger_exit", [{"name": "b", "exits": [{"after_s": 0.1298, "to": "c"}]}, {"name": "c", "exits": end}])):
         # at 500 Hz too, where one seen only after that exit starts late
-        r, rows, _ = one(nm, {"states": [{"name": "a", "steps": late_on}] + more}, args=[] if ctx.hz or nm == "stagger" else ["--sim-hz", "500"])
+        r, rows, _ = one(nm, {"states": [{"name": "a", "steps": late_on}] + more}, args=[] if nm == "stagger" else at_500(ctx))
         check(len(rows) == 1 and near(rows[0][1], 0.23) and abs(rows[0][2]) < 1e-4 and not rows[0][3] & 2, "sounds %s: on time: %s" % (nm, rows))
     r, rows, _ = one("stagger_own", {"states": [{"name": "a", "steps": late_on, "exits": [{"after_s": 0.2, "to": "b"}]}, {"name": "b", "exits": end}]})
     check(rows == [], "sounds stagger_own: its state's exit takes it: %s" % rows)
@@ -3210,8 +3462,8 @@ def t_v2_state_sounds(ctx):
     # later, so the step at 0.22 s lands, and its sound was queued for it
     r, rows, _ = one("late_exit", {"controls": hits, "states": [{"name": "a", "steps": [{"on": "s"}, {"wait_s": 0.22}, {"on": "beep"}],
                                                                 "exits": [{"on": "far", "to": "end"}, {"after_s": 0.2, "to": "b"}]}, {"name": "b", "exits": end}]},
-                     args=["--sim-gain", "hand=1", "--samples", still, "--test-sample-late", "hand=0.03"] + ([] if ctx.hz else ["--sim-hz", "500"]), roles=hand)
-    check(rate(ctx) == 60 and ctx.hz or len(rows) == 1 and near(rows[0][1], 0.22) and abs(rows[0][2]) < 1e-4 and not rows[0][3] & 2, "sounds late_exit: on time: %s" % rows)
+                     args=["--sim-gain", "hand=1", "--samples", still, "--test-sample-late", "hand=0.03"] + at_500(ctx), roles=hand)
+    check(len(rows) == 1 and near(rows[0][1], 0.22) and abs(rows[0][2]) < 1e-4 and not rows[0][3] & 2, "sounds late_exit: on time: %s" % rows)
     # two onsets at one time are one sound
     for nm, tm, ver in (("same_v1", {"events": [{"on": "beep"}, {"on": "beep"}, {"wait_s": 0.3}]}, 1),
                         ("same_v2", {"states": [a(0.2), {"name": "b", "steps": [{"on": "beep"}], "exits": [{"to": "c"}]}, {"name": "c", "steps": [{"on": "beep"}], "exits": end}]}, 2)):
@@ -4512,7 +4764,7 @@ def t_v2_hits_one_report(ctx):
     # the lead rule shows c before its entry time, and a movement comes
     # between the two: the response and the hit of a region that the hand is
     # in are both at the entry time, and the list decides
-    entry, m = (0.1031, 0.1018) if ctx.hz is None else (0.1128, 0.1123)
+    entry, m = (0.1031, 0.1018) if rate(ctx) == 60 else (0.1128, 0.1123)
     for ex, to in (([{"on": "near", "to": "z"}, {"on": "response", "to": "y"}], "z"), ([{"on": "response", "to": "y"}, {"on": "near", "to": "z"}], "y")):
         v2_move_run(ctx, "one report, an early entry", {"near": reg(30), "go": go}, [{"name": "a", "steps": on, "exits": [{"after_s": entry, "to": "c"}]}, {"name": "c", "steps": [], "exits": ex}] + tail, resp,
                     [(0, "hand", 0), (0, "other", 0), (0.05, "other", 60), (m, "hand", 40)], 0, ([("a", entry), ("c", entry), (to, None)], m, "responded"), roles=roles)
@@ -4555,7 +4807,7 @@ def t_v2_move_from_left(ctx):
 
 def v2_started(ctx, entry, late):
     """When a state that a timed exit at `entry` starts has started: the lead rule's frame, if that is earlier. With late input the exit waits for it."""
-    period = 1 / float(ctx.hz or 60)
+    period = 1 / rate(ctx)
     k = int(entry / period + 1e-6)
     return k * period if not late and entry - k * period <= period / 2 else entry
 
@@ -4569,7 +4821,7 @@ def t_v2_response_state(ctx):
     # started
     hear = [{"on": "response", "to": "d"}]
     d = {"name": "d", "steps": [{"wait_s": 0.02}]}
-    lead = 0.006 if ctx.hz is None else 0.0015
+    lead = 0.006 if rate(ctx) == 60 else 0.0015
     roles = {k: {"type": "position2d", "units": "display_px"} for k in ("hand", "other")}
     smp = os.path.join(ctx.out, "v2_response_state.csv")
     for at in (0.1061, 0.1149):
@@ -4578,7 +4830,7 @@ def t_v2_response_state(ctx):
                                  ("deaf", {"steps": [{"on": "t"}]}, {"steps": [{"on": "s"}], "exits": hear + [{"after_s": 0.1, "to": "n"}]}, False)):
             for late, early in ((0, 0), (4, 0), (0, lead)):
                 start = v2_started(ctx, at, late)
-                shown = round(at * float(ctx.hz or 60)) / float(ctx.hz or 60)   # the target, on time
+                shown = round(at * rate(ctx)) / rate(ctx)   # the target, on time
                 for who in ("key", "move"):
                     for k in range(-9, 10):
                         # from the target's onset: a press before it is early
@@ -4635,7 +4887,7 @@ def t_v2_move_before_state(ctx):
                             [x for x in rows if x[1] == "other" or x[0] == 0], late, ([("a", entry), ("b", end), (to, None)], None, "timeout"), roles=("hand", "other"))
                 v2_move_run(ctx, "move before state, until", {"go": go, "h": h}, [{"name": "b", "steps": on + [{"until": "h"}, {"wait_s": 0.3}], "exits": hear[:1] + [{"after_s": 0.3, "to": "n"}]}] + tail, resp, rows, late,
                             ([("b", move), ("r", None)], move, "responded"), roles=("hand", "other"))
-    if ctx.hz is None:
+    if rate(ctx) == 60:
         # the onset's record comes after the until was taken: the movement
         # from the part before it still counts
         v2_move_run(ctx, "move before state, a late record", {"go": go, "h": h}, [{"name": "b", "steps": on + [{"until": "h"}, {"wait_s": 0.3}], "exits": hear[:1] + [{"after_s": 0.3, "to": "n"}]}] + tail, resp,
@@ -4652,7 +4904,7 @@ def t_v2_move_record_lost(ctx):
     far = dict(reg, radius=80)
     for late in (0, 4, 10):
         for gap in (0.001, 0.02, 0.04):
-            for delay in (-1, 6, 8) if ctx.hz is None else (-1,):
+            for delay in (-1, 6, 8) if rate(ctx) == 60 else (-1,):
                 v2_move_run(ctx, "move record lost, %d" % delay, {"go": go, "reg": reg, "far": far}, [b] + tail, {"choices": [{"signal": "go"}], "from": "t", "max_responses": 1, "duration_s": 0.5},
                             [(0, "hand", 0), (0.0031, "hand", 30), (round(0.0031 + gap, 6), "hand", 60)], late, ([("b", 0.0031 + gap), ("g", None)], 0.0031, None), args=["--test-onset-delay", str(delay)])
 
@@ -5278,7 +5530,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_gain, t_v2_gain_one, t_v2_gain_rig, t_v2_gain_refused, t_v2_value_named, t_v2_gain_doc, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_instant_steps, t_v2_tween_stop, t_v2_last_change, t_v2_exit_order, t_v2_then_form, t_v2_after_steps_end, t_v2_step_order, t_v2_from_shown, t_v2_from_free, t_v2_state_sounds, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_move_still, t_v2_move_arm_late, t_v2_move_deadline_late, t_v2_move_state_end_late, t_v2_move_order, t_v2_move_origin_timed, t_v2_move_before_from, t_v2_hits_one_report, t_v2_move_from_left, t_v2_move_before_state, t_v2_response_state, t_v2_move_record_lost, t_v2_move_events_end, t_v2_hold_two_hands, t_v2_move_trial_end, t_v2_move_hold_late, t_v2_move_row_late, t_v2_many_controls, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 

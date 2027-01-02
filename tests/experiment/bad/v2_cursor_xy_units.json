@@ -1,0 +1,52 @@
+{
+  "format": "ysp-experiment",
+  "version": 2,
+  "roles": {
+    "a": {
+      "type": "position2d",
+      "units": "display_px"
+    },
+    "b": {
+      "type": "position2d",
+      "units": "workspace_cm"
+    }
+  },
+  "stimuli": {
+    "s": {
+      "kind": "shape"
+    }
+  },
+  "trials": {
+    "t": {
+      "controls": {
+        "cur": {
+          "control": "cursor",
+          "x": "b.x",
+          "y": "a.y"
+        }
+      },
+      "states": [
+        {
+          "name": "go",
+          "steps": [
+            {
+              "on": "s"
+            }
+          ],
+          "exits": [
+            {
+              "after_s": 1,
+              "to": "end"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "timeline": [
+    {
+      "name": "m",
+      "trial": "t"
+    }
+  ]
+}

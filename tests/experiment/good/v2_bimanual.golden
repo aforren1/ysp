@@ -6,6 +6,7 @@ signal role left type=1 units=1 lanes=2 allow_relative=0 required=1
 signal role right type=1 units=1 lanes=2 allow_relative=0 required=1
 control cursor kind=cursor shared=1 lanes=2 test=0 hits=0 x=left.x(role 0 lanes=1) y=right.y(role 1 lanes=1) stimulus=dot(stimulus 0)
   about (default) = [int:0, int:0]
+  gain (default) = int:1
   stimulus = "dot"
   transform = lookup($perturb){"none": "identity", "rotation": rotation_deg(int:-90)}
   x = "left.x"

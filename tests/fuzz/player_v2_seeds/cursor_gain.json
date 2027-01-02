@@ -1,0 +1,31 @@
+{
+  "format": "ysp-experiment", "version": 2, "name": "gain",
+  "roles": {
+    "hand": { "type": "position2d", "units": "workspace_cm", "allow_relative": true },
+    "left": { "type": "position2d", "units": "workspace_cm", "allow_relative": true },
+    "pen":  { "type": "position2d", "units": "display_px" }
+  },
+  "stimuli": { "dot": { "kind": "shape", "w": 8, "h": 8 }, "s": { "kind": "shape", "w": 20, "h": 20 } },
+  "trials": {
+    "t": {
+      "controls": {
+        "cursor": { "control": "cursor", "role": "hand", "gain": "$gain", "transform": { "rotation_deg": 30 }, "about": [40, -25],
+                    "stimulus": "dot" },
+        "both":   { "control": "cursor", "mean": ["hand", "left"], "gain": { "by": "$phase", "map": { "base": 1, "adapt": 0.5 } } },
+        "split":  { "control": "cursor", "x": "left.x", "y": "hand.y", "gain": 2.5 },
+        "plain":  { "control": "cursor", "role": "pen", "gain": "$pen_gain" },
+        "out":    { "control": "region", "of": "cursor", "radius": 150, "outside": true },
+        "moved":  { "control": "movement", "of": "hand", "onset": 0.5 }
+      },
+      "states": [
+        { "name": "go", "steps": [{ "on": ["s", "dot"] }], "exits": [{ "on": "out", "to": "end" }, { "after_s": 0.5, "to": "end" }] }
+      ],
+      "response": { "choices": [{ "signal": "moved" }], "from": "s" },
+      "columns": { "x": { "signal": "cursor.x" }, "both_x": { "signal": "both.x" }, "split_x": { "signal": "split.x" }, "plain_x": { "signal": "plain.x" } }
+    }
+  },
+  "timeline": [
+    { "name": "baseline", "trial": "t", "rules": ["reps 2"], "vars": { "gain": 1, "phase": "base", "pen_gain": { "uniform": [0.5, 2] } } },
+    { "name": "adapt", "trial": "t", "rules": ["reps 2"], "vars": { "gain": { "by": "$rep", "map": { "0": 0.6, "1": 1.5 } }, "phase": "adapt", "pen_gain": { "choice": [0.5, 2] } } }
+  ]
+}

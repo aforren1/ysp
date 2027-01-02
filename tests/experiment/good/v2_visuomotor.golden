@@ -296,6 +296,7 @@ template reach
   control cursor kind=cursor shared=0 lanes=2 test=0 hits=0 of=hand(role 0 lanes=2) freeze_at=past_target(control)
     about (default) = [int:0, int:0]
     freeze_at = "past_target"
+    gain (default) = int:1
     role = "hand"
     transform = rotation_deg($rotation_deg)
   control moved kind=movement shared=0 lanes=0 test=0 hits=0 of=hand(role 0 lanes=2) from=at_start(control)
